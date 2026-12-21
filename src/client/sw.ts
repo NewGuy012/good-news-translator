@@ -1,12 +1,9 @@
 /// <reference lib="webworker" />
 
 const CACHE_PREFIX = "gnt-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v6`;
-const NETWORK_FIRST_PATHS = new Set([
-  "/ai-worker.js",
-  "/pcm-worklet.js",
-  "/manifest.webmanifest",
-]);
+const CACHE_NAME = __SW_CACHE_NAME__;
+const HASHED_ASSET_PATTERN =
+  /^\/(?:app|ai\.worker|vad\.worker|pcm-worklet|chunk)-.+\.(?:js|css)$/;
 const SHELL_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -48,6 +45,7 @@ sw.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (
     url.origin !== sw.location.origin ||
+    url.pathname === "/sw.js" ||
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/ws/")
   ) {
@@ -55,33 +53,70 @@ sw.addEventListener("fetch", (event) => {
   }
 
   const isNavigate = request.mode === "navigate";
-  if (isNavigate || NETWORK_FIRST_PATHS.has(url.pathname)) {
-    const cacheKey = isNavigate ? "/" : request;
+  if (isNavigate) {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok && (isNavigate || response.type === "basic")) {
+          if (response.ok) {
             const clone = response.clone();
-            void caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(cacheKey, clone));
+            void caches.open(CACHE_NAME).then((cache) => cache.put("/", clone));
           }
           return response;
         })
-        .catch(async () => (await caches.match(cacheKey)) ?? Response.error()),
+        .catch(async () => (await caches.match("/")) ?? Response.error()),
+    );
+    return;
+  }
+
+  if (HASHED_ASSET_PATTERN.test(url.pathname)) {
+    event.respondWith(
+      caches.match(request).then(async (cached) => {
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response.ok && response.type === "basic") {
+          const clone = response.clone();
+          void caches
+            .open(CACHE_NAME)
+            .then((cache) => cache.put(request, clone));
+        }
+        return response;
+      }),
+    );
+    return;
+  }
+
+  // Unhashed assets: network-first for dev bundles, stale-while-revalidate for static icons/manifest.
+  if (url.pathname.endsWith(".js") || url.pathname.endsWith(".css")) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok && response.type === "basic") {
+            const clone = response.clone();
+            void caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(request, clone));
+          }
+          return response;
+        })
+        .catch(async () => (await caches.match(request)) ?? Response.error()),
     );
     return;
   }
 
   event.respondWith(
-    caches.match(request).then(async (cached) => {
-      if (cached) return cached;
-      const response = await fetch(request);
-      if (response.ok && response.type === "basic") {
-        const clone = response.clone();
-        void caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-      }
-      return response;
+    caches.match(request).then((cached) => {
+      const revalidate = fetch(request)
+        .then((response) => {
+          if (response.ok && response.type === "basic") {
+            const clone = response.clone();
+            void caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(request, clone));
+          }
+          return response;
+        })
+        .catch(() => cached ?? Response.error());
+      return cached ?? revalidate;
     }),
   );
 });

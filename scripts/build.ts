@@ -15,6 +15,21 @@ function assertSuccess(label: string, result: Bun.BuildOutput): void {
   process.exit(1);
 }
 
+function findEntryJs(result: Bun.BuildOutput, prefix?: string): string {
+  const match = result.outputs.find(
+    (out) =>
+      out.kind === "entry-point" &&
+      out.path.endsWith(".js") &&
+      (!prefix || basename(out.path).startsWith(prefix)),
+  );
+  if (!match) {
+    throw new Error(
+      `Build did not emit expected JS entry${prefix ? ` (${prefix})` : ""}.`,
+    );
+  }
+  return basename(match.path);
+}
+
 export async function buildAll(options?: { dev?: boolean }): Promise<void> {
   const dev = options?.dev ?? false;
   const start = performance.now();
@@ -22,75 +37,101 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(DIST_CLIENT, { recursive: true });
 
-  const [appBuild, aiWorkerBuild, workletBuild, swBuild, workerBuild] =
-    await Promise.all([
-      Bun.build({
-        entrypoints: [join(ROOT, "src/client/main.tsx")],
-        outdir: DIST_CLIENT,
-        target: "browser",
-        format: "esm",
-        naming: dev ? "app.[ext]" : "app-[hash].[ext]",
-        publicPath: "/",
-        minify: !dev,
-        sourcemap: dev ? "inline" : "none",
-        define: {
-          "process.env.NODE_ENV": JSON.stringify(
-            dev ? "development" : "production",
-          ),
-        },
-      }),
-      Bun.build({
-        entrypoints: [join(ROOT, "src/client/workers/ai.worker.ts")],
-        outdir: DIST_CLIENT,
-        target: "browser",
-        format: "esm",
-        naming: "ai-worker.js",
-        minify: !dev,
-        sourcemap: dev ? "inline" : "none",
-      }),
-      Bun.build({
-        entrypoints: [join(ROOT, "src/client/workers/pcm-worklet.ts")],
-        outdir: DIST_CLIENT,
-        target: "browser",
-        format: "esm",
-        naming: "pcm-worklet.js",
-        minify: !dev,
-      }),
-      Bun.build({
-        entrypoints: [join(ROOT, "src/client/sw.ts")],
-        outdir: DIST_CLIENT,
-        target: "browser",
-        format: "esm",
-        naming: "sw.js",
-        minify: !dev,
-      }),
-      Bun.build({
-        entrypoints: [join(ROOT, "src/worker/index.ts")],
-        outdir: DIST,
-        target: "browser",
-        format: "esm",
-        naming: "worker.js",
-        external: ["cloudflare:workers"],
-        minify: !dev,
-        sourcemap: dev ? "inline" : "external",
-      }),
-    ]);
+  const [aiWorkersBuild, workletBuild, workerBuild] = await Promise.all([
+    Bun.build({
+      entrypoints: [
+        join(ROOT, "src/client/workers/ai.worker.ts"),
+        join(ROOT, "src/client/workers/vad.worker.ts"),
+      ],
+      outdir: DIST_CLIENT,
+      target: "browser",
+      format: "esm",
+      splitting: true,
+      naming: {
+        entry: dev ? "[name].[ext]" : "[name]-[hash].[ext]",
+        chunk: dev ? "chunk-[name].[ext]" : "chunk-[hash].[ext]",
+      },
+      minify: !dev,
+      sourcemap: dev ? "inline" : "none",
+    }),
+    Bun.build({
+      entrypoints: [join(ROOT, "src/client/workers/pcm-worklet.ts")],
+      outdir: DIST_CLIENT,
+      target: "browser",
+      format: "esm",
+      naming: dev ? "pcm-worklet.[ext]" : "pcm-worklet-[hash].[ext]",
+      minify: !dev,
+    }),
+    Bun.build({
+      entrypoints: [join(ROOT, "src/worker/index.ts")],
+      outdir: DIST,
+      target: "browser",
+      format: "esm",
+      naming: "worker.js",
+      external: ["cloudflare:workers"],
+      minify: !dev,
+      sourcemap: dev ? "inline" : "external",
+    }),
+  ]);
 
-  assertSuccess("client app", appBuild);
-  assertSuccess("ai worker", aiWorkerBuild);
+  assertSuccess("ai + vad workers", aiWorkersBuild);
   assertSuccess("pcm worklet", workletBuild);
-  assertSuccess("service worker", swBuild);
   assertSuccess("cloudflare worker", workerBuild);
 
-  const jsEntry = appBuild.outputs.find(
-    (out) => out.kind === "entry-point" && out.path.endsWith(".js"),
-  );
+  const aiWorkerFile = findEntryJs(aiWorkersBuild, "ai.worker");
+  const vadWorkerFile = findEntryJs(aiWorkersBuild, "vad.worker");
+  const pcmWorkletFile = findEntryJs(workletBuild);
+
+  const appBuild = await Bun.build({
+    entrypoints: [join(ROOT, "src/client/main.tsx")],
+    outdir: DIST_CLIENT,
+    target: "browser",
+    format: "esm",
+    naming: dev ? "app.[ext]" : "app-[hash].[ext]",
+    publicPath: "/",
+    minify: !dev,
+    sourcemap: dev ? "inline" : "none",
+    define: {
+      "process.env.NODE_ENV": JSON.stringify(
+        dev ? "development" : "production",
+      ),
+      __AI_WORKER_URL__: JSON.stringify(`/${aiWorkerFile}`),
+      __VAD_WORKER_URL__: JSON.stringify(`/${vadWorkerFile}`),
+      __PCM_WORKLET_URL__: JSON.stringify(`/${pcmWorkletFile}`),
+    },
+  });
+  assertSuccess("client app", appBuild);
+
+  const emittedClientFiles = [
+    ...aiWorkersBuild.outputs,
+    ...workletBuild.outputs,
+    ...appBuild.outputs,
+  ]
+    .map((out) => basename(out.path))
+    .sort();
+  const buildHash = new Bun.CryptoHasher("sha256")
+    .update(emittedClientFiles.join("|"))
+    .digest("hex")
+    .slice(0, 12);
+  const swCacheName = dev ? "gnt-shell-dev" : `gnt-shell-${buildHash}`;
+
+  const swBuild = await Bun.build({
+    entrypoints: [join(ROOT, "src/client/sw.ts")],
+    outdir: DIST_CLIENT,
+    target: "browser",
+    format: "esm",
+    naming: "sw.js",
+    minify: !dev,
+    define: {
+      __SW_CACHE_NAME__: JSON.stringify(swCacheName),
+    },
+  });
+  assertSuccess("service worker", swBuild);
+
+  const jsEntryFile = findEntryJs(appBuild);
   const cssFiles = appBuild.outputs
     .filter((out) => out.path.endsWith(".css"))
     .map((out) => basename(out.path));
-  if (!jsEntry) {
-    throw new Error("Client build did not emit an entry JS bundle.");
-  }
 
   const template = await Bun.file(join(ROOT, "index.html")).text();
   const cssTags = cssFiles
@@ -100,7 +141,7 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
     .replace("</head>", `${cssTags}\n\t</head>`)
     .replace(
       '<script type="module" src="/src/client/main.tsx"></script>',
-      `<script type="module" src="/${basename(jsEntry.path)}"></script>`,
+      `<script type="module" src="/${jsEntryFile}"></script>`,
     );
   await Bun.write(join(DIST_CLIENT, "index.html"), html);
 
@@ -110,7 +151,7 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
 
   const elapsed = (performance.now() - start).toFixed(0);
   console.log(
-    `Built client + worker (${dev ? "dev" : "prod"}) in ${elapsed}ms`,
+    `Built client + worker (${dev ? "dev" : "prod"}, ${swCacheName}) in ${elapsed}ms`,
   );
 }
 
