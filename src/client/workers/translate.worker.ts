@@ -7,8 +7,9 @@ import {
 } from "@huggingface/transformers";
 import {
   type TranslationContextItem,
+  buildCompactSermonMessages,
+  buildHyMtPrompt,
   buildSermonTranslationMessages,
-  buildTranslateGemmaMessages,
   stripThinkingTags,
 } from "../../shared/ai.ts";
 import type { Lang } from "../../shared/protocol.ts";
@@ -21,14 +22,16 @@ import {
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-export type BrowserTranslatorEngine = "translategemma" | "gemma3";
+export type WorkerTranslatorEngine = "lfm2" | "hymt" | "qwen3";
+export type BrowserTranslatorEngine = "chrome" | WorkerTranslatorEngine;
 
 export type TranslateRequest =
-  | { id: number; type: "load"; engine: BrowserTranslatorEngine }
+  | { id: number; type: "load"; engine: WorkerTranslatorEngine }
+  | { id: number; type: "dispose" }
   | {
       id: number;
       type: "translate";
-      engine: BrowserTranslatorEngine;
+      engine: WorkerTranslatorEngine;
       text: string;
       srcLang: Lang;
       tgtLang: Lang;
@@ -42,25 +45,44 @@ export type TranslateResponse =
   | { id: number; ok: true; data: unknown }
   | { id: number; ok: false; error: string };
 
-const TRANSLATE_GEMMA_MODEL_ID =
-  "onnx-community/translategemma-text-4b-it-ONNX";
-const GEMMA3_4B_MODEL_ID = "onnx-community/gemma-3-4b-it-ONNX";
+const ENGINE_CONFIG: Record<
+  WorkerTranslatorEngine,
+  { modelId: string; label: string }
+> = {
+  lfm2: {
+    modelId: "LiquidAI/LFM2.5-1.2B-Instruct-ONNX",
+    label: "LFM2.5-1.2B",
+  },
+  hymt: {
+    modelId: "onnx-community/HY-MT1.5-1.8B-ONNX",
+    label: "HY-MT1.5",
+  },
+  qwen3: {
+    modelId: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
+    label: "Qwen3-4B",
+  },
+};
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
 let activePipe: TextGenerationPipeline | null = null;
-let loadedEngine: BrowserTranslatorEngine | null = null;
+let loadedEngine: WorkerTranslatorEngine | null = null;
 let loadPromise: Promise<TextGenerationPipeline> | null = null;
-let loadingEngine: BrowserTranslatorEngine | null = null;
+let loadingEngine: WorkerTranslatorEngine | null = null;
+
+async function disposeActiveModel(): Promise<void> {
+  if (!activePipe) return;
+  const previous = activePipe;
+  activePipe = null;
+  loadedEngine = null;
+  await previous.dispose().catch(() => {});
+}
 
 async function loadModel(
-  engine: BrowserTranslatorEngine,
+  engine: WorkerTranslatorEngine,
 ): Promise<TextGenerationPipeline> {
   if (activePipe && loadedEngine !== engine) {
-    const previous = activePipe;
-    activePipe = null;
-    loadedEngine = null;
-    await previous.dispose().catch(() => {});
+    await disposeActiveModel();
   }
   const caps = await detectWebGpuCapabilities();
   if (!caps.webgpu) {
@@ -68,21 +90,25 @@ async function loadModel(
       "Browser translation requires WebGPU. Use a WebGPU-capable browser or switch to Local Server.",
     );
   }
-  const modelId =
-    engine === "gemma3" ? GEMMA3_4B_MODEL_ID : TRANSLATE_GEMMA_MODEL_ID;
-  const label = engine === "gemma3" ? "Gemma 3 4B" : "TranslateGemma 4B";
+  const { modelId, label } = ENGINE_CONFIG[engine];
   const pipe = await pipeline("text-generation", modelId, {
     device: "webgpu",
     dtype: caps.shaderF16 ? "q4f16" : "q4",
     progress_callback: makeProgressReporter(workerScope, "translator", label),
   });
+  // Warm up shaders during preload so the first live utterance doesn't stall.
+  await pipe([{ role: "user", content: "Hi" }], {
+    max_new_tokens: 1,
+    do_sample: false,
+    return_full_text: false,
+  }).catch(() => {});
   activePipe = pipe;
   loadedEngine = engine;
   return pipe;
 }
 
 function ensureModel(
-  engine: BrowserTranslatorEngine,
+  engine: WorkerTranslatorEngine,
 ): Promise<TextGenerationPipeline> {
   if (activePipe && loadedEngine === engine) return Promise.resolve(activePipe);
   if (loadPromise && loadingEngine === engine) return loadPromise;
@@ -146,10 +172,20 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
         });
         return;
 
+      case "dispose":
+        if (loadPromise) await loadPromise.catch(() => {});
+        await disposeActiveModel();
+        workerScope.postMessage({
+          id: req.id,
+          ok: true,
+          data: { disposed: true },
+        });
+        return;
+
       case "translate": {
         const pipe = await ensureModel(req.engine);
         const messages =
-          req.engine === "gemma3"
+          req.engine === "qwen3"
             ? buildSermonTranslationMessages({
                 text: req.text,
                 srcLang: req.srcLang,
@@ -158,11 +194,28 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
                 glossary: req.glossary,
                 topic: req.topic,
               })
-            : buildTranslateGemmaMessages({
-                text: req.text,
-                srcLang: req.srcLang,
-                tgtLang: req.tgtLang,
-              });
+            : req.engine === "lfm2"
+              ? buildCompactSermonMessages({
+                  text: req.text,
+                  srcLang: req.srcLang,
+                  tgtLang: req.tgtLang,
+                  context: req.context,
+                  glossary: req.glossary,
+                  topic: req.topic,
+                })
+              : [
+                  {
+                    role: "user" as const,
+                    content: buildHyMtPrompt({
+                      text: req.text,
+                      srcLang: req.srcLang,
+                      tgtLang: req.tgtLang,
+                      context: req.context,
+                      glossary: req.glossary,
+                      topic: req.topic,
+                    }),
+                  },
+                ];
         const output = await pipe(messages, {
           max_new_tokens: 384,
           do_sample: false,

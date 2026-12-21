@@ -56,17 +56,11 @@ let loadedModelId: WhisperModelId | null = null;
 let loadPromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
 let loadingModelId: WhisperModelId | null = null;
 
-function resolveWhisperDtype(
-  modelId: WhisperModelId,
-  caps: WebGpuCapabilities,
-) {
+function resolveWhisperDtype(caps: WebGpuCapabilities) {
   if (!caps.shaderF16) {
     return { encoder_model: "q4", decoder_model_merged: "q4" } as const;
   }
-  if (modelId === WHISPER_LARGE_V3_ID) {
-    return { encoder_model: "fp16", decoder_model_merged: "q4f16" } as const;
-  }
-  return { encoder_model: "fp16", decoder_model_merged: "fp16" } as const;
+  return { encoder_model: "fp16", decoder_model_merged: "q4f16" } as const;
 }
 
 async function loadModel(
@@ -88,9 +82,15 @@ async function loadModel(
     modelId === WHISPER_LARGE_V3_ID ? "Whisper Large-v3" : "Whisper Turbo";
   const pipe = await pipeline("automatic-speech-recognition", modelId, {
     device: "webgpu",
-    dtype: resolveWhisperDtype(modelId, caps),
+    dtype: resolveWhisperDtype(caps),
     progress_callback: makeProgressReporter(workerScope, "stt", label),
   });
+  // Warm up shaders during preload so the first live utterance doesn't stall.
+  await pipe(new Float32Array(8_000), {
+    task: "transcribe",
+    language: "korean",
+    max_new_tokens: 1,
+  }).catch(() => {});
   sttPipe = pipe;
   loadedModelId = modelId;
   return pipe;

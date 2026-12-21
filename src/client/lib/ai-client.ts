@@ -6,9 +6,9 @@ import type {
   WhisperModelId,
 } from "../workers/stt.worker.ts";
 import type {
-  BrowserTranslatorEngine,
   TranslateRequest,
   TranslateResponse,
+  WorkerTranslatorEngine,
 } from "../workers/translate.worker.ts";
 import type {
   SupertonicVoiceId,
@@ -62,6 +62,10 @@ class WorkerRpcClient<
   onProgress(listener: (event: WorkerProgressMessage) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  get hasWorker(): boolean {
+    return this.worker !== null;
   }
 
   private getWorker(): Worker {
@@ -228,10 +232,14 @@ export const sttClient = {
 export const translateClient = {
   onProgress: (listener: (event: WorkerProgressMessage) => void) =>
     translateRpc.onProgress(listener),
-  load: (engine: BrowserTranslatorEngine) =>
+  load: (engine: WorkerTranslatorEngine) =>
     translateRpc.call<{ ready: boolean }>({ type: "load", engine }),
+  dispose: () =>
+    translateRpc.hasWorker
+      ? translateRpc.call<{ disposed: boolean }>({ type: "dispose" })
+      : Promise.resolve({ disposed: true }),
   translate: (
-    engine: BrowserTranslatorEngine,
+    engine: WorkerTranslatorEngine,
     text: string,
     srcLang: Lang,
     tgtLang: Lang,
