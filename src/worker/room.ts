@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
   MAX_SEGMENTS,
   ROOM_TTL_MS,
+  WS_PROTOCOL,
   type Lang,
   type Role,
   type ServerMessage,
@@ -22,7 +23,6 @@ export interface WorkerEnv extends Env {
   HOST_PASSCODE?: string;
 }
 
-const WS_PROTOCOL = "gnt-v1";
 const AUTH_PROTOCOL_PREFIX = "auth.";
 
 interface MetaRow {
@@ -169,11 +169,29 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     await this.ctx.storage.setAlarm(fromMs + ROOM_TTL_MS);
   }
 
+  private notifyListenerGone(ws: WebSocket): void {
+    const attachment = ws.deserializeAttachment() as { role?: Role } | null;
+    if (attachment?.role === "listener") {
+      // Workerd removes the closed socket from getWebSockets after this hook.
+      const remaining = this.ctx
+        .getWebSockets("listener")
+        .filter((socket) => socket !== ws).length;
+      this.broadcast({ type: "presence", listenerCount: remaining }, ws);
+    }
+  }
+
   private ensureFresh(roomId: string, now: number): RoomMeta {
     const current = this.readMeta(roomId);
-    if (isRoomExpired(current, now)) {
+    if (
+      isRoomExpired(current, now) &&
+      this.ctx.getWebSockets("host").length === 0
+    ) {
       const fresh = createRoomMeta(current.roomId || roomId, now);
       this.resetStorage(fresh);
+      if (current.live) {
+        this.broadcast({ type: "status", live: false });
+      }
+      this.broadcast({ type: "cleared" });
       return fresh;
     }
     if (!current.roomId && roomId) {
@@ -213,14 +231,22 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         return Response.json({ error: result.error }, { status: 403 });
       }
       if (result.reset) {
+        for (const hostWs of this.ctx.getWebSockets("host")) {
+          try {
+            hostWs.close(4001, "Room reclaimed");
+          } catch {
+            // Lingering host socket may already be closing.
+          }
+        }
         this.resetStorage(result.meta);
+        if (current.live) {
+          this.broadcast({ type: "status", live: false });
+        }
+        this.broadcast({ type: "cleared" });
       } else {
         this.writeMeta(result.meta);
       }
       await this.scheduleCleanup(now);
-      if (!current.live && result.meta.live) {
-        this.broadcast({ type: "status", live: true });
-      }
       return Response.json({
         ok: true,
         roomId: result.meta.roomId,
@@ -322,13 +348,16 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const meta = this.readMeta();
 
     if (msg.type === "interim") {
-      this.broadcast({
-        type: "interim",
-        srcLang: msg.srcLang,
-        tgtLang: msg.tgtLang,
-        sourceText: msg.sourceText,
-        translatedText: msg.translatedText,
-      });
+      this.broadcast(
+        {
+          type: "interim",
+          srcLang: msg.srcLang,
+          tgtLang: msg.tgtLang,
+          sourceText: msg.sourceText,
+          translatedText: msg.translatedText,
+        },
+        ws,
+      );
       return;
     }
 
@@ -384,7 +413,9 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     if (!wasLive) {
       this.broadcast({ type: "status", live: true });
     }
-    this.broadcast({ type: "segment", segment: updated.segment });
+    if (!updated.duplicate) {
+      this.broadcast({ type: "segment", segment: updated.segment });
+    }
   }
 
   override async webSocketClose(
@@ -392,19 +423,18 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     code: number,
     reason: string,
   ): Promise<void> {
+    const safeCode =
+      code === 1005 || code === 1006 || code === 1015 ? 1000 : code;
     try {
-      ws.close(code, reason);
+      ws.close(safeCode, reason);
     } catch {
       // Socket may already be closed.
     }
-    const attachment = ws.deserializeAttachment() as { role?: Role } | null;
-    if (attachment?.role === "listener") {
-      // Workerd removes the closed socket from getWebSockets after this hook.
-      const remaining = this.ctx
-        .getWebSockets("listener")
-        .filter((socket) => socket !== ws).length;
-      this.broadcast({ type: "presence", listenerCount: remaining }, ws);
-    }
+    this.notifyListenerGone(ws);
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    this.notifyListenerGone(ws);
   }
 
   override async alarm(): Promise<void> {

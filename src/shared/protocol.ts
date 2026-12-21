@@ -1,4 +1,4 @@
-export interface LanguageMeta {
+interface LanguageMeta {
   bcp47: string;
   whisperName: string;
   nllbCode: string;
@@ -15,18 +15,20 @@ export type Direction = {
 }[Lang];
 export type Role = "host" | "listener";
 
+export const WS_PROTOCOL = "gnt-v1";
 export const MAX_FRAME_BYTES = 16_384;
 export const MAX_TEXT_LENGTH = 2_000;
 export const MAX_ID_LENGTH = 64;
 export const MAX_PASSCODE_LENGTH = 128;
 export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;
+const MAX_VALID_TS_MS = 8_640_000_000_000_000;
 
 export const DEFAULT_ROOM_ID = "sunday";
 export const PRESET_ROOMS = ["sunday", "main"] as const;
 export type PresetRoomId = (typeof PRESET_ROOMS)[number];
 export const DEFAULT_DIRECTION: Direction = "ko-en";
-export const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,31}$/;
+const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,31}$/;
 const ROOM_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 const HEX_64_PATTERN = /^[a-f0-9]{64}$/;
 
@@ -198,10 +200,18 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       ) {
         return null;
       }
-      const ts =
-        typeof data.ts === "number" && Number.isFinite(data.ts)
-          ? Math.floor(data.ts)
-          : undefined;
+      let ts: number | undefined;
+      if (data.ts !== undefined) {
+        if (
+          typeof data.ts !== "number" ||
+          !Number.isFinite(data.ts) ||
+          data.ts < 0 ||
+          data.ts > MAX_VALID_TS_MS
+        ) {
+          return null;
+        }
+        ts = Math.floor(data.ts);
+      }
       return {
         type: "publish",
         id,
@@ -218,6 +228,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
 }
 
 function formatClock(ts: number): string {
+  if (!Number.isFinite(ts) || Math.abs(ts) > MAX_VALID_TS_MS) {
+    return "--:--:--";
+  }
   return new Date(ts).toISOString().slice(11, 19);
 }
 
@@ -232,7 +245,8 @@ export function formatTranscript(
       : "# Good News Translator";
     const lines = segments.map((seg) => {
       const header = `**[${formatClock(seg.ts)}] ${seg.srcLang.toUpperCase()} → ${seg.tgtLang.toUpperCase()}**`;
-      return `${header}\n${seg.translatedText}\n> ${seg.sourceText}`;
+      const quotedSource = seg.sourceText.replace(/\r?\n/g, "\n> ");
+      return `${header}\n${seg.translatedText}\n> ${quotedSource}`;
     });
     return [title, "", ...lines].join("\n\n").trim() + "\n";
   }

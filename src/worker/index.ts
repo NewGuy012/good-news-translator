@@ -10,14 +10,54 @@ import { TranslationRoom, type WorkerEnv } from "./room.ts";
 export { TranslationRoom };
 
 const MAX_CLAIM_BODY_BYTES = 4_096;
-const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+async function readBoundedBody(
+  request: Request,
+  maxBytes: number,
+): Promise<string | null> {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return null;
+    }
+  }
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return textDecoder.decode(merged);
+}
 
 async function handleCreateRoom(
   request: Request,
   env: WorkerEnv,
 ): Promise<Response> {
-  const rawBody = await request.text();
-  if (textEncoder.encode(rawBody).length > MAX_CLAIM_BODY_BYTES) {
+  const rawBody = await readBoundedBody(request, MAX_CLAIM_BODY_BYTES);
+  if (rawBody === null) {
     return Response.json({ error: "Request body too large." }, { status: 413 });
   }
   let parsed: unknown;

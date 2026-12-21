@@ -14,7 +14,7 @@ export interface RoomMeta {
   lastActivityAt: number;
 }
 
-export interface AppendSegmentInput {
+interface AppendSegmentInput {
   id: string;
   srcLang: Lang;
   tgtLang: Lang;
