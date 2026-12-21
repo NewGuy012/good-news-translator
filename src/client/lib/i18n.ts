@@ -173,7 +173,7 @@ const EN: Strings = {
   },
   hostRoomLabel: "Room ID",
   hostPasscodeLabel: "Host passcode",
-  hostPasscodePlaceholder: "Enter room or booth passcode",
+  hostPasscodePlaceholder: "Enter room passcode",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   onDeviceNote:
     "STT, translation, and Supertonic 3 TTS run locally on the AV booth computer — no cloud API keys or phone downloads needed.",
@@ -341,7 +341,7 @@ const KO: Strings = {
   },
   hostRoomLabel: "방 코드",
   hostPasscodeLabel: "진행자 암호",
-  hostPasscodePlaceholder: "방 또는 방송실 암호 입력",
+  hostPasscodePlaceholder: "방 암호 입력",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   onDeviceNote:
     "음성 인식·번역·Supertonic 3 음성은 방송실 컴퓨터에서 로컬로 실행됩니다. 클라우드 API 키나 성도 기기 다운로드가 필요 없습니다.",

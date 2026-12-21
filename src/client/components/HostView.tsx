@@ -1672,53 +1672,7 @@ export function HostView({
           {banners}
 
           <section className="broadcast-bar no-print">
-            <div className="broadcast-primary">
-              <button
-                type="button"
-                className={
-                  micActive
-                    ? "btn-danger broadcast-mic-btn"
-                    : "btn-primary broadcast-mic-btn"
-                }
-                onClick={() => (micActive ? stopMic(true) : void startMic())}
-              >
-                {micActive ? (
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                    aria-hidden="true"
-                  >
-                    <rect x="6" y="6" width="12" height="12" rx="2" />
-                  </svg>
-                ) : (
-                  <svg
-                    width="15"
-                    height="15"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.1"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                    <line x1="12" y1="19" x2="12" y2="22" />
-                  </svg>
-                )}
-                <span>{micActive ? strings.stopMic : strings.startMic}</span>
-              </button>
-
-              <div className="meter-track" aria-label="Microphone level">
-                <div
-                  className="meter-fill"
-                  style={{ width: `${Math.round(micLevel * 100)}%` }}
-                />
-              </div>
-
+            <div className="broadcast-row broadcast-row-top">
               <div className="broadcast-meta">
                 <span className="broadcast-room-code">/{activeRoomId}</span>
                 <span className={badgeClass}>{badgeText}</span>
@@ -1726,10 +1680,6 @@ export function HostView({
                   {strings.listenersCount(listenerCount)}
                 </span>
               </div>
-            </div>
-
-            <div className="broadcast-controls">
-              {directionControl}
 
               <button
                 type="button"
@@ -1738,14 +1688,68 @@ export function HostView({
               >
                 {strings.shareRoom}
               </button>
+            </div>
 
-              <button
-                type="button"
-                className="btn-chip btn-chip-danger"
-                onClick={handleEndService}
-              >
-                {strings.endService}
-              </button>
+            <div className="broadcast-row broadcast-row-controls">
+              <div className="broadcast-left">
+                {directionControl}
+                {micActive ? (
+                  <div className="meter-track" aria-label="Microphone level">
+                    <div
+                      className="meter-fill"
+                      style={{ width: `${Math.round(micLevel * 100)}%` }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="broadcast-actions">
+                <button
+                  type="button"
+                  className="btn-chip btn-chip-danger broadcast-action-btn"
+                  onClick={handleEndService}
+                >
+                  {strings.endService}
+                </button>
+                <button
+                  type="button"
+                  className={
+                    micActive
+                      ? "btn-danger broadcast-action-btn"
+                      : "btn-primary broadcast-action-btn"
+                  }
+                  onClick={() => (micActive ? stopMic(true) : void startMic())}
+                >
+                  {micActive ? (
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <rect x="6" y="6" width="12" height="12" rx="2" />
+                    </svg>
+                  ) : (
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                      <line x1="12" y1="19" x2="12" y2="22" />
+                    </svg>
+                  )}
+                  <span>{micActive ? strings.stopMic : strings.startMic}</span>
+                </button>
+              </div>
             </div>
           </section>
 
@@ -1787,14 +1791,15 @@ export function HostView({
       )}
 
       {settingsOpen ? (
-        <div className="modal-backdrop no-print" onClick={onCloseSettings}>
+        <div className="drawer-backdrop no-print" onClick={onCloseSettings}>
           <div
-            className="modal-card modal-settings"
+            className="side-drawer"
             role="dialog"
             aria-modal="true"
             aria-labelledby="host-settings-title"
             onClick={(event) => event.stopPropagation()}
           >
+            <div className="sheet-handle" aria-hidden="true" />
             <div className="modal-header">
               <h2 id="host-settings-title">{strings.hostSettingsTitle}</h2>
               <button
