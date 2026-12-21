@@ -219,15 +219,73 @@ describe("sermon transcript cleanup and prompting", () => {
       text: "하나님이 세상을 사랑하사 독생자를 주셨으니",
       srcLang: "ko",
       tgtLang: "en",
-      glossary: "김목사님 = Pastor Kim",
+      glossary:
+        "김목사님 = Pastor Kim\n집사님 = Deacon\n요한복음 = Gospel of John",
       topic: "요한복음 3장",
-      context: [{ sourceText: "함께 읽겠습니다.", translatedText: "" }],
+      context: [
+        { sourceText: "가장 오래된 문장", translatedText: "" },
+        { sourceText: "김목사님께서 오셨습니다.", translatedText: "" },
+        { sourceText: "셋째 문장입니다.", translatedText: "" },
+        { sourceText: "넷째 문장입니다.", translatedText: "" },
+        { sourceText: "다섯째 문장입니다.", translatedText: "" },
+        { sourceText: "여섯째 문장입니다.", translatedText: "" },
+        { sourceText: "함께 읽겠습니다.", translatedText: "" },
+      ],
     });
     expect(hymtPrompt).toContain("参考下面的翻译：");
-    expect(hymtPrompt).toContain("요한복음 翻译成 John");
+    expect(hymtPrompt).toContain("요한복음 翻译成 Gospel of John");
+    expect(hymtPrompt).not.toContain("요한복음 翻译成 John");
     expect(hymtPrompt).toContain("독생자 翻译成 one and only Son");
     expect(hymtPrompt).toContain("김목사님 翻译成 Pastor Kim");
-    expect(hymtPrompt).toContain("Sermon topic: 요한복음 3장");
+    expect(hymtPrompt).not.toContain("집사님 翻译成 Deacon");
+    expect(hymtPrompt).toContain("主题：요한복음 3장");
+    expect(hymtPrompt).not.toContain("가장 오래된 문장");
+    expect(hymtPrompt).toContain("김목사님께서 오셨습니다.");
+    expect(hymtPrompt).toContain(
+      "参考上面的信息，把下面的文本翻译成English，注意不需要翻译上文，也不要额外解释：\n하나님이 세상을 사랑하사 독생자를 주셨으니",
+    );
+
+    const hymtTermsOnly = buildHyMtPrompt({
+      text: "은혜와 평강",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(hymtTermsOnly).toContain("参考下面的翻译：");
+    expect(hymtTermsOnly).toContain("은혜 翻译成 grace");
+    expect(hymtTermsOnly).toContain(
+      "将以下文本翻译为English，注意只需要输出翻译后的结果，不要额外解释：\n은혜와 평강",
+    );
+
+    const hymtBare = buildHyMtPrompt({
+      text: "오늘 날씨 좋습니다",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(hymtBare).toBe(
+      "Translate the following segment into English, without additional explanation.\n\n오늘 날씨 좋습니다",
+    );
+
+    const priorCustom = Array.from(
+      { length: 16 },
+      (_, i) => `용어${i} = term${i}`,
+    ).join("\n");
+    const hymtCapped = buildHyMtPrompt({
+      text: "독생자",
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: priorCustom,
+      context: [
+        {
+          sourceText: Array.from({ length: 16 }, (_, i) => `용어${i}`).join(
+            " ",
+          ),
+          translatedText: "",
+        },
+      ],
+    });
+    const termLines = hymtCapped.split("\n\n")[0].split("\n").slice(1);
+    expect(termLines).toHaveLength(16);
+    expect(termLines[0]).toBe("독생자 翻译成 one and only Son");
 
     expect(
       stripThinkingTags('<think>internal reasoning</think>\n"Eternal life"'),

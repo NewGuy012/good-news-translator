@@ -411,7 +411,8 @@ export function buildSermonTranslationMessages(params: {
   return messages;
 }
 
-const MAX_HY_MT_TERMS = 12;
+const MAX_HY_MT_TERMS = 16;
+const MAX_HY_MT_CONTEXT = 6;
 
 export function buildHyMtPrompt(params: {
   text: string;
@@ -423,30 +424,56 @@ export function buildHyMtPrompt(params: {
 }): string {
   const sourceText = params.text.trim();
   const topic = normalizeTopic(params.topic);
-  const matchHaystack = `${topic}\n${sourceText}`.toLowerCase();
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
+  const recentSources = (params.context ?? [])
+    .map((item) => item.sourceText.trim())
+    .filter(Boolean)
+    .slice(-MAX_HY_MT_CONTEXT);
+
+  const currentLower = sourceText.toLowerCase();
+  const priorText = [topic, ...recentSources].filter(Boolean).join("\n");
+  const priorLower = priorText.toLowerCase();
+
   const entries = parseGlossaryEntries(
     params.glossary,
     params.srcLang,
     params.tgtLang,
   ).filter((entry) => entry.target.length > 0);
-  const matchedBooks = matchBibleBooks(
-    `${topic}\n${sourceText}`,
+  const customKeys = new Set(
+    entries
+      .filter((entry) => entry.isCustom)
+      .map((entry) => entry.source.toLowerCase()),
+  );
+  const currentBooks = matchBibleBooks(
+    sourceText,
     params.srcLang,
     params.tgtLang,
-  );
+  ).filter((entry) => !customKeys.has(entry.source.toLowerCase()));
+  const priorBooks = matchBibleBooks(
+    priorText,
+    params.srcLang,
+    params.tgtLang,
+  ).filter((entry) => !customKeys.has(entry.source.toLowerCase()));
 
-  // Prefer entries directly mentioned in topic/current line, then host custom entries.
-  const matchedEntries = entries.filter((entry) =>
-    matchesTerm(matchHaystack, entry.source, params.srcLang),
-  );
+  const matchEntries = (haystackLower: string, isCustom: boolean) =>
+    haystackLower
+      ? entries.filter(
+          (entry) =>
+            entry.isCustom === isCustom &&
+            matchesTerm(haystackLower, entry.source, params.srcLang),
+        )
+      : [];
+
+  // Prioritize current-line matches over prior context, with custom overrides ahead of built-ins.
   const selected: GlossaryEntry[] = [];
   const seen = new Set<string>();
   for (const entry of [
-    ...matchedEntries.filter((item) => item.isCustom),
-    ...matchedBooks,
-    ...matchedEntries.filter((item) => !item.isCustom),
-    ...entries.filter((item) => item.isCustom),
+    ...matchEntries(currentLower, true),
+    ...currentBooks,
+    ...matchEntries(currentLower, false),
+    ...matchEntries(priorLower, true),
+    ...priorBooks,
+    ...matchEntries(priorLower, false),
   ]) {
     const key = entry.source.toLowerCase();
     if (seen.has(key)) continue;
@@ -464,21 +491,23 @@ export function buildHyMtPrompt(params: {
   }
 
   const contextLines: string[] = [];
-  if (topic) contextLines.push(`Sermon topic: ${topic}`);
-  const recentSources = (params.context ?? [])
-    .map((item) => item.sourceText.trim())
-    .filter(Boolean)
-    .slice(-4);
+  if (topic) contextLines.push(`主题：${topic}`);
   contextLines.push(...recentSources);
   if (contextLines.length > 0) {
+    sections.push(contextLines.join("\n"));
     sections.push(
-      `Previous context (for reference only, do not translate):\n${contextLines.join("\n")}`,
+      `参考上面的信息，把下面的文本翻译成${tgtName}，注意不需要翻译上文，也不要额外解释：\n${sourceText}`,
+    );
+  } else if (selected.length > 0) {
+    sections.push(
+      `将以下文本翻译为${tgtName}，注意只需要输出翻译后的结果，不要额外解释：\n${sourceText}`,
+    );
+  } else {
+    sections.push(
+      `Translate the following segment into ${tgtName}, without additional explanation.\n\n${sourceText}`,
     );
   }
 
-  sections.push(
-    `Translate the following segment into ${tgtName}, without additional explanation.\n\n${sourceText}`,
-  );
   return sections.join("\n\n");
 }
 
