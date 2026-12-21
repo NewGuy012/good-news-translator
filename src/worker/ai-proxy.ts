@@ -4,12 +4,14 @@ import {
   MAX_STT_PROMPT_LENGTH,
   type TranslationContextItem,
   buildSermonTranslationMessages,
+  stripThinkingTags,
   validateCloudBaseUrl,
 } from "../shared/ai.ts";
 import {
   MAX_CONTEXT_SEGMENTS,
   MAX_GLOSSARY_LENGTH,
   MAX_TEXT_LENGTH,
+  SUPPORTED_LANGUAGES,
   isHexHash,
   isLang,
   normalizeRoomId,
@@ -21,6 +23,46 @@ const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 const MAX_TRANSLATE_BODY_BYTES = 16_384;
 const STT_TIMEOUT_MS = 20_000;
 const TRANSLATE_TIMEOUT_MS = 15_000;
+const GEMINI_HOST = "generativelanguage.googleapis.com";
+
+function isGeminiHost(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).host === GEMINI_HOST;
+  } catch {
+    return false;
+  }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function extractChatContent(data: unknown): string {
+  const first =
+    typeof data === "object" &&
+    data !== null &&
+    "choices" in data &&
+    Array.isArray(data.choices)
+      ? (data.choices[0] as unknown)
+      : null;
+  const message =
+    typeof first === "object" && first !== null && "message" in first
+      ? first.message
+      : null;
+  const content =
+    typeof message === "object" &&
+    message !== null &&
+    "content" in message &&
+    typeof message.content === "string"
+      ? message.content
+      : "";
+  return stripThinkingTags(content);
+}
 
 function isServerCloudEnabled(env: WorkerEnv): boolean {
   return Boolean(env.HOST_PASSCODE && env.CLOUD_AI_API_KEY);
@@ -277,17 +319,88 @@ export async function handleAiTranscribe(
     );
   }
 
-  const upstreamForm = new FormData();
+  const language = readFormField(form, "language");
+  const prompt = readFormField(form, "prompt").slice(0, MAX_STT_PROMPT_LENGTH);
   const filename = "name" in file && file.name ? file.name : "audio.wav";
+
+  if (isGeminiHost(cloud.baseUrl)) {
+    const audioBytes = new Uint8Array(await file.arrayBuffer());
+    const audioBase64 = bytesToBase64(audioBytes);
+    const audioFormat =
+      file.type === "audio/mpeg" || filename.toLowerCase().endsWith(".mp3")
+        ? "mp3"
+        : "wav";
+    const langName = isLang(language)
+      ? SUPPORTED_LANGUAGES[language].name
+      : "the spoken language";
+    const instruction = [
+      `Transcribe the spoken sermon audio verbatim in ${langName}.`,
+      prompt
+        ? `Vocabulary and recent context hints (do not copy if not spoken): ${prompt}`
+        : "",
+      "Output ONLY the transcript text with no labels, commentary, or quotation marks. Output an empty string if there is no speech.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    let geminiRes: Response;
+    try {
+      geminiRes = await fetch(`${cloud.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cloud.apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          reasoning_effort: "none",
+          temperature: 0,
+          max_tokens: 512,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: instruction },
+                {
+                  type: "input_audio",
+                  input_audio: { data: audioBase64, format: audioFormat },
+                },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(STT_TIMEOUT_MS),
+      });
+    } catch {
+      return Response.json(
+        { error: "Cloud speech-to-text request failed or timed out." },
+        { status: 502 },
+      );
+    }
+    if (!geminiRes.ok) {
+      return Response.json(
+        { error: await readUpstreamError(geminiRes) },
+        { status: geminiRes.status === 401 ? 401 : 502 },
+      );
+    }
+    try {
+      const data: unknown = await geminiRes.json();
+      return Response.json({ text: extractChatContent(data) });
+    } catch {
+      return Response.json(
+        { error: "Invalid response from cloud STT provider." },
+        { status: 502 },
+      );
+    }
+  }
+
+  const upstreamForm = new FormData();
   upstreamForm.set("file", file, filename);
   upstreamForm.set("model", model);
   upstreamForm.set("response_format", "json");
-
-  const language = readFormField(form, "language");
   if (isLang(language)) {
     upstreamForm.set("language", language);
   }
-  const prompt = readFormField(form, "prompt").slice(0, MAX_STT_PROMPT_LENGTH);
   if (prompt) {
     upstreamForm.set("prompt", prompt);
   }
@@ -435,6 +548,7 @@ export async function handleAiTranslate(
         }),
         temperature: 0.1,
         max_tokens: 512,
+        ...(isGeminiHost(cloud.baseUrl) ? { reasoning_effort: "none" } : {}),
       }),
       signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
     });
@@ -453,25 +567,7 @@ export async function handleAiTranslate(
   }
   try {
     const data: unknown = await upstreamRes.json();
-    const first =
-      typeof data === "object" &&
-      data !== null &&
-      "choices" in data &&
-      Array.isArray(data.choices)
-        ? (data.choices[0] as unknown)
-        : null;
-    const message =
-      typeof first === "object" && first !== null && "message" in first
-        ? first.message
-        : null;
-    const translated =
-      typeof message === "object" &&
-      message !== null &&
-      "content" in message &&
-      typeof message.content === "string"
-        ? message.content.trim()
-        : "";
-    return Response.json({ text: translated });
+    return Response.json({ text: extractChatContent(data) });
   } catch {
     return Response.json(
       { error: "Invalid response from cloud translation provider." },

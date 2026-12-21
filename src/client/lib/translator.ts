@@ -1,3 +1,4 @@
+import type { TranslationContextItem } from "../../shared/ai.ts";
 import {
   DEFAULT_DIRECTION,
   type Direction,
@@ -6,7 +7,14 @@ import {
 } from "../../shared/protocol.ts";
 import { aiClient } from "./ai-client.ts";
 
-type TranslatorBackend = "chrome-builtin" | "nllb-wasm";
+export type TranslatorBackend = "hymt-webgpu" | "chrome-builtin" | "nllb-wasm";
+
+interface TranslatorOptions {
+  preferHyMt?: boolean;
+  hasWebGpu?: boolean;
+  context?: readonly TranslationContextItem[];
+  glossary?: string;
+}
 
 interface BrowserTranslatorInstance {
   translate(text: string): Promise<string>;
@@ -45,6 +53,11 @@ class TranslatorFacade {
     Promise<BrowserTranslatorInstance | null>
   >();
   private backend: TranslatorBackend | null = null;
+  private hymtFailed = false;
+
+  clearHyMtFallback(): void {
+    this.hymtFailed = false;
+  }
 
   private getChromeInstance(
     srcLang: Lang,
@@ -88,14 +101,24 @@ class TranslatorFacade {
   async preload(
     onProgress?: (percent: number) => void,
     direction: Direction = DEFAULT_DIRECTION,
+    options?: Pick<TranslatorOptions, "preferHyMt" | "hasWebGpu">,
   ): Promise<TranslatorBackend> {
+    if (options?.preferHyMt && options.hasWebGpu && !this.hymtFailed) {
+      try {
+        await aiClient.loadTranslator("hymt");
+        this.backend = "hymt-webgpu";
+        return "hymt-webgpu";
+      } catch {
+        this.hymtFailed = true;
+      }
+    }
     const { srcLang, tgtLang } = resolveDirection(direction);
     const chrome = await this.getChromeInstance(srcLang, tgtLang, onProgress);
     if (chrome) {
       this.backend = "chrome-builtin";
       return "chrome-builtin";
     }
-    await aiClient.loadTranslator();
+    await aiClient.loadTranslator("nllb");
     this.backend = "nllb-wasm";
     return "nllb-wasm";
   }
@@ -104,6 +127,7 @@ class TranslatorFacade {
     text: string,
     srcLang: Lang,
     tgtLang: Lang,
+    options?: TranslatorOptions,
   ): Promise<{ text: string; backend: TranslatorBackend }> {
     const trimmed = text.trim();
     if (!trimmed) {
@@ -113,10 +137,28 @@ class TranslatorFacade {
       return { text: trimmed, backend: this.backend ?? "chrome-builtin" };
     }
 
+    if (options?.preferHyMt && options.hasWebGpu && !this.hymtFailed) {
+      try {
+        const result = await aiClient.translate(trimmed, srcLang, tgtLang, {
+          engine: "hymt",
+          context: options.context,
+          glossary: options.glossary,
+        });
+        if (result.text.trim()) {
+          this.backend = "hymt-webgpu";
+          return { text: result.text.trim(), backend: "hymt-webgpu" };
+        }
+        throw new Error("HY-MT1.5 returned empty translation.");
+      } catch {
+        this.hymtFailed = true;
+      }
+    }
+
     const chrome = await this.getChromeInstance(srcLang, tgtLang);
     if (chrome) {
       try {
         const translated = await chrome.translate(trimmed);
+        this.backend = "chrome-builtin";
         return { text: translated.trim(), backend: "chrome-builtin" };
       } catch {
         // Fall through to on-device NLLB-200.
@@ -124,7 +166,9 @@ class TranslatorFacade {
     }
 
     this.backend = "nllb-wasm";
-    const result = await aiClient.translate(trimmed, srcLang, tgtLang);
+    const result = await aiClient.translate(trimmed, srcLang, tgtLang, {
+      engine: "nllb",
+    });
     return { text: result.text, backend: "nllb-wasm" };
   }
 }

@@ -485,9 +485,21 @@ export function App() {
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      Whisper (large-v3-turbo / base / tiny)
+                      Whisper (large-v3-turbo / small / base / tiny)
                     </a>
                     <span>OpenAI · onnx-community — MIT / Apache-2.0</span>
+                  </li>
+                  <li>
+                    <a
+                      href="https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      HY-MT1.5-1.8B
+                    </a>
+                    <span>
+                      Tencent · onnx-community — Hunyuan Community License
+                    </span>
                   </li>
                   <li>
                     <a

@@ -26,19 +26,19 @@ export const CLOUD_PROVIDERS = {
   openai: {
     label: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
-    sttModel: "gpt-4o-mini-transcribe",
+    sttModel: "gpt-4o-transcribe",
     translateModel: "gpt-4o-mini",
   },
   groq: {
     label: "Groq",
     baseUrl: "https://api.groq.com/openai/v1",
-    sttModel: "whisper-large-v3-turbo",
+    sttModel: "whisper-large-v3",
     translateModel: "llama-3.3-70b-versatile",
   },
   gemini: {
     label: "Google Gemini",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    sttModel: "",
+    sttModel: "gemini-2.5-flash",
     translateModel: "gemini-2.5-flash",
   },
   openrouter: {
@@ -123,6 +123,81 @@ export function validateLocalBaseUrl(rawUrl: string): string | null {
   return null;
 }
 
+export interface GlossaryEntry {
+  source: string;
+  target: string;
+  isCustom: boolean;
+}
+
+const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<readonly [ko: string, en: string]> =
+  [
+    ["하나님", "God"],
+    ["예수 그리스도", "Jesus Christ"],
+    ["성령", "Holy Spirit"],
+    ["독생자", "one and only Son"],
+    ["은혜", "grace"],
+    ["구원", "salvation"],
+    ["복음", "gospel"],
+    ["영생", "eternal life"],
+    ["십자가", "cross"],
+    ["부활", "resurrection"],
+    ["회개", "repentance"],
+    ["멸망", "perish"],
+    ["말씀", "the Word"],
+    ["믿음", "faith"],
+    ["기도", "prayer"],
+    ["예배", "worship"],
+    ["교회", "church"],
+    ["아멘", "Amen"],
+  ];
+
+export function parseGlossaryEntries(
+  customGlossary?: string,
+  srcLang: Lang = "ko",
+  tgtLang: Lang = "en",
+): GlossaryEntry[] {
+  const bySource = new Map<string, GlossaryEntry>();
+  const swapCore = srcLang === "en" && tgtLang === "ko";
+  for (const [ko, en] of CORE_BIBLICAL_GLOSSARY) {
+    const source = swapCore ? en : ko;
+    const target = swapCore ? ko : en;
+    bySource.set(source.toLowerCase(), { source, target, isCustom: false });
+  }
+
+  const bounded = (customGlossary ?? "").trim().slice(0, MAX_GLOSSARY_LENGTH);
+  if (bounded) {
+    for (const rawLine of bounded.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const eqIdx = line.indexOf("=");
+      if (eqIdx === -1) {
+        const key = line.toLowerCase();
+        if (!bySource.has(key)) {
+          bySource.set(key, { source: line, target: "", isCustom: true });
+        }
+        continue;
+      }
+      const source = line.slice(0, eqIdx).trim();
+      const target = line.slice(eqIdx + 1).trim();
+      if (!source || !target) continue;
+      bySource.set(source.toLowerCase(), { source, target, isCustom: true });
+    }
+  }
+  return Array.from(bySource.values());
+}
+
+function formatGlossaryLines(
+  entries: readonly GlossaryEntry[],
+  onlyCustom = false,
+): string {
+  return entries
+    .filter((entry) => !onlyCustom || entry.isCustom)
+    .map((entry) =>
+      entry.target ? `${entry.source} = ${entry.target}` : entry.source,
+    )
+    .join("\n");
+}
+
 export function buildSermonTranslationMessages(params: {
   text: string;
   srcLang: Lang;
@@ -137,16 +212,20 @@ export function buildSermonTranslationMessages(params: {
     "Preserve a reverent, natural pastoral tone—not stiff word-for-word literalism and not overly casual slang.",
     "Use faithful theological and biblical terminology and standard book/chapter:verse references (e.g., Ephesians 2:8 / 에베소서 2장 8절).",
     "Maintain continuity across prayers, Scripture exposition, pronouns, and extended metaphors using any recent context below.",
+    "If the source text has obvious phonetic speech-recognition errors (especially Korean church/Scripture terms or names), silently recover the intended meaning from context and the glossary without inventing unstated ideas.",
     "Smooth out minor spoken disfluencies or brief code-switching while keeping the speaker's full meaning and reverence.",
     "Output ONLY the translation text with no explanations, quotation marks, labels, or preamble.",
   ];
 
-  const cleanGlossary = (params.glossary ?? "")
-    .trim()
-    .slice(0, MAX_GLOSSARY_LENGTH);
-  if (cleanGlossary) {
+  const entries = parseGlossaryEntries(
+    params.glossary,
+    params.srcLang,
+    params.tgtLang,
+  );
+  const glossaryText = formatGlossaryLines(entries);
+  if (glossaryText) {
     rules.push(
-      `Church glossary (prefer these exact renderings):\n${cleanGlossary}`,
+      `Church glossary (prefer these exact renderings):\n${glossaryText}`,
     );
   }
 
@@ -174,25 +253,119 @@ export function buildSermonTranslationMessages(params: {
   return messages;
 }
 
+const MAX_HY_MT_TERMS = 8;
+
+export function buildHyMtPrompt(params: {
+  text: string;
+  srcLang: Lang;
+  tgtLang: Lang;
+  context?: readonly TranslationContextItem[];
+  glossary?: string;
+}): string {
+  const sourceText = params.text.trim();
+  const sourceLower = sourceText.toLowerCase();
+  const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
+  const entries = parseGlossaryEntries(
+    params.glossary,
+    params.srcLang,
+    params.tgtLang,
+  ).filter((entry) => entry.target.length > 0);
+
+  // Prefer entries directly mentioned in the current line, then host custom entries.
+  const matched = entries.filter((entry) =>
+    sourceLower.includes(entry.source.toLowerCase()),
+  );
+  const selected: GlossaryEntry[] = [];
+  const seen = new Set<string>();
+  for (const entry of [
+    ...matched.filter((item) => item.isCustom),
+    ...matched.filter((item) => !item.isCustom),
+    ...entries.filter((item) => item.isCustom),
+  ]) {
+    const key = entry.source.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    selected.push(entry);
+    if (selected.length >= MAX_HY_MT_TERMS) break;
+  }
+
+  const sections: string[] = [];
+  if (selected.length > 0) {
+    const termLines = selected
+      .map((entry) => `${entry.source} 翻译成 ${entry.target}`)
+      .join("\n");
+    sections.push(`参考下面的翻译：\n${termLines}`);
+  }
+
+  const recentSources = (params.context ?? [])
+    .map((item) => item.sourceText.trim())
+    .filter(Boolean)
+    .slice(-2);
+  if (recentSources.length > 0) {
+    sections.push(
+      `Previous context (for reference only, do not translate):\n${recentSources.join("\n")}`,
+    );
+  }
+
+  sections.push(
+    `Translate the following segment into ${tgtName}, without additional explanation.\n\n${sourceText}`,
+  );
+  return sections.join("\n\n");
+}
+
+const THINK_BLOCK_PATTERN = /<think>[\s\S]*?<\/think>/gi;
+const UNCLOSED_THINK_PATTERN = /<think>[\s\S]*$/i;
+
+export function stripThinkingTags(text: string): string {
+  const cleaned = text
+    .replace(THINK_BLOCK_PATTERN, "")
+    .replace(UNCLOSED_THINK_PATTERN, "")
+    .trim();
+  if (cleaned.length >= 2) {
+    const first = cleaned[0];
+    const last = cleaned[cleaned.length - 1];
+    if (
+      (first === '"' &&
+        last === '"' &&
+        cleaned.indexOf('"', 1) === cleaned.length - 1) ||
+      (first === "“" &&
+        last === "”" &&
+        cleaned.indexOf("”", 1) === cleaned.length - 1)
+    ) {
+      return cleaned.slice(1, -1).trim();
+    }
+  }
+  return cleaned;
+}
+
 export function buildSermonSttPrompt(
+  srcLang: Lang,
   glossary?: string,
   recentSource?: string,
 ): string {
   const tail = (recentSource ?? "").trim().slice(-160);
-  const cleanGlossary = (glossary ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .join(", ");
-  if (!cleanGlossary) return tail;
-  if (!tail) return cleanGlossary.slice(0, MAX_STT_PROMPT_LENGTH);
+  const tgtLang: Lang = srcLang === "ko" ? "en" : "ko";
+  const entries = parseGlossaryEntries(glossary, srcLang, tgtLang);
+  // Keep host-specific terms ahead of built-in biblical terms so they always fit budget.
+  const orderedTerms = [
+    ...entries.filter((entry) => entry.isCustom).map((entry) => entry.source),
+    ...entries.filter((entry) => !entry.isCustom).map((entry) => entry.source),
+  ];
   const sep = " | ";
-  const glossaryBudget = Math.max(
-    0,
-    MAX_STT_PROMPT_LENGTH - sep.length - tail.length,
-  );
-  if (glossaryBudget === 0) return tail;
-  return `${cleanGlossary.slice(0, glossaryBudget)}${sep}${tail}`;
+  const glossaryBudget = tail
+    ? Math.max(0, MAX_STT_PROMPT_LENGTH - sep.length - tail.length)
+    : MAX_STT_PROMPT_LENGTH;
+
+  let termsText = "";
+  for (const term of orderedTerms) {
+    const candidate = termsText ? `${termsText}, ${term}` : term;
+    if (candidate.length > glossaryBudget) break;
+    termsText = candidate;
+  }
+
+  if (!termsText) return tail;
+  if (!tail) return termsText;
+  return `${termsText}${sep}${tail}`;
 }
 
 const NON_SPEECH_TAG_PATTERN =
@@ -292,15 +465,16 @@ const VAD_RMS_THRESHOLD = 0.012;
 const SPEECH_START_PROB = 0.5;
 const SPEECH_CONT_PROB = 0.35;
 const PRE_ROLL_FRAMES = 12; // ~384 ms
+const TRAILING_SILENCE_FRAMES = 5; // ~160 ms natural tail after last voiced frame
 const MIN_UTTERANCE_SAMPLES = AUDIO_SAMPLE_RATE * 0.45;
 const MIN_VOICED_FRAMES = 6; // ~192 ms actual speech
 const MIN_VOICED_RATIO = 0.2;
 const SILENCE_HANG_FRAMES = Math.round(900 / VAD_FRAME_MS); // ~896 ms rhetorical pause tolerance
-const SOFT_MAX_FRAMES = Math.round(6_500 / VAD_FRAME_MS); // ~6.5 s
-const SOFT_PAUSE_FRAMES = Math.round(250 / VAD_FRAME_MS); // ~256 ms breath dip
-const HARD_MAX_FRAMES = Math.round(14_000 / VAD_FRAME_MS); // ~14 s safety cap
+const SOFT_MAX_FRAMES = Math.round(8_000 / VAD_FRAME_MS); // ~8.0 s Korean clause completion
+const SOFT_PAUSE_FRAMES = Math.round(350 / VAD_FRAME_MS); // ~352 ms breath pause
+const HARD_MAX_FRAMES = Math.round(16_000 / VAD_FRAME_MS); // ~16 s safety cap
 const SEARCH_TAIL_FRAMES = Math.round(1_500 / VAD_FRAME_MS); // final ~1.5 s dip search
-const OVERLAP_FRAMES = Math.round(350 / VAD_FRAME_MS); // ~352 ms overlap on hard split
+const OVERLAP_FRAMES = Math.round(450 / VAD_FRAME_MS); // ~448 ms overlap on hard split
 const INTERIM_INTERVAL_FRAMES = Math.round(2_000 / VAD_FRAME_MS); // ~2 s
 
 function concatFrames(frames: readonly Float32Array[]): Float32Array {
@@ -349,7 +523,7 @@ export class VadChunker {
     this.framesSinceInterim = 0;
   }
 
-  private passesSpeechGate(frames: readonly BufferedFrame[]): boolean {
+  private trimIfValid(frames: readonly BufferedFrame[]): Float32Array | null {
     let totalSamples = 0;
     let firstVoiced = -1;
     let lastVoiced = -1;
@@ -366,21 +540,48 @@ export class VadChunker {
       totalSamples < MIN_UTTERANCE_SAMPLES ||
       voicedCount < MIN_VOICED_FRAMES
     ) {
-      return false;
+      return null;
     }
     const activeSpan = lastVoiced - firstVoiced + 1;
-    return voicedCount / activeSpan >= MIN_VOICED_RATIO;
+    if (voicedCount / activeSpan < MIN_VOICED_RATIO) return null;
+
+    const endIdx = Math.min(
+      frames.length,
+      lastVoiced + 1 + TRAILING_SILENCE_FRAMES,
+    );
+    return concatFrames(frames.slice(0, endIdx).map((frame) => frame.samples));
   }
 
   private emitIfValid(
     frames: readonly BufferedFrame[],
     events: ChunkEvent[],
   ): void {
-    if (!this.passesSpeechGate(frames)) return;
-    events.push({
-      type: "utterance",
-      audio: concatFrames(frames.map((frame) => frame.samples)),
-    });
+    const audio = this.trimIfValid(frames);
+    if (!audio) return;
+    events.push({ type: "utterance", audio });
+  }
+
+  private trailingUnvoicedPreRoll(
+    frames: readonly BufferedFrame[],
+  ): BufferedFrame[] {
+    let i = frames.length;
+    while (
+      i > 0 &&
+      !frames[i - 1].voiced &&
+      frames.length - i < PRE_ROLL_FRAMES
+    ) {
+      i -= 1;
+    }
+    return frames.slice(i);
+  }
+
+  flush(): ChunkEvent[] {
+    const events: ChunkEvent[] = [];
+    if (this.utterance.length > 0) {
+      this.emitIfValid(this.utterance, events);
+    }
+    this.reset();
+    return events;
   }
 
   push(
@@ -425,6 +626,7 @@ export class VadChunker {
     if (hangExpired || softSplit) {
       const toEmit = this.utterance;
       this.utterance = [];
+      this.preRoll = this.trailingUnvoicedPreRoll(toEmit);
       this.speaking = false;
       this.silenceFrames = 0;
       this.framesSinceInterim = 0;

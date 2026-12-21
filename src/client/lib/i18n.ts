@@ -81,11 +81,17 @@ export interface Strings {
   sttWhisper: string;
   sttWebSpeech: string;
   whisperModel: string;
+  whisperAutoOption: string;
+  browserTranslatorLabel: string;
+  browserTranslatorAuto: string;
+  browserTranslatorHyMt: string;
+  browserTranslatorFast: string;
   webGpuRequiredHint: string;
   localSttUrl: string;
   localSttModel: string;
   localTranslateUrl: string;
   localTranslateModel: string;
+  localTranslateModelPlaceholder: string;
   testConnection: string;
   localSetupHint: string;
   cloudProvider: string;
@@ -100,6 +106,7 @@ export interface Strings {
   glossaryAndOverrides: string;
   glossaryLabel: string;
   glossaryPlaceholder: string;
+  glossaryStarterHint: string;
   sttOverride: string;
   translateOverride: string;
   overrideInherit: string;
@@ -217,7 +224,7 @@ const EN: Strings = {
   defaultMic: "Default Microphone",
   rawAudioLabel: "Direct Soundboard (Raw Audio)",
   rawAudioHint:
-    "Turn on for USB mixer/line-in feeds to skip browser filtering.",
+    "Default keeps echo cancellation/noise gates off for clear Korean speech. Turn on for USB mixers to disable auto-gain too.",
   startMic: "Start Mic",
   stopMic: "Stop Mic",
   aiModeLabel: "AI Mode",
@@ -228,14 +235,21 @@ const EN: Strings = {
   sttWhisper: "Whisper (On-device)",
   sttWebSpeech: "Web Speech (Fast)",
   whisperModel: "Whisper model",
-  webGpuRequiredHint: "Whisper Large-v3 Turbo requires WebGPU on this device.",
+  whisperAutoOption: "Auto (Turbo on WebGPU / Small on CPU)",
+  browserTranslatorLabel: "Browser translator",
+  browserTranslatorAuto: "Auto (HY-MT1.5 on capable GPU / Chrome otherwise)",
+  browserTranslatorHyMt: "HY-MT1.5 (~1.23 GB · Best Korean↔English · WebGPU)",
+  browserTranslatorFast: "Fast (Chrome Built-in / NLLB-200)",
+  webGpuRequiredHint:
+    "Whisper Large-v3 Turbo and HY-MT1.5 require WebGPU on this device.",
   localSttUrl: "Local STT URL",
   localSttModel: "Local STT model",
   localTranslateUrl: "Local LLM URL",
   localTranslateModel: "Local LLM model",
+  localTranslateModelPlaceholder: "Blank = auto-use loaded llama-server model",
   testConnection: "Test",
   localSetupHint:
-    "Use OpenAI-compatible localhost servers (e.g., whisper-server --cors, OLLAMA_ORIGINS=*).",
+    "Defaults target llama-server (:8080/v1, --jinja) and whisper-server (:8081/v1 --cors).",
   cloudProvider: "Provider",
   cloudServerOption: "Church Cloud Default",
   cloudApiKey: "API key (session only)",
@@ -249,6 +263,8 @@ const EN: Strings = {
   glossaryAndOverrides: "Sermon Glossary & Stage Overrides",
   glossaryLabel: "Church glossary (names, Scripture, theology)",
   glossaryPlaceholder: "은혜 = grace\n에베소서 = Ephesians\nPastor Kim",
+  glossaryStarterHint:
+    "Core Korean/English biblical terms are built in automatically. Entries above override or extend them.",
   sttOverride: "Speech override",
   translateOverride: "Translation override",
   overrideInherit: "Match AI Mode",
@@ -363,7 +379,8 @@ const KO: Strings = {
   micLabel: "마이크 입력",
   defaultMic: "기본 마이크",
   rawAudioLabel: "사운드보드 직결 (원본 오디오)",
-  rawAudioHint: "USB 믹서/라인 입력 시 브라우저 음질 보정을 끕니다.",
+  rawAudioHint:
+    "기본값은 또렷한 한국어 인식을 위해 에코 제거/노이즈 억제를 끕니다. USB 믹서는 켜서 자동 게인까지 끄세요.",
   startMic: "마이크 시작",
   stopMic: "마이크 중지",
   aiModeLabel: "AI 모드",
@@ -374,14 +391,21 @@ const KO: Strings = {
   sttWhisper: "Whisper (기기 내)",
   sttWebSpeech: "Web Speech (빠름)",
   whisperModel: "Whisper 모델",
-  webGpuRequiredHint: "Whisper Large-v3 Turbo는 WebGPU가 필요합니다.",
+  whisperAutoOption: "자동 (WebGPU: Turbo / CPU: Small)",
+  browserTranslatorLabel: "브라우저 번역기",
+  browserTranslatorAuto: "자동 (고성능 GPU: HY-MT1.5 / 그 외: Chrome 내장)",
+  browserTranslatorHyMt: "HY-MT1.5 (~1.23 GB · 최고 한국어↔영어 · WebGPU)",
+  browserTranslatorFast: "빠름 (Chrome 내장 / NLLB-200)",
+  webGpuRequiredHint:
+    "Whisper Large-v3 Turbo와 HY-MT1.5는 WebGPU가 필요합니다.",
   localSttUrl: "로컬 STT URL",
   localSttModel: "로컬 STT 모델",
   localTranslateUrl: "로컬 LLM URL",
   localTranslateModel: "로컬 LLM 모델",
+  localTranslateModelPlaceholder: "비워 두면 llama-server 로드 모델 자동 사용",
   testConnection: "테스트",
   localSetupHint:
-    "OpenAI 호환 localhost 서버를 사용하세요 (예: whisper-server --cors, OLLAMA_ORIGINS=*).",
+    "기본값은 llama-server(:8080/v1, --jinja)와 whisper-server(:8081/v1 --cors)입니다.",
   cloudProvider: "제공자",
   cloudServerOption: "교회 클라우드 기본값",
   cloudApiKey: "API 키 (세션 전용)",
@@ -395,6 +419,8 @@ const KO: Strings = {
   glossaryLabel: "교회 용어집 (이름, 성경, 신학 용어)",
   glossaryPlaceholder:
     "은혜 = grace\n에베소서 = Ephesians\n김목사님 = Pastor Kim",
+  glossaryStarterHint:
+    "기본 성경/신학 용어는 자동 포함됩니다. 위 항목은 기본 용어를 덮어쓰거나 추가합니다.",
   sttOverride: "음성 인식 재정의",
   translateOverride: "번역 재정의",
   overrideInherit: "AI 모드 따르기",

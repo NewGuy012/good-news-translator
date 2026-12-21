@@ -797,4 +797,92 @@ describe("Cloud AI proxy", () => {
     expect(seenLang).toBe("ko");
     expect(seenAuth).toBe("Bearer sk-byok");
   });
+
+  test("routes Gemini STT through input_audio chat completions with reasoning disabled and strips think tags", async () => {
+    const token = await hashHostToken("sunday", "pass");
+    const env = createMockEnv({ HOST_PASSCODE: "pass" });
+
+    let seenUrl = "";
+    const seenPayloads: Array<Record<string, unknown>> = [];
+    globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
+      seenUrl = typeof input === "string" ? input : input.url;
+      seenPayloads.push(
+        JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<
+          string,
+          unknown
+        >,
+      );
+      return Promise.resolve(
+        Response.json({
+          choices: [
+            {
+              message: {
+                content:
+                  "<think>audio check</think>\n하나님이 세상을 이처럼 사랑하사",
+              },
+            },
+          ],
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const form = new FormData();
+    form.set(
+      "file",
+      new Blob([new Uint8Array([1, 2, 3, 4])], { type: "audio/wav" }),
+      "chunk.wav",
+    );
+    form.set("provider", "gemini");
+    form.set("language", "ko");
+    form.set("prompt", "하나님, 독생자");
+
+    const sttRes = await worker.fetch(
+      new Request("https://example.test/api/ai/transcribe", {
+        method: "POST",
+        headers: {
+          "x-room-id": "sunday",
+          "x-host-token": token,
+          "x-cloud-api-key": "gem-byok",
+        },
+        body: form,
+      }),
+      env,
+    );
+    expect(sttRes.status).toBe(200);
+    expect(await sttRes.json()).toEqual({
+      text: "하나님이 세상을 이처럼 사랑하사",
+    });
+    expect(seenUrl).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    );
+    expect(seenPayloads[0]?.model).toBe("gemini-2.5-flash");
+    expect(seenPayloads[0]?.reasoning_effort).toBe("none");
+    const userContent = (
+      seenPayloads[0]?.messages as Array<{ content: unknown[] }>
+    )[0].content;
+    expect(userContent[1]).toEqual({
+      type: "input_audio",
+      input_audio: { data: btoa("\x01\x02\x03\x04"), format: "wav" },
+    });
+
+    const trRes = await worker.fetch(
+      new Request("https://example.test/api/ai/translate", {
+        method: "POST",
+        headers: {
+          "x-room-id": "sunday",
+          "x-host-token": token,
+          "x-cloud-api-key": "gem-byok",
+        },
+        body: JSON.stringify({
+          provider: "gemini",
+          srcLang: "ko",
+          tgtLang: "en",
+          text: "하나님이 세상을 이처럼 사랑하사",
+        }),
+      }),
+      env,
+    );
+    expect(trRes.status).toBe(200);
+    expect(seenPayloads[1]?.reasoning_effort).toBe("none");
+  });
 });

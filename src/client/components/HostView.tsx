@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   CLOUD_PROVIDERS,
   type CloudProviderId,
+  buildSermonSttPrompt,
   cleanTranscriptText,
 } from "../../shared/ai.ts";
 import {
@@ -34,16 +35,21 @@ import {
 import {
   type AiMode,
   type BrowserSttEngine,
+  type BrowserTranslatorMode,
   type CloudServerConfig,
   type FallbackEvent,
   type HostAiSettings,
   HostSpeechPipeline,
   type StageOverride,
   WHISPER_LARGE_TURBO_MODEL,
+  WHISPER_SMALL_MODEL,
+  type WhisperModelChoice,
   fetchCloudConfig,
   loadCloudByokKey,
   loadHostAiSettings,
   resolveEffectiveEngines,
+  resolveUseHyMt,
+  resolveWhisperModel,
   saveCloudByokKey,
   saveHostAiSettings,
   shouldEnableInterim,
@@ -52,7 +58,6 @@ import {
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
 import { translator } from "../lib/translator.ts";
-import type { WhisperModelId } from "../workers/ai.worker.ts";
 import { QrCode } from "./QrCode.tsx";
 import { type InterimCaption, TranscriptFeed } from "./TranscriptFeed.tsx";
 
@@ -95,8 +100,13 @@ function clearStoredToken(roomId: string): void {
   }
 }
 
-function whisperShortLabel(modelId: WhisperModelId): string {
+function whisperShortLabel(
+  choice: WhisperModelChoice,
+  hasWebGpu: boolean,
+): string {
+  const modelId = resolveWhisperModel(choice, hasWebGpu);
   if (modelId === WHISPER_LARGE_TURBO_MODEL) return "Whisper Turbo";
+  if (modelId === WHISPER_SMALL_MODEL) return "Whisper Small";
   return modelId.endsWith("tiny") ? "Whisper Tiny" : "Whisper Base";
 }
 
@@ -131,6 +141,7 @@ export function HostView({
     useState<HostAiSettings>(loadHostAiSettings);
   const [byokKey, setByokKey] = useState<string>(loadCloudByokKey);
   const [webgpuAvailable, setWebgpuAvailable] = useState<boolean | null>(null);
+  const [highMemoryGpu, setHighMemoryGpu] = useState<boolean | null>(null);
   const [cloudConfig, setCloudConfig] = useState<CloudServerConfig | null>(
     null,
   );
@@ -161,11 +172,13 @@ export function HostView({
   const authSessionRef = useRef<AuthSession | null>(authSession);
   const byokKeyRef = useRef<string>(byokKey);
   const webgpuRef = useRef<boolean>(false);
+  const highMemoryGpuRef = useRef<boolean>(false);
   const offlineErrorRef = useRef(strings.offlineError);
   const pipelineRef = useRef<HostSpeechPipeline | null>(null);
   const pendingStartRef = useRef(false);
   const startingMicRef = useRef(false);
   const micGenRef = useRef(0);
+  const sessionGenRef = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
 
   directionRef.current = direction;
@@ -173,6 +186,7 @@ export function HostView({
   authSessionRef.current = authSession;
   byokKeyRef.current = byokKey;
   webgpuRef.current = webgpuAvailable === true;
+  highMemoryGpuRef.current = highMemoryGpu === true;
   offlineErrorRef.current = strings.offlineError;
 
   if (!pipelineRef.current) {
@@ -181,6 +195,7 @@ export function HostView({
       getAuth: () => authSessionRef.current,
       getByokKey: () => byokKeyRef.current,
       hasWebGpu: () => webgpuRef.current,
+      hasHighMemoryGpu: () => highMemoryGpuRef.current,
       onPublish: (result) => {
         setActiveBackendLabel(result.backendLabel);
         const sent =
@@ -214,8 +229,14 @@ export function HostView({
 
   useEffect(() => {
     saveHostAiSettings(aiSettings);
-    vadRef.current?.setInterimEnabled(shouldEnableInterim(aiSettings));
-  }, [aiSettings]);
+    vadRef.current?.setInterimEnabled(
+      shouldEnableInterim(aiSettings, webgpuAvailable === true),
+    );
+  }, [aiSettings, webgpuAvailable]);
+
+  useEffect(() => {
+    translator.clearHyMtFallback();
+  }, [aiSettings.browserTranslator]);
 
   useEffect(() => {
     saveCloudByokKey(byokKey);
@@ -243,10 +264,16 @@ export function HostView({
     void aiClient
       .getCapabilities()
       .then((caps) => {
-        if (!cancelled) setWebgpuAvailable(caps.webgpu);
+        if (!cancelled) {
+          setWebgpuAvailable(caps.webgpu);
+          setHighMemoryGpu(caps.highMemoryGpu);
+        }
       })
       .catch(() => {
-        if (!cancelled) setWebgpuAvailable(false);
+        if (!cancelled) {
+          setWebgpuAvailable(false);
+          setHighMemoryGpu(false);
+        }
       });
     void fetchCloudConfig().then((cfg) => {
       if (cancelled) return;
@@ -320,6 +347,7 @@ export function HostView({
   }, []);
 
   useEffect(() => {
+    sessionGenRef.current += 1;
     pipelineRef.current?.resetContext();
     if (!authSession) {
       setConnState("closed");
@@ -358,6 +386,7 @@ export function HostView({
           case "status":
             setLive(msg.live);
             if (!msg.live) {
+              sessionGenRef.current += 1;
               stopMic();
               setInterim(null);
               pipelineRef.current?.resetContext();
@@ -376,6 +405,7 @@ export function HostView({
             setListenerCount(msg.listenerCount);
             break;
           case "cleared":
+            sessionGenRef.current += 1;
             setSegments([]);
             setInterim(null);
             pipelineRef.current?.resetContext();
@@ -401,7 +431,8 @@ export function HostView({
         setPreloadStatus(null);
         return;
       }
-      const label = event.task === "stt" ? "Whisper" : "NLLB-200";
+      const label =
+        event.label ?? (event.task === "stt" ? "Whisper" : "NLLB-200");
       setPreloadStatus(`${label}: ${Math.round(event.progress)}%`);
     });
   }, []);
@@ -413,19 +444,31 @@ export function HostView({
       await preloadVad((percent) =>
         setPreloadStatus(`Silero VAD: ${percent}%`),
       );
+      const hasWebGpu = webgpuAvailable === true;
       if (aiSettings.browserSttEngine === "whisper") {
-        const modelToLoad =
-          aiSettings.whisperModel === WHISPER_LARGE_TURBO_MODEL &&
-          webgpuAvailable === false
-            ? "onnx-community/whisper-base"
-            : aiSettings.whisperModel;
+        const modelToLoad = resolveWhisperModel(
+          aiSettings.whisperModel,
+          hasWebGpu,
+        );
         await aiClient.loadStt(modelToLoad);
       }
-      const backend = await translator.preload((percent) => {
-        setPreloadStatus(`Translator: ${percent}%`);
-      }, directionRef.current);
+      const preferHyMt = resolveUseHyMt(aiSettings.browserTranslator, {
+        hasWebGpu,
+        highMemoryGpu: highMemoryGpu === true,
+      });
+      const backend = await translator.preload(
+        (percent) => {
+          setPreloadStatus(`Translator: ${percent}%`);
+        },
+        directionRef.current,
+        { preferHyMt, hasWebGpu },
+      );
       setActiveBackendLabel(
-        backend === "chrome-builtin" ? "Chrome Built-in" : "NLLB-200",
+        backend === "hymt-webgpu"
+          ? "HY-MT1.5"
+          : backend === "chrome-builtin"
+            ? "Chrome Built-in"
+            : "NLLB-200",
       );
       setModelsReady(true);
       setPreloadStatus(null);
@@ -499,27 +542,38 @@ export function HostView({
     }
 
     try {
+      const sessionGen = sessionGenRef.current;
       const capture = new VadAudioCapture();
       vadRef.current = capture;
       await capture.start({
         deviceId: selectedDeviceId || undefined,
         rawAudio: aiSettingsRef.current.rawAudio,
-        enableInterim: shouldEnableInterim(aiSettingsRef.current),
+        enableInterim: shouldEnableInterim(
+          aiSettingsRef.current,
+          webgpuRef.current,
+        ),
         onLevel: setMicLevel,
         onInterim: (audio) => {
           if (
             gen !== micGenRef.current ||
-            !shouldEnableInterim(aiSettingsRef.current)
+            !shouldEnableInterim(aiSettingsRef.current, webgpuRef.current)
           ) {
             return;
           }
-          const modelId = aiSettingsRef.current.whisperModel;
+          const modelId = resolveWhisperModel(
+            aiSettingsRef.current.whisperModel,
+            webgpuRef.current,
+          );
           const activeDir = directionRef.current;
+          const { srcLang, tgtLang } = resolveDirection(activeDir);
+          const prompt = buildSermonSttPrompt(
+            srcLang,
+            aiSettingsRef.current.glossary,
+          );
           void aiClient
-            .transcribeInterim(modelId, audio, activeDir)
+            .transcribeInterim(modelId, audio, activeDir, prompt)
             .then(({ text }) => {
               if (!text || gen !== micGenRef.current) return;
-              const { srcLang, tgtLang } = resolveDirection(activeDir);
               const cleaned = cleanTranscriptText(text, srcLang);
               if (!cleaned) return;
               const caption: InterimCaption = {
@@ -535,11 +589,11 @@ export function HostView({
               // Skip transient interim errors without interrupting live speech.
             });
         },
-        onUtterance: (audio) => {
-          pipelineRef.current?.enqueueAudio(
-            audio,
-            directionRef.current,
-            () => gen === micGenRef.current,
+        onUtterance: (audio, flushed) => {
+          pipelineRef.current?.enqueueAudio(audio, directionRef.current, () =>
+            flushed
+              ? sessionGen === sessionGenRef.current
+              : gen === micGenRef.current,
           );
         },
       });
@@ -555,9 +609,9 @@ export function HostView({
     }
   }
 
-  function stopMic(): void {
+  function stopMic(flush = false): void {
     micGenRef.current += 1;
-    vadRef.current?.stop();
+    vadRef.current?.stop({ flush });
     vadRef.current = null;
     webSpeechRef.current?.stop();
     webSpeechRef.current = null;
@@ -643,6 +697,7 @@ export function HostView({
   function handleEndService(): void {
     if (!window.confirm(strings.confirmEndService)) return;
     pendingStartRef.current = false;
+    sessionGenRef.current += 1;
     stopMic();
     setInterim(null);
     pipelineRef.current?.resetContext();
@@ -722,7 +777,7 @@ export function HostView({
       : aiSettings.mode === "cloud"
         ? strings.aiModeCloud
         : aiSettings.browserSttEngine === "whisper"
-          ? whisperShortLabel(aiSettings.whisperModel)
+          ? whisperShortLabel(aiSettings.whisperModel, webgpuAvailable === true)
           : "Web Speech";
   const audioAiSummary = [
     activeMicLabel,
@@ -901,19 +956,23 @@ export function HostView({
                   disabled={micActive}
                   onChange={(event) => {
                     updateAiSettings({
-                      whisperModel: event.target.value as WhisperModelId,
+                      whisperModel: event.target.value as WhisperModelChoice,
                     });
                     setModelsReady(false);
                   }}
                 >
-                  <option value="onnx-community/whisper-base">
-                    Whisper Base (~150 MB)
-                  </option>
+                  <option value="auto">{strings.whisperAutoOption}</option>
                   <option
                     value={WHISPER_LARGE_TURBO_MODEL}
                     disabled={webgpuAvailable === false}
                   >
-                    Whisper Large-v3 Turbo (~600 MB · Best Korean · WebGPU)
+                    Whisper Large-v3 Turbo (~714 MB · Best Korean · WebGPU)
+                  </option>
+                  <option value={WHISPER_SMALL_MODEL}>
+                    Whisper Small (~249 MB · Better Korean · CPU/WASM)
+                  </option>
+                  <option value="onnx-community/whisper-base">
+                    Whisper Base (~150 MB)
                   </option>
                   <option value="onnx-community/whisper-tiny">
                     Whisper Tiny (~75 MB)
@@ -925,6 +984,29 @@ export function HostView({
               ) : null}
             </>
           ) : null}
+
+          <div className="field-row">
+            <label htmlFor="browser-translator-select">
+              {strings.browserTranslatorLabel}
+            </label>
+            <select
+              id="browser-translator-select"
+              value={aiSettings.browserTranslator}
+              onChange={(event) => {
+                updateAiSettings({
+                  browserTranslator: event.target
+                    .value as BrowserTranslatorMode,
+                });
+                setModelsReady(false);
+              }}
+            >
+              <option value="auto">{strings.browserTranslatorAuto}</option>
+              <option value="hymt" disabled={webgpuAvailable === false}>
+                {strings.browserTranslatorHyMt}
+              </option>
+              <option value="fast">{strings.browserTranslatorFast}</option>
+            </select>
+          </div>
 
           <div className="preload-row">
             <button
@@ -1016,6 +1098,7 @@ export function HostView({
               id="local-translate-model"
               type="text"
               value={aiSettings.localTranslateModel}
+              placeholder={strings.localTranslateModelPlaceholder}
               onChange={(event) =>
                 updateAiSettings({ localTranslateModel: event.target.value })
               }
@@ -1127,6 +1210,7 @@ export function HostView({
               }
             />
           </div>
+          <p className="hint-text">{strings.glossaryStarterHint}</p>
           <div className="field-row">
             <label htmlFor="stt-override">{strings.sttOverride}</label>
             <select
@@ -1336,7 +1420,7 @@ export function HostView({
                 <button
                   type="button"
                   className={micActive ? "btn-danger" : "btn-primary"}
-                  onClick={() => (micActive ? stopMic() : void startMic())}
+                  onClick={() => (micActive ? stopMic(true) : void startMic())}
                 >
                   {micActive ? `⏹ ${strings.stopMic}` : `● ${strings.startMic}`}
                 </button>

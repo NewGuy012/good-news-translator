@@ -12,7 +12,7 @@ export interface AudioInputDevice {
 }
 
 const SAMPLE_RATE = 16_000;
-const MAX_PENDING_VAD_FRAMES = 8;
+const MAX_PENDING_VAD_FRAMES = 16;
 
 export async function listAudioInputs(): Promise<AudioInputDevice[]> {
   if (!navigator.mediaDevices?.enumerateDevices) return [];
@@ -167,7 +167,7 @@ interface VadCaptureOptions {
   enableInterim?: boolean;
   onLevel: (level: number) => void;
   onInterim: (audio: Float32Array) => void;
-  onUtterance: (audio: Float32Array) => void;
+  onUtterance: (audio: Float32Array, flushed?: boolean) => void;
 }
 
 export class VadAudioCapture {
@@ -175,7 +175,10 @@ export class VadAudioCapture {
   private context: AudioContext | null = null;
   private worklet: AudioWorkletNode | null = null;
   private chunker = new VadChunker();
+  private onUtterance:
+    ((audio: Float32Array, flushed?: boolean) => void) | null = null;
   private pendingScores = 0;
+  private vadDesynced = false;
   private vadChain: Promise<void> = Promise.resolve();
   private startGen = 0;
 
@@ -188,14 +191,17 @@ export class VadAudioCapture {
     const gen = this.startGen;
     const rawAudio = options.rawAudio ?? false;
     this.chunker = new VadChunker({ enableInterim: options.enableInterim });
+    this.onUtterance = options.onUtterance;
+    this.vadDesynced = false;
     vadClient.reset();
     // Kick off Silero VAD loading in parallel; RMS fallback covers frames until ready.
     void vadClient.preload();
 
+    // Disable EC/NS so browsers don't muffle Korean consonants; Raw Audio also disables AGC for mixers.
     const audioConstraints: MediaTrackConstraints = {
       channelCount: 1,
-      echoCancellation: !rawAudio,
-      noiseSuppression: !rawAudio,
+      echoCancellation: false,
+      noiseSuppression: false,
       autoGainControl: !rawAudio,
       ...(options.deviceId ? { deviceId: { exact: options.deviceId } } : {}),
     };
@@ -253,6 +259,10 @@ export class VadAudioCapture {
         const useNeural =
           vadClient.isReady && this.pendingScores < MAX_PENDING_VAD_FRAMES;
         if (!useNeural) {
+          if (vadClient.isReady && !this.vadDesynced) {
+            this.vadDesynced = true;
+            vadClient.reset();
+          }
           this.vadChain = this.vadChain
             .then(() => {
               if (gen !== this.startGen) return;
@@ -262,6 +272,7 @@ export class VadAudioCapture {
           return;
         }
 
+        this.vadDesynced = false;
         this.pendingScores += 1;
         this.vadChain = this.vadChain
           .then(async () => {
@@ -277,22 +288,42 @@ export class VadAudioCapture {
       };
 
       source.connect(highpass);
-      highpass.connect(worklet);
+      if (context.sampleRate > SAMPLE_RATE) {
+        // Anti-aliasing low-pass before worklet decimation to 16 kHz.
+        const lowpass = context.createBiquadFilter();
+        lowpass.type = "lowpass";
+        lowpass.frequency.value = 7_200;
+        lowpass.Q.value = Math.SQRT1_2;
+        highpass.connect(lowpass);
+        lowpass.connect(worklet);
+      } else {
+        highpass.connect(worklet);
+      }
       this.stream = stream;
       this.context = context;
       this.worklet = worklet;
     } catch (error) {
+      this.onUtterance = null;
       if (context) void context.close();
       for (const track of stream.getTracks()) track.stop();
       throw error;
     }
   }
 
-  stop(): void {
+  stop(options?: { flush?: boolean }): void {
     this.startGen += 1;
     this.pendingScores = 0;
+    this.vadDesynced = false;
     this.vadChain = Promise.resolve();
-    this.chunker.reset();
+    const onUtterance = this.onUtterance;
+    this.onUtterance = null;
+    if (options?.flush && onUtterance) {
+      for (const ev of this.chunker.flush()) {
+        if (ev.type === "utterance") onUtterance(ev.audio, true);
+      }
+    } else {
+      this.chunker.reset();
+    }
     vadClient.reset();
     if (this.worklet) {
       this.worklet.port.onmessage = null;

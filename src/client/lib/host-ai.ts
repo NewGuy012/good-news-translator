@@ -6,6 +6,7 @@ import {
   buildSermonTranslationMessages,
   cleanTranscriptText,
   encodeWav16kMono,
+  stripThinkingTags,
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../../shared/ai.ts";
@@ -23,6 +24,8 @@ import { translator } from "./translator.ts";
 
 export type AiMode = "browser" | "local" | "cloud";
 export type BrowserSttEngine = "whisper" | "webspeech";
+export type BrowserTranslatorMode = "auto" | "hymt" | "fast";
+export type WhisperModelChoice = "auto" | WhisperModelId;
 export type StageOverride = "inherit" | AiMode;
 
 export interface HostAiSettings {
@@ -31,7 +34,8 @@ export interface HostAiSettings {
   translateOverride: StageOverride;
   rawAudio: boolean;
   browserSttEngine: BrowserSttEngine;
-  whisperModel: WhisperModelId;
+  whisperModel: WhisperModelChoice;
+  browserTranslator: BrowserTranslatorMode;
   localSttUrl: string;
   localSttModel: string;
   localTranslateUrl: string;
@@ -59,7 +63,8 @@ export interface FallbackEvent {
   message: string;
 }
 
-const SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v1";
+const SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v2";
+const LEGACY_SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v1";
 const BYOK_STORAGE_KEY = "gnt-cloud-byok-key";
 const MAX_PENDING_UTTERANCES = 4;
 const LOCAL_STT_TIMEOUT_MS = 20_000;
@@ -67,6 +72,8 @@ const LOCAL_TRANSLATE_TIMEOUT_MS = 15_000;
 
 export const WHISPER_LARGE_TURBO_MODEL: WhisperModelId =
   "onnx-community/whisper-large-v3-turbo";
+export const WHISPER_SMALL_MODEL: WhisperModelId =
+  "onnx-community/whisper-small";
 
 const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
@@ -74,11 +81,12 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   translateOverride: "inherit",
   rawAudio: false,
   browserSttEngine: "whisper",
-  whisperModel: "onnx-community/whisper-base",
-  localSttUrl: "http://localhost:8080/v1",
+  whisperModel: "auto",
+  browserTranslator: "auto",
+  localSttUrl: "http://localhost:8081/v1",
   localSttModel: "whisper-large-v3-turbo",
-  localTranslateUrl: "http://localhost:11434/v1",
-  localTranslateModel: "qwen2.5:7b",
+  localTranslateUrl: "http://localhost:8080/v1",
+  localTranslateModel: "",
   cloudProvider: "openai",
   cloudSttModel: CLOUD_PROVIDERS.openai.sttModel,
   cloudTranslateModel: CLOUD_PROVIDERS.openai.translateModel,
@@ -93,10 +101,13 @@ const VALID_OVERRIDES = new Set<string>([
   "cloud",
 ]);
 const VALID_WHISPER = new Set<string>([
+  "auto",
   "onnx-community/whisper-large-v3-turbo",
+  "onnx-community/whisper-small",
   "onnx-community/whisper-base",
   "onnx-community/whisper-tiny",
 ]);
+const VALID_BROWSER_TRANSLATORS = new Set<string>(["auto", "hymt", "fast"]);
 const VALID_CLOUD_PROVIDERS = new Set<string>([
   "server",
   ...Object.keys(CLOUD_PROVIDERS),
@@ -106,60 +117,121 @@ function readString(value: unknown, fallback: string, maxLen = 256): string {
   return typeof value === "string" ? value.slice(0, maxLen) : fallback;
 }
 
+function parseSettingsRecord(parsed: Record<string, unknown>): HostAiSettings {
+  return {
+    mode: VALID_MODES.has(String(parsed.mode))
+      ? (parsed.mode as AiMode)
+      : DEFAULT_HOST_AI_SETTINGS.mode,
+    sttOverride: VALID_OVERRIDES.has(String(parsed.sttOverride))
+      ? (parsed.sttOverride as StageOverride)
+      : DEFAULT_HOST_AI_SETTINGS.sttOverride,
+    translateOverride: VALID_OVERRIDES.has(String(parsed.translateOverride))
+      ? (parsed.translateOverride as StageOverride)
+      : DEFAULT_HOST_AI_SETTINGS.translateOverride,
+    rawAudio: parsed.rawAudio === true,
+    browserSttEngine:
+      parsed.browserSttEngine === "webspeech" ? "webspeech" : "whisper",
+    whisperModel: VALID_WHISPER.has(String(parsed.whisperModel))
+      ? (parsed.whisperModel as WhisperModelChoice)
+      : DEFAULT_HOST_AI_SETTINGS.whisperModel,
+    browserTranslator: VALID_BROWSER_TRANSLATORS.has(
+      String(parsed.browserTranslator),
+    )
+      ? (parsed.browserTranslator as BrowserTranslatorMode)
+      : DEFAULT_HOST_AI_SETTINGS.browserTranslator,
+    localSttUrl: readString(
+      parsed.localSttUrl,
+      DEFAULT_HOST_AI_SETTINGS.localSttUrl,
+    ),
+    localSttModel: readString(
+      parsed.localSttModel,
+      DEFAULT_HOST_AI_SETTINGS.localSttModel,
+      128,
+    ),
+    localTranslateUrl: readString(
+      parsed.localTranslateUrl,
+      DEFAULT_HOST_AI_SETTINGS.localTranslateUrl,
+    ),
+    localTranslateModel: readString(
+      parsed.localTranslateModel,
+      DEFAULT_HOST_AI_SETTINGS.localTranslateModel,
+      128,
+    ),
+    cloudProvider: VALID_CLOUD_PROVIDERS.has(String(parsed.cloudProvider))
+      ? (parsed.cloudProvider as CloudProviderId)
+      : DEFAULT_HOST_AI_SETTINGS.cloudProvider,
+    cloudSttModel: readString(
+      parsed.cloudSttModel,
+      DEFAULT_HOST_AI_SETTINGS.cloudSttModel,
+      128,
+    ),
+    cloudTranslateModel: readString(
+      parsed.cloudTranslateModel,
+      DEFAULT_HOST_AI_SETTINGS.cloudTranslateModel,
+      128,
+    ),
+    glossary: readString(parsed.glossary, "", MAX_GLOSSARY_LENGTH),
+  };
+}
+
+function migrateLegacyV1Settings(
+  parsed: Record<string, unknown>,
+): HostAiSettings {
+  const settings = parseSettingsRecord(parsed);
+  if (settings.whisperModel === "onnx-community/whisper-base") {
+    settings.whisperModel = "auto";
+  }
+  const untouchedOldLocalPair =
+    settings.localSttUrl === "http://localhost:8080/v1" &&
+    settings.localTranslateUrl === "http://localhost:11434/v1";
+  if (untouchedOldLocalPair) {
+    settings.localSttUrl = DEFAULT_HOST_AI_SETTINGS.localSttUrl;
+    settings.localTranslateUrl = DEFAULT_HOST_AI_SETTINGS.localTranslateUrl;
+    if (settings.localTranslateModel === "qwen2.5:7b") {
+      settings.localTranslateModel = "";
+    }
+  } else if (
+    settings.localTranslateUrl === "http://localhost:11434/v1" &&
+    settings.localTranslateModel === "qwen2.5:7b" &&
+    settings.localSttUrl !== "http://localhost:8080/v1"
+  ) {
+    settings.localTranslateUrl = DEFAULT_HOST_AI_SETTINGS.localTranslateUrl;
+    settings.localTranslateModel = "";
+  }
+  if (
+    settings.cloudProvider === "openai" &&
+    settings.cloudSttModel === "gpt-4o-mini-transcribe"
+  ) {
+    settings.cloudSttModel = CLOUD_PROVIDERS.openai.sttModel;
+  } else if (
+    settings.cloudProvider === "groq" &&
+    settings.cloudSttModel === "whisper-large-v3-turbo"
+  ) {
+    settings.cloudSttModel = CLOUD_PROVIDERS.groq.sttModel;
+  } else if (
+    settings.cloudProvider === "gemini" &&
+    settings.cloudSttModel === ""
+  ) {
+    settings.cloudSttModel = CLOUD_PROVIDERS.gemini.sttModel;
+  }
+  return settings;
+}
+
 export function loadHostAiSettings(): HostAiSettings {
   try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_HOST_AI_SETTINGS };
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return {
-      mode: VALID_MODES.has(String(parsed.mode))
-        ? (parsed.mode as AiMode)
-        : DEFAULT_HOST_AI_SETTINGS.mode,
-      sttOverride: VALID_OVERRIDES.has(String(parsed.sttOverride))
-        ? (parsed.sttOverride as StageOverride)
-        : DEFAULT_HOST_AI_SETTINGS.sttOverride,
-      translateOverride: VALID_OVERRIDES.has(String(parsed.translateOverride))
-        ? (parsed.translateOverride as StageOverride)
-        : DEFAULT_HOST_AI_SETTINGS.translateOverride,
-      rawAudio: parsed.rawAudio === true,
-      browserSttEngine:
-        parsed.browserSttEngine === "webspeech" ? "webspeech" : "whisper",
-      whisperModel: VALID_WHISPER.has(String(parsed.whisperModel))
-        ? (parsed.whisperModel as WhisperModelId)
-        : DEFAULT_HOST_AI_SETTINGS.whisperModel,
-      localSttUrl: readString(
-        parsed.localSttUrl,
-        DEFAULT_HOST_AI_SETTINGS.localSttUrl,
-      ),
-      localSttModel: readString(
-        parsed.localSttModel,
-        DEFAULT_HOST_AI_SETTINGS.localSttModel,
-        128,
-      ),
-      localTranslateUrl: readString(
-        parsed.localTranslateUrl,
-        DEFAULT_HOST_AI_SETTINGS.localTranslateUrl,
-      ),
-      localTranslateModel: readString(
-        parsed.localTranslateModel,
-        DEFAULT_HOST_AI_SETTINGS.localTranslateModel,
-        128,
-      ),
-      cloudProvider: VALID_CLOUD_PROVIDERS.has(String(parsed.cloudProvider))
-        ? (parsed.cloudProvider as CloudProviderId)
-        : DEFAULT_HOST_AI_SETTINGS.cloudProvider,
-      cloudSttModel: readString(
-        parsed.cloudSttModel,
-        DEFAULT_HOST_AI_SETTINGS.cloudSttModel,
-        128,
-      ),
-      cloudTranslateModel: readString(
-        parsed.cloudTranslateModel,
-        DEFAULT_HOST_AI_SETTINGS.cloudTranslateModel,
-        128,
-      ),
-      glossary: readString(parsed.glossary, "", MAX_GLOSSARY_LENGTH),
-    };
+    const rawV2 = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (rawV2) {
+      return parseSettingsRecord(JSON.parse(rawV2) as Record<string, unknown>);
+    }
+    const rawV1 = localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY);
+    if (rawV1) {
+      const migrated = migrateLegacyV1Settings(
+        JSON.parse(rawV1) as Record<string, unknown>,
+      );
+      saveHostAiSettings(migrated);
+      return migrated;
+    }
+    return { ...DEFAULT_HOST_AI_SETTINGS };
   } catch {
     return { ...DEFAULT_HOST_AI_SETTINGS };
   }
@@ -207,12 +279,38 @@ export function resolveEffectiveEngines(settings: HostAiSettings): {
   };
 }
 
-export function shouldEnableInterim(settings: HostAiSettings): boolean {
+export function resolveWhisperModel(
+  choice: WhisperModelChoice,
+  hasWebGpu: boolean,
+): WhisperModelId {
+  if (choice === "auto") {
+    return hasWebGpu ? WHISPER_LARGE_TURBO_MODEL : WHISPER_SMALL_MODEL;
+  }
+  if (choice === WHISPER_LARGE_TURBO_MODEL && !hasWebGpu) {
+    return WHISPER_SMALL_MODEL;
+  }
+  return choice;
+}
+
+export function resolveUseHyMt(
+  mode: BrowserTranslatorMode,
+  caps: { hasWebGpu: boolean; highMemoryGpu: boolean },
+): boolean {
+  if (mode === "fast") return false;
+  if (mode === "hymt") return caps.hasWebGpu;
+  return caps.highMemoryGpu;
+}
+
+export function shouldEnableInterim(
+  settings: HostAiSettings,
+  hasWebGpu = false,
+): boolean {
   const { stt } = resolveEffectiveEngines(settings);
   return (
     stt === "browser" &&
     settings.browserSttEngine === "whisper" &&
-    settings.whisperModel !== WHISPER_LARGE_TURBO_MODEL
+    resolveWhisperModel(settings.whisperModel, hasWebGpu) !==
+      WHISPER_LARGE_TURBO_MODEL
   );
 }
 
@@ -243,7 +341,7 @@ export async function fetchCloudConfig(): Promise<CloudServerConfig> {
 
 export async function testLocalEndpoint(
   rawUrl: string,
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; detectedModel?: string }> {
   const baseUrl = validateLocalBaseUrl(rawUrl);
   if (!baseUrl) {
     return {
@@ -259,12 +357,28 @@ export async function testLocalEndpoint(
     if (!res.ok) {
       return { ok: false, message: `HTTP ${res.status} from ${baseUrl}` };
     }
-    return { ok: true, message: `Connected (${baseUrl})` };
+    let detectedModel: string | undefined;
+    try {
+      const data = (await res.json()) as { data?: Array<{ id?: unknown }> };
+      const id = data.data?.[0]?.id;
+      if (typeof id === "string" && id.trim()) {
+        detectedModel = id.trim();
+      }
+    } catch {
+      // Ignore non-JSON model list responses.
+    }
+    return {
+      ok: true,
+      message: detectedModel
+        ? `Connected (${detectedModel})`
+        : `Connected (${baseUrl})`,
+      ...(detectedModel ? { detectedModel } : {}),
+    };
   } catch {
     return {
       ok: false,
       message:
-        "Unreachable or blocked by CORS. Enable --cors (whisper.cpp) or OLLAMA_ORIGINS=*.",
+        "Unreachable or blocked by CORS. Enable --cors (whisper.cpp) or CORS headers (llama-server).",
     };
   }
 }
@@ -365,11 +479,12 @@ async function translateRemote(params: {
         "Invalid local translation URL (use localhost or https://).",
       );
     }
+    const model = params.settings.localTranslateModel.trim();
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        model: params.settings.localTranslateModel.trim() || "qwen2.5:7b",
+        ...(model ? { model } : {}),
         messages: buildSermonTranslationMessages({
           text: params.text,
           srcLang: params.srcLang,
@@ -379,6 +494,7 @@ async function translateRemote(params: {
         }),
         temperature: 0.1,
         max_tokens: 512,
+        chat_template_kwargs: { enable_thinking: false },
       }),
       signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
     });
@@ -387,7 +503,7 @@ async function translateRemote(params: {
       choices?: Array<{ message?: { content?: unknown } }>;
     };
     const content = data.choices?.[0]?.message?.content;
-    return typeof content === "string" ? content.trim() : "";
+    return typeof content === "string" ? stripThinkingTags(content) : "";
   }
 
   if (!params.auth) {
@@ -409,7 +525,7 @@ async function translateRemote(params: {
   });
   if (!res.ok) throw new Error(await readErrorMessage(res));
   const data = (await res.json()) as { text?: unknown };
-  return typeof data.text === "string" ? data.text.trim() : "";
+  return typeof data.text === "string" ? stripThinkingTags(data.text) : "";
 }
 
 interface PipelineSegmentResult {
@@ -425,6 +541,7 @@ interface PipelineCallbacks {
   getAuth: () => HostAuthHeaders | null;
   getByokKey: () => string;
   hasWebGpu: () => boolean;
+  hasHighMemoryGpu?: () => boolean;
   onPublish: (segment: PipelineSegmentResult) => void;
   onFallback: (event: FallbackEvent) => void;
   onError: (message: string) => void;
@@ -467,16 +584,6 @@ export class HostSpeechPipeline {
     this.lastSourceText = this.context.at(-1)?.sourceText ?? "";
   }
 
-  private fallbackWhisperModel(settings: HostAiSettings): WhisperModelId {
-    if (
-      settings.whisperModel === WHISPER_LARGE_TURBO_MODEL &&
-      !this.callbacks.hasWebGpu()
-    ) {
-      return "onnx-community/whisper-base";
-    }
-    return settings.whisperModel;
-  }
-
   private hasCloudSttModel(settings: HostAiSettings): boolean {
     if (settings.cloudSttModel.trim()) return true;
     return settings.cloudProvider === "server";
@@ -489,7 +596,11 @@ export class HostSpeechPipeline {
   ): Promise<string> {
     const { srcLang } = resolveDirection(direction);
     const { stt } = resolveEffectiveEngines(settings);
-    const prompt = buildSermonSttPrompt(settings.glossary, this.lastSourceText);
+    const prompt = buildSermonSttPrompt(
+      srcLang,
+      settings.glossary,
+      this.lastSourceText,
+    );
 
     if (
       !this.fallbackStages.has("stt") &&
@@ -516,9 +627,10 @@ export class HostSpeechPipeline {
     }
 
     const { text } = await aiClient.transcribe(
-      this.fallbackWhisperModel(settings),
+      resolveWhisperModel(settings.whisperModel, this.callbacks.hasWebGpu()),
       audio,
       direction,
+      prompt,
     );
     return text;
   }
@@ -565,11 +677,26 @@ export class HostSpeechPipeline {
       }
     }
 
-    const result = await translator.translate(text, srcLang, tgtLang);
+    const hasWebGpu = this.callbacks.hasWebGpu();
+    const preferHyMt = resolveUseHyMt(settings.browserTranslator, {
+      hasWebGpu,
+      highMemoryGpu: this.callbacks.hasHighMemoryGpu?.() ?? false,
+    });
+    const result = await translator.translate(text, srcLang, tgtLang, {
+      preferHyMt,
+      hasWebGpu,
+      context: this.context,
+      glossary: settings.glossary,
+    });
+    const backendLabel =
+      result.backend === "hymt-webgpu"
+        ? "HY-MT1.5"
+        : result.backend === "chrome-builtin"
+          ? "Chrome Built-in"
+          : "NLLB-200";
     return {
       text: result.text,
-      backendLabel:
-        result.backend === "chrome-builtin" ? "Chrome Built-in" : "NLLB-200",
+      backendLabel,
     };
   }
 

@@ -1,8 +1,11 @@
+import type { TranslationContextItem } from "../../shared/ai.ts";
 import type { Direction, Lang } from "../../shared/protocol.ts";
 import type {
+  AiCapabilities,
   AiRequest,
   AiResponse,
   NeuralVoiceId,
+  TranslatorModelEngine,
   WhisperModelId,
 } from "../workers/ai.worker.ts";
 
@@ -139,7 +142,7 @@ class AiWorkerClient {
     });
   }
 
-  getCapabilities(): Promise<{ webgpu: boolean }> {
+  getCapabilities(): Promise<AiCapabilities> {
     return this.enqueue({ type: "capabilities" }, "high");
   }
 
@@ -151,10 +154,17 @@ class AiWorkerClient {
     modelId: WhisperModelId,
     audio: Float32Array,
     direction: Direction,
+    prompt?: string,
   ): Promise<{ text: string }> {
     const copy = audio.slice();
     return this.enqueue(
-      { type: "transcribe", modelId, audio: copy, direction },
+      {
+        type: "transcribe",
+        modelId,
+        audio: copy,
+        direction,
+        ...(prompt ? { prompt } : {}),
+      },
       "high",
       [copy.buffer],
     );
@@ -164,25 +174,51 @@ class AiWorkerClient {
     modelId: WhisperModelId,
     audio: Float32Array,
     direction: Direction,
+    prompt?: string,
   ): Promise<{ text: string }> {
     const copy = audio.slice();
     return this.enqueue(
-      { type: "transcribe", modelId, audio: copy, direction },
+      {
+        type: "transcribe",
+        modelId,
+        audio: copy,
+        direction,
+        ...(prompt ? { prompt } : {}),
+      },
       "low",
       [copy.buffer],
     );
   }
 
-  loadTranslator(): Promise<{ ready: boolean }> {
-    return this.enqueue({ type: "load-translator" }, "high");
+  loadTranslator(
+    engine: TranslatorModelEngine = "nllb",
+  ): Promise<{ ready: boolean }> {
+    return this.enqueue({ type: "load-translator", engine }, "high");
   }
 
   translate(
     text: string,
     srcLang: Lang,
     tgtLang: Lang,
+    options?: {
+      engine?: TranslatorModelEngine;
+      context?: readonly TranslationContextItem[];
+      glossary?: string;
+    },
   ): Promise<{ text: string }> {
-    return this.enqueue({ type: "translate", text, srcLang, tgtLang }, "high");
+    const engine = options?.engine ?? "nllb";
+    return this.enqueue(
+      {
+        type: "translate",
+        engine,
+        text,
+        srcLang,
+        tgtLang,
+        ...(options?.context ? { context: [...options.context] } : {}),
+        ...(options?.glossary ? { glossary: options.glossary } : {}),
+      },
+      "high",
+    );
   }
 
   loadTts(): Promise<{ ready: boolean }> {
