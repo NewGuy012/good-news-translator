@@ -61,6 +61,8 @@ interface HostViewProps {
   onRoomChange: (roomId: string) => void;
   settingsOpen: boolean;
   onCloseSettings: () => void;
+  showSetup: boolean;
+  onShowSetupChange: (show: boolean) => void;
 }
 
 interface AuthSession {
@@ -70,6 +72,8 @@ interface AuthSession {
 
 type SettingsSection = "audio" | "ai" | "glossary";
 const SETTINGS_TABS: readonly SettingsSection[] = ["audio", "ai", "glossary"];
+type HostLobbyTab = "active" | "presets";
+const HOST_LOBBY_TABS: readonly HostLobbyTab[] = ["active", "presets"];
 
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
 const DEFAULT_HOST_PASSCODE = "1234";
@@ -176,6 +180,8 @@ export function HostView({
   onRoomChange,
   settingsOpen,
   onCloseSettings,
+  showSetup,
+  onShowSetupChange,
 }: HostViewProps) {
   const [roomInput, setRoomInput] = useState(initialRoomId);
   const [passcode, setPasscode] = useState("");
@@ -220,6 +226,7 @@ export function HostView({
   const [testingVoice, setTestingVoice] = useState(false);
 
   const [showQr, setShowQr] = useState(false);
+  const [lobbyTab, setLobbyTab] = useState<HostLobbyTab>("active");
   const [settingsTab, setSettingsTab] = useState<SettingsSection>("audio");
   const [editingGlossary, setEditingGlossary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -246,6 +253,9 @@ export function HostView({
   const preloadingRef = useRef(false);
   const preloadedKeyRef = useRef<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  const onShowSetupChangeRef = useRef(onShowSetupChange);
+  onShowSetupChangeRef.current = onShowSetupChange;
 
   directionRef.current = direction;
   aiSettingsRef.current = aiSettings;
@@ -286,7 +296,11 @@ export function HostView({
     ? roomStatuses[normalizedRoomInput]
     : undefined;
   const isSelectedUnlocked = Boolean(
-    authSession && authSession.roomId === normalizedRoomInput,
+    normalizedRoomInput &&
+    (authSession?.roomId === normalizedRoomInput ||
+      (live &&
+        selectedRoomStatus?.isHost &&
+        readStoredToken(normalizedRoomInput))),
   );
   const isSelectedHostedOther = Boolean(
     selectedRoomStatus?.hosted && !isSelectedUnlocked,
@@ -346,8 +360,8 @@ export function HostView({
   refreshRoomStatusesRef.current = refreshRoomStatuses;
 
   useEffect(() => {
-    void refreshRoomStatusesRef.current();
-  }, [initialRoomId]);
+    if (showSetup) void refreshRoomStatusesRef.current();
+  }, [initialRoomId, showSetup]);
 
   const hasSelectedStatus = Boolean(
     normalizedRoomInput && roomStatuses[normalizedRoomInput],
@@ -482,6 +496,7 @@ export function HostView({
         stopMic();
         clearStoredToken(authSession.roomId);
         setAuthSession(null);
+        onShowSetupChangeRef.current(true);
         if (reason && deletingRoomRef.current !== authSession.roomId) {
           setError(reason);
         }
@@ -761,7 +776,7 @@ export function HostView({
 
   async function handleStartService(event: React.FormEvent): Promise<void> {
     event.preventDefault();
-    if (live) return;
+    if (live && !showSetup) return;
     const normalized = normalizeRoomId(roomInput);
     if (!normalized) {
       setError(strings.invalidRoomError);
@@ -771,13 +786,30 @@ export function HostView({
 
     const trimmedPasscode = passcode.trim();
     if (authSession && authSession.roomId === normalized && !trimmedPasscode) {
-      if (connState === "connected" && roomClientRef.current) {
-        roomClientRef.current.send({ type: "start" });
-      } else {
-        pendingStartRef.current = true;
+      onShowSetupChange(false);
+      if (!live) {
+        if (connState === "connected" && roomClientRef.current) {
+          roomClientRef.current.send({ type: "start" });
+        } else {
+          pendingStartRef.current = true;
+        }
+        void preloadModels();
       }
-      void preloadModels();
       return;
+    }
+
+    if (!trimmedPasscode && roomStatuses[normalized]?.isHost) {
+      const storedToken = readStoredToken(normalized);
+      if (storedToken) {
+        pendingStartRef.current = !roomStatuses[normalized]?.live;
+        setPasscode("");
+        setRoomInput(normalized);
+        onShowSetupChange(false);
+        setAuthSession({ roomId: normalized, tokenHash: storedToken });
+        onRoomChange(normalized);
+        void preloadModels();
+        return;
+      }
     }
 
     const effectivePasscode = trimmedPasscode || DEFAULT_HOST_PASSCODE;
@@ -806,6 +838,7 @@ export function HostView({
       setRoomInput(data.roomId);
       setPasscode("");
       pendingStartRef.current = !isSelectedHostedOther;
+      onShowSetupChange(false);
       setAuthSession({ roomId: data.roomId, tokenHash: data.tokenHash });
       void preloadModels();
       setRoomStatuses((prev) => ({
@@ -834,12 +867,15 @@ export function HostView({
     if (authSession?.roomId === room.roomId && room.isHost) {
       setPasscode("");
       setRoomInput(room.roomId);
-      if (connState === "connected" && roomClientRef.current) {
-        roomClientRef.current.send({ type: "start" });
-      } else {
-        pendingStartRef.current = true;
+      onShowSetupChange(false);
+      if (!live) {
+        if (connState === "connected" && roomClientRef.current) {
+          roomClientRef.current.send({ type: "start" });
+        } else {
+          pendingStartRef.current = true;
+        }
+        void preloadModels();
       }
-      void preloadModels();
       return;
     }
     const storedToken = readStoredToken(room.roomId);
@@ -847,10 +883,12 @@ export function HostView({
       pendingStartRef.current = false;
       setPasscode("");
       setRoomInput(room.roomId);
+      onShowSetupChange(false);
       setAuthSession({ roomId: room.roomId, tokenHash: storedToken });
       onRoomChange(room.roomId);
       return;
     }
+    setLobbyTab("presets");
     handleRoomInputChange(room.roomId);
     window.setTimeout(() => passcodeInputRef.current?.focus(), 0);
   }
@@ -887,6 +925,7 @@ export function HostView({
           stopMic();
           setInterim(null);
           setAuthSession(null);
+          onShowSetupChange(true);
           setLive(false);
           setListenerCount(0);
           setSegments([]);
@@ -929,6 +968,7 @@ export function HostView({
     stopMic();
     setInterim(null);
     pipelineRef.current?.resetContext();
+    onShowSetupChange(true);
     roomClientRef.current?.send({ type: "end" });
   }
 
@@ -1602,7 +1642,7 @@ export function HostView({
 
   return (
     <>
-      {!live ? (
+      {!live || showSetup ? (
         <main className="page-shell host-shell-setup">
           <div className="room-header no-print">
             <div className="room-header-top">
@@ -1628,111 +1668,190 @@ export function HostView({
           {banners}
 
           <div className="host-setup-stack no-print">
-            {hostedRooms.length > 0 ? (
-              <section className="card-surface section-card">
-                <div className="section-header-row">
-                  <h2>{strings.hostedRoomsTitle}</h2>
-                  <button
-                    type="button"
-                    className="btn-chip"
-                    disabled={loadingRooms}
-                    onClick={() => void refreshRoomStatuses()}
-                  >
-                    {strings.refreshRooms}
-                  </button>
-                </div>
-                {hostedRoomsList}
-              </section>
-            ) : null}
-
             <section className="card-surface section-card">
-              <h2>{strings.servicesHeading}</h2>
-              <div className="preset-chips">
-                {PRESET_ROOMS.map((presetId) => (
-                  <button
-                    key={presetId}
-                    type="button"
-                    className={
-                      normalizedRoomInput === presetId
-                        ? "btn-chip preset-chip-active"
-                        : "btn-chip"
-                    }
-                    aria-pressed={normalizedRoomInput === presetId}
-                    onClick={() => handleRoomInputChange(presetId)}
-                  >
-                    {strings.presetRoomLabels[presetId]}
-                  </button>
-                ))}
-              </div>
-              <h2>{strings.hostRoomDetailsTitle}</h2>
-              <form
-                className="host-session-form"
-                onSubmit={(event) => void handleStartService(event)}
+              <div
+                className="segmented segmented-2"
+                role="tablist"
+                aria-label={strings.hostConsoleTitle}
               >
-                <div className="field-grid-2">
-                  <div className="field-row">
-                    <label htmlFor="host-room">{strings.hostRoomLabel}</label>
-                    <input
-                      id="host-room"
-                      type="text"
-                      value={roomInput}
-                      onChange={(event) =>
-                        handleRoomInputChange(event.target.value)
-                      }
-                      placeholder={DEFAULT_ROOM_ID}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                    />
-                  </div>
+                {HOST_LOBBY_TABS.map((tab, idx) => {
+                  const selected = lobbyTab === tab;
+                  const label =
+                    tab === "active"
+                      ? hostedRooms.length > 0
+                        ? `${strings.hostedRoomsTitle} (${hostedRooms.length})`
+                        : strings.hostedRoomsTitle
+                      : strings.servicesHeading;
+                  return (
+                    <button
+                      key={tab}
+                      id={`lobby-tab-${tab}`}
+                      type="button"
+                      role="tab"
+                      className={selected ? "seg-btn seg-active" : "seg-btn"}
+                      aria-selected={selected}
+                      aria-controls={`lobby-panel-${tab}`}
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => setLobbyTab(tab)}
+                      onKeyDown={(event) => {
+                        let nextIdx: number;
+                        if (event.key === "ArrowRight") {
+                          nextIdx = (idx + 1) % HOST_LOBBY_TABS.length;
+                        } else if (event.key === "ArrowLeft") {
+                          nextIdx =
+                            (idx - 1 + HOST_LOBBY_TABS.length) %
+                            HOST_LOBBY_TABS.length;
+                        } else if (event.key === "Home") {
+                          nextIdx = 0;
+                        } else if (event.key === "End") {
+                          nextIdx = HOST_LOBBY_TABS.length - 1;
+                        } else {
+                          return;
+                        }
+                        event.preventDefault();
+                        setLobbyTab(HOST_LOBBY_TABS[nextIdx]);
+                        const tabs =
+                          event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                            '[role="tab"]',
+                          );
+                        tabs?.[nextIdx]?.focus();
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
 
-                  <div className="field-row">
-                    <label htmlFor="host-passcode">
-                      {strings.hostPasscodeLabel}
-                    </label>
-                    <input
-                      ref={passcodeInputRef}
-                      id="host-passcode"
-                      type="password"
-                      value={passcode}
-                      maxLength={MAX_PASSCODE_LENGTH}
-                      onChange={(event) => setPasscode(event.target.value)}
-                      placeholder={
-                        isSelectedUnlocked
-                          ? strings.passcodeUnlockedPlaceholder
-                          : strings.hostPasscodePlaceholder
-                      }
-                      autoComplete="current-password"
-                    />
-                  </div>
-                </div>
-
-                {isSelectedHostedOther && selectedRoomStatus ? (
-                  <p className="hint-text">
-                    {strings.roomHostedHint(
-                      selectedRoomStatus.roomId,
-                      selectedRoomStatus.live
-                        ? strings.liveBadge
-                        : strings.waitingBadge,
-                      selectedRoomStatus.listenerCount,
+              <div
+                id={`lobby-panel-${lobbyTab}`}
+                className="lobby-tab-panel"
+                role="tabpanel"
+                aria-labelledby={`lobby-tab-${lobbyTab}`}
+              >
+                {lobbyTab === "active" ? (
+                  <>
+                    <div className="section-header-row">
+                      <h2>{strings.hostedRoomsTitle}</h2>
+                      <button
+                        type="button"
+                        className="btn-chip"
+                        disabled={loadingRooms}
+                        onClick={() => void refreshRoomStatuses()}
+                      >
+                        {strings.refreshRooms}
+                      </button>
+                    </div>
+                    {hostedRooms.length > 0 ? (
+                      hostedRoomsList
+                    ) : (
+                      <p className="hint-text lobby-empty-state">
+                        {strings.noActiveRooms}
+                      </p>
                     )}
-                  </p>
-                ) : isSelectedUnlocked && normalizedRoomInput ? (
-                  <p className="hint-text">
-                    {strings.roomUnlockedHint(normalizedRoomInput)}
-                  </p>
-                ) : null}
+                  </>
+                ) : (
+                  <>
+                    <h2>{strings.servicesHeading}</h2>
+                    <div className="preset-chips">
+                      {PRESET_ROOMS.map((presetId) => (
+                        <button
+                          key={presetId}
+                          type="button"
+                          className={
+                            normalizedRoomInput === presetId
+                              ? "btn-chip preset-chip-active"
+                              : "btn-chip"
+                          }
+                          aria-pressed={normalizedRoomInput === presetId}
+                          onClick={() => handleRoomInputChange(presetId)}
+                        >
+                          {strings.presetRoomLabels[presetId]}
+                        </button>
+                      ))}
+                    </div>
+                    <h2>{strings.hostRoomDetailsTitle}</h2>
+                    <form
+                      className="host-session-form"
+                      onSubmit={(event) => void handleStartService(event)}
+                    >
+                      <div className="field-grid-2">
+                        <div className="field-row">
+                          <label htmlFor="host-room">
+                            {strings.hostRoomLabel}
+                          </label>
+                          <input
+                            id="host-room"
+                            type="text"
+                            value={roomInput}
+                            onChange={(event) =>
+                              handleRoomInputChange(event.target.value)
+                            }
+                            placeholder={DEFAULT_ROOM_ID}
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                          />
+                        </div>
 
-                <button
-                  type="submit"
-                  className="btn-primary host-start-btn"
-                  disabled={claiming || deletingRoomId === normalizedRoomInput}
-                >
-                  {isSelectedHostedOther
-                    ? strings.rejoinRoomButton
-                    : strings.startService}
-                </button>
-              </form>
+                        <div className="field-row">
+                          <label htmlFor="host-passcode">
+                            {strings.hostPasscodeLabel}
+                          </label>
+                          <input
+                            ref={passcodeInputRef}
+                            id="host-passcode"
+                            type="password"
+                            value={passcode}
+                            maxLength={MAX_PASSCODE_LENGTH}
+                            onChange={(event) =>
+                              setPasscode(event.target.value)
+                            }
+                            placeholder={
+                              isSelectedUnlocked
+                                ? strings.passcodeUnlockedPlaceholder
+                                : strings.hostPasscodePlaceholder
+                            }
+                            autoComplete="current-password"
+                          />
+                        </div>
+                      </div>
+
+                      {isSelectedHostedOther && selectedRoomStatus ? (
+                        <p className="hint-text">
+                          {strings.roomHostedHint(
+                            selectedRoomStatus.roomId,
+                            selectedRoomStatus.live
+                              ? strings.liveBadge
+                              : strings.waitingBadge,
+                            selectedRoomStatus.listenerCount,
+                          )}
+                        </p>
+                      ) : isSelectedUnlocked && normalizedRoomInput ? (
+                        <p className="hint-text">
+                          {strings.roomUnlockedHint(normalizedRoomInput)}
+                        </p>
+                      ) : null}
+
+                      <button
+                        type="submit"
+                        className="btn-primary host-start-btn"
+                        disabled={
+                          claiming || deletingRoomId === normalizedRoomInput
+                        }
+                      >
+                        {isSelectedHostedOther ||
+                        (isSelectedUnlocked &&
+                          (authSession?.roomId === normalizedRoomInput
+                            ? live
+                            : Boolean(selectedRoomStatus?.live)))
+                          ? strings.rejoinRoomButton
+                          : strings.startService}
+                      </button>
+                    </form>
+                  </>
+                )}
+              </div>
             </section>
           </div>
         </main>
@@ -1743,6 +1862,27 @@ export function HostView({
           <section className="broadcast-bar no-print">
             <div className="broadcast-row broadcast-row-top">
               <div className="broadcast-meta">
+                <button
+                  type="button"
+                  className="icon-btn broadcast-back-btn"
+                  aria-label={strings.hostSetupBackLabel}
+                  title={strings.hostSetupBackLabel}
+                  onClick={() => onShowSetupChange(true)}
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                </button>
                 <span className="broadcast-room-code">/{activeRoomId}</span>
                 <span className={badgeClass}>{badgeText}</span>
                 <span className="pill-meta">

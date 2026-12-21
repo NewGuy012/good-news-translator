@@ -82,6 +82,7 @@ export function App() {
   >({});
   const [showInfo, setShowInfo] = useState(false);
   const [hostSettingsOpen, setHostSettingsOpen] = useState(false);
+  const [hostShowSetup, setHostShowSetup] = useState(true);
   const closeHostSettings = useCallback(() => setHostSettingsOpen(false), []);
 
   const strings = getStrings(uiLang);
@@ -112,7 +113,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (route.kind !== "host") setHostSettingsOpen(false);
+    if (route.kind !== "host") {
+      setHostSettingsOpen(false);
+      setHostShowSetup(true);
+    }
   }, [route.kind]);
 
   useEffect(() => {
@@ -308,7 +312,10 @@ export function App() {
               }
               aria-current={route.kind === "host" ? "page" : undefined}
               onClick={() => {
-                if (route.kind === "host") return;
+                if (route.kind === "host") {
+                  setHostShowSetup(true);
+                  return;
+                }
                 navigate("/host");
               }}
             >
@@ -366,6 +373,8 @@ export function App() {
             }}
             settingsOpen={hostSettingsOpen}
             onCloseSettings={closeHostSettings}
+            showSetup={hostShowSetup}
+            onShowSetupChange={setHostShowSetup}
           />
         </Suspense>
       ) : (

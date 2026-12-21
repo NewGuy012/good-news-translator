@@ -1244,7 +1244,9 @@ input[type="range"] {
 }
 
 .transcript-stream-host .transcript-scroll {
-  padding: 18px 4px 28px;
+  /* Widen the left clip box so .interim-dot's pulse halo stays unclipped. */
+  margin-left: -16px;
+  padding: 18px 4px 28px 20px;
 }
 
 .transcript-column {
@@ -1879,10 +1881,20 @@ input[type="range"] {
   margin-top: 4px;
 }
 
-.hosted-rooms-list {
+.hosted-rooms-list,
+.lobby-tab-panel {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.lobby-tab-panel {
+  gap: 14px;
+}
+
+.lobby-empty-state {
+  padding: 20px 12px;
+  text-align: center;
 }
 
 .hosted-room-row {
@@ -1898,6 +1910,7 @@ input[type="range"] {
 }
 
 .hosted-room-info {
+  flex: 1 1 180px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1937,6 +1950,7 @@ input[type="range"] {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 /* Host Live Studio */
@@ -2033,6 +2047,7 @@ input[type="range"] {
 }
 
 .broadcast-action-btn {
+  min-width: 124px;
   padding: 0 14px;
   font-size: 0.82rem;
 }
@@ -2045,6 +2060,10 @@ input[type="range"] {
   .broadcast-center {
     grid-column: 1 / -1;
     order: 2;
+  }
+
+  .meter-track {
+    min-width: 0;
   }
 }
 
@@ -2070,6 +2089,11 @@ input[type="range"] {
   gap: 8px;
   min-width: 0;
   white-space: nowrap;
+}
+
+.broadcast-back-btn {
+  flex-shrink: 0;
+  margin-left: -6px;
 }
 
 .broadcast-room-code {
