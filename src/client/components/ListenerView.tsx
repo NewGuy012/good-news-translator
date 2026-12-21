@@ -463,120 +463,114 @@ export function ListenerView({
           </div>
         ) : null}
 
-        <div className="listener-dock-row">
-          <div className="listener-dock">
-            <div
-              className="dock-font-group"
-              role="group"
-              aria-label={strings.textSizeLabel}
-            >
-              <button
-                type="button"
-                className="dock-icon-btn"
-                aria-label={strings.decreaseTextSize}
-                disabled={fontScale <= 0.9}
-                onClick={() =>
-                  setFontScale((s) => Math.max(0.9, +(s - 0.1).toFixed(1)))
-                }
-              >
-                A-
-              </button>
-              <button
-                type="button"
-                className="dock-icon-btn"
-                aria-label={strings.increaseTextSize}
-                disabled={fontScale >= 2.0}
-                onClick={() =>
-                  setFontScale((s) => Math.min(2.0, +(s + 0.1).toFixed(1)))
-                }
-              >
-                A+
-              </button>
-            </div>
-
+        <div className="listener-dock">
+          <div
+            className="dock-font-group"
+            role="group"
+            aria-label={strings.textSizeLabel}
+          >
             <button
               type="button"
-              className={
-                audioEnabled
-                  ? "btn-primary listener-play-btn listener-play-active"
-                  : "btn-primary listener-play-btn"
+              className="dock-icon-btn"
+              aria-label={strings.decreaseTextSize}
+              disabled={fontScale <= 0.9}
+              onClick={() =>
+                setFontScale((s) => Math.max(0.9, +(s - 0.1).toFixed(1)))
               }
-              aria-pressed={audioEnabled}
-              onClick={() => setAudioActive(!audioEnabled)}
             >
-              {audioEnabled ? (
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                </svg>
-              ) : (
-                <svg
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z" />
-                </svg>
-              )}
-              <span>
-                {audioEnabled
-                  ? strings.listeningActive
-                  : strings.startListening}
-              </span>
+              A-
             </button>
-
             <button
               type="button"
-              className="dock-settings-btn"
-              aria-label={strings.audioSettings}
-              aria-haspopup="dialog"
-              aria-expanded={showSheet}
-              onClick={() => setShowSheet(true)}
+              className="dock-icon-btn"
+              aria-label={strings.increaseTextSize}
+              disabled={fontScale >= 2.0}
+              onClick={() =>
+                setFontScale((s) => Math.min(2.0, +(s + 0.1).toFixed(1)))
+              }
             >
+              A+
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className={
+              audioEnabled
+                ? "btn-primary listener-play-btn listener-play-active"
+                : "btn-primary listener-play-btn"
+            }
+            aria-pressed={audioEnabled}
+            onClick={() => setAudioActive(!audioEnabled)}
+          >
+            {audioEnabled ? (
               <svg
                 width="18"
                 height="18"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="1.9"
+                strokeWidth="2.1"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <line x1="4" y1="21" x2="4" y2="14" />
-                <line x1="4" y1="10" x2="4" y2="3" />
-                <line x1="12" y1="21" x2="12" y2="12" />
-                <line x1="12" y1="8" x2="12" y2="3" />
-                <line x1="20" y1="21" x2="20" y2="16" />
-                <line x1="20" y1="12" x2="20" y2="3" />
-                <line x1="2" y1="14" x2="6" y2="14" />
-                <line x1="10" y1="8" x2="14" y2="8" />
-                <line x1="18" y1="16" x2="22" y2="16" />
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
               </svg>
-              <span className="dock-settings-label">
-                {strings.audioSettings}
-              </span>
-            </button>
-          </div>
+            ) : (
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z" />
+              </svg>
+            )}
+            <span>
+              {audioEnabled ? strings.listeningActive : strings.startListening}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="dock-settings-btn"
+            aria-label={strings.audioSettings}
+            aria-haspopup="dialog"
+            aria-expanded={showSheet}
+            onClick={() => setShowSheet(true)}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="4" y1="21" x2="4" y2="14" />
+              <line x1="4" y1="10" x2="4" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12" y2="3" />
+              <line x1="20" y1="21" x2="20" y2="16" />
+              <line x1="20" y1="12" x2="20" y2="3" />
+              <line x1="2" y1="14" x2="6" y2="14" />
+              <line x1="10" y1="8" x2="14" y2="8" />
+              <line x1="18" y1="16" x2="22" y2="16" />
+            </svg>
+            <span className="dock-settings-label">{strings.audioSettings}</span>
+          </button>
 
           <div className="popover-anchor" ref={exportMenuRef}>
             <button
               type="button"
-              className="dock-export-btn"
+              className="dock-icon-btn"
               aria-label={strings.exportTranscript}
               title={strings.exportTranscript}
               aria-haspopup="menu"
