@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Good News Translation">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B162C"/>
+      <stop offset="55%" stop-color="#142747"/>
+      <stop offset="100%" stop-color="#1E3762"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="76%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="#F2C464" stop-opacity="0.28"/>
+      <stop offset="65%" stop-color="#F2C464" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#F2C464" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FAD986"/>
+      <stop offset="100%" stop-color="#D49530"/>
+    </linearGradient>
+    <linearGradient id="goldSoft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E7B758"/>
+      <stop offset="100%" stop-color="#B97D22"/>
+    </linearGradient>
+    <linearGradient id="ivory" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="100%" stop-color="#F3EADB"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Deep navy rounded badge -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#glow)"/>
+  <rect x="16" y="16" width="480" height="480" rx="97" fill="none" stroke="url(#gold)" stroke-opacity="0.22" stroke-width="3.5"/>
+
+  <!-- Gentle golden sound waves radiating upper-right with clean breathing room -->
+  <g fill="none" stroke="url(#gold)" stroke-linecap="round">
+    <path d="M 342 98 A 88 88 0 0 1 416 172" stroke-width="18" stroke-opacity="0.96"/>
+    <path d="M 352 58 A 132 132 0 0 1 454 160" stroke-width="15" stroke-opacity="0.58"/>
+  </g>
+
+  <!-- Rounded speech bubble -->
+  <path d="M 152 152 H 314 C 370 152 406 190 406 244 V 278 C 406 332 370 368 314 368 H 200 L 128 422 C 118 429 106 422 106 409 V 342 C 92 324 84 302 84 278 V 244 C 84 190 116 152 152 152 Z" fill="url(#ivory)"/>
+
+  <!-- Minimalist soaring dove centered inside the speech bubble -->
+  <g transform="translate(242, 260)">
+    <!-- Back wing for depth -->
+    <path d="M -22 -14 C -24 -44, -6 -66, 20 -72 C 14 -50, 14 -28, 22 -8 Z" fill="url(#goldSoft)" opacity="0.65"/>
+    <!-- Primary body, forward wing, tail, and beak -->
+    <path d="M -94 12
+             C -66 6, -42 -12, -20 -40
+             C -6 -58, 14 -72, 36 -72
+             C 18 -48, 18 -20, 32 -4
+             C 50 -10, 68 -8, 82 2
+             C 92 9, 102 10, 110 12
+             C 98 20, 86 26, 74 30
+             C 60 58, 30 76, -8 76
+             C -38 76, -66 62, -84 40
+             C -72 36, -64 30, -58 22
+             C -72 24, -84 20, -94 12 Z"
+          fill="url(#gold)"/>
+    <!-- Eye accent -->
+    <circle cx="72" cy="8" r="5.5" fill="#142747"/>
+  </g>
+</svg>
