@@ -165,6 +165,9 @@ export interface Strings {
   infoTitle: string;
   licensesModelsHeading: string;
   licensesLibrariesHeading: string;
+  licensesColName: string;
+  licensesColCreator: string;
+  licensesColLicense: string;
   licensesBrowserNote: string;
 }
 
@@ -196,7 +199,7 @@ const EN: Strings = {
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   passcodeRequiredError: "Please enter a host passcode.",
   onDeviceNote:
-    "Speech recognition, translation, and Supertonic 3 voice synthesis run locally on the AV booth computer with no cloud AI keys required. Congregation phones load instantly with zero model downloads.",
+    "STT, translation, and Supertonic 3 TTS run locally on the AV booth computer — no cloud API keys or phone downloads needed.",
   liveBadge: "LIVE",
   waitingBadge: "Waiting",
   connectingBadge: "Connecting",
@@ -345,8 +348,11 @@ const EN: Strings = {
   infoTitle: "Info & Licenses",
   licensesModelsHeading: "On-Device AI Models",
   licensesLibrariesHeading: "Open-Source Software",
+  licensesColName: "Name",
+  licensesColCreator: "Creator",
+  licensesColLicense: "License",
   licensesBrowserNote:
-    "Supertonic 3 uses OpenRAIL-M responsible-use terms. HY-MT1.5-1.8B uses the Tencent Hunyuan Community License. Optional device voices follow your browser or OS terms.",
+    "ONNX ports by onnx-community. HY-MT1.5 uses Tencent Hunyuan Community terms; Supertonic 3 uses OpenRAIL-M. Device voices follow browser/OS terms.",
 };
 
 const KO: Strings = {
@@ -377,7 +383,7 @@ const KO: Strings = {
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   passcodeRequiredError: "진행자 암호를 입력해 주세요.",
   onDeviceNote:
-    "음성 인식·번역·Supertonic 3 음성 합성은 방송실 컴퓨터에서 로컬로 실행되며 클라우드 API 키가 필요 없습니다. 성도 스마트폰은 별도 모델 다운로드 없이 즉시 실행됩니다.",
+    "음성 인식·번역·Supertonic 3 음성은 방송실 컴퓨터에서 로컬로 실행됩니다. 클라우드 API 키나 성도 기기 다운로드가 필요 없습니다.",
   liveBadge: "LIVE",
   waitingBadge: "대기 중",
   connectingBadge: "연결 중",
@@ -528,8 +534,11 @@ const KO: Strings = {
   infoTitle: "정보 및 라이선스",
   licensesModelsHeading: "기기 내 AI 모델",
   licensesLibrariesHeading: "오픈소스 소프트웨어",
+  licensesColName: "이름",
+  licensesColCreator: "제작",
+  licensesColLicense: "라이선스",
   licensesBrowserNote:
-    "Supertonic 3는 OpenRAIL-M 책임감 있는 사용 조건을 따르며, HY-MT1.5-1.8B는 Tencent Hunyuan 커뮤니티 라이선스를 따릅니다. 선택적 기기 기본 음성은 각 브라우저 및 OS 약관을 따릅니다.",
+    "ONNX 포팅: onnx-community. HY-MT1.5는 Tencent Hunyuan 커뮤니티, Supertonic 3는 OpenRAIL-M 조건을 따릅니다. 기기 음성은 브라우저/OS 약관을 따릅니다.",
 };
 
 const STORAGE_KEY = "gnt-ui-lang";

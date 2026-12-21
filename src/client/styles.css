@@ -1437,7 +1437,26 @@ input[type="range"] {
 }
 
 .modal-licenses {
-  max-width: 480px;
+  max-width: 520px;
+}
+
+.modal-licenses .modal-body {
+  gap: 12px;
+  padding: 14px 20px 16px;
+}
+
+.modal-licenses .modal-header {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 34px;
+}
+
+.modal-licenses .modal-header h2 {
+  grid-column: 2;
+  text-align: center;
+}
+
+.modal-licenses .modal-header .icon-btn {
+  grid-column: 3;
 }
 
 .modal-qr {
@@ -1561,40 +1580,77 @@ input[type="range"] {
   color: var(--text);
 }
 
-.licenses-list {
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 0.86rem;
+.licenses-table {
+  width: 100%;
+  table-layout: fixed;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  line-height: 1.35;
 }
 
-.licenses-section .hint-text {
-  margin-top: 10px;
+.licenses-table th:nth-child(1) {
+  width: 41%;
 }
 
-.licenses-list li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 12px;
+.licenses-table th:nth-child(2) {
+  width: 24%;
 }
 
-.licenses-list a {
+.licenses-table th:nth-child(3) {
+  width: 35%;
+}
+
+.licenses-table th,
+.licenses-table td {
+  padding: 5px 8px 5px 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.licenses-table th:last-child,
+.licenses-table td:last-child {
+  padding-right: 0;
+  text-align: right;
+  word-break: keep-all;
+}
+
+.licenses-table th {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  border-bottom: 1px solid var(--border);
+}
+
+.licenses-table td {
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.licenses-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.licenses-table td:first-child {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.licenses-table a {
   color: var(--accent-text);
   font-weight: 600;
   text-decoration: none;
 }
 
-.licenses-list a:hover {
+.licenses-table a:hover {
   text-decoration: underline;
 }
 
-.licenses-list span:last-child {
-  color: var(--text-muted);
-  font-size: 0.8rem;
+.licenses-note {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 
 /* ---------- Host Console ---------- */

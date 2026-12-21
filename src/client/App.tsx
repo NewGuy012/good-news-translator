@@ -468,93 +468,131 @@ export function App() {
             </div>
 
             <div className="modal-body">
-              <p className="hint-text">© 2026 {strings.appName}</p>
               <p className="hint-text">{strings.onDeviceNote}</p>
 
-              <details className="licenses-section">
+              <details className="licenses-section" open>
                 <summary>{strings.licensesModelsHeading}</summary>
-                <ul className="licenses-list">
-                  <li>
-                    <a
-                      href="https://huggingface.co/onnx-community/whisper-large-v3-turbo"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Whisper (large-v3 / large-v3-turbo)
-                    </a>
-                    <span>OpenAI · onnx-community — MIT / Apache-2.0</span>
-                  </li>
-                  <li>
-                    <a
-                      href="https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      HY-MT1.5-1.8B
-                    </a>
-                    <span>
-                      Tencent · onnx-community — Hunyuan Community License
-                    </span>
-                  </li>
-                  <li>
-                    <a
-                      href="https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Qwen3-4B-Instruct-2507
-                    </a>
-                    <span>Alibaba · onnx-community — Apache-2.0</span>
-                  </li>
-                  <li>
-                    <a
-                      href="https://huggingface.co/onnx-community/silero-vad"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Silero VAD
-                    </a>
-                    <span>Silero Team · onnx-community — MIT</span>
-                  </li>
-                  <li>
-                    <a
-                      href="https://huggingface.co/Supertone/supertonic-3"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Supertonic 3 TTS
-                    </a>
-                    <span>Supertone — OpenRAIL-M</span>
-                  </li>
-                </ul>
+                <table className="licenses-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{strings.licensesColName}</th>
+                      <th scope="col">{strings.licensesColCreator}</th>
+                      <th scope="col">{strings.licensesColLicense}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>
+                        <a
+                          href="https://huggingface.co/onnx-community/whisper-large-v3-turbo"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Whisper large-v3 / turbo
+                        </a>
+                      </td>
+                      <td>OpenAI</td>
+                      <td>MIT / Apache-2.0</td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <a
+                          href="https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          HY-MT1.5-1.8B
+                        </a>
+                      </td>
+                      <td>Tencent</td>
+                      <td>Hunyuan Community</td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <a
+                          href="https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Qwen3-4B-Instruct
+                        </a>
+                      </td>
+                      <td>Alibaba</td>
+                      <td>Apache-2.0</td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <a
+                          href="https://huggingface.co/onnx-community/silero-vad"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Silero VAD
+                        </a>
+                      </td>
+                      <td>Silero</td>
+                      <td>MIT</td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <a
+                          href="https://huggingface.co/Supertone/supertonic-3"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Supertonic 3
+                        </a>
+                      </td>
+                      <td>Supertone</td>
+                      <td>OpenRAIL-M</td>
+                    </tr>
+                  </tbody>
+                </table>
               </details>
 
-              <details className="licenses-section">
+              <details className="licenses-section" open>
                 <summary>{strings.licensesLibrariesHeading}</summary>
-                <ul className="licenses-list">
-                  <li>
-                    <span>React &amp; React DOM</span>
-                    <span>Meta — MIT</span>
-                  </li>
-                  <li>
-                    <span>Transformers.js</span>
-                    <span>Hugging Face — Apache-2.0</span>
-                  </li>
-                  <li>
-                    <span>ONNX Runtime Web</span>
-                    <span>Microsoft — MIT</span>
-                  </li>
-                  <li>
-                    <span>uqr</span>
-                    <span>Anthony Fu — MIT</span>
-                  </li>
-                  <li>
-                    <span>Wrangler</span>
-                    <span>Cloudflare — MIT OR Apache-2.0</span>
-                  </li>
-                </ul>
-                <p className="hint-text">{strings.licensesBrowserNote}</p>
+                <table className="licenses-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{strings.licensesColName}</th>
+                      <th scope="col">{strings.licensesColCreator}</th>
+                      <th scope="col">{strings.licensesColLicense}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>React &amp; React DOM</td>
+                      <td>Meta</td>
+                      <td>MIT</td>
+                    </tr>
+                    <tr>
+                      <td>Transformers.js</td>
+                      <td>Hugging Face</td>
+                      <td>Apache-2.0</td>
+                    </tr>
+                    <tr>
+                      <td>ONNX Runtime Web</td>
+                      <td>Microsoft</td>
+                      <td>MIT</td>
+                    </tr>
+                    <tr>
+                      <td>uqr</td>
+                      <td>Anthony Fu</td>
+                      <td>MIT</td>
+                    </tr>
+                    <tr>
+                      <td>Wrangler</td>
+                      <td>Cloudflare</td>
+                      <td>MIT / Apache-2.0</td>
+                    </tr>
+                  </tbody>
+                </table>
               </details>
+
+              <p className="hint-text licenses-note">
+                {strings.licensesBrowserNote}
+              </p>
             </div>
           </div>
         </div>
