@@ -19,6 +19,7 @@
   "scripts": {
     "build": "bun run scripts/build.ts",
     "dev": "bun run scripts/dev.ts",
+    "local-ai": "bun run scripts/local-ai.ts",
     "deploy": "bun run build && bunx wrangler deploy",
     "cf-typegen": "bunx wrangler types",
     "verify": "bun check --no-script -b && bun lint --no-script --type-aware --max-warnings=0 --ignore-pattern dist --ignore-pattern worker-configuration.d.ts && bun fmt --no-script --check --ignore-pattern dist --ignore-pattern worker-configuration.d.ts && bun test"

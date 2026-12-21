@@ -309,14 +309,12 @@ export function App() {
               className={
                 route.kind === "home" ? "icon-btn icon-btn-active" : "icon-btn"
               }
-              aria-label={strings.navHome}
-              title={strings.navHome}
               aria-current={route.kind === "home" ? "page" : undefined}
               onClick={() => navigate("/")}
             >
               <svg
-                width="18"
-                height="18"
+                width="16"
+                height="16"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -328,14 +326,13 @@ export function App() {
                 <path d="M3 10.5 12 3l9 7.5" />
                 <path d="M5 9.5V19a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
               </svg>
+              <span>{strings.navHome}</span>
             </button>
             <button
               type="button"
               className={
                 route.kind === "host" ? "icon-btn icon-btn-active" : "icon-btn"
               }
-              aria-label={strings.navHost}
-              title={strings.navHost}
               aria-current={route.kind === "host" ? "page" : undefined}
               onClick={() => {
                 if (route.kind === "host") {
@@ -346,8 +343,8 @@ export function App() {
               }}
             >
               <svg
-                width="18"
-                height="18"
+                width="16"
+                height="16"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -360,6 +357,7 @@ export function App() {
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                 <line x1="12" y1="19" x2="12" y2="22" />
               </svg>
+              <span>{strings.navHost}</span>
             </button>
           </nav>
 

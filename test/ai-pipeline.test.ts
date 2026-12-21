@@ -520,6 +520,61 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     expect(seenBody!.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 
+  test("falls back to /health for whisper-server and switches prompt format for detected TranslateGemma", async () => {
+    let seenBody: Record<string, unknown> | null = null;
+    globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/v1/models")) {
+        return Promise.resolve(new Response("Not Found", { status: 404 }));
+      }
+      if (url.endsWith("/health")) {
+        return Promise.resolve(Response.json({ status: "ok" }));
+      }
+      seenBody = JSON.parse(
+        typeof init?.body === "string" ? init.body : "{}",
+      ) as Record<string, unknown>;
+      return Promise.resolve(
+        Response.json({
+          choices: [{ message: { content: "Grace and peace." } }],
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    expect(
+      await testLocalEndpoint("http://localhost:8081/v1", {
+        allowHealthFallback: true,
+      }),
+    ).toEqual({ ok: true, message: "Connected (whisper-server)" });
+
+    const pipeline = new HostSpeechPipeline({
+      getSettings: () => makeSettings({ mode: "local", voiceEnabled: false }),
+      onPublish: () => undefined,
+      onFallback: (ev) => {
+        throw new Error(`Unexpected fallback: ${ev.message}`);
+      },
+      onError: (msg) => {
+        throw new Error(msg);
+      },
+    });
+    pipeline.setDetectedTranslateModel("translategemma-4b-it.Q4_K_M.gguf");
+    await pipeline.sendManualText("은혜와 평강", "ko-en");
+    expect("model" in seenBody!).toBe(false);
+    expect("chat_template_kwargs" in seenBody!).toBe(false);
+    expect(seenBody!.messages).toEqual([
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            source_lang_code: "ko",
+            target_lang_code: "en",
+            text: "은혜와 평강",
+          },
+        ],
+      },
+    ]);
+  });
+
   test("latches local fallback to Browser WebGPU until clearFallback() is called", async () => {
     const translateSpy = spyOn(translateClient, "translate").mockResolvedValue({
       text: "Browser fallback",

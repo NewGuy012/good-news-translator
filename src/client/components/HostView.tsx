@@ -36,6 +36,7 @@ import {
   type FallbackEvent,
   type HostAiSettings,
   HostSpeechPipeline,
+  type LocalEndpointProbe,
   SUPERTONIC_VOICES,
   loadHostAiSettings,
   saveHostAiSettings,
@@ -213,6 +214,12 @@ export function HostView({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [localProbe, setLocalProbe] = useState<{
+    stt?: LocalEndpointProbe;
+    translate?: LocalEndpointProbe;
+    tts?: LocalEndpointProbe;
+  }>({});
+  const [probingLocal, setProbingLocal] = useState(false);
 
   const [direction, setDirection] = useState<Direction>(DEFAULT_DIRECTION);
   const [textInput, setTextInput] = useState("");
@@ -255,6 +262,7 @@ export function HostView({
   const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
   const preloadingRef = useRef(false);
   const preloadedKeyRef = useRef<string | null>(null);
+  const localProbeGenRef = useRef(0);
   const preloadTimerRef = useRef<number | null>(null);
   const pendingPreloadStatusRef = useRef<{
     label: string;
@@ -400,6 +408,43 @@ export function HostView({
     saveHostAiSettings(aiSettings);
     vadRef.current?.setInterimEnabled(shouldEnableInterim(aiSettings));
   }, [aiSettings]);
+
+  const probeLocalEndpoints = useCallback(async (): Promise<void> => {
+    const gen = ++localProbeGenRef.current;
+    const { localSttUrl, localTranslateUrl, localTtsUrl } =
+      aiSettingsRef.current;
+    setProbingLocal(true);
+    try {
+      const [stt, translate, tts] = await Promise.all([
+        testLocalEndpoint(localSttUrl, { allowHealthFallback: true }),
+        testLocalEndpoint(localTranslateUrl),
+        localTtsUrl.trim()
+          ? testLocalEndpoint(localTtsUrl)
+          : Promise.resolve(undefined),
+      ]);
+      if (gen !== localProbeGenRef.current) return;
+      setLocalProbe({ stt, translate, ...(tts ? { tts } : {}) });
+      pipelineRef.current?.setDetectedTranslateModel(
+        translate.detectedModel ?? null,
+      );
+    } finally {
+      if (gen === localProbeGenRef.current) {
+        setProbingLocal(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (aiSettings.mode !== "local") return;
+    pipelineRef.current?.setDetectedTranslateModel(null);
+    void probeLocalEndpoints();
+  }, [
+    aiSettings.mode,
+    aiSettings.localSttUrl,
+    aiSettings.localTranslateUrl,
+    aiSettings.localTtsUrl,
+    probeLocalEndpoints,
+  ]);
 
   useEffect(() => {
     pipelineRef.current?.clearFallback();
@@ -744,8 +789,31 @@ export function HostView({
           ? aiSettings.localTranslateUrl
           : aiSettings.localTtsUrl;
     setLocalTestStatus({ target, ok: true, message: "…" });
-    const result = await testLocalEndpoint(url);
+    const result = await testLocalEndpoint(url, {
+      allowHealthFallback: target === "stt",
+    });
     setLocalTestStatus({ target, ...result });
+    setLocalProbe((prev) => ({ ...prev, [target]: result }));
+    if (target === "translate") {
+      pipelineRef.current?.setDetectedTranslateModel(
+        result.detectedModel ?? null,
+      );
+    }
+  }
+
+  function formatLocalStatus(probe?: LocalEndpointProbe): string {
+    if (!probe) {
+      return probingLocal
+        ? strings.localStatusChecking
+        : strings.localStatusOffline;
+    }
+    if (probe.ok) {
+      return probe.detectedModel
+        ? `${strings.localStatusReady} · ${probe.detectedModel}`
+        : strings.localStatusReady;
+    }
+    if (probe.message === "Loading model…") return probe.message;
+    return strings.localStatusOffline;
   }
 
   async function startMic(): Promise<void> {
@@ -1364,146 +1432,218 @@ export function HostView({
         </div>
       ) : (
         <div className="mode-panel">
-          <div className="field-row">
-            <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
-            <div className="input-with-btn">
-              <input
-                id="local-stt-url"
-                type="text"
-                value={aiSettings.localSttUrl}
-                onChange={(event) =>
-                  updateAiSettings({ localSttUrl: event.target.value })
-                }
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-              <button
-                type="button"
-                className="btn-chip"
-                onClick={() => void handleTestLocal("stt")}
-              >
-                {strings.testConnection}
-              </button>
+          <div className="local-status-list">
+            <div className="local-status-row">
+              <span className="local-status-label">
+                <span
+                  className={
+                    localProbe.stt?.ok
+                      ? "status-dot status-dot-live"
+                      : "status-dot status-dot-idle"
+                  }
+                />
+                STT
+              </span>
+              <span className="local-status-value">
+                {formatLocalStatus(localProbe.stt)}
+              </span>
+            </div>
+            <div className="local-status-row">
+              <span className="local-status-label">
+                <span
+                  className={
+                    localProbe.translate?.ok
+                      ? "status-dot status-dot-live"
+                      : "status-dot status-dot-idle"
+                  }
+                />
+                LLM
+              </span>
+              <span className="local-status-value">
+                {formatLocalStatus(localProbe.translate)}
+              </span>
+            </div>
+            <div className="local-status-row">
+              <span className="local-status-label">
+                <span
+                  className={
+                    !aiSettings.localTtsUrl.trim() || localProbe.tts?.ok
+                      ? "status-dot status-dot-live"
+                      : "status-dot status-dot-idle"
+                  }
+                />
+                TTS
+              </span>
+              <span className="local-status-value">
+                {aiSettings.localTtsUrl.trim()
+                  ? formatLocalStatus(localProbe.tts)
+                  : strings.localTtsBrowserDefault}
+              </span>
             </div>
           </div>
-          <div className="field-row">
-            <label htmlFor="local-stt-model">{strings.localSttModel}</label>
-            <input
-              id="local-stt-model"
-              type="text"
-              value={aiSettings.localSttModel}
-              onChange={(event) =>
-                updateAiSettings({ localSttModel: event.target.value })
-              }
-              autoCapitalize="none"
-              autoCorrect="off"
-            />
+          <div className="local-actions-row">
+            <p className="hint-text">{strings.localSetupHint}</p>
+            <button
+              type="button"
+              className="btn-chip"
+              disabled={probingLocal}
+              onClick={() => void probeLocalEndpoints()}
+            >
+              {strings.refreshRooms}
+            </button>
           </div>
-          <div className="field-row">
-            <label htmlFor="local-translate-url">
-              {strings.localTranslateUrl}
-            </label>
-            <div className="input-with-btn">
-              <input
-                id="local-translate-url"
-                type="text"
-                value={aiSettings.localTranslateUrl}
-                onChange={(event) =>
-                  updateAiSettings({ localTranslateUrl: event.target.value })
-                }
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-              <button
-                type="button"
-                className="btn-chip"
-                onClick={() => void handleTestLocal("translate")}
-              >
-                {strings.testConnection}
-              </button>
-            </div>
-          </div>
-          <div className="field-row">
-            <label htmlFor="local-translate-model">
-              {strings.localTranslateModel}
-            </label>
-            <input
-              id="local-translate-model"
-              type="text"
-              value={aiSettings.localTranslateModel}
-              placeholder={strings.localTranslateModelPlaceholder}
-              onChange={(event) =>
-                updateAiSettings({ localTranslateModel: event.target.value })
-              }
-              autoCapitalize="none"
-              autoCorrect="off"
-            />
-          </div>
-          <div className="field-row">
-            <label htmlFor="local-tts-url">{strings.localTtsUrl}</label>
-            <div className="input-with-btn">
-              <input
-                id="local-tts-url"
-                type="text"
-                value={aiSettings.localTtsUrl}
-                placeholder={strings.localTtsUrlPlaceholder}
-                onChange={(event) =>
-                  updateAiSettings({ localTtsUrl: event.target.value })
-                }
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-              <button
-                type="button"
-                className="btn-chip"
-                disabled={!aiSettings.localTtsUrl.trim()}
-                onClick={() => void handleTestLocal("tts")}
-              >
-                {strings.testConnection}
-              </button>
-            </div>
-          </div>
-          {aiSettings.localTtsUrl.trim() ? (
-            <>
+          <details className="local-advanced">
+            <summary>{strings.localAdvancedToggle}</summary>
+            <div className="local-advanced-fields">
               <div className="field-row">
-                <label htmlFor="local-tts-model">{strings.localTtsModel}</label>
+                <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
+                <div className="input-with-btn">
+                  <input
+                    id="local-stt-url"
+                    type="text"
+                    value={aiSettings.localSttUrl}
+                    onChange={(event) =>
+                      updateAiSettings({ localSttUrl: event.target.value })
+                    }
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                  />
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    onClick={() => void handleTestLocal("stt")}
+                  >
+                    {strings.testConnection}
+                  </button>
+                </div>
+              </div>
+              <div className="field-row">
+                <label htmlFor="local-stt-model">{strings.localSttModel}</label>
                 <input
-                  id="local-tts-model"
+                  id="local-stt-model"
                   type="text"
-                  value={aiSettings.localTtsModel}
+                  value={aiSettings.localSttModel}
                   onChange={(event) =>
-                    updateAiSettings({ localTtsModel: event.target.value })
+                    updateAiSettings({ localSttModel: event.target.value })
                   }
                   autoCapitalize="none"
                   autoCorrect="off"
                 />
               </div>
               <div className="field-row">
-                <label htmlFor="local-tts-voice">{strings.localTtsVoice}</label>
+                <label htmlFor="local-translate-url">
+                  {strings.localTranslateUrl}
+                </label>
+                <div className="input-with-btn">
+                  <input
+                    id="local-translate-url"
+                    type="text"
+                    value={aiSettings.localTranslateUrl}
+                    onChange={(event) =>
+                      updateAiSettings({
+                        localTranslateUrl: event.target.value,
+                      })
+                    }
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                  />
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    onClick={() => void handleTestLocal("translate")}
+                  >
+                    {strings.testConnection}
+                  </button>
+                </div>
+              </div>
+              <div className="field-row">
+                <label htmlFor="local-translate-model">
+                  {strings.localTranslateModel}
+                </label>
                 <input
-                  id="local-tts-voice"
+                  id="local-translate-model"
                   type="text"
-                  value={aiSettings.localTtsVoice}
+                  value={aiSettings.localTranslateModel}
+                  placeholder={strings.localTranslateModelPlaceholder}
                   onChange={(event) =>
-                    updateAiSettings({ localTtsVoice: event.target.value })
+                    updateAiSettings({
+                      localTranslateModel: event.target.value,
+                    })
                   }
                   autoCapitalize="none"
                   autoCorrect="off"
                 />
               </div>
-            </>
-          ) : null}
-          {localTestStatus ? (
-            <p className={localTestStatus.ok ? "hint-text" : "error-text"}>
-              {localTestStatus.target === "stt"
-                ? "STT: "
-                : localTestStatus.target === "tts"
-                  ? "TTS: "
-                  : "LLM: "}
-              {localTestStatus.message}
-            </p>
-          ) : null}
-          <p className="hint-text">{strings.localSetupHint}</p>
+              <div className="field-row">
+                <label htmlFor="local-tts-url">{strings.localTtsUrl}</label>
+                <div className="input-with-btn">
+                  <input
+                    id="local-tts-url"
+                    type="text"
+                    value={aiSettings.localTtsUrl}
+                    placeholder={strings.localTtsUrlPlaceholder}
+                    onChange={(event) =>
+                      updateAiSettings({ localTtsUrl: event.target.value })
+                    }
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                  />
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    disabled={!aiSettings.localTtsUrl.trim()}
+                    onClick={() => void handleTestLocal("tts")}
+                  >
+                    {strings.testConnection}
+                  </button>
+                </div>
+              </div>
+              {aiSettings.localTtsUrl.trim() ? (
+                <>
+                  <div className="field-row">
+                    <label htmlFor="local-tts-model">
+                      {strings.localTtsModel}
+                    </label>
+                    <input
+                      id="local-tts-model"
+                      type="text"
+                      value={aiSettings.localTtsModel}
+                      onChange={(event) =>
+                        updateAiSettings({ localTtsModel: event.target.value })
+                      }
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                    />
+                  </div>
+                  <div className="field-row">
+                    <label htmlFor="local-tts-voice">
+                      {strings.localTtsVoice}
+                    </label>
+                    <input
+                      id="local-tts-voice"
+                      type="text"
+                      value={aiSettings.localTtsVoice}
+                      onChange={(event) =>
+                        updateAiSettings({ localTtsVoice: event.target.value })
+                      }
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                    />
+                  </div>
+                </>
+              ) : null}
+              {localTestStatus ? (
+                <p className={localTestStatus.ok ? "hint-text" : "error-text"}>
+                  {localTestStatus.target === "stt"
+                    ? "STT: "
+                    : localTestStatus.target === "tts"
+                      ? "TTS: "
+                      : "LLM: "}
+                  {localTestStatus.message}
+                </p>
+              ) : null}
+            </div>
+          </details>
         </div>
       )}
     </section>

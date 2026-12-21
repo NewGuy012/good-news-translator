@@ -2,6 +2,7 @@ import {
   type TranslationContextItem,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
+  buildTranslateGemmaMessages,
   cleanTranscriptText,
   stripThinkingTags,
   trimBoundaryOverlap,
@@ -194,9 +195,16 @@ export function shouldEnableInterim(settings: HostAiSettings): boolean {
   return settings.mode === "local" || settings.browserPreset === "balanced";
 }
 
+export interface LocalEndpointProbe {
+  ok: boolean;
+  message: string;
+  detectedModel?: string;
+}
+
 export async function testLocalEndpoint(
   rawUrl: string,
-): Promise<{ ok: boolean; message: string; detectedModel?: string }> {
+  options?: { allowHealthFallback?: boolean },
+): Promise<LocalEndpointProbe> {
   const baseUrl = validateLocalBaseUrl(rawUrl);
   if (!baseUrl) {
     return {
@@ -210,6 +218,23 @@ export async function testLocalEndpoint(
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) {
+      // Native whisper-server exposes /health instead of /v1/models.
+      if (res.status === 404 && options?.allowHealthFallback) {
+        const healthRes = await fetch(`${new URL(baseUrl).origin}/health`, {
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (healthRes.ok) {
+          const data = (await healthRes.json().catch(() => null)) as {
+            status?: unknown;
+          } | null;
+          if (data?.status === "ok") {
+            return { ok: true, message: "Connected (whisper-server)" };
+          }
+        }
+        if (healthRes.status === 503) {
+          return { ok: false, message: "Loading model…" };
+        }
+      }
       return { ok: false, message: `HTTP ${res.status} from ${baseUrl}` };
     }
     let detectedModel: string | undefined;
@@ -289,6 +314,7 @@ async function translateLocal(params: {
   tgtLang: Lang;
   context: readonly TranslationContextItem[];
   settings: HostAiSettings;
+  detectedModel?: string | null;
 }): Promise<string> {
   const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
   if (!baseUrl) {
@@ -297,22 +323,35 @@ async function translateLocal(params: {
     );
   }
   const model = params.settings.localTranslateModel.trim();
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      ...(model ? { model } : {}),
-      messages: buildSermonTranslationMessages({
+  const effectiveModel = model || params.detectedModel?.trim() || "";
+  const isTranslateGemma = effectiveModel
+    .toLowerCase()
+    .includes("translategemma");
+  const messages = isTranslateGemma
+    ? buildTranslateGemmaMessages({
+        text: params.text,
+        srcLang: params.srcLang,
+        tgtLang: params.tgtLang,
+      })
+    : buildSermonTranslationMessages({
         text: params.text,
         srcLang: params.srcLang,
         tgtLang: params.tgtLang,
         context: params.context,
         glossary: params.settings.glossary,
         topic: params.settings.sermonTopic,
-      }),
+      });
+  const res = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      ...(model ? { model } : {}),
+      messages,
       temperature: 0.1,
       max_tokens: 512,
-      chat_template_kwargs: { enable_thinking: false },
+      ...(isTranslateGemma
+        ? {}
+        : { chat_template_kwargs: { enable_thinking: false } }),
     }),
     signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
   });
@@ -452,6 +491,7 @@ export class HostSpeechPipeline {
   private lastTranslateDirection: Direction | null = null;
   private interimInFlight = false;
   private fallbackStages = new Set<"stt" | "translate" | "tts">();
+  private detectedTranslateModel: string | null = null;
   private readonly callbacks: PipelineCallbacks;
 
   constructor(callbacks: PipelineCallbacks) {
@@ -462,6 +502,10 @@ export class HostSpeechPipeline {
       callbacks.onError,
     );
     this.ttsQueue = new SerialQueue(MAX_PENDING_TTS, callbacks.onError);
+  }
+
+  setDetectedTranslateModel(model: string | null): void {
+    this.detectedTranslateModel = model?.trim() || null;
   }
 
   clearFallback(stage?: "stt" | "translate" | "tts"): void {
@@ -542,6 +586,7 @@ export class HostSpeechPipeline {
           tgtLang,
           context: this.context,
           settings,
+          detectedModel: this.detectedTranslateModel,
         });
         if (translated) {
           return { text: translated, backendLabel: "Local LLM" };

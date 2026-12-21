@@ -110,6 +110,11 @@ export interface Strings {
   localTtsVoice: string;
   testConnection: string;
   localSetupHint: string;
+  localStatusChecking: string;
+  localStatusReady: string;
+  localStatusOffline: string;
+  localTtsBrowserDefault: string;
+  localAdvancedToggle: string;
   broadcastVoiceSection: string;
   broadcastVoiceEnable: string;
   broadcastVoiceHint: string;
@@ -283,7 +288,12 @@ const EN: Strings = {
   localTtsVoice: "Local TTS voice",
   testConnection: "Test",
   localSetupHint:
-    "Defaults target llama-server (:8080/v1, --jinja), whisper-server (:8081/v1 --cors), and optional OpenAI /v1/audio/speech TTS.",
+    "Run bun run local-ai on this computer to start local STT (:8081) and LLM (:8080).",
+  localStatusChecking: "Checking…",
+  localStatusReady: "Ready",
+  localStatusOffline: "Not running",
+  localTtsBrowserDefault: "Browser Supertonic 3",
+  localAdvancedToggle: "Advanced",
   broadcastVoiceSection: "Broadcast Voice (Supertonic 3)",
   broadcastVoiceEnable: "Stream natural neural voice to phones",
   broadcastVoiceHint:
@@ -458,7 +468,12 @@ const KO: Strings = {
   localTtsVoice: "로컬 TTS 목소리",
   testConnection: "테스트",
   localSetupHint:
-    "기본값은 llama-server(:8080/v1, --jinja), whisper-server(:8081/v1 --cors), 선택적 OpenAI /v1/audio/speech TTS입니다.",
+    "이 컴퓨터에서 bun run local-ai 를 실행하면 로컬 STT(:8081)와 LLM(:8080)이 함께 시작됩니다.",
+  localStatusChecking: "확인 중…",
+  localStatusReady: "연결됨",
+  localStatusOffline: "실행 중 아님",
+  localTtsBrowserDefault: "브라우저 Supertonic 3",
+  localAdvancedToggle: "고급 설정",
   broadcastVoiceSection: "송출 음성 (Supertonic 3)",
   broadcastVoiceEnable: "자연스러운 신경망 음성 스마트폰 스트리밍",
   broadcastVoiceHint:
