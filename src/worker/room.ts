@@ -246,12 +246,6 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         );
       }
       role = "host";
-      if (!meta.live) {
-        meta.live = true;
-        meta.lastActivityAt = now;
-        this.writeMeta(meta);
-        this.broadcast({ type: "status", live: true });
-      }
     }
 
     const pair = new WebSocketPair();
@@ -335,6 +329,15 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         sourceText: msg.sourceText,
         translatedText: msg.translatedText,
       });
+      return;
+    }
+
+    if (msg.type === "start") {
+      this.writeMeta({ ...meta, live: true, lastActivityAt: now });
+      await this.scheduleCleanup(now);
+      if (!meta.live) {
+        this.broadcast({ type: "status", live: true });
+      }
       return;
     }
 

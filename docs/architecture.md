@@ -1,6 +1,6 @@
 # Architecture Overview
 
-**Good News Translation** runs speech recognition, translation, and text-to-speech **directly in the browser**. Cloudflare Workers and SQLite Durable Objects only serve static assets and relay compact JSON messages between the booth and listeners.
+**Good News Translator** runs speech recognition, translation, and text-to-speech **directly in the browser**. Cloudflare Workers and SQLite Durable Objects only serve static assets and relay compact JSON messages between the booth and listeners.
 
 > For setup and deployment, see [README.md](../README.md).
 
@@ -48,12 +48,15 @@ sequenceDiagram
   participant L as Listener (/r/sunday)
 
   H->>W: POST /api/rooms (roomId, passcode)
-  W->>R: Claim room (SHA-256 tokenHash)
+  W->>R: Claim room (SHA-256 tokenHash, live=false)
   R-->>H: 200 OK (roomId, tokenHash)
 
   H->>R: WSS /ws/sunday?role=host (Sec-WebSocket-Protocol: auth.hash)
   L->>R: WSS /ws/sunday (read-only listener)
   R-->>L: snapshot (live, listenerCount, last 200 segments)
+
+  H->>R: start (explicit Start Service button)
+  R-->>L: status (live=true)
 
   H->>R: interim (live preview, not persisted)
   R-->>L: interim
@@ -80,15 +83,15 @@ flowchart TD
   subgraph Capture["1. Speech Input (Host)"]
     Mic["Microphone -> AudioWorklet (16 kHz, 100 ms PCM)"]
     VAD["RMS Voice Activity Detection (300 ms pre-roll, 700 ms silence, 7 s max)"]
-    Whisper["Whisper (base / tiny, explicit ko/en) via WebGPU (fp32/q4) or WASM (q8)"]
-    WebSpeech["Optional Web Speech API (ko-KR default, en-US on flip)"]
+    Whisper["Whisper (base / tiny, explicit source lang) via WebGPU (fp32/q4) or WASM (q8)"]
+    WebSpeech["Optional Web Speech API (source BCP-47 from registry)"]
     Typed["Manual Text Input"]
     Mic --> VAD --> Whisper
   end
 
   subgraph Translate["2. Translation (Host)"]
-    Direction["Direction: KO->EN default (toggleable to EN->KO)"]
-    Chrome["Chrome Built-in Translator (preloads ko->en, lazy en->ko)"]
+    Direction["Direction (currently KO->EN default, toggleable to EN->KO)"]
+    Chrome["Chrome Built-in Translator (preloads default pair, lazy others)"]
     NLLB["Fallback: NLLB-200 distilled 600M (WASM q8)"]
     Direction --> Chrome
     Chrome -. "If unavailable or fails" .-> NLLB
@@ -112,21 +115,22 @@ flowchart TD
 
 ## 4. Routes & Key Constraints
 
-| Surface         | Route / Endpoint  | Purpose                                                                    |
-| --------------- | ----------------- | -------------------------------------------------------------------------- |
-| Landing & forms | `/`               | Join a room or claim a host room (theme & Settings live in the top header) |
-| Listener view   | `/r/:roomId`      | Live transcript, wake lock, export, optional TTS                           |
-| Host console    | `/host/:roomId`   | Mic selector, AI controls, text input, QR modal                            |
-| Health check    | `GET /api/health` | Returns `{ ok: true }`                                                     |
-| Claim room      | `POST /api/rooms` | Validates room/passcode and returns `tokenHash`                            |
-| Live relay      | `WS /ws/:roomId`  | Hibernating WebSocket (`?role=host` for booth)                             |
+| Surface        | Route / Endpoint         | Purpose                                                                           |
+| -------------- | ------------------------ | --------------------------------------------------------------------------------- |
+| Landing & Join | `/`                      | Preset service buttons with collapsible manual room-code entry                    |
+| Listener view  | `/r/:roomId`             | Live transcript, wake lock, export, optional TTS                                  |
+| Host console   | `/host`, `/host/:roomId` | Room/passcode, Start/End Service, mic selector, AI controls, text input, QR modal |
+| Health check   | `GET /api/health`        | Returns `{ ok: true }`                                                            |
+| Claim room     | `POST /api/rooms`        | Validates room/passcode and returns `tokenHash`                                   |
+| Live relay     | `WS /ws/:roomId`         | Hibernating WebSocket (`?role=host` for booth)                                    |
 
 - **Room IDs:** 2–32 lowercase letters, numbers, or hyphens.
 - **Bounds:** `16 KB` max WebSocket frame, `2,000` chars max per text field, `4 KB` max claim body, `128` chars max passcode.
 - **Global protection:** Setting the optional `HOST_PASSCODE` Worker secret restricts room creation to booth operators (compared in constant time).
 - **Retention:** Up to `200` recent segments per room; rooms auto-expire after `2 hours` of inactivity.
-- **Header controls:** Persistent light/dark theme toggle (defaults to OS preference, pre-paint `data-theme` script prevents flash) and a Settings modal housing UI language (`English` / `한국어`) and Licenses.
-- **Offline shell:** Service worker (`gnt-shell-v3`) caches the app shell, manifest, and icons.
+- **Header controls:** **Join** / **Host** route navigation, persistent light/dark theme toggle (defaults to OS preference, pre-paint `data-theme` script prevents flash), an Info & Licenses modal (on-device processing note and attributions), and a Settings dropdown for UI language (`English` / `한국어`).
+- **Language registry:** `SUPPORTED_LANGUAGES` in `src/shared/protocol.ts` centralizes BCP-47, Whisper, and NLLB-200 codes (currently `ko` and `en`).
+- **Offline shell:** Service worker (`gnt-shell-v4`) caches the app shell, manifest, and icons.
 
 ## 5. Project Structure
 

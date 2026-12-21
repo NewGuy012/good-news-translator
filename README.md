@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="./public/icon.svg" alt="Good News Translation icon" width="108" height="108" />
+<img src="./public/icon.svg" alt="Good News Translator icon" width="108" height="108" />
 
-# Good News Translation
+# Good News Translator
 
-**Live Korean → English sermon translation (with optional EN → KO), powered by on-device AI.**
+**Live sermon translation, powered by on-device AI.**
 
-**Live app:** [https://good-news-translation.juyoung-m-yoo.workers.dev/](https://good-news-translation.juyoung-m-yoo.workers.dev/)
+**Live app:** [https://good-news-translator.juyoung-m-yoo.workers.dev/](https://good-news-translator.juyoung-m-yoo.workers.dev/)
 
-[![Live App](https://img.shields.io/badge/Live-workers.dev-16A34A)](https://good-news-translation.juyoung-m-yoo.workers.dev/)
+[![Live App](https://img.shields.io/badge/Live-workers.dev-16A34A)](https://good-news-translator.juyoung-m-yoo.workers.dev/)
 [![Bun 1.5](https://img.shields.io/badge/Bun-1.5.0-fbf0df?logo=bun&logoColor=000000)](https://bun.com)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-Free_Tier-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=000000)](https://react.dev)
@@ -18,13 +18,13 @@
 
 ---
 
-Broadcast live Korean → English sermon translation (with optional EN → KO) to congregants' phones with **\$0 per-minute AI fees** and **no cloud AI API keys**. AI runs in the browser; Cloudflare Workers only relays compact transcript JSON.
+Broadcast live sermon translation to congregants' phones with **\$0 per-minute AI fees** and **no cloud AI API keys**. Currently supports Korean ↔ English via a shared language registry so more languages can be added cleanly. AI runs in the browser; Cloudflare Workers only relays compact transcript JSON.
 
 See **[docs/architecture.md](./docs/architecture.md)** for system diagrams and technical details.
 
 ## Quick Start
 
-**Use the live app:** Open [good-news-translation.juyoung-m-yoo.workers.dev](https://good-news-translation.juyoung-m-yoo.workers.dev/), click **AV Booth / Host a Sermon** to start a room (e.g., `sunday`), and share `/r/sunday` or its printable QR code with your congregation.
+**Use the live app:** Open [good-news-translator.juyoung-m-yoo.workers.dev](https://good-news-translator.juyoung-m-yoo.workers.dev/), click **Host** in the header to start a room (e.g., `sunday`), and share `/r/sunday` or its printable QR code with your congregation.
 
 > **Tip:** Click **Preload Offline Models** in the Host console before service so models are cached locally in the browser.
 
@@ -53,7 +53,7 @@ Connect this repo to **Cloudflare Workers Builds** (Bun `1.5.0` is pinned in `pa
 
 ## Licensing & Attributions
 
-© 2026 **Good News Translation**. All rights reserved for original project code unless a `LICENSE` file is added. Third-party models and packages use their own licenses:
+© 2026 **Good News Translator**. All rights reserved for original project code unless a `LICENSE` file is added. Third-party models and packages use their own licenses:
 
 | Model                                                                                                                                       | Creator / Port               | License                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------- |

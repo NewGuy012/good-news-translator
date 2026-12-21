@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_DIRECTION,
+  DEFAULT_ROOM_ID,
   type Direction,
   type TranscriptSegment,
+  generateRoomId,
+  normalizeRoomId,
   resolveDirection,
 } from "../../shared/protocol.ts";
 import { aiClient } from "../lib/ai-client.ts";
@@ -23,19 +26,52 @@ import { type InterimCaption, TranscriptFeed } from "./TranscriptFeed.tsx";
 type SttEngine = "whisper" | "webspeech";
 
 interface HostViewProps {
-  roomId: string;
-  hostTokenHash: string;
+  initialRoomId: string;
   strings: Strings;
+  onRoomChange: (roomId: string) => void;
   onBackHome: () => void;
 }
 
+interface AuthSession {
+  roomId: string;
+  tokenHash: string;
+}
+
+function tokenStorageKey(roomId: string): string {
+  return `gnt-host-token:${roomId}`;
+}
+
+function readStoredToken(roomId: string): string | null {
+  try {
+    return sessionStorage.getItem(tokenStorageKey(roomId));
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredToken(roomId: string, tokenHash: string): void {
+  try {
+    sessionStorage.setItem(tokenStorageKey(roomId), tokenHash);
+  } catch {
+    // Ignore sessionStorage restrictions.
+  }
+}
+
 export function HostView({
-  roomId,
-  hostTokenHash,
+  initialRoomId,
   strings,
+  onRoomChange,
   onBackHome,
 }: HostViewProps) {
-  const [connState, setConnState] = useState<ConnectionState>("connecting");
+  const [roomInput, setRoomInput] = useState(initialRoomId);
+  const [passcode, setPasscode] = useState("");
+  const [claiming, setClaiming] = useState(false);
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() => {
+    const token = readStoredToken(initialRoomId);
+    return token ? { roomId: initialRoomId, tokenHash: token } : null;
+  });
+  const [live, setLive] = useState(false);
+  const [connState, setConnState] = useState<ConnectionState>("closed");
   const [listenerCount, setListenerCount] = useState(0);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [interim, setInterim] = useState<InterimCaption | null>(null);
@@ -69,11 +105,15 @@ export function HostView({
   const whisperModelRef = useRef<WhisperModelId>(whisperModel);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const interimBusyRef = useRef(false);
+  const pendingStartRef = useRef(false);
 
   directionRef.current = direction;
   whisperModelRef.current = whisperModel;
 
-  const listenerUrl = `${location.origin}/r/${roomId}`;
+  const normalizedRoomInput = normalizeRoomId(roomInput);
+  const activeRoomId =
+    authSession?.roomId ?? normalizedRoomInput ?? DEFAULT_ROOM_ID;
+  const listenerUrl = `${location.origin}/r/${activeRoomId}`;
 
   useEffect(() => {
     const refreshDevices = () => {
@@ -90,19 +130,48 @@ export function HostView({
   }, []);
 
   useEffect(() => {
+    setRoomInput(initialRoomId);
+    const token = readStoredToken(initialRoomId);
+    setAuthSession(token ? { roomId: initialRoomId, tokenHash: token } : null);
+  }, [initialRoomId]);
+
+  useEffect(() => {
+    if (!authSession) {
+      setConnState("closed");
+      setLive(false);
+      setListenerCount(0);
+      setSegments([]);
+      setInterim(null);
+      return;
+    }
     const client = new RoomClient({
-      roomId,
+      roomId: authSession.roomId,
       role: "host",
-      hostTokenHash,
-      onStateChange: setConnState,
+      hostTokenHash: authSession.tokenHash,
+      onStateChange: (state) => {
+        setConnState(state);
+        if (state === "connected" && pendingStartRef.current) {
+          pendingStartRef.current = false;
+          client.send({ type: "start" });
+        }
+      },
       onMessage: (msg) => {
         switch (msg.type) {
           case "snapshot":
+            setLive(msg.live);
             setListenerCount(msg.listenerCount);
             setSegments(msg.segments);
             break;
+          case "status":
+            setLive(msg.live);
+            if (!msg.live) {
+              stopMic();
+              setInterim(null);
+            }
+            break;
           case "segment":
             setInterim(null);
+            setLive(true);
             setSegments((prev) =>
               prev.some((seg) => seg.id === msg.segment.id)
                 ? prev
@@ -129,7 +198,7 @@ export function HostView({
       client.close();
       roomClientRef.current = null;
     };
-  }, [roomId, hostTokenHash]);
+  }, [authSession]);
 
   useEffect(() => {
     return aiClient.onProgress((event) => {
@@ -309,6 +378,75 @@ export function HostView({
     }
   }
 
+  async function handleStartService(event: React.FormEvent): Promise<void> {
+    event.preventDefault();
+    if (live) return;
+    const normalized = normalizeRoomId(roomInput);
+    if (!normalized) {
+      setError(strings.invalidRoomError);
+      return;
+    }
+    setError(null);
+
+    const trimmedPasscode = passcode.trim();
+    if (authSession && authSession.roomId === normalized && !trimmedPasscode) {
+      if (connState === "connected" && roomClientRef.current) {
+        roomClientRef.current.send({ type: "start" });
+      } else {
+        pendingStartRef.current = true;
+      }
+      return;
+    }
+
+    if (!trimmedPasscode) {
+      setError(strings.passcodeRequiredError);
+      return;
+    }
+    setClaiming(true);
+    try {
+      const res = await fetch("/api/rooms", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ roomId: normalized, passcode: trimmedPasscode }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        roomId?: string;
+        tokenHash?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.roomId || !data.tokenHash) {
+        setError(data.error ?? strings.passcodeMismatch);
+        return;
+      }
+      saveStoredToken(data.roomId, data.tokenHash);
+      setRoomInput(data.roomId);
+      setPasscode("");
+      pendingStartRef.current = true;
+      setAuthSession({ roomId: data.roomId, tokenHash: data.tokenHash });
+      onRoomChange(data.roomId);
+    } catch {
+      setError(strings.passcodeMismatch);
+    } finally {
+      setClaiming(false);
+    }
+  }
+
+  function handleEndService(): void {
+    pendingStartRef.current = false;
+    stopMic();
+    roomClientRef.current?.send({ type: "end" });
+  }
+
+  function handleRoomInputChange(value: string): void {
+    setRoomInput(value);
+    const normalized = normalizeRoomId(value);
+    if (authSession && normalized !== authSession.roomId && !live) {
+      pendingStartRef.current = false;
+      setAuthSession(null);
+    }
+  }
+
   async function handleCopyLink(): Promise<void> {
     try {
       await navigator.clipboard.writeText(listenerUrl);
@@ -319,6 +457,20 @@ export function HostView({
     }
   }
 
+  const badgeText = live
+    ? strings.liveBadge
+    : connState === "reconnecting"
+      ? strings.reconnectingBadge
+      : connState === "connecting"
+        ? strings.connectingBadge
+        : strings.waitingBadge;
+
+  const badgeClass = live
+    ? "status-badge badge-live"
+    : connState === "reconnecting" || connState === "connecting"
+      ? "status-badge badge-warn"
+      : "status-badge badge-idle";
+
   return (
     <main className="page-shell host-shell">
       <div className="room-header">
@@ -328,24 +480,16 @@ export function HostView({
           </button>
           <div>
             <span className="eyebrow">{strings.hostConsoleTitle}</span>
-            <h1 className="room-code-title">/{roomId}</h1>
+            <h1 className="room-code-title">/{activeRoomId}</h1>
           </div>
         </div>
         <div className="room-badges">
-          <span
-            className={
-              connState === "connected"
-                ? "status-badge badge-live"
-                : "status-badge badge-warn"
-            }
-          >
-            {connState === "connected"
-              ? strings.liveBadge
-              : strings.reconnectingBadge}
-          </span>
-          <span className="pill-meta">
-            {strings.listenersCount(listenerCount)}
-          </span>
+          <span className={badgeClass}>{badgeText}</span>
+          {authSession ? (
+            <span className="pill-meta">
+              {strings.listenersCount(listenerCount)}
+            </span>
+          ) : null}
           <button
             type="button"
             className="btn-secondary"
@@ -359,10 +503,73 @@ export function HostView({
       {error ? <div className="banner-error">{error}</div> : null}
 
       <section className="host-panel">
+        <form
+          className="host-session-form"
+          onSubmit={(event) => void handleStartService(event)}
+        >
+          <div className="field-row">
+            <label htmlFor="host-room">{strings.hostRoomLabel}</label>
+            <div className="input-with-btn">
+              <input
+                id="host-room"
+                type="text"
+                value={roomInput}
+                disabled={live}
+                onChange={(event) => handleRoomInputChange(event.target.value)}
+                placeholder={DEFAULT_ROOM_ID}
+                autoCapitalize="none"
+                autoCorrect="off"
+              />
+              <button
+                type="button"
+                className="btn-chip"
+                disabled={live}
+                onClick={() => handleRoomInputChange(generateRoomId())}
+              >
+                {strings.randomRoomButton}
+              </button>
+            </div>
+          </div>
+
+          <div className="field-row">
+            <label htmlFor="host-passcode">{strings.hostPasscodeLabel}</label>
+            <input
+              id="host-passcode"
+              type="password"
+              value={passcode}
+              disabled={live}
+              onChange={(event) => setPasscode(event.target.value)}
+              placeholder={
+                authSession && authSession.roomId === normalizedRoomInput
+                  ? strings.passcodeUnlockedPlaceholder
+                  : strings.hostPasscodePlaceholder
+              }
+              autoComplete="current-password"
+            />
+          </div>
+
+          <div className="host-session-action">
+            {live ? (
+              <button
+                type="button"
+                className="btn-danger"
+                onClick={handleEndService}
+              >
+                {strings.endService}
+              </button>
+            ) : (
+              <button type="submit" className="btn-primary" disabled={claiming}>
+                {strings.startService}
+              </button>
+            )}
+          </div>
+        </form>
+
         <div className="host-row">
           <button
             type="button"
             className={micActive ? "btn-danger" : "btn-primary"}
+            disabled={!live}
             onClick={() => (micActive ? stopMic() : void startMic())}
           >
             {micActive ? `⏹ ${strings.stopMic}` : `● ${strings.startMic}`}
@@ -479,19 +686,10 @@ export function HostView({
           <button
             type="button"
             className="btn-chip"
+            disabled={!authSession}
             onClick={() => roomClientRef.current?.send({ type: "clear" })}
           >
             {strings.clearTranscript}
-          </button>
-          <button
-            type="button"
-            className="btn-chip"
-            onClick={() => {
-              stopMic();
-              roomClientRef.current?.send({ type: "end" });
-            }}
-          >
-            {strings.endService}
           </button>
         </div>
 
@@ -502,6 +700,7 @@ export function HostView({
           <input
             type="text"
             value={textInput}
+            disabled={!live}
             onChange={(event) => setTextInput(event.target.value)}
             placeholder={strings.textInputPlaceholder}
             maxLength={2000}
@@ -509,7 +708,7 @@ export function HostView({
           <button
             type="submit"
             className="btn-primary"
-            disabled={!textInput.trim() || sendingText}
+            disabled={!live || !textInput.trim() || sendingText}
           >
             {strings.sendText}
           </button>
@@ -517,7 +716,7 @@ export function HostView({
       </section>
 
       <TranscriptFeed
-        roomId={roomId}
+        roomId={activeRoomId}
         segments={segments}
         interim={interim}
         bilingual
@@ -532,7 +731,7 @@ export function HostView({
             onClick={(event) => event.stopPropagation()}
           >
             <h2>{strings.appName}</h2>
-            <p className="qr-room-label">/{roomId}</p>
+            <p className="qr-room-label">/{activeRoomId}</p>
             <div className="qr-frame">
               <QrCode value={listenerUrl} size={240} label={listenerUrl} />
             </div>

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "good-news-translation",
+      "name": "good-news-translator",
       "dependencies": {
         "@huggingface/transformers": "^4.3.2",
         "react": "^19.3.1",

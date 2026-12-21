@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "good-news-translation",
+  "name": "good-news-translator",
   "main": "./dist/worker.js",
   "compatibility_date": "2025-10-08",
   "compatibility_flags": ["nodejs_compat"],

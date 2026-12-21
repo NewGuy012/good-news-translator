@@ -7,7 +7,12 @@ import {
   env,
   pipeline,
 } from "@huggingface/transformers";
-import type { Direction, Lang } from "../../shared/protocol.ts";
+import {
+  type Direction,
+  type Lang,
+  SUPPORTED_LANGUAGES,
+  resolveDirection,
+} from "../../shared/protocol.ts";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -18,16 +23,6 @@ export type NeuralVoiceId = "F1" | "M1";
 
 const NLLB_MODEL_ID = "Xenova/nllb-200-distilled-600M";
 const SUPERTONIC_MODEL_ID = "onnx-community/Supertonic-TTS-2-ONNX";
-
-const NLLB_LANG_CODE: Record<Lang, string> = {
-  en: "eng_Latn",
-  ko: "kor_Hang",
-};
-
-const WHISPER_LANG_NAME: Record<Lang, string> = {
-  en: "english",
-  ko: "korean",
-};
 
 export type AiRequest =
   | { id: number; type: "load-stt"; modelId: WhisperModelId }
@@ -185,9 +180,10 @@ async function handleMessage(req: AiRequest): Promise<void> {
 
       case "transcribe": {
         const asr = await ensureStt(req.modelId);
+        const { srcLang } = resolveDirection(req.direction);
         const options = {
           task: "transcribe",
-          language: WHISPER_LANG_NAME[req.direction === "en-ko" ? "en" : "ko"],
+          language: SUPPORTED_LANGUAGES[srcLang].whisperName,
         };
         const output = await asr(req.audio, options);
         const text = Array.isArray(output)
@@ -213,8 +209,8 @@ async function handleMessage(req: AiRequest): Promise<void> {
       case "translate": {
         const translator = await ensureTranslator();
         const output = await translator(req.text, {
-          src_lang: NLLB_LANG_CODE[req.srcLang],
-          tgt_lang: NLLB_LANG_CODE[req.tgtLang],
+          src_lang: SUPPORTED_LANGUAGES[req.srcLang].nllbCode,
+          tgt_lang: SUPPORTED_LANGUAGES[req.tgtLang].nllbCode,
         } as Record<string, unknown>);
         const first = Array.isArray(output) ? output[0] : output;
         const text =

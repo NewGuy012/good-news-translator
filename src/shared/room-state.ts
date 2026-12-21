@@ -63,7 +63,7 @@ export function claimRoom(
       meta: {
         roomId: meta.roomId,
         hostTokenHash: tokenHash,
-        live: true,
+        live: false,
         nextSeq: expired ? 1 : meta.nextSeq,
         lastActivityAt: now,
       },
@@ -75,7 +75,6 @@ export function claimRoom(
       reset: false,
       meta: {
         ...meta,
-        live: true,
         lastActivityAt: now,
       },
     };

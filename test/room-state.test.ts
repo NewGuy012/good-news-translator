@@ -18,6 +18,7 @@ describe("room state", () => {
     const firstClaim = claimRoom(initial, tokenA, now);
     expect(firstClaim.ok).toBe(true);
     if (!firstClaim.ok) return;
+    expect(firstClaim.meta.live).toBe(false);
 
     expect(verifyHostToken(firstClaim.meta, tokenA)).toBe(true);
     expect(verifyHostToken(firstClaim.meta, tokenB)).toBe(false);

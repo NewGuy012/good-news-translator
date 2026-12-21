@@ -1,4 +1,9 @@
-import type { Lang } from "../../shared/protocol.ts";
+import {
+  DEFAULT_DIRECTION,
+  type Direction,
+  type Lang,
+  resolveDirection,
+} from "../../shared/protocol.ts";
 import { aiClient } from "./ai-client.ts";
 
 export type TranslatorBackend = "chrome-builtin" | "nllb-wasm";
@@ -95,9 +100,11 @@ class TranslatorFacade {
 
   async preload(
     onProgress?: (percent: number) => void,
+    direction: Direction = DEFAULT_DIRECTION,
   ): Promise<TranslatorBackend> {
-    const koEn = await this.getChromeInstance("ko", "en", onProgress);
-    if (koEn) {
+    const { srcLang, tgtLang } = resolveDirection(direction);
+    const chrome = await this.getChromeInstance(srcLang, tgtLang, onProgress);
+    if (chrome) {
       this.backend = "chrome-builtin";
       return "chrome-builtin";
     }

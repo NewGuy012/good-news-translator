@@ -5,6 +5,7 @@ import {
   formatTranscript,
   generateRoomId,
   hashHostToken,
+  isLang,
   normalizeRoomId,
   parseClientMessage,
   resolveDirection,
@@ -31,6 +32,10 @@ describe("protocol", () => {
       srcLang: "en",
       tgtLang: "ko",
     });
+    expect(isLang("ko")).toBe(true);
+    expect(isLang("en")).toBe(true);
+    expect(isLang("toString")).toBe(false);
+    expect(isLang("fr")).toBe(false);
   });
 
   test("hashes host tokens deterministically and compares in constant time", async () => {
@@ -46,6 +51,9 @@ describe("protocol", () => {
   test("validates client frames and rejects oversized or malformed payloads", () => {
     expect(parseClientMessage(JSON.stringify({ type: "ping" }))).toEqual({
       type: "ping",
+    });
+    expect(parseClientMessage(JSON.stringify({ type: "start" }))).toEqual({
+      type: "start",
     });
     expect(
       parseClientMessage(
@@ -92,7 +100,7 @@ describe("protocol", () => {
     expect(txt).toContain("[18:30:00] (EN → KO)");
     expect(txt).toContain("교회에 오신 것을 환영합니다.");
     const md = formatTranscript(segments, "md", "sunday");
-    expect(md).toContain("# Good News Translation — sunday");
+    expect(md).toContain("# Good News Translator — sunday");
     expect(md).toContain("> Welcome to church.");
   });
 });

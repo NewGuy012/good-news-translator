@@ -1,4 +1,4 @@
-import type { Lang } from "../../shared/protocol.ts";
+import type { Lang, PresetRoomId } from "../../shared/protocol.ts";
 
 export interface Strings {
   appName: string;
@@ -9,14 +9,13 @@ export interface Strings {
   roomCodeLabel: string;
   roomCodePlaceholder: string;
   joinButton: string;
-  sanctuaryShortcut: string;
-  hostToggle: string;
-  hostSetupTitle: string;
-  hostSetupHint: string;
+  navJoin: string;
+  navHost: string;
+  manualJoinToggle: string;
+  presetRoomLabels: Record<PresetRoomId, string>;
   hostRoomLabel: string;
   hostPasscodeLabel: string;
   hostPasscodePlaceholder: string;
-  startHostButton: string;
   randomRoomButton: string;
   invalidRoomError: string;
   passcodeRequiredError: string;
@@ -70,7 +69,9 @@ export interface Strings {
   modelsReady: string;
   translatorEngine: string;
   clearTranscript: string;
+  startService: string;
   endService: string;
+  passcodeUnlockedPlaceholder: string;
   backHome: string;
   settings: string;
   uiLanguage: string;
@@ -84,8 +85,8 @@ export interface Strings {
   hostErrorNoMic: string;
   hostErrorWebSpeech: string;
   passcodeMismatch: string;
-  licensesButton: string;
-  licensesTitle: string;
+  infoButton: string;
+  infoTitle: string;
   licensesModelsHeading: string;
   licensesLibrariesHeading: string;
   licensesNonCommercialNote: string;
@@ -93,24 +94,25 @@ export interface Strings {
 }
 
 const EN: Strings = {
-  appName: "Good News Translation",
-  tagline: "Live KO → EN Sermon Translation",
+  appName: "Good News Translator",
+  tagline: "Live Sermon Translation",
   homeHeroTitle: "Hear every sermon in your heart language.",
   homeHeroBody:
-    "Real-time Korean → English speech translation (with optional EN → KO) and live transcripts for church gatherings—powered by on-device AI with zero per-minute fees.",
+    "Live sermon translation, audio, and transcripts on your phone.",
   joinRoomTitle: "Join a Service",
   roomCodeLabel: "Room code",
   roomCodePlaceholder: "sunday",
   joinButton: "Listen Live",
-  sanctuaryShortcut: "Join /r/sunday",
-  hostToggle: "AV Booth / Host a Sermon",
-  hostSetupTitle: "Start or Resume Hosting",
-  hostSetupHint:
-    "Use a reusable room code like sunday or main so printed bulletin QR codes work every week.",
+  navJoin: "Join",
+  navHost: "Host",
+  manualJoinToggle: "Enter room code",
+  presetRoomLabels: {
+    sunday: "Sunday Service",
+    main: "Main Sanctuary",
+  },
   hostRoomLabel: "Room ID (optional)",
   hostPasscodeLabel: "Host passcode",
   hostPasscodePlaceholder: "Enter room or booth passcode",
-  startHostButton: "Open Host Console",
   randomRoomButton: "Random",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   passcodeRequiredError: "Please enter a host passcode.",
@@ -166,7 +168,9 @@ const EN: Strings = {
   modelsReady: "Models Ready",
   translatorEngine: "Translator",
   clearTranscript: "Clear",
+  startService: "Start Service",
   endService: "End Service",
+  passcodeUnlockedPlaceholder: "Unlocked for this session",
   backHome: "Home",
   settings: "Settings",
   uiLanguage: "Language",
@@ -180,8 +184,8 @@ const EN: Strings = {
   hostErrorNoMic: "Microphone permission was denied or unavailable.",
   hostErrorWebSpeech: "Web Speech API is not supported in this browser.",
   passcodeMismatch: "Could not claim room. Check the passcode and try again.",
-  licensesButton: "Licenses & Attribution",
-  licensesTitle: "Licenses & Attribution",
+  infoButton: "Info",
+  infoTitle: "Info & Licenses",
   licensesModelsHeading: "On-Device AI Models",
   licensesLibrariesHeading: "Open-Source Software",
   licensesNonCommercialNote:
@@ -191,24 +195,24 @@ const EN: Strings = {
 };
 
 const KO: Strings = {
-  appName: "Good News Translation",
-  tagline: "실시간 한 → 영 설교 통역",
+  appName: "Good News Translator",
+  tagline: "실시간 설교 통역",
   homeHeroTitle: "모든 설교를 가장 편한 언어로 들으세요.",
-  homeHeroBody:
-    "교회 예배를 위한 실시간 한국어 → 영어 음성 통역(영어 → 한국어 전환 가능)과 자막 서비스입니다. 모든 AI 처리가 기기에서 직접 실행되어 이용 요금이 들지 않습니다.",
+  homeHeroBody: "스마트폰에서 실시간 설교 음성 통역과 자막을 바로 만나보세요.",
   joinRoomTitle: "예배 참여하기",
   roomCodeLabel: "예배방 코드",
   roomCodePlaceholder: "sunday",
   joinButton: "실시간 듣기",
-  sanctuaryShortcut: "/r/sunday 바로 입장",
-  hostToggle: "방송실 / 설교 통역 송출",
-  hostSetupTitle: "송출 시작 또는 이어하기",
-  hostSetupHint:
-    "sunday 또는 main 같은 고정 코드를 사용하면 주보의 QR 코드를 매주 그대로 사용할 수 있습니다.",
+  navJoin: "참여",
+  navHost: "송출",
+  manualJoinToggle: "코드 직접 입력",
+  presetRoomLabels: {
+    sunday: "주일 예배",
+    main: "본당 예배",
+  },
   hostRoomLabel: "방 코드 (선택)",
   hostPasscodeLabel: "진행자 암호",
   hostPasscodePlaceholder: "방 또는 방송실 암호 입력",
-  startHostButton: "송출 콘솔 열기",
   randomRoomButton: "무작위",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   passcodeRequiredError: "진행자 암호를 입력해 주세요.",
@@ -228,7 +232,7 @@ const KO: Strings = {
   stopListening: "음소거",
   wakeLockActive: "화면 켜짐 유지 중",
   viewTranslatedOnly: "번역만 보기",
-  viewBilingual: "한·영 함께 보기",
+  viewBilingual: "원문 함께 보기",
   audioSettings: "음성 및 화면 설정",
   ttsEngine: "음성 엔진",
   ttsNative: "기기 기본 음성 (즉시 실행)",
@@ -264,7 +268,9 @@ const KO: Strings = {
   modelsReady: "모델 준비 완료",
   translatorEngine: "번역 엔진",
   clearTranscript: "자막 지우기",
+  startService: "예배 시작",
   endService: "예배 종료",
+  passcodeUnlockedPlaceholder: "이 세션에서 인증됨",
   backHome: "처음으로",
   settings: "설정",
   uiLanguage: "표시 언어",
@@ -278,8 +284,8 @@ const KO: Strings = {
   hostErrorNoMic: "마이크 권한이 거부되었거나 장치를 사용할 수 없습니다.",
   hostErrorWebSpeech: "이 브라우저는 Web Speech API를 지원하지 않습니다.",
   passcodeMismatch: "방에 연결하지 못했습니다. 암호를 확인해 주세요.",
-  licensesButton: "라이선스 및 출처",
-  licensesTitle: "라이선스 및 출처",
+  infoButton: "정보",
+  infoTitle: "정보 및 라이선스",
   licensesModelsHeading: "기기 내 AI 모델",
   licensesLibrariesHeading: "오픈소스 소프트웨어",
   licensesNonCommercialNote:

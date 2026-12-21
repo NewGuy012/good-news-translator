@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_ROOM_ID,
   type Lang,
-  generateRoomId,
+  PRESET_ROOMS,
   normalizeRoomId,
 } from "../shared/protocol.ts";
 import { HostView } from "./components/HostView.tsx";
@@ -15,6 +15,9 @@ type Route =
   | { kind: "host"; roomId: string };
 
 function parseRoute(pathname: string): Route {
+  if (/^\/host\/?$/.test(pathname)) {
+    return { kind: "host", roomId: DEFAULT_ROOM_ID };
+  }
   const hostMatch = /^\/host\/([^/]+)\/?$/.exec(pathname);
   if (hostMatch) {
     const roomId = normalizeRoomId(decodeURIComponent(hostMatch[1]));
@@ -46,10 +49,6 @@ function getInitialTheme(): Theme {
     : "light";
 }
 
-function tokenStorageKey(roomId: string): string {
-  return `gnt-host-token:${roomId}`;
-}
-
 export function App() {
   const [uiLang, setUiLang] = useState<Lang>(getInitialUiLang);
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
@@ -57,25 +56,13 @@ export function App() {
     parseRoute(location.pathname),
   );
 
-  const [joinInput, setJoinInput] = useState(DEFAULT_ROOM_ID);
+  const [joinInput, setJoinInput] = useState("");
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [showManualJoin, setShowManualJoin] = useState(false);
 
-  const [showHostForm, setShowHostForm] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showLicenses, setShowLicenses] = useState(false);
-  const [hostRoomInput, setHostRoomInput] = useState(DEFAULT_ROOM_ID);
-  const [passcode, setPasscode] = useState("");
-  const [hostError, setHostError] = useState<string | null>(null);
-  const [claiming, setClaiming] = useState(false);
-  const [activeToken, setActiveToken] = useState<string | null>(() => {
-    const initial = parseRoute(location.pathname);
-    if (initial.kind !== "host") return null;
-    try {
-      return sessionStorage.getItem(tokenStorageKey(initial.roomId));
-    } catch {
-      return null;
-    }
-  });
+  const [showInfo, setShowInfo] = useState(false);
+  const settingsMenuRef = useRef<HTMLDivElement | null>(null);
 
   const strings = getStrings(uiLang);
 
@@ -105,44 +92,38 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!showSettings && !showLicenses) return;
+    if (!showSettings && !showInfo) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setShowSettings(false);
-      setShowLicenses(false);
+      setShowInfo(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showSettings, showLicenses]);
+  }, [showSettings, showInfo]);
+
+  useEffect(() => {
+    if (!showSettings) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!settingsMenuRef.current?.contains(event.target as Node)) {
+        setShowSettings(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [showSettings]);
 
   useEffect(() => {
     const onPopState = () => {
-      const next = parseRoute(location.pathname);
-      setRoute(next);
-      if (next.kind === "host") {
-        try {
-          setActiveToken(sessionStorage.getItem(tokenStorageKey(next.roomId)));
-        } catch {
-          setActiveToken(null);
-        }
-      }
+      setRoute(parseRoute(location.pathname));
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  function navigate(path: string, token?: string): void {
+  function navigate(path: string): void {
     history.pushState(null, "", path);
-    const next = parseRoute(path);
-    if (next.kind === "host" && token) {
-      setActiveToken(token);
-      try {
-        sessionStorage.setItem(tokenStorageKey(next.roomId), token);
-      } catch {
-        // Ignore sessionStorage restrictions.
-      }
-    }
-    setRoute(next);
+    setRoute(parseRoute(path));
   }
 
   function selectUiLang(next: Lang): void {
@@ -171,47 +152,6 @@ export function App() {
     navigate(`/r/${normalized}`);
   }
 
-  async function handleClaimHost(event: React.FormEvent): Promise<void> {
-    event.preventDefault();
-    const trimmedPasscode = passcode.trim();
-    if (!trimmedPasscode) {
-      setHostError(strings.passcodeRequiredError);
-      return;
-    }
-    const trimmedRoom = hostRoomInput.trim();
-    if (trimmedRoom && !normalizeRoomId(trimmedRoom)) {
-      setHostError(strings.invalidRoomError);
-      return;
-    }
-    setHostError(null);
-    setClaiming(true);
-    try {
-      const res = await fetch("/api/rooms", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          roomId: trimmedRoom || undefined,
-          passcode: trimmedPasscode,
-        }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        roomId?: string;
-        tokenHash?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.roomId || !data.tokenHash) {
-        setHostError(data.error ?? strings.passcodeMismatch);
-        return;
-      }
-      navigate(`/host/${data.roomId}`, data.tokenHash);
-    } catch {
-      setHostError(strings.passcodeMismatch);
-    } finally {
-      setClaiming(false);
-    }
-  }
-
   return (
     <div className="app-root">
       <header className="top-bar no-print">
@@ -229,68 +169,169 @@ export function App() {
           />
           <span className="brand-name">{strings.appName}</span>
         </button>
-        <div className="header-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={
-              theme === "dark" ? strings.switchToLight : strings.switchToDark
-            }
-            onClick={toggleTheme}
-          >
-            {theme === "dark" ? (
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            ) : (
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
-              </svg>
-            )}
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={strings.settings}
-            aria-expanded={showSettings}
-            onClick={() => setShowSettings(true)}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+        <div className="header-right">
+          <nav className="segmented header-nav" aria-label="Primary">
+            <button
+              type="button"
+              className={
+                route.kind === "home" || route.kind === "listener"
+                  ? "seg-btn nav-btn seg-active"
+                  : "seg-btn nav-btn"
+              }
+              aria-current={
+                route.kind === "home" || route.kind === "listener"
+                  ? "page"
+                  : undefined
+              }
+              onClick={() => navigate("/")}
             >
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-            </svg>
-          </button>
+              {strings.navJoin}
+            </button>
+            <button
+              type="button"
+              className={
+                route.kind === "host"
+                  ? "seg-btn nav-btn seg-active"
+                  : "seg-btn nav-btn"
+              }
+              aria-current={route.kind === "host" ? "page" : undefined}
+              onClick={() => {
+                if (route.kind === "host") return;
+                navigate("/host");
+              }}
+            >
+              {strings.navHost}
+            </button>
+          </nav>
+
+          <div className="header-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={
+                theme === "dark" ? strings.switchToLight : strings.switchToDark
+              }
+              onClick={toggleTheme}
+            >
+              {theme === "dark" ? (
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+              ) : (
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+                </svg>
+              )}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={strings.infoButton}
+              aria-haspopup="dialog"
+              aria-expanded={showInfo}
+              onClick={() => {
+                setShowSettings(false);
+                setShowInfo(true);
+              }}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 16v-4M12 8h.01" />
+              </svg>
+            </button>
+            <div className="settings-menu" ref={settingsMenuRef}>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={strings.settings}
+                aria-haspopup="dialog"
+                aria-expanded={showSettings}
+                onClick={() => setShowSettings((open) => !open)}
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+                </svg>
+              </button>
+
+              {showSettings ? (
+                <div
+                  className="settings-dropdown"
+                  role="dialog"
+                  aria-label={strings.settings}
+                >
+                  <div className="settings-dropdown-section">
+                    <span className="settings-dropdown-label">
+                      {strings.uiLanguage}
+                    </span>
+                    <div className="segmented settings-lang-switch">
+                      <button
+                        type="button"
+                        className={
+                          uiLang === "en" ? "seg-btn seg-active" : "seg-btn"
+                        }
+                        aria-pressed={uiLang === "en"}
+                        onClick={() => selectUiLang("en")}
+                      >
+                        English
+                      </button>
+                      <button
+                        type="button"
+                        className={
+                          uiLang === "ko" ? "seg-btn seg-active" : "seg-btn"
+                        }
+                        aria-pressed={uiLang === "ko"}
+                        onClick={() => selectUiLang("ko")}
+                      >
+                        한국어
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
         </div>
       </header>
 
@@ -300,11 +341,14 @@ export function App() {
           strings={strings}
           onBackHome={() => navigate("/")}
         />
-      ) : route.kind === "host" && activeToken ? (
+      ) : route.kind === "host" ? (
         <HostView
-          roomId={route.roomId}
-          hostTokenHash={activeToken}
+          initialRoomId={route.roomId}
           strings={strings}
+          onRoomChange={(roomId) => {
+            history.replaceState(null, "", `/host/${roomId}`);
+            setRoute({ kind: "host", roomId });
+          }}
           onBackHome={() => navigate("/")}
         />
       ) : (
@@ -322,103 +366,67 @@ export function App() {
             <p className="hero-body">{strings.homeHeroBody}</p>
           </section>
 
-          <section className="card-surface">
-            <h2>{strings.joinRoomTitle}</h2>
-            <form className="join-form" onSubmit={handleJoin}>
-              <label htmlFor="join-room" className="sr-only">
-                {strings.roomCodeLabel}
-              </label>
-              <input
-                id="join-room"
-                type="text"
-                value={joinInput}
-                onChange={(event) => setJoinInput(event.target.value)}
-                placeholder={strings.roomCodePlaceholder}
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-              <button type="submit" className="btn-primary">
-                {strings.joinButton}
-              </button>
-            </form>
-            {joinError ? <p className="error-text">{joinError}</p> : null}
-            <button
-              type="button"
-              className="btn-link"
-              onClick={() => navigate(`/r/${DEFAULT_ROOM_ID}`)}
-            >
-              {strings.sanctuaryShortcut} →
-            </button>
-          </section>
+          <section className="card-surface join-card">
+            <h2 className="join-card-title">{strings.joinRoomTitle}</h2>
+            <div className="preset-list">
+              {PRESET_ROOMS.map((roomId, index) => (
+                <button
+                  key={roomId}
+                  type="button"
+                  className={
+                    index === 0
+                      ? "btn-primary preset-btn preset-btn-primary"
+                      : "btn-secondary preset-btn"
+                  }
+                  onClick={() => navigate(`/r/${roomId}`)}
+                >
+                  <span className="preset-btn-label">
+                    {strings.presetRoomLabels[roomId]}
+                  </span>
+                  <span className="preset-btn-code">/r/{roomId} →</span>
+                </button>
+              ))}
+            </div>
 
-          <section className="card-surface host-drawer">
-            <button
-              type="button"
-              className="drawer-toggle"
-              onClick={() => {
-                setShowHostForm((open) => !open);
-                if (route.kind === "host") setHostRoomInput(route.roomId);
-              }}
-            >
-              <span>{strings.hostToggle}</span>
-              <span>{showHostForm || route.kind === "host" ? "−" : "+"}</span>
-            </button>
-
-            {showHostForm || route.kind === "host" ? (
-              <form
-                className="host-setup-form"
-                onSubmit={(event) => void handleClaimHost(event)}
+            <div className="manual-join">
+              <button
+                type="button"
+                className="manual-join-toggle"
+                aria-expanded={showManualJoin}
+                onClick={() => {
+                  setShowManualJoin((open) => !open);
+                  setJoinError(null);
+                }}
               >
-                <p className="hint-text">{strings.hostSetupHint}</p>
-                <div className="field-row">
-                  <label htmlFor="host-room">{strings.hostRoomLabel}</label>
-                  <div className="input-with-btn">
-                    <input
-                      id="host-room"
-                      type="text"
-                      value={hostRoomInput}
-                      onChange={(event) => setHostRoomInput(event.target.value)}
-                      placeholder={DEFAULT_ROOM_ID}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                    />
-                    <button
-                      type="button"
-                      className="btn-chip"
-                      onClick={() => setHostRoomInput(generateRoomId())}
-                    >
-                      {strings.randomRoomButton}
-                    </button>
-                  </div>
-                </div>
+                <span>{strings.manualJoinToggle}</span>
+                <span aria-hidden="true">{showManualJoin ? "▴" : "▾"}</span>
+              </button>
 
-                <div className="field-row">
-                  <label htmlFor="host-passcode">
-                    {strings.hostPasscodeLabel}
+              {showManualJoin ? (
+                <form className="join-form" onSubmit={handleJoin}>
+                  <label htmlFor="join-room" className="sr-only">
+                    {strings.roomCodeLabel}
                   </label>
                   <input
-                    id="host-passcode"
-                    type="password"
-                    value={passcode}
-                    onChange={(event) => setPasscode(event.target.value)}
-                    placeholder={strings.hostPasscodePlaceholder}
-                    autoComplete="current-password"
+                    id="join-room"
+                    type="text"
+                    value={joinInput}
+                    onChange={(event) => setJoinInput(event.target.value)}
+                    placeholder={strings.roomCodePlaceholder}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoFocus
                   />
-                </div>
-
-                {hostError ? <p className="error-text">{hostError}</p> : null}
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={claiming}
-                >
-                  {strings.startHostButton}
-                </button>
-              </form>
-            ) : null}
+                  <button type="submit" className="btn-primary">
+                    {strings.joinButton}
+                  </button>
+                </form>
+              ) : null}
+              {showManualJoin && joinError ? (
+                <p className="error-text">{joinError}</p>
+              ) : null}
+            </div>
           </section>
-
-          <p className="footnote">{strings.onDeviceNote}</p>
         </main>
       )}
 
@@ -426,77 +434,21 @@ export function App() {
         <span>© 2026 {strings.appName}</span>
       </footer>
 
-      {showSettings ? (
+      {showInfo ? (
         <div
           className="modal-backdrop no-print"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="settings-title"
-          onClick={() => setShowSettings(false)}
-        >
-          <div
-            className="modal-card modal-settings"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 id="settings-title">{strings.settings}</h2>
-
-            <div className="settings-modal-row">
-              <span className="settings-modal-label">{strings.uiLanguage}</span>
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={uiLang === "en" ? "seg-btn seg-active" : "seg-btn"}
-                  onClick={() => selectUiLang("en")}
-                >
-                  English
-                </button>
-                <button
-                  type="button"
-                  className={uiLang === "ko" ? "seg-btn seg-active" : "seg-btn"}
-                  onClick={() => selectUiLang("ko")}
-                >
-                  한국어
-                </button>
-              </div>
-            </div>
-
-            <div className="modal-actions settings-modal-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => {
-                  setShowSettings(false);
-                  setShowLicenses(true);
-                }}
-              >
-                {strings.licensesButton}
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => setShowSettings(false)}
-              >
-                {strings.close}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {showLicenses ? (
-        <div
-          className="modal-backdrop no-print"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="licenses-title"
-          onClick={() => setShowLicenses(false)}
+          aria-labelledby="info-title"
+          onClick={() => setShowInfo(false)}
         >
           <div
             className="modal-card modal-licenses"
             onClick={(event) => event.stopPropagation()}
           >
-            <h2 id="licenses-title">{strings.licensesTitle}</h2>
+            <h2 id="info-title">{strings.infoTitle}</h2>
             <p className="hint-text">© 2026 {strings.appName}</p>
+            <p className="hint-text">{strings.onDeviceNote}</p>
 
             <div className="licenses-section">
               <h3>{strings.licensesModelsHeading}</h3>
@@ -566,7 +518,7 @@ export function App() {
               <button
                 type="button"
                 className="btn-primary"
-                onClick={() => setShowLicenses(false)}
+                onClick={() => setShowInfo(false)}
               >
                 {strings.close}
               </button>

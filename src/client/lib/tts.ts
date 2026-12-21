@@ -1,4 +1,4 @@
-import type { Lang } from "../../shared/protocol.ts";
+import { type Lang, SUPPORTED_LANGUAGES } from "../../shared/protocol.ts";
 import type { NeuralVoiceId } from "../workers/ai.worker.ts";
 import { aiClient } from "./ai-client.ts";
 
@@ -13,11 +13,12 @@ const MAX_BACKLOG = 2;
 
 export function listNativeVoices(): SpeechSynthesisVoice[] {
   if (!("speechSynthesis" in window)) return [];
+  const supportedPrefixes = Object.keys(SUPPORTED_LANGUAGES);
   return window.speechSynthesis
     .getVoices()
     .filter((voice) => {
       const lower = voice.lang.toLowerCase();
-      return lower.startsWith("en") || lower.startsWith("ko");
+      return supportedPrefixes.some((code) => lower.startsWith(code));
     })
     .sort(
       (a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name),
@@ -143,7 +144,7 @@ export class TtsPlayer {
     if (!("speechSynthesis" in window)) return Promise.resolve();
     return new Promise((resolve) => {
       const utterance = new SpeechSynthesisUtterance(item.text);
-      utterance.lang = item.lang === "ko" ? "ko-KR" : "en-US";
+      utterance.lang = SUPPORTED_LANGUAGES[item.lang].bcp47;
       utterance.rate = this.speed;
 
       const voices = window.speechSynthesis.getVoices();

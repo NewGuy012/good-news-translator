@@ -1,5 +1,18 @@
-export type Lang = "en" | "ko";
-export type Direction = "ko-en" | "en-ko";
+export interface LanguageMeta {
+  bcp47: string;
+  whisperName: string;
+  nllbCode: string;
+}
+
+export const SUPPORTED_LANGUAGES = {
+  en: { bcp47: "en-US", whisperName: "english", nllbCode: "eng_Latn" },
+  ko: { bcp47: "ko-KR", whisperName: "korean", nllbCode: "kor_Hang" },
+} as const satisfies Record<string, LanguageMeta>;
+
+export type Lang = keyof typeof SUPPORTED_LANGUAGES;
+export type Direction = {
+  [S in Lang]: `${S}-${Exclude<Lang, S>}`;
+}[Lang];
 export type Role = "host" | "listener";
 
 export const MAX_FRAME_BYTES = 16_384;
@@ -10,6 +23,8 @@ export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;
 
 export const DEFAULT_ROOM_ID = "sunday";
+export const PRESET_ROOMS = ["sunday", "main"] as const;
+export type PresetRoomId = (typeof PRESET_ROOMS)[number];
 export const DEFAULT_DIRECTION: Direction = "ko-en";
 export const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,31}$/;
 const ROOM_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -42,6 +57,7 @@ export type ClientMessage =
       sourceText: string;
       translatedText: string;
     }
+  | { type: "start" }
   | { type: "clear" }
   | { type: "end" }
   | { type: "ping" };
@@ -71,7 +87,7 @@ export type ServerMessage =
 const textEncoder = new TextEncoder();
 
 export function isLang(value: unknown): value is Lang {
-  return value === "en" || value === "ko";
+  return typeof value === "string" && Object.hasOwn(SUPPORTED_LANGUAGES, value);
 }
 
 export function isHexHash(value: unknown): value is string {
@@ -97,9 +113,8 @@ export function resolveDirection(direction: Direction): {
   srcLang: Lang;
   tgtLang: Lang;
 } {
-  return direction === "en-ko"
-    ? { srcLang: "en", tgtLang: "ko" }
-    : { srcLang: "ko", tgtLang: "en" };
+  const [srcLang, tgtLang] = direction.split("-") as [Lang, Lang];
+  return { srcLang, tgtLang };
 }
 
 export async function hashHostToken(
@@ -151,6 +166,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   switch (data.type) {
     case "ping":
       return { type: "ping" };
+    case "start":
+      return { type: "start" };
     case "clear":
       return { type: "clear" };
     case "end":
@@ -211,8 +228,8 @@ export function formatTranscript(
 ): string {
   if (format === "md") {
     const title = roomId
-      ? `# Good News Translation — ${roomId}`
-      : "# Good News Translation";
+      ? `# Good News Translator — ${roomId}`
+      : "# Good News Translator";
     const lines = segments.map((seg) => {
       const header = `**[${formatClock(seg.ts)}] ${seg.srcLang.toUpperCase()} → ${seg.tgtLang.toUpperCase()}**`;
       return `${header}\n${seg.translatedText}\n> ${seg.sourceText}`;

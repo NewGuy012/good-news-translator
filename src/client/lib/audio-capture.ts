@@ -1,4 +1,8 @@
-import type { Direction } from "../../shared/protocol.ts";
+import {
+  type Direction,
+  SUPPORTED_LANGUAGES,
+  resolveDirection,
+} from "../../shared/protocol.ts";
 
 export interface AudioInputDevice {
   deviceId: string;
@@ -208,7 +212,8 @@ export class WebSpeechCapture {
     const recognition = new Ctor();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = options.direction === "en-ko" ? "en-US" : "ko-KR";
+    const { srcLang } = resolveDirection(options.direction);
+    recognition.lang = SUPPORTED_LANGUAGES[srcLang].bcp47;
 
     recognition.onresult = (event) => {
       let interim = "";
