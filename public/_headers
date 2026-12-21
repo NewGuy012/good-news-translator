@@ -13,7 +13,13 @@
 /app-*
   Cache-Control: public, max-age=31536000, immutable
 
-/ai.worker-*
+/stt.worker-*
+  Cache-Control: public, max-age=31536000, immutable
+
+/translate.worker-*
+  Cache-Control: public, max-age=31536000, immutable
+
+/tts.worker-*
   Cache-Control: public, max-age=31536000, immutable
 
 /vad.worker-*

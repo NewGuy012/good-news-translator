@@ -13,6 +13,7 @@ interface RoomClientOptions {
   role: "host" | "listener";
   hostTokenHash?: string;
   onMessage: (msg: ServerMessage) => void;
+  onBinary?: (data: ArrayBuffer) => void;
   onStateChange: (state: ConnectionState) => void;
   onAuthFailure?: (reason: string) => void;
 }
@@ -36,6 +37,12 @@ export class RoomClient {
   send(msg: ClientMessage): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     this.ws.send(JSON.stringify(msg));
+    return true;
+  }
+
+  sendBinary(data: ArrayBuffer): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(data);
     return true;
   }
 
@@ -63,6 +70,7 @@ export class RoomClient {
       this.retryCount === 0 ? "connecting" : "reconnecting",
     );
     const ws = new WebSocket(url, protocols);
+    ws.binaryType = "arraybuffer";
     this.ws = ws;
 
     ws.addEventListener("open", () => {
@@ -77,7 +85,12 @@ export class RoomClient {
     });
 
     ws.addEventListener("message", (event) => {
-      if (this.disposed || typeof event.data !== "string") return;
+      if (this.disposed) return;
+      if (event.data instanceof ArrayBuffer) {
+        this.options.onBinary?.(event.data);
+        return;
+      }
+      if (typeof event.data !== "string") return;
       let msg: ServerMessage;
       try {
         msg = JSON.parse(event.data) as ServerMessage;

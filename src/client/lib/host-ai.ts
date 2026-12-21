@@ -1,237 +1,183 @@
 import {
-  CLOUD_PROVIDERS,
-  type CloudProviderId,
   type TranslationContextItem,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
   cleanTranscriptText,
-  encodeWav16kMono,
   stripThinkingTags,
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../../shared/ai.ts";
 import {
+  type AudioFrameHeader,
+  downsampleHalf,
+  encodeImaAdpcm,
+  encodeWavMono,
+  packAudioFrame,
+} from "../../shared/audio-codec.ts";
+import {
   type Direction,
   type Lang,
+  MAX_AUDIO_FRAME_BYTES,
   MAX_CONTEXT_SEGMENTS,
   MAX_GLOSSARY_LENGTH,
   MAX_TEXT_LENGTH,
+  MAX_TOPIC_LENGTH,
   resolveDirection,
 } from "../../shared/protocol.ts";
-import type { WhisperModelId } from "../workers/ai.worker.ts";
-import { aiClient } from "./ai-client.ts";
-import { translator } from "./translator.ts";
+import type { WhisperModelId } from "../workers/stt.worker.ts";
+import type { BrowserTranslatorEngine } from "../workers/translate.worker.ts";
+import type { SupertonicVoiceId } from "../workers/tts.worker.ts";
+import { sttClient, translateClient, ttsClient } from "./ai-client.ts";
 
-export type AiMode = "browser" | "local" | "cloud";
-export type BrowserSttEngine = "whisper" | "webspeech";
-export type BrowserTranslatorMode = "auto" | "hymt" | "fast";
-export type WhisperModelChoice = "auto" | WhisperModelId;
-export type StageOverride = "inherit" | AiMode;
+export type AiMode = "browser" | "local";
+export type BrowserPreset = "balanced" | "accurate";
+
+export const DEFAULT_VOICE_ID: SupertonicVoiceId = "M3";
+
+export const SUPERTONIC_VOICES: ReadonlyArray<{
+  id: SupertonicVoiceId;
+  label: string;
+  gender: "M" | "F";
+}> = [
+  { id: "M3", label: "M3 — Authoritative Male (Default)", gender: "M" },
+  { id: "M2", label: "M2 — Deep Calm Male", gender: "M" },
+  { id: "M5", label: "M5 — Warm Storytelling Male", gender: "M" },
+  { id: "M1", label: "M1 — Clear Upbeat Male", gender: "M" },
+  { id: "M4", label: "M4 — Gentle Soft Male", gender: "M" },
+  { id: "F1", label: "F1 — Calm Composed Female", gender: "F" },
+  { id: "F3", label: "F3 — Clear Announcer Female", gender: "F" },
+  { id: "F5", label: "F5 — Kind Gentle Female", gender: "F" },
+  { id: "F4", label: "F4 — Crisp Confident Female", gender: "F" },
+  { id: "F2", label: "F2 — Bright Cheerful Female", gender: "F" },
+];
 
 export interface HostAiSettings {
   mode: AiMode;
-  sttOverride: StageOverride;
-  translateOverride: StageOverride;
+  browserPreset: BrowserPreset;
   rawAudio: boolean;
-  browserSttEngine: BrowserSttEngine;
-  whisperModel: WhisperModelChoice;
-  browserTranslator: BrowserTranslatorMode;
+  voiceEnabled: boolean;
+  voiceId: SupertonicVoiceId;
+  sermonTopic: string;
+  glossary: string;
   localSttUrl: string;
   localSttModel: string;
   localTranslateUrl: string;
   localTranslateModel: string;
-  cloudProvider: CloudProviderId;
-  cloudSttModel: string;
-  cloudTranslateModel: string;
-  glossary: string;
-}
-
-export interface CloudServerConfig {
-  serverCloudEnabled: boolean;
-  defaultSttModel: string;
-  defaultTranslateModel: string;
-}
-
-interface HostAuthHeaders {
-  roomId: string;
-  tokenHash: string;
+  localTtsUrl: string;
+  localTtsModel: string;
+  localTtsVoice: string;
 }
 
 export interface FallbackEvent {
-  stage: "stt" | "translate";
-  from: "local" | "cloud";
+  stage: "stt" | "translate" | "tts";
   message: string;
 }
 
-const SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v2";
-const LEGACY_SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v1";
-const BYOK_STORAGE_KEY = "gnt-cloud-byok-key";
-const MAX_PENDING_UTTERANCES = 4;
+const SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v3";
+const MAX_PENDING_STT = 4;
+const MAX_PENDING_TRANSLATE = 4;
+const MAX_PENDING_TTS = 2;
 const LOCAL_STT_TIMEOUT_MS = 20_000;
+const LOCAL_INTERIM_TIMEOUT_MS = 6_000;
 const LOCAL_TRANSLATE_TIMEOUT_MS = 15_000;
+const LOCAL_TTS_TIMEOUT_MS = 15_000;
+const MAX_LOCAL_AUDIO_PAYLOAD = MAX_AUDIO_FRAME_BYTES - 512;
 
-export const WHISPER_LARGE_TURBO_MODEL: WhisperModelId =
-  "onnx-community/whisper-large-v3-turbo";
-export const WHISPER_SMALL_MODEL: WhisperModelId =
-  "onnx-community/whisper-small";
+export const BROWSER_PRESETS: Record<
+  BrowserPreset,
+  {
+    whisperModel: WhisperModelId;
+    translatorEngine: BrowserTranslatorEngine;
+    sttLabel: string;
+    translatorLabel: string;
+  }
+> = {
+  balanced: {
+    whisperModel: "onnx-community/whisper-large-v3-turbo",
+    translatorEngine: "hymt",
+    sttLabel: "Whisper Turbo",
+    translatorLabel: "HY-MT1.5",
+  },
+  accurate: {
+    whisperModel: "onnx-community/whisper-large-v3-ONNX",
+    translatorEngine: "qwen3",
+    sttLabel: "Whisper Large-v3",
+    translatorLabel: "Qwen3-4B",
+  },
+};
 
 const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
-  sttOverride: "inherit",
-  translateOverride: "inherit",
+  browserPreset: "balanced",
   rawAudio: false,
-  browserSttEngine: "whisper",
-  whisperModel: "auto",
-  browserTranslator: "auto",
+  voiceEnabled: true,
+  voiceId: DEFAULT_VOICE_ID,
+  sermonTopic: "",
+  glossary: "",
   localSttUrl: "http://localhost:8081/v1",
-  localSttModel: "whisper-large-v3-turbo",
+  localSttModel: "whisper-large-v3",
   localTranslateUrl: "http://localhost:8080/v1",
   localTranslateModel: "",
-  cloudProvider: "openai",
-  cloudSttModel: CLOUD_PROVIDERS.openai.sttModel,
-  cloudTranslateModel: CLOUD_PROVIDERS.openai.translateModel,
-  glossary: "",
+  localTtsUrl: "",
+  localTtsModel: "",
+  localTtsVoice: "",
 };
 
-const VALID_MODES = new Set<string>(["browser", "local", "cloud"]);
-const VALID_OVERRIDES = new Set<string>([
-  "inherit",
-  "browser",
-  "local",
-  "cloud",
-]);
-const VALID_WHISPER = new Set<string>([
-  "auto",
-  "onnx-community/whisper-large-v3-turbo",
-  "onnx-community/whisper-small",
-  "onnx-community/whisper-base",
-  "onnx-community/whisper-tiny",
-]);
-const VALID_BROWSER_TRANSLATORS = new Set<string>(["auto", "hymt", "fast"]);
-const VALID_CLOUD_PROVIDERS = new Set<string>([
-  "server",
-  ...Object.keys(CLOUD_PROVIDERS),
-]);
+const VALID_VOICE_IDS = new Set<string>(SUPERTONIC_VOICES.map((v) => v.id));
 
 function readString(value: unknown, fallback: string, maxLen = 256): string {
   return typeof value === "string" ? value.slice(0, maxLen) : fallback;
 }
 
-function parseSettingsRecord(parsed: Record<string, unknown>): HostAiSettings {
-  return {
-    mode: VALID_MODES.has(String(parsed.mode))
-      ? (parsed.mode as AiMode)
-      : DEFAULT_HOST_AI_SETTINGS.mode,
-    sttOverride: VALID_OVERRIDES.has(String(parsed.sttOverride))
-      ? (parsed.sttOverride as StageOverride)
-      : DEFAULT_HOST_AI_SETTINGS.sttOverride,
-    translateOverride: VALID_OVERRIDES.has(String(parsed.translateOverride))
-      ? (parsed.translateOverride as StageOverride)
-      : DEFAULT_HOST_AI_SETTINGS.translateOverride,
-    rawAudio: parsed.rawAudio === true,
-    browserSttEngine:
-      parsed.browserSttEngine === "webspeech" ? "webspeech" : "whisper",
-    whisperModel: VALID_WHISPER.has(String(parsed.whisperModel))
-      ? (parsed.whisperModel as WhisperModelChoice)
-      : DEFAULT_HOST_AI_SETTINGS.whisperModel,
-    browserTranslator: VALID_BROWSER_TRANSLATORS.has(
-      String(parsed.browserTranslator),
-    )
-      ? (parsed.browserTranslator as BrowserTranslatorMode)
-      : DEFAULT_HOST_AI_SETTINGS.browserTranslator,
-    localSttUrl: readString(
-      parsed.localSttUrl,
-      DEFAULT_HOST_AI_SETTINGS.localSttUrl,
-    ),
-    localSttModel: readString(
-      parsed.localSttModel,
-      DEFAULT_HOST_AI_SETTINGS.localSttModel,
-      128,
-    ),
-    localTranslateUrl: readString(
-      parsed.localTranslateUrl,
-      DEFAULT_HOST_AI_SETTINGS.localTranslateUrl,
-    ),
-    localTranslateModel: readString(
-      parsed.localTranslateModel,
-      DEFAULT_HOST_AI_SETTINGS.localTranslateModel,
-      128,
-    ),
-    cloudProvider: VALID_CLOUD_PROVIDERS.has(String(parsed.cloudProvider))
-      ? (parsed.cloudProvider as CloudProviderId)
-      : DEFAULT_HOST_AI_SETTINGS.cloudProvider,
-    cloudSttModel: readString(
-      parsed.cloudSttModel,
-      DEFAULT_HOST_AI_SETTINGS.cloudSttModel,
-      128,
-    ),
-    cloudTranslateModel: readString(
-      parsed.cloudTranslateModel,
-      DEFAULT_HOST_AI_SETTINGS.cloudTranslateModel,
-      128,
-    ),
-    glossary: readString(parsed.glossary, "", MAX_GLOSSARY_LENGTH),
-  };
-}
-
-function migrateLegacyV1Settings(
-  parsed: Record<string, unknown>,
-): HostAiSettings {
-  const settings = parseSettingsRecord(parsed);
-  if (settings.whisperModel === "onnx-community/whisper-base") {
-    settings.whisperModel = "auto";
-  }
-  const untouchedOldLocalPair =
-    settings.localSttUrl === "http://localhost:8080/v1" &&
-    settings.localTranslateUrl === "http://localhost:11434/v1";
-  if (untouchedOldLocalPair) {
-    settings.localSttUrl = DEFAULT_HOST_AI_SETTINGS.localSttUrl;
-    settings.localTranslateUrl = DEFAULT_HOST_AI_SETTINGS.localTranslateUrl;
-    if (settings.localTranslateModel === "qwen2.5:7b") {
-      settings.localTranslateModel = "";
-    }
-  } else if (
-    settings.localTranslateUrl === "http://localhost:11434/v1" &&
-    settings.localTranslateModel === "qwen2.5:7b" &&
-    settings.localSttUrl !== "http://localhost:8080/v1"
-  ) {
-    settings.localTranslateUrl = DEFAULT_HOST_AI_SETTINGS.localTranslateUrl;
-    settings.localTranslateModel = "";
-  }
-  if (
-    settings.cloudProvider === "openai" &&
-    settings.cloudSttModel === "gpt-4o-mini-transcribe"
-  ) {
-    settings.cloudSttModel = CLOUD_PROVIDERS.openai.sttModel;
-  } else if (
-    settings.cloudProvider === "groq" &&
-    settings.cloudSttModel === "whisper-large-v3-turbo"
-  ) {
-    settings.cloudSttModel = CLOUD_PROVIDERS.groq.sttModel;
-  } else if (
-    settings.cloudProvider === "gemini" &&
-    settings.cloudSttModel === ""
-  ) {
-    settings.cloudSttModel = CLOUD_PROVIDERS.gemini.sttModel;
-  }
-  return settings;
-}
-
 export function loadHostAiSettings(): HostAiSettings {
   try {
-    const rawV2 = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (rawV2) {
-      return parseSettingsRecord(JSON.parse(rawV2) as Record<string, unknown>);
-    }
-    const rawV1 = localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY);
-    if (rawV1) {
-      const migrated = migrateLegacyV1Settings(
-        JSON.parse(rawV1) as Record<string, unknown>,
-      );
-      saveHostAiSettings(migrated);
-      return migrated;
-    }
-    return { ...DEFAULT_HOST_AI_SETTINGS };
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_HOST_AI_SETTINGS };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      mode: parsed.mode === "local" ? "local" : "browser",
+      browserPreset:
+        parsed.browserPreset === "accurate" ? "accurate" : "balanced",
+      rawAudio: parsed.rawAudio === true,
+      voiceEnabled: parsed.voiceEnabled !== false,
+      voiceId: VALID_VOICE_IDS.has(String(parsed.voiceId))
+        ? (parsed.voiceId as SupertonicVoiceId)
+        : DEFAULT_VOICE_ID,
+      sermonTopic: readString(parsed.sermonTopic, "", MAX_TOPIC_LENGTH),
+      glossary: readString(parsed.glossary, "", MAX_GLOSSARY_LENGTH),
+      localSttUrl: readString(
+        parsed.localSttUrl,
+        DEFAULT_HOST_AI_SETTINGS.localSttUrl,
+      ),
+      localSttModel: readString(
+        parsed.localSttModel,
+        DEFAULT_HOST_AI_SETTINGS.localSttModel,
+        128,
+      ),
+      localTranslateUrl: readString(
+        parsed.localTranslateUrl,
+        DEFAULT_HOST_AI_SETTINGS.localTranslateUrl,
+      ),
+      localTranslateModel: readString(
+        parsed.localTranslateModel,
+        DEFAULT_HOST_AI_SETTINGS.localTranslateModel,
+        128,
+      ),
+      localTtsUrl: readString(
+        parsed.localTtsUrl,
+        DEFAULT_HOST_AI_SETTINGS.localTtsUrl,
+      ),
+      localTtsModel: readString(
+        parsed.localTtsModel,
+        DEFAULT_HOST_AI_SETTINGS.localTtsModel,
+        128,
+      ),
+      localTtsVoice: readString(
+        parsed.localTtsVoice,
+        DEFAULT_HOST_AI_SETTINGS.localTtsVoice,
+        128,
+      ),
+    };
   } catch {
     return { ...DEFAULT_HOST_AI_SETTINGS };
   }
@@ -245,98 +191,8 @@ export function saveHostAiSettings(settings: HostAiSettings): void {
   }
 }
 
-export function loadCloudByokKey(): string {
-  try {
-    return sessionStorage.getItem(BYOK_STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function saveCloudByokKey(key: string): void {
-  try {
-    if (key.trim()) {
-      sessionStorage.setItem(BYOK_STORAGE_KEY, key.trim());
-    } else {
-      sessionStorage.removeItem(BYOK_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore sessionStorage restrictions.
-  }
-}
-
-export function resolveEffectiveEngines(settings: HostAiSettings): {
-  stt: AiMode;
-  translate: AiMode;
-} {
-  return {
-    stt:
-      settings.sttOverride === "inherit" ? settings.mode : settings.sttOverride,
-    translate:
-      settings.translateOverride === "inherit"
-        ? settings.mode
-        : settings.translateOverride,
-  };
-}
-
-export function resolveWhisperModel(
-  choice: WhisperModelChoice,
-  hasWebGpu: boolean,
-): WhisperModelId {
-  if (choice === "auto") {
-    return hasWebGpu ? WHISPER_LARGE_TURBO_MODEL : WHISPER_SMALL_MODEL;
-  }
-  if (choice === WHISPER_LARGE_TURBO_MODEL && !hasWebGpu) {
-    return WHISPER_SMALL_MODEL;
-  }
-  return choice;
-}
-
-export function resolveUseHyMt(
-  mode: BrowserTranslatorMode,
-  caps: { hasWebGpu: boolean; highMemoryGpu: boolean },
-): boolean {
-  if (mode === "fast") return false;
-  if (mode === "hymt") return caps.hasWebGpu;
-  return caps.highMemoryGpu;
-}
-
-export function shouldEnableInterim(
-  settings: HostAiSettings,
-  hasWebGpu = false,
-): boolean {
-  const { stt } = resolveEffectiveEngines(settings);
-  return (
-    stt === "browser" &&
-    settings.browserSttEngine === "whisper" &&
-    resolveWhisperModel(settings.whisperModel, hasWebGpu) !==
-      WHISPER_LARGE_TURBO_MODEL
-  );
-}
-
-export async function fetchCloudConfig(): Promise<CloudServerConfig> {
-  try {
-    const res = await fetch("/api/ai/config");
-    if (!res.ok) throw new Error("config fetch failed");
-    const data = (await res.json()) as Partial<CloudServerConfig>;
-    return {
-      serverCloudEnabled: data.serverCloudEnabled === true,
-      defaultSttModel:
-        typeof data.defaultSttModel === "string"
-          ? data.defaultSttModel
-          : CLOUD_PROVIDERS.openai.sttModel,
-      defaultTranslateModel:
-        typeof data.defaultTranslateModel === "string"
-          ? data.defaultTranslateModel
-          : CLOUD_PROVIDERS.openai.translateModel,
-    };
-  } catch {
-    return {
-      serverCloudEnabled: false,
-      defaultSttModel: CLOUD_PROVIDERS.openai.sttModel,
-      defaultTranslateModel: CLOUD_PROVIDERS.openai.translateModel,
-    };
-  }
+export function shouldEnableInterim(settings: HostAiSettings): boolean {
+  return settings.mode === "local" || settings.browserPreset === "balanced";
 }
 
 export async function testLocalEndpoint(
@@ -378,23 +234,9 @@ export async function testLocalEndpoint(
     return {
       ok: false,
       message:
-        "Unreachable or blocked by CORS. Enable --cors (whisper.cpp) or CORS headers (llama-server).",
+        "Unreachable or blocked by CORS. Enable CORS headers on your local server.",
     };
   }
-}
-
-function buildCloudHeaders(
-  auth: HostAuthHeaders,
-  byokKey: string,
-  contentType?: string,
-): Record<string, string> {
-  const headers: Record<string, string> = {
-    "x-room-id": auth.roomId,
-    "x-host-token": auth.tokenHash,
-  };
-  if (byokKey.trim()) headers["x-cloud-api-key"] = byokKey.trim();
-  if (contentType) headers["content-type"] = contentType;
-  return headers;
 }
 
 async function readErrorMessage(res: Response): Promise<string> {
@@ -410,125 +252,139 @@ async function readErrorMessage(res: Response): Promise<string> {
   return `HTTP ${res.status}`;
 }
 
-async function transcribeRemote(params: {
-  target: "local" | "cloud";
+async function transcribeLocal(params: {
   audio: Float32Array;
   srcLang: Lang;
   prompt: string;
   settings: HostAiSettings;
-  auth: HostAuthHeaders | null;
-  byokKey: string;
+  timeoutMs: number;
 }): Promise<string> {
-  const wav = new Blob([encodeWav16kMono(params.audio)], { type: "audio/wav" });
+  const baseUrl = validateLocalBaseUrl(params.settings.localSttUrl);
+  if (!baseUrl) {
+    throw new Error("Invalid local STT URL (use localhost or https://).");
+  }
+  const wav = new Blob([encodeWavMono(params.audio, 16_000)], {
+    type: "audio/wav",
+  });
   const form = new FormData();
   form.set("file", wav, "chunk.wav");
   form.set("language", params.srcLang);
   if (params.prompt) form.set("prompt", params.prompt);
-
-  if (params.target === "local") {
-    const baseUrl = validateLocalBaseUrl(params.settings.localSttUrl);
-    if (!baseUrl) {
-      throw new Error("Invalid local STT URL (use localhost or https://).");
-    }
-    if (params.settings.localSttModel.trim()) {
-      form.set("model", params.settings.localSttModel.trim());
-    }
-    form.set("response_format", "json");
-    const res = await fetch(`${baseUrl}/audio/transcriptions`, {
-      method: "POST",
-      body: form,
-      signal: AbortSignal.timeout(LOCAL_STT_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(await readErrorMessage(res));
-    const data = (await res.json()) as { text?: unknown };
-    return typeof data.text === "string" ? data.text.trim() : "";
+  if (params.settings.localSttModel.trim()) {
+    form.set("model", params.settings.localSttModel.trim());
   }
-
-  if (!params.auth) {
-    throw new Error("Start service first to authenticate Cloud Backup.");
-  }
-  form.set("provider", params.settings.cloudProvider);
-  if (params.settings.cloudSttModel.trim()) {
-    form.set("model", params.settings.cloudSttModel.trim());
-  }
-  const res = await fetch("/api/ai/transcribe", {
+  form.set("response_format", "json");
+  const res = await fetch(`${baseUrl}/audio/transcriptions`, {
     method: "POST",
-    headers: buildCloudHeaders(params.auth, params.byokKey),
     body: form,
-    signal: AbortSignal.timeout(LOCAL_STT_TIMEOUT_MS),
+    signal: AbortSignal.timeout(params.timeoutMs),
   });
   if (!res.ok) throw new Error(await readErrorMessage(res));
   const data = (await res.json()) as { text?: unknown };
   return typeof data.text === "string" ? data.text.trim() : "";
 }
 
-async function translateRemote(params: {
-  target: "local" | "cloud";
+async function translateLocal(params: {
   text: string;
   srcLang: Lang;
   tgtLang: Lang;
   context: readonly TranslationContextItem[];
   settings: HostAiSettings;
-  auth: HostAuthHeaders | null;
-  byokKey: string;
 }): Promise<string> {
-  if (params.target === "local") {
-    const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
-    if (!baseUrl) {
-      throw new Error(
-        "Invalid local translation URL (use localhost or https://).",
-      );
-    }
-    const model = params.settings.localTranslateModel.trim();
-    const res = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        ...(model ? { model } : {}),
-        messages: buildSermonTranslationMessages({
-          text: params.text,
-          srcLang: params.srcLang,
-          tgtLang: params.tgtLang,
-          context: params.context,
-          glossary: params.settings.glossary,
-        }),
-        temperature: 0.1,
-        max_tokens: 512,
-        chat_template_kwargs: { enable_thinking: false },
-      }),
-      signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(await readErrorMessage(res));
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-    };
-    const content = data.choices?.[0]?.message?.content;
-    return typeof content === "string" ? stripThinkingTags(content) : "";
+  const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
+  if (!baseUrl) {
+    throw new Error(
+      "Invalid local translation URL (use localhost or https://).",
+    );
   }
-
-  if (!params.auth) {
-    throw new Error("Start service first to authenticate Cloud Backup.");
-  }
-  const res = await fetch("/api/ai/translate", {
+  const model = params.settings.localTranslateModel.trim();
+  const res = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
-    headers: buildCloudHeaders(params.auth, params.byokKey, "application/json"),
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      provider: params.settings.cloudProvider,
-      model: params.settings.cloudTranslateModel.trim() || undefined,
-      srcLang: params.srcLang,
-      tgtLang: params.tgtLang,
-      text: params.text,
-      context: params.context,
-      glossary: params.settings.glossary,
+      ...(model ? { model } : {}),
+      messages: buildSermonTranslationMessages({
+        text: params.text,
+        srcLang: params.srcLang,
+        tgtLang: params.tgtLang,
+        context: params.context,
+        glossary: params.settings.glossary,
+        topic: params.settings.sermonTopic,
+      }),
+      temperature: 0.1,
+      max_tokens: 512,
+      chat_template_kwargs: { enable_thinking: false },
     }),
     signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(await readErrorMessage(res));
-  const data = (await res.json()) as { text?: unknown };
-  return typeof data.text === "string" ? stripThinkingTags(data.text) : "";
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: unknown } }>;
+  };
+  const content = data.choices?.[0]?.message?.content;
+  return typeof content === "string" ? stripThinkingTags(content) : "";
 }
 
-interface PipelineSegmentResult {
+export async function synthesizeLocalAudio(
+  text: string,
+  settings: HostAiSettings,
+): Promise<{ codec: "mp3" | "mp4"; payload: Uint8Array }> {
+  const baseUrl = validateLocalBaseUrl(settings.localTtsUrl);
+  if (!baseUrl) {
+    throw new Error("Invalid local TTS URL (use localhost or https://).");
+  }
+  const model = settings.localTtsModel.trim();
+  const voice = settings.localTtsVoice.trim();
+  const res = await fetch(`${baseUrl}/audio/speech`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      ...(model ? { model } : {}),
+      ...(voice ? { voice } : {}),
+      input: text,
+      response_format: "mp3",
+    }),
+    signal: AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res));
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_LOCAL_AUDIO_PAYLOAD) {
+    throw new Error("Local TTS audio clip is empty or exceeds frame limit.");
+  }
+  const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+  return {
+    codec:
+      contentType.includes("mp4") || contentType.includes("aac")
+        ? "mp4"
+        : "mp3",
+    payload: bytes,
+  };
+}
+
+export async function synthesizeBrowserAudioFrame(
+  segmentId: string,
+  text: string,
+  lang: Lang,
+  voice: SupertonicVoiceId,
+): Promise<ArrayBuffer | null> {
+  const { audio, sampleRate } = await ttsClient.speak(text, lang, voice, 1);
+  if (audio.length === 0) return null;
+  const downsampled = sampleRate >= 40_000 ? downsampleHalf(audio) : audio;
+  const outRate =
+    sampleRate >= 40_000 ? Math.round(sampleRate / 2) : sampleRate;
+  const adpcm = encodeImaAdpcm(downsampled);
+  const header: AudioFrameHeader = {
+    segmentId,
+    lang,
+    codec: "adpcm",
+    sampleRate: outRate,
+    sampleCount: downsampled.length,
+  };
+  return packAudioFrame(header, adpcm);
+}
+
+export interface PipelineSegmentResult {
+  id: string;
   srcLang: Lang;
   tgtLang: Lang;
   sourceText: string;
@@ -538,11 +394,8 @@ interface PipelineSegmentResult {
 
 interface PipelineCallbacks {
   getSettings: () => HostAiSettings;
-  getAuth: () => HostAuthHeaders | null;
-  getByokKey: () => string;
-  hasWebGpu: () => boolean;
-  hasHighMemoryGpu?: () => boolean;
   onPublish: (segment: PipelineSegmentResult) => void;
+  onPublishAudio?: (frame: ArrayBuffer) => void;
   onFallback: (event: FallbackEvent) => void;
   onError: (message: string) => void;
 }
@@ -552,196 +405,19 @@ interface PendingJob {
   onDrop?: () => void;
 }
 
-export class HostSpeechPipeline {
+class SerialQueue {
   private pending: PendingJob[] = [];
   private running = false;
-  private context: TranslationContextItem[] = [];
-  private lastSourceText = "";
-  private lastDirection: Direction | null = null;
-  private fallbackStages = new Set<"stt" | "translate">();
-  private readonly callbacks: PipelineCallbacks;
+  private readonly maxPending: number;
+  private readonly onError: (message: string) => void;
 
-  constructor(callbacks: PipelineCallbacks) {
-    this.callbacks = callbacks;
+  constructor(maxPending: number, onError: (message: string) => void) {
+    this.maxPending = maxPending;
+    this.onError = onError;
   }
 
-  clearFallback(stage?: "stt" | "translate"): void {
-    if (stage) {
-      this.fallbackStages.delete(stage);
-    } else {
-      this.fallbackStages.clear();
-    }
-  }
-
-  resetContext(): void {
-    this.context = [];
-    this.lastSourceText = "";
-    this.lastDirection = null;
-  }
-
-  seedContext(items: readonly TranslationContextItem[]): void {
-    this.context = items.slice(-MAX_CONTEXT_SEGMENTS);
-    this.lastSourceText = this.context.at(-1)?.sourceText ?? "";
-  }
-
-  private hasCloudSttModel(settings: HostAiSettings): boolean {
-    if (settings.cloudSttModel.trim()) return true;
-    return settings.cloudProvider === "server";
-  }
-
-  private async runStt(
-    audio: Float32Array,
-    direction: Direction,
-    settings: HostAiSettings,
-  ): Promise<string> {
-    const { srcLang } = resolveDirection(direction);
-    const { stt } = resolveEffectiveEngines(settings);
-    const prompt = buildSermonSttPrompt(
-      srcLang,
-      settings.glossary,
-      this.lastSourceText,
-    );
-
-    if (
-      !this.fallbackStages.has("stt") &&
-      (stt === "local" || (stt === "cloud" && this.hasCloudSttModel(settings)))
-    ) {
-      try {
-        return await transcribeRemote({
-          target: stt,
-          audio,
-          srcLang,
-          prompt,
-          settings,
-          auth: this.callbacks.getAuth(),
-          byokKey: this.callbacks.getByokKey(),
-        });
-      } catch (err) {
-        this.fallbackStages.add("stt");
-        this.callbacks.onFallback({
-          stage: "stt",
-          from: stt,
-          message: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
-    const { text } = await aiClient.transcribe(
-      resolveWhisperModel(settings.whisperModel, this.callbacks.hasWebGpu()),
-      audio,
-      direction,
-      prompt,
-    );
-    return text;
-  }
-
-  private async runTranslate(
-    text: string,
-    srcLang: Lang,
-    tgtLang: Lang,
-    settings: HostAiSettings,
-  ): Promise<{ text: string; backendLabel: string }> {
-    if (srcLang === tgtLang) {
-      return { text, backendLabel: "Passthrough" };
-    }
-    const { translate } = resolveEffectiveEngines(settings);
-    if (
-      !this.fallbackStages.has("translate") &&
-      (translate === "local" || translate === "cloud")
-    ) {
-      try {
-        const translated = await translateRemote({
-          target: translate,
-          text,
-          srcLang,
-          tgtLang,
-          context: this.context,
-          settings,
-          auth: this.callbacks.getAuth(),
-          byokKey: this.callbacks.getByokKey(),
-        });
-        if (translated) {
-          return {
-            text: translated,
-            backendLabel: translate === "local" ? "Local LLM" : "Cloud LLM",
-          };
-        }
-        throw new Error("Empty translation response.");
-      } catch (err) {
-        this.fallbackStages.add("translate");
-        this.callbacks.onFallback({
-          stage: "translate",
-          from: translate,
-          message: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
-    const hasWebGpu = this.callbacks.hasWebGpu();
-    const preferHyMt = resolveUseHyMt(settings.browserTranslator, {
-      hasWebGpu,
-      highMemoryGpu: this.callbacks.hasHighMemoryGpu?.() ?? false,
-    });
-    const result = await translator.translate(text, srcLang, tgtLang, {
-      preferHyMt,
-      hasWebGpu,
-      context: this.context,
-      glossary: settings.glossary,
-    });
-    const backendLabel =
-      result.backend === "hymt-webgpu"
-        ? "HY-MT1.5"
-        : result.backend === "chrome-builtin"
-          ? "Chrome Built-in"
-          : "NLLB-200";
-    return {
-      text: result.text,
-      backendLabel,
-    };
-  }
-
-  private async translateAndEmit(
-    sourceText: string,
-    direction: Direction,
-    isActive: () => boolean,
-  ): Promise<boolean> {
-    if (this.lastDirection && this.lastDirection !== direction) {
-      this.resetContext();
-    }
-    this.lastDirection = direction;
-
-    const settings = this.callbacks.getSettings();
-    const { srcLang, tgtLang } = resolveDirection(direction);
-    const boundedSource = sourceText.trim().slice(0, MAX_TEXT_LENGTH);
-    if (!boundedSource || !isActive()) return false;
-
-    const { text: translatedText, backendLabel } = await this.runTranslate(
-      boundedSource,
-      srcLang,
-      tgtLang,
-      settings,
-    );
-    if (!isActive()) return false;
-
-    const boundedTarget = translatedText.trim().slice(0, MAX_TEXT_LENGTH);
-    this.context = [
-      ...this.context,
-      { sourceText: boundedSource, translatedText: boundedTarget },
-    ].slice(-MAX_CONTEXT_SEGMENTS);
-    this.lastSourceText = boundedSource;
-
-    this.callbacks.onPublish({
-      srcLang,
-      tgtLang,
-      sourceText: boundedSource,
-      translatedText: boundedTarget,
-      backendLabel,
-    });
-    return true;
-  }
-
-  private enqueue(job: PendingJob): void {
-    if (this.pending.length >= MAX_PENDING_UTTERANCES) {
+  enqueue(job: PendingJob): void {
+    if (this.pending.length >= this.maxPending) {
       this.pending.shift()?.onDrop?.();
     }
     this.pending.push(job);
@@ -758,14 +434,295 @@ export class HostSpeechPipeline {
         try {
           await next.run();
         } catch (err) {
-          this.callbacks.onError(
-            err instanceof Error ? err.message : String(err),
-          );
+          this.onError(err instanceof Error ? err.message : String(err));
         }
       }
     } finally {
       this.running = false;
     }
+  }
+}
+
+export class HostSpeechPipeline {
+  private readonly sttQueue: SerialQueue;
+  private readonly translateQueue: SerialQueue;
+  private readonly ttsQueue: SerialQueue;
+  private context: TranslationContextItem[] = [];
+  private lastSourceText = "";
+  private lastSttDirection: Direction | null = null;
+  private lastTranslateDirection: Direction | null = null;
+  private interimInFlight = false;
+  private fallbackStages = new Set<"stt" | "translate" | "tts">();
+  private readonly callbacks: PipelineCallbacks;
+
+  constructor(callbacks: PipelineCallbacks) {
+    this.callbacks = callbacks;
+    this.sttQueue = new SerialQueue(MAX_PENDING_STT, callbacks.onError);
+    this.translateQueue = new SerialQueue(
+      MAX_PENDING_TRANSLATE,
+      callbacks.onError,
+    );
+    this.ttsQueue = new SerialQueue(MAX_PENDING_TTS, callbacks.onError);
+  }
+
+  clearFallback(stage?: "stt" | "translate" | "tts"): void {
+    if (stage) {
+      this.fallbackStages.delete(stage);
+    } else {
+      this.fallbackStages.clear();
+    }
+  }
+
+  resetContext(): void {
+    this.context = [];
+    this.lastSourceText = "";
+    this.lastSttDirection = null;
+    this.lastTranslateDirection = null;
+  }
+
+  seedContext(items: readonly TranslationContextItem[]): void {
+    this.context = items.slice(-MAX_CONTEXT_SEGMENTS);
+    this.lastSourceText = this.context.at(-1)?.sourceText ?? "";
+  }
+
+  private async runStt(
+    audio: Float32Array,
+    direction: Direction,
+    settings: HostAiSettings,
+  ): Promise<string> {
+    const { srcLang } = resolveDirection(direction);
+    const prompt = buildSermonSttPrompt(
+      srcLang,
+      settings.glossary,
+      this.lastSourceText,
+      settings.sermonTopic,
+    );
+
+    if (settings.mode === "local" && !this.fallbackStages.has("stt")) {
+      try {
+        return await transcribeLocal({
+          audio,
+          srcLang,
+          prompt,
+          settings,
+          timeoutMs: LOCAL_STT_TIMEOUT_MS,
+        });
+      } catch (err) {
+        this.fallbackStages.add("stt");
+        this.callbacks.onFallback({
+          stage: "stt",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const { whisperModel } = BROWSER_PRESETS[settings.browserPreset];
+    const { text } = await sttClient.transcribe(
+      whisperModel,
+      audio,
+      direction,
+      prompt,
+    );
+    return text;
+  }
+
+  private async runTranslate(
+    text: string,
+    srcLang: Lang,
+    tgtLang: Lang,
+    settings: HostAiSettings,
+  ): Promise<{ text: string; backendLabel: string }> {
+    if (srcLang === tgtLang) {
+      return { text, backendLabel: "Passthrough" };
+    }
+    if (settings.mode === "local" && !this.fallbackStages.has("translate")) {
+      try {
+        const translated = await translateLocal({
+          text,
+          srcLang,
+          tgtLang,
+          context: this.context,
+          settings,
+        });
+        if (translated) {
+          return { text: translated, backendLabel: "Local LLM" };
+        }
+        throw new Error("Empty translation response.");
+      } catch (err) {
+        this.fallbackStages.add("translate");
+        this.callbacks.onFallback({
+          stage: "translate",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const preset = BROWSER_PRESETS[settings.browserPreset];
+    const result = await translateClient.translate(
+      preset.translatorEngine,
+      text,
+      srcLang,
+      tgtLang,
+      {
+        context: this.context,
+        glossary: settings.glossary,
+        topic: settings.sermonTopic,
+      },
+    );
+    return { text: result.text, backendLabel: preset.translatorLabel };
+  }
+
+  private enqueueTts(
+    segmentId: string,
+    text: string,
+    lang: Lang,
+    isActive: () => boolean,
+  ): void {
+    const onPublishAudio = this.callbacks.onPublishAudio;
+    if (!onPublishAudio) return;
+    this.ttsQueue.enqueue({
+      run: async () => {
+        if (!isActive()) return;
+        const settings = this.callbacks.getSettings();
+        if (!settings.voiceEnabled) return;
+
+        let frame: ArrayBuffer | null = null;
+        const useLocalTts =
+          settings.mode === "local" &&
+          Boolean(settings.localTtsUrl.trim()) &&
+          !this.fallbackStages.has("tts");
+
+        if (useLocalTts) {
+          try {
+            const { codec, payload } = await synthesizeLocalAudio(
+              text,
+              settings,
+            );
+            frame = packAudioFrame({ segmentId, lang, codec }, payload);
+          } catch (err) {
+            this.fallbackStages.add("tts");
+            this.callbacks.onFallback({
+              stage: "tts",
+              message: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+        if (!frame && isActive()) {
+          frame = await synthesizeBrowserAudioFrame(
+            segmentId,
+            text,
+            lang,
+            settings.voiceId,
+          );
+        }
+        if (frame && isActive()) {
+          onPublishAudio(frame);
+        }
+      },
+    });
+  }
+
+  private async translateAndEmit(
+    sourceText: string,
+    direction: Direction,
+    isActive: () => boolean,
+  ): Promise<boolean> {
+    if (
+      this.lastTranslateDirection &&
+      this.lastTranslateDirection !== direction
+    ) {
+      this.context = [];
+    }
+    this.lastTranslateDirection = direction;
+
+    const settings = this.callbacks.getSettings();
+    const { srcLang, tgtLang } = resolveDirection(direction);
+    const boundedSource = sourceText.trim().slice(0, MAX_TEXT_LENGTH);
+    if (!boundedSource || !isActive()) return false;
+
+    const { text: translatedText, backendLabel } = await this.runTranslate(
+      boundedSource,
+      srcLang,
+      tgtLang,
+      settings,
+    );
+    if (!isActive()) return false;
+
+    const boundedTarget = translatedText.trim().slice(0, MAX_TEXT_LENGTH);
+    const segmentId = crypto.randomUUID();
+    this.context = [
+      ...this.context,
+      { sourceText: boundedSource, translatedText: boundedTarget },
+    ].slice(-MAX_CONTEXT_SEGMENTS);
+
+    // Publish caption immediately so TTS latency never delays live text.
+    this.callbacks.onPublish({
+      id: segmentId,
+      srcLang,
+      tgtLang,
+      sourceText: boundedSource,
+      translatedText: boundedTarget,
+      backendLabel,
+    });
+
+    if (settings.voiceEnabled && (boundedTarget || boundedSource)) {
+      this.enqueueTts(
+        segmentId,
+        boundedTarget || boundedSource,
+        tgtLang,
+        isActive,
+      );
+    }
+    return true;
+  }
+
+  enqueueInterim(
+    audio: Float32Array,
+    direction: Direction,
+    isActive: () => boolean,
+    onInterim: (text: string) => void,
+  ): void {
+    const settings = this.callbacks.getSettings();
+    if (!shouldEnableInterim(settings) || !isActive()) return;
+    const { srcLang } = resolveDirection(direction);
+    const prompt = buildSermonSttPrompt(
+      srcLang,
+      settings.glossary,
+      this.lastSourceText,
+      settings.sermonTopic,
+    );
+
+    if (settings.mode === "local" && !this.fallbackStages.has("stt")) {
+      if (this.interimInFlight) return;
+      this.interimInFlight = true;
+      void transcribeLocal({
+        audio,
+        srcLang,
+        prompt,
+        settings,
+        timeoutMs: LOCAL_INTERIM_TIMEOUT_MS,
+      })
+        .then((text) => {
+          if (text && isActive()) onInterim(text);
+        })
+        .catch(() => {
+          // Ignore transient interim errors without latching fallback mid-utterance.
+        })
+        .finally(() => {
+          this.interimInFlight = false;
+        });
+      return;
+    }
+
+    const { whisperModel } = BROWSER_PRESETS[settings.browserPreset];
+    void sttClient
+      .transcribeInterim(whisperModel, audio, direction, prompt)
+      .then(({ text }) => {
+        if (text && isActive()) onInterim(text);
+      })
+      .catch(() => {
+        // Ignore transient interim errors without interrupting live speech.
+      });
   }
 
   enqueueAudio(
@@ -773,9 +730,14 @@ export class HostSpeechPipeline {
     direction: Direction,
     isActive: () => boolean,
   ): void {
-    this.enqueue({
+    this.sttQueue.enqueue({
       run: async () => {
         if (!isActive()) return;
+        if (this.lastSttDirection && this.lastSttDirection !== direction) {
+          this.lastSourceText = "";
+        }
+        this.lastSttDirection = direction;
+
         const settings = this.callbacks.getSettings();
         const { srcLang } = resolveDirection(direction);
         const raw = await this.runStt(audio, direction, settings);
@@ -784,23 +746,14 @@ export class HostSpeechPipeline {
         if (!cleaned) return;
         const deduped = trimBoundaryOverlap(this.lastSourceText, cleaned);
         if (!deduped) return;
-        await this.translateAndEmit(deduped, direction, isActive);
-      },
-    });
-  }
+        this.lastSourceText = deduped;
 
-  enqueueText(
-    text: string,
-    direction: Direction,
-    isActive: () => boolean,
-  ): void {
-    this.enqueue({
-      run: async () => {
-        if (!isActive()) return;
-        const { srcLang } = resolveDirection(direction);
-        const cleaned = cleanTranscriptText(text, srcLang);
-        if (!cleaned) return;
-        await this.translateAndEmit(cleaned, direction, isActive);
+        this.translateQueue.enqueue({
+          run: () =>
+            this.translateAndEmit(deduped, direction, isActive).then(
+              () => undefined,
+            ),
+        });
       },
     });
   }
@@ -810,7 +763,7 @@ export class HostSpeechPipeline {
     if (!trimmed) return false;
     let sent = false;
     await new Promise<void>((resolve, reject) => {
-      this.enqueue({
+      this.translateQueue.enqueue({
         onDrop: () => resolve(),
         run: async () => {
           try {

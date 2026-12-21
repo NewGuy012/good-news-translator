@@ -1,15 +1,24 @@
 import type { TranslationContextItem } from "../../shared/ai.ts";
 import type { Direction, Lang } from "../../shared/protocol.ts";
 import type {
-  AiCapabilities,
-  AiRequest,
-  AiResponse,
-  NeuralVoiceId,
-  TranslatorModelEngine,
+  SttRequest,
+  SttResponse,
   WhisperModelId,
-} from "../workers/ai.worker.ts";
-
-type AiProgressEvent = Extract<AiResponse, { type: "progress" }>;
+} from "../workers/stt.worker.ts";
+import type {
+  BrowserTranslatorEngine,
+  TranslateRequest,
+  TranslateResponse,
+} from "../workers/translate.worker.ts";
+import type {
+  SupertonicVoiceId,
+  TtsRequest,
+  TtsResponse,
+} from "../workers/tts.worker.ts";
+import type {
+  WebGpuCapabilities,
+  WorkerProgressMessage,
+} from "../workers/worker-utils.ts";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
@@ -20,32 +29,45 @@ interface PendingCall {
   reject: (reason: Error) => void;
 }
 
-interface QueuedJob {
+interface QueuedJob<Req> {
   id: number;
-  payload: DistributiveOmit<AiRequest, "id">;
+  payload: DistributiveOmit<Req, "id">;
   transfer: Transferable[];
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
 }
 
-class AiWorkerClient {
+class WorkerRpcClient<
+  Req extends { id: number },
+  Res extends
+    | WorkerProgressMessage
+    | { id: number; ok: true; data: unknown }
+    | { id: number; ok: false; error: string },
+> {
   private worker: Worker | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingCall>();
-  private highQueue: QueuedJob[] = [];
-  private lowJob: QueuedJob | null = null;
+  private highQueue: Array<QueuedJob<Req>> = [];
+  private lowJob: QueuedJob<Req> | null = null;
   private activeId: number | null = null;
-  private listeners = new Set<(event: AiProgressEvent) => void>();
+  private listeners = new Set<(event: WorkerProgressMessage) => void>();
+  private readonly createWorker: () => Worker;
+  private readonly label: string;
 
-  onProgress(listener: (event: AiProgressEvent) => void): () => void {
+  constructor(createWorker: () => Worker, label: string) {
+    this.createWorker = createWorker;
+    this.label = label;
+  }
+
+  onProgress(listener: (event: WorkerProgressMessage) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
   private getWorker(): Worker {
     if (this.worker) return this.worker;
-    const worker = new Worker(__AI_WORKER_URL__, { type: "module" });
-    worker.addEventListener("message", (event: MessageEvent<AiResponse>) => {
+    const worker = this.createWorker();
+    worker.addEventListener("message", (event: MessageEvent<Res>) => {
       const msg = event.data;
       if (!("id" in msg)) {
         for (const listener of this.listeners) listener(msg);
@@ -81,12 +103,12 @@ class AiWorkerClient {
       this.activeId = null;
     };
     worker.addEventListener("error", (event) => {
-      failAll(event.message || "AI worker crashed.");
+      failAll(event.message || `${this.label} worker crashed.`);
       worker.terminate();
       if (this.worker === worker) this.worker = null;
     });
     worker.addEventListener("messageerror", () => {
-      failAll("AI worker sent an unreadable message.");
+      failAll(`${this.label} worker sent an unreadable message.`);
     });
     this.worker = worker;
     return worker;
@@ -111,14 +133,14 @@ class AiWorkerClient {
     }
   }
 
-  private enqueue<T>(
-    payload: DistributiveOmit<AiRequest, "id">,
-    priority: "high" | "low",
+  call<T>(
+    payload: DistributiveOmit<Req, "id">,
+    priority: "high" | "low" = "high",
     transfer: Transferable[] = [],
   ): Promise<T> {
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      const job: QueuedJob = {
+      const job: QueuedJob<Req> = {
         id,
         payload,
         transfer,
@@ -141,23 +163,36 @@ class AiWorkerClient {
       this.pump();
     });
   }
+}
 
-  getCapabilities(): Promise<AiCapabilities> {
-    return this.enqueue({ type: "capabilities" }, "high");
-  }
+const sttRpc = new WorkerRpcClient<SttRequest, SttResponse>(
+  () => new Worker(__STT_WORKER_URL__, { type: "module" }),
+  "STT",
+);
+const translateRpc = new WorkerRpcClient<TranslateRequest, TranslateResponse>(
+  () => new Worker(__TRANSLATE_WORKER_URL__, { type: "module" }),
+  "Translate",
+);
+const ttsRpc = new WorkerRpcClient<TtsRequest, TtsResponse>(
+  () => new Worker(__TTS_WORKER_URL__, { type: "module" }),
+  "TTS",
+);
 
-  loadStt(modelId: WhisperModelId): Promise<{ ready: boolean }> {
-    return this.enqueue({ type: "load-stt", modelId }, "high");
-  }
-
-  transcribe(
+export const sttClient = {
+  onProgress: (listener: (event: WorkerProgressMessage) => void) =>
+    sttRpc.onProgress(listener),
+  getCapabilities: () =>
+    sttRpc.call<WebGpuCapabilities>({ type: "capabilities" }),
+  load: (modelId: WhisperModelId) =>
+    sttRpc.call<{ ready: boolean }>({ type: "load", modelId }),
+  transcribe: (
     modelId: WhisperModelId,
     audio: Float32Array,
     direction: Direction,
     prompt?: string,
-  ): Promise<{ text: string }> {
+  ) => {
     const copy = audio.slice();
-    return this.enqueue(
+    return sttRpc.call<{ text: string }>(
       {
         type: "transcribe",
         modelId,
@@ -168,16 +203,15 @@ class AiWorkerClient {
       "high",
       [copy.buffer],
     );
-  }
-
-  transcribeInterim(
+  },
+  transcribeInterim: (
     modelId: WhisperModelId,
     audio: Float32Array,
     direction: Direction,
     prompt?: string,
-  ): Promise<{ text: string }> {
+  ) => {
     const copy = audio.slice();
-    return this.enqueue(
+    return sttRpc.call<{ text: string }>(
       {
         type: "transcribe",
         modelId,
@@ -188,51 +222,48 @@ class AiWorkerClient {
       "low",
       [copy.buffer],
     );
-  }
+  },
+};
 
-  loadTranslator(
-    engine: TranslatorModelEngine = "nllb",
-  ): Promise<{ ready: boolean }> {
-    return this.enqueue({ type: "load-translator", engine }, "high");
-  }
-
-  translate(
+export const translateClient = {
+  onProgress: (listener: (event: WorkerProgressMessage) => void) =>
+    translateRpc.onProgress(listener),
+  load: (engine: BrowserTranslatorEngine) =>
+    translateRpc.call<{ ready: boolean }>({ type: "load", engine }),
+  translate: (
+    engine: BrowserTranslatorEngine,
     text: string,
     srcLang: Lang,
     tgtLang: Lang,
     options?: {
-      engine?: TranslatorModelEngine;
       context?: readonly TranslationContextItem[];
       glossary?: string;
+      topic?: string;
     },
-  ): Promise<{ text: string }> {
-    const engine = options?.engine ?? "nllb";
-    return this.enqueue(
-      {
-        type: "translate",
-        engine,
-        text,
-        srcLang,
-        tgtLang,
-        ...(options?.context ? { context: [...options.context] } : {}),
-        ...(options?.glossary ? { glossary: options.glossary } : {}),
-      },
-      "high",
-    );
-  }
+  ) =>
+    translateRpc.call<{ text: string }>({
+      type: "translate",
+      engine,
+      text,
+      srcLang,
+      tgtLang,
+      ...(options?.context ? { context: [...options.context] } : {}),
+      ...(options?.glossary ? { glossary: options.glossary } : {}),
+      ...(options?.topic ? { topic: options.topic } : {}),
+    }),
+};
 
-  loadTts(): Promise<{ ready: boolean }> {
-    return this.enqueue({ type: "load-tts" }, "high");
-  }
-
-  speak(
-    text: string,
-    lang: Lang,
-    voice: NeuralVoiceId,
-    speed: number,
-  ): Promise<{ audio: Float32Array; sampleRate: number }> {
-    return this.enqueue({ type: "speak", text, lang, voice, speed }, "high");
-  }
-}
-
-export const aiClient = new AiWorkerClient();
+export const ttsClient = {
+  onProgress: (listener: (event: WorkerProgressMessage) => void) =>
+    ttsRpc.onProgress(listener),
+  load: (voice?: SupertonicVoiceId) =>
+    ttsRpc.call<{ ready: boolean }>({ type: "load", voice }),
+  speak: (text: string, lang: Lang, voice: SupertonicVoiceId, speed = 1) =>
+    ttsRpc.call<{ audio: Float32Array; sampleRate: number }>({
+      type: "speak",
+      text,
+      lang,
+      voice,
+      speed,
+    }),
+};

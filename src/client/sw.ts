@@ -3,7 +3,7 @@
 const CACHE_PREFIX = "gnt-shell-";
 const CACHE_NAME = __SW_CACHE_NAME__;
 const HASHED_ASSET_PATTERN =
-  /^\/(?:app|ai\.worker|vad\.worker|pcm-worklet|chunk)-.+\.(?:js|css)$/;
+  /^\/(?:app|stt\.worker|translate\.worker|tts\.worker|vad\.worker|pcm-worklet|chunk)-.+\.(?:js|css)$/;
 const SHELL_URLS = [
   "/",
   "/manifest.webmanifest",
