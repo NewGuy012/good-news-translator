@@ -16,7 +16,6 @@ export interface Strings {
   hostRoomLabel: string;
   hostPasscodeLabel: string;
   hostPasscodePlaceholder: string;
-  randomRoomButton: string;
   invalidRoomError: string;
   onDeviceNote: string;
   liveBadge: string;
@@ -156,16 +155,15 @@ export interface Strings {
   licensesColName: string;
   licensesColCreator: string;
   licensesColLicense: string;
-  licensesBrowserNote: string;
 }
 
 const EN: Strings = {
   appName: "Good News Translator",
   homeSubtitle: "Korean ↔ English live sermon audio & captions",
-  servicesHeading: "Services",
+  servicesHeading: "Room Presets",
   roomStandby: "Ready to join",
-  codeJoinLabel: "Or join with a room code",
-  roomCodePlaceholder: "Enter room code",
+  codeJoinLabel: "Or enter Room ID manually",
+  roomCodePlaceholder: "Enter Room ID",
   joinButton: "Join",
   navJoin: "Join",
   navHost: "Host",
@@ -176,7 +174,6 @@ const EN: Strings = {
   hostRoomLabel: "Room ID",
   hostPasscodeLabel: "Host passcode",
   hostPasscodePlaceholder: "Enter room or booth passcode",
-  randomRoomButton: "Random",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   onDeviceNote:
     "STT, translation, and Supertonic 3 TTS run locally on the AV booth computer — no cloud API keys or phone downloads needed.",
@@ -326,16 +323,14 @@ const EN: Strings = {
   licensesColName: "Name",
   licensesColCreator: "Creator",
   licensesColLicense: "License",
-  licensesBrowserNote:
-    "ONNX ports by onnx-community. HY-MT1.5 uses Tencent Hunyuan Community terms; Supertonic 3 uses OpenRAIL-M. Device voices follow browser/OS terms.",
 };
 
 const KO: Strings = {
   appName: "Good News Translator",
   homeSubtitle: "한국어 ↔ 영어 실시간 설교 음성·자막 통역",
-  servicesHeading: "예배실",
+  servicesHeading: "방 프리셋",
   roomStandby: "입장 가능",
-  codeJoinLabel: "또는 방 코드로 참여",
+  codeJoinLabel: "또는 방 코드 직접 입력",
   roomCodePlaceholder: "방 코드 입력",
   joinButton: "참여",
   navJoin: "참여",
@@ -347,7 +342,6 @@ const KO: Strings = {
   hostRoomLabel: "방 코드",
   hostPasscodeLabel: "진행자 암호",
   hostPasscodePlaceholder: "방 또는 방송실 암호 입력",
-  randomRoomButton: "무작위",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   onDeviceNote:
     "음성 인식·번역·Supertonic 3 음성은 방송실 컴퓨터에서 로컬로 실행됩니다. 클라우드 API 키나 성도 기기 다운로드가 필요 없습니다.",
@@ -499,8 +493,6 @@ const KO: Strings = {
   licensesColName: "이름",
   licensesColCreator: "제작",
   licensesColLicense: "라이선스",
-  licensesBrowserNote:
-    "ONNX 포팅: onnx-community. HY-MT1.5는 Tencent Hunyuan 커뮤니티, Supertonic 3는 OpenRAIL-M 조건을 따릅니다. 기기 음성은 브라우저/OS 약관을 따릅니다.",
 };
 
 const STORAGE_KEY = "gnt-ui-lang";

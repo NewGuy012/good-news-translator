@@ -17,7 +17,6 @@ import {
   SUPPORTED_LANGUAGES,
   type TranscriptSegment,
   formatDirectionLabel,
-  generateRoomId,
   hashHostToken,
   isHexHash,
   normalizeRoomId,
@@ -1516,27 +1515,27 @@ export function HostView({
       {!live ? (
         <main className="page-shell host-shell-setup">
           <div className="room-header no-print">
-            <div className="room-title-group">
-              <div>
-                <span className="eyebrow">{strings.hostConsoleTitle}</span>
-                <h1 className="room-code-title">/{activeRoomId}</h1>
+            <div className="room-header-top">
+              <h1 className="room-title">{strings.hostConsoleTitle}</h1>
+              <div className="room-badges">
+                <span className={badgeClass}>{badgeText}</span>
+                {authSession ? (
+                  <span className="pill-meta">
+                    {strings.listenersCount(listenerCount)}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn-chip"
+                  onClick={() => setShowQr(true)}
+                >
+                  {strings.shareRoom}
+                </button>
               </div>
             </div>
-            <div className="room-badges">
-              <span className={badgeClass}>{badgeText}</span>
-              {authSession ? (
-                <span className="pill-meta">
-                  {strings.listenersCount(listenerCount)}
-                </span>
-              ) : null}
-              <button
-                type="button"
-                className="btn-chip"
-                onClick={() => setShowQr(true)}
-              >
-                {strings.shareRoom}
-              </button>
-            </div>
+            <p className="room-id-meta">
+              {strings.hostRoomLabel}: /{activeRoomId}
+            </p>
           </div>
 
           {banners}
@@ -1585,27 +1584,18 @@ export function HostView({
 
                 <div className="field-row">
                   <label htmlFor="host-room">{strings.hostRoomLabel}</label>
-                  <div className="input-with-btn">
-                    <input
-                      id="host-room"
-                      type="text"
-                      value={roomInput}
-                      onChange={(event) =>
-                        handleRoomInputChange(event.target.value)
-                      }
-                      placeholder={DEFAULT_ROOM_ID}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                    />
-                    <button
-                      type="button"
-                      className="btn-chip"
-                      onClick={() => handleRoomInputChange(generateRoomId())}
-                    >
-                      {strings.randomRoomButton}
-                    </button>
-                  </div>
+                  <input
+                    id="host-room"
+                    type="text"
+                    value={roomInput}
+                    onChange={(event) =>
+                      handleRoomInputChange(event.target.value)
+                    }
+                    placeholder={DEFAULT_ROOM_ID}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
                 </div>
 
                 <div className="field-row">

@@ -1,31 +1,32 @@
 :root {
   color-scheme: light dark;
   --bg: #ffffff;
-  --surface: #f6f8fa;
+  --surface: #edf2f7;
   --surface-raised: #ffffff;
-  --surface-subtle: #eef2f6;
-  --border: rgba(15, 23, 42, 0.09);
-  --border-strong: rgba(15, 23, 42, 0.16);
+  --surface-subtle: #e2e8f0;
+  --control-nested-bg: var(--surface-raised);
+  --border: rgba(15, 23, 42, 0.15);
+  --border-strong: rgba(15, 23, 42, 0.25);
   --text: #0f172a;
-  --text-muted: #526071;
-  --text-tertiary: #738296;
-  --accent: #0284c7;
-  --accent-hover: #0369a1;
+  --text-muted: #475569;
+  --text-tertiary: #59687a;
+  --accent: #0369a1;
+  --accent-hover: #075985;
   --accent-on: #ffffff;
-  --accent-text: #0369a1;
-  --accent-soft: rgba(2, 132, 199, 0.1);
-  --live: #16a34a;
-  --live-soft: rgba(22, 163, 74, 0.12);
-  --warn: #d97706;
-  --warn-soft: rgba(217, 119, 6, 0.12);
-  --danger: #dc2626;
-  --danger-hover: #b91c1c;
-  --danger-soft: rgba(220, 38, 38, 0.1);
+  --accent-text: #075985;
+  --accent-soft: rgba(3, 105, 161, 0.15);
+  --live: #166534;
+  --live-soft: rgba(22, 101, 52, 0.12);
+  --warn: #92400e;
+  --warn-soft: rgba(146, 64, 14, 0.12);
+  --danger: #b91c1c;
+  --danger-hover: #991b1b;
+  --danger-soft: rgba(185, 28, 28, 0.12);
   --backdrop: rgba(15, 23, 42, 0.45);
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-float:
     0 12px 32px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
-  --header-h: 56px;
+  --header-h: 48px;
 }
 
 :root[data-theme="light"] {
@@ -38,6 +39,7 @@
   --surface: #202a38;
   --surface-raised: #273344;
   --surface-subtle: #2b384b;
+  --control-nested-bg: var(--surface);
   --border: rgba(226, 232, 240, 0.11);
   --border-strong: rgba(226, 232, 240, 0.2);
   --text: #f1f5f9;
@@ -160,11 +162,12 @@ textarea {
 
 .header-nav {
   flex-shrink: 0;
+  padding: 2px;
 }
 
 .header-nav .seg-btn {
-  min-height: 30px;
-  padding: 0 14px;
+  min-height: 28px;
+  padding: 0 12px;
   font-size: 0.84rem;
 }
 
@@ -804,6 +807,54 @@ input[type="range"] {
 .service-row:hover .service-chevron {
   transform: translateX(2px);
   color: var(--text-muted);
+}
+
+.manual-join-details {
+  text-align: center;
+}
+
+.manual-join-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  transition: color 140ms ease;
+}
+
+.manual-join-summary::-webkit-details-marker {
+  display: none;
+}
+
+.manual-join-summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(45deg) translateY(-1px);
+  transition: transform 140ms ease;
+}
+
+.manual-join-details[open] .manual-join-summary::after {
+  transform: rotate(-135deg) translateY(-1px);
+}
+
+.manual-join-summary:hover {
+  color: var(--text-muted);
+}
+
+.manual-join-details .code-join-form {
+  margin-top: 10px;
+}
+
+.manual-join-details .error-text {
+  text-align: left;
 }
 
 .code-join-form {
@@ -1485,6 +1536,10 @@ input[type="range"] {
   padding: 14px 20px 16px;
 }
 
+.modal-licenses .hint-text {
+  color: var(--text);
+}
+
 .modal-licenses .modal-header {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr) 34px;
@@ -1594,7 +1649,7 @@ input[type="range"] {
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--text);
 }
 
 .licenses-section summary::-webkit-details-marker {
@@ -1615,10 +1670,6 @@ input[type="range"] {
 
 .licenses-section[open] summary::after {
   transform: rotate(-135deg) translateY(-1px);
-}
-
-.licenses-section summary:hover {
-  color: var(--text);
 }
 
 .licenses-table {
@@ -1662,12 +1713,12 @@ input[type="range"] {
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--text-tertiary);
+  color: var(--text);
   border-bottom: 1px solid var(--border);
 }
 
 .licenses-table td {
-  color: var(--text-muted);
+  color: var(--text);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1690,11 +1741,6 @@ input[type="range"] {
   text-decoration: underline;
 }
 
-.licenses-note {
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
 /* ---------- Host Console ---------- */
 
 .card-surface {
@@ -1704,34 +1750,34 @@ input[type="range"] {
   padding: 20px;
 }
 
-.eyebrow {
-  margin: 0;
-  font-size: 0.74rem;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--accent-text);
+.room-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.room-header {
+.room-header-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 12px;
 }
 
-.room-title-group {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.room-code-title {
-  margin: 2px 0 0;
-  font-size: 1.35rem;
+.room-title {
+  margin: 0;
+  font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.room-id-meta {
+  margin: 0;
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 .room-badges {
@@ -1829,9 +1875,7 @@ input[type="range"] {
 .host-ai-strip-summary {
   font-size: 0.8rem;
   color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.4;
 }
 
 .host-ai-strip .error-text {
@@ -1842,8 +1886,11 @@ input[type="range"] {
 
 .host-ai-strip-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  margin-left: auto;
   flex-shrink: 0;
 }
 
@@ -1934,6 +1981,17 @@ input[type="range"] {
   background: var(--surface);
   border: 1px solid var(--border);
   flex-shrink: 0;
+}
+
+/* Keep nested controls distinct from tinted cards in light mode without altering dark mode. */
+:where(.card-surface, .host-ai-strip, .broadcast-bar) input[type="text"],
+:where(.card-surface, .host-ai-strip, .broadcast-bar) input[type="password"],
+:where(.card-surface, .host-ai-strip, .broadcast-bar) select,
+:where(.card-surface, .host-ai-strip, .broadcast-bar) textarea,
+:where(.card-surface, .host-ai-strip, .broadcast-bar) .btn-secondary,
+:where(.card-surface, .host-ai-strip, .broadcast-bar)
+  .btn-chip:where(:not(.preset-chip-active)) {
+  background-color: var(--control-nested-bg);
 }
 
 .broadcast-primary {

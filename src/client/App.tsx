@@ -406,33 +406,36 @@ export function App() {
           </section>
 
           <section className="home-section">
-            <label htmlFor="join-room" className="section-eyebrow">
-              {strings.codeJoinLabel}
-            </label>
-            <form className="code-join-form" onSubmit={handleJoin}>
-              <input
-                id="join-room"
-                type="text"
-                value={joinInput}
-                onChange={(event) => {
-                  setJoinInput(event.target.value);
-                  if (joinError) setJoinError(null);
-                }}
-                placeholder={strings.roomCodePlaceholder}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                enterKeyHint="go"
-              />
-              <button
-                type="submit"
-                className="btn-primary"
-                disabled={!joinInput.trim()}
-              >
-                {strings.joinButton}
-              </button>
-            </form>
-            {joinError ? <p className="error-text">{joinError}</p> : null}
+            <details className="manual-join-details">
+              <summary className="manual-join-summary">
+                {strings.codeJoinLabel}
+              </summary>
+              <form className="code-join-form" onSubmit={handleJoin}>
+                <input
+                  id="join-room"
+                  type="text"
+                  aria-label={strings.codeJoinLabel}
+                  value={joinInput}
+                  onChange={(event) => {
+                    setJoinInput(event.target.value);
+                    if (joinError) setJoinError(null);
+                  }}
+                  placeholder={strings.roomCodePlaceholder}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="go"
+                />
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={!joinInput.trim()}
+                >
+                  {strings.joinButton}
+                </button>
+              </form>
+              {joinError ? <p className="error-text">{joinError}</p> : null}
+            </details>
           </section>
         </main>
       )}
@@ -583,10 +586,6 @@ export function App() {
                   </tbody>
                 </table>
               </details>
-
-              <p className="hint-text licenses-note">
-                {strings.licensesBrowserNote}
-              </p>
             </div>
           </div>
         </div>
