@@ -506,16 +506,11 @@ export function ListenerView({
       </main>
 
       <div className="listener-dock-wrap no-print">
-        {wakeLocked || skippedCount > 0 ? (
+        {skippedCount > 0 ? (
           <div className="dock-status-pills">
-            {wakeLocked ? (
-              <span className="pill-meta">{strings.wakeLockActive}</span>
-            ) : null}
-            {skippedCount > 0 ? (
-              <span className="pill-meta">
-                {strings.catchUpSkipped(skippedCount)}
-              </span>
-            ) : null}
+            <span className="pill-meta">
+              {strings.catchUpSkipped(skippedCount)}
+            </span>
           </div>
         ) : null}
 
@@ -712,6 +707,12 @@ export function ListenerView({
                     </button>
                   </div>
                 </div>
+
+                {wakeLocked ? (
+                  <div className="field-inline">
+                    <span className="pill-meta">{strings.wakeLockActive}</span>
+                  </div>
+                ) : null}
               </div>
 
               <div className="sheet-group">

@@ -47,6 +47,7 @@ export interface Strings {
   downloadTxt: string;
   downloadMd: string;
   exportTranscript: string;
+  exportShort: string;
   jumpToLive: string;
   noTranscriptYet: string;
   transcriptTitle: string;
@@ -211,6 +212,7 @@ const EN: Strings = {
   downloadTxt: "Download .txt",
   downloadMd: "Download .md",
   exportTranscript: "Export transcript",
+  exportShort: "Export",
   jumpToLive: "Jump to live",
   noTranscriptYet: "Translated lines will appear here as they are spoken.",
   transcriptTitle: "Transcript",
@@ -309,7 +311,7 @@ const EN: Strings = {
   translatorEngine: "Translator",
   clearTranscript: "Clear",
   startService: "Start Service",
-  endService: "End Service",
+  endService: "Stop",
   passcodeUnlockedPlaceholder: "Unlocked in this browser",
   switchUiLang: "한국어로 전환",
   switchUiLangShort: "한",
@@ -382,6 +384,7 @@ const KO: Strings = {
   downloadTxt: ".txt 저장",
   downloadMd: ".md 저장",
   exportTranscript: "자막 내보내기",
+  exportShort: "내보내기",
   jumpToLive: "최신 자막으로",
   noTranscriptYet: "설교가 시작되면 번역된 자막이 여기에 표시됩니다.",
   transcriptTitle: "자막 기록",
@@ -482,7 +485,7 @@ const KO: Strings = {
   translatorEngine: "번역 엔진",
   clearTranscript: "지우기",
   startService: "예배 시작",
-  endService: "예배 종료",
+  endService: "종료",
   passcodeUnlockedPlaceholder: "이 브라우저에서 인증됨",
   switchUiLang: "Switch to English",
   switchUiLangShort: "EN",

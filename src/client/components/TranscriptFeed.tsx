@@ -97,6 +97,7 @@ export function TranscriptFeed({
   onClear,
 }: TranscriptFeedProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const stickBottomRef = useRef(true);
   const initialScrolledRef = useRef(false);
   const lastScrollTopRef = useRef(0);
@@ -104,6 +105,7 @@ export function TranscriptFeed({
   const scrollEndTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const [showJumpLive, setShowJumpLive] = useState(false);
 
   const lastSegmentId = segments[segments.length - 1]?.id;
@@ -119,6 +121,24 @@ export function TranscriptFeed({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!showExport) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShowExport(false);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!exportMenuRef.current?.contains(event.target as Node)) {
+        setShowExport(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [showExport]);
 
   useEffect(() => {
     initialScrolledRef.current = false;
@@ -235,40 +255,90 @@ export function TranscriptFeed({
             {strings.transcriptTitle}
             {segments.length > 0 ? ` (${segments.length})` : ""}
           </span>
-          <div className="toolbar-actions">
+          <div className="popover-anchor" ref={exportMenuRef}>
             <button
               type="button"
               className="btn-chip"
-              onClick={() => void handleCopy()}
-              disabled={segments.length === 0}
+              aria-label={strings.exportTranscript}
+              aria-haspopup="menu"
+              aria-expanded={showExport}
+              disabled={segments.length === 0 && !(onClear && interim)}
+              onClick={() => setShowExport((open) => !open)}
             >
-              {copied ? strings.copied : strings.copyTranscript}
-            </button>
-            <button
-              type="button"
-              className="btn-chip"
-              onClick={() => exportTranscriptFile(segments, "txt", roomId)}
-              disabled={segments.length === 0}
-            >
-              .txt
-            </button>
-            <button
-              type="button"
-              className="btn-chip"
-              onClick={() => exportTranscriptFile(segments, "md", roomId)}
-              disabled={segments.length === 0}
-            >
-              .md
-            </button>
-            {onClear ? (
-              <button
-                type="button"
-                className="btn-chip btn-chip-danger"
-                onClick={onClear}
-                disabled={segments.length === 0 && !interim}
+              <span>{strings.exportShort}</span>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
               >
-                {strings.clearTranscript}
-              </button>
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            {showExport ? (
+              <div
+                className="popover-menu"
+                role="menu"
+                aria-label={strings.exportTranscript}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  disabled={segments.length === 0}
+                  onClick={() => void handleCopy()}
+                >
+                  <span>
+                    {copied ? strings.copied : strings.copyTranscript}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  disabled={segments.length === 0}
+                  onClick={() => {
+                    exportTranscriptFile(segments, "txt", roomId);
+                    setShowExport(false);
+                  }}
+                >
+                  <span>{strings.downloadTxt}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  disabled={segments.length === 0}
+                  onClick={() => {
+                    exportTranscriptFile(segments, "md", roomId);
+                    setShowExport(false);
+                  }}
+                >
+                  <span>{strings.downloadMd}</span>
+                </button>
+                {onClear ? (
+                  <>
+                    <div className="popover-divider" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-item popover-item-danger"
+                      disabled={segments.length === 0 && !interim}
+                      onClick={() => {
+                        setShowExport(false);
+                        onClear();
+                      }}
+                    >
+                      <span>{strings.clearTranscript}</span>
+                    </button>
+                  </>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </div>

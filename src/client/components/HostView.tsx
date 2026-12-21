@@ -1759,27 +1759,8 @@ export function HostView({
               </button>
             </div>
 
-            <div className="broadcast-row broadcast-row-controls">
+            <div className="broadcast-row-controls">
               <div className="broadcast-left">
-                {directionControl}
-                {micActive ? (
-                  <div className="meter-track" aria-label="Microphone level">
-                    <div
-                      className="meter-fill"
-                      style={{ width: `${Math.round(micLevel * 100)}%` }}
-                    />
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="broadcast-actions">
-                <button
-                  type="button"
-                  className="btn-chip btn-chip-danger broadcast-action-btn"
-                  onClick={handleEndService}
-                >
-                  {strings.endService}
-                </button>
                 <button
                   type="button"
                   className={
@@ -1818,7 +1799,25 @@ export function HostView({
                   )}
                   <span>{micActive ? strings.stopMic : strings.startMic}</span>
                 </button>
+                {micActive ? (
+                  <div className="meter-track" aria-label="Microphone level">
+                    <div
+                      className="meter-fill"
+                      style={{ width: `${Math.round(micLevel * 100)}%` }}
+                    />
+                  </div>
+                ) : null}
               </div>
+
+              <div className="broadcast-center">{directionControl}</div>
+
+              <button
+                type="button"
+                className="btn-chip btn-chip-danger broadcast-action-btn broadcast-end-btn"
+                onClick={handleEndService}
+              >
+                {strings.endService}
+              </button>
             </div>
           </section>
 
