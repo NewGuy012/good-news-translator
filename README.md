@@ -18,7 +18,7 @@
 
 ---
 
-Broadcast live sermon translation to congregants' phones with **\$0 per-minute AI fees** and **no cloud AI API keys**. Currently supports Korean ↔ English via a shared language registry so more languages can be added cleanly. AI runs in the browser; Cloudflare Workers only relays compact transcript JSON.
+Broadcast live sermon translations to congregants' phones with **no per-minute fees** and **no paid AI accounts** to set up. It currently translates between Korean and English, and is built so more languages can be added easily. Speech recognition and translation run directly in your web browser, so only the live text is sent to listeners' phones.
 
 See **[docs/architecture.md](./docs/architecture.md)** for system diagrams and technical details.
 
