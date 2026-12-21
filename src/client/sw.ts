@@ -1,6 +1,12 @@
 /// <reference lib="webworker" />
 
-const CACHE_NAME = "gnt-shell-v5";
+const CACHE_PREFIX = "gnt-shell-";
+const CACHE_NAME = `${CACHE_PREFIX}v6`;
+const NETWORK_FIRST_PATHS = new Set([
+  "/ai-worker.js",
+  "/pcm-worklet.js",
+  "/manifest.webmanifest",
+]);
 const SHELL_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -28,7 +34,7 @@ sw.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
             .map((key) => caches.delete(key)),
         ),
       )
@@ -48,15 +54,21 @@ sw.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (request.mode === "navigate") {
+  const isNavigate = request.mode === "navigate";
+  if (isNavigate || NETWORK_FIRST_PATHS.has(url.pathname)) {
+    const cacheKey = isNavigate ? "/" : request;
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const clone = response.clone();
-          void caches.open(CACHE_NAME).then((cache) => cache.put("/", clone));
+          if (response.ok && (isNavigate || response.type === "basic")) {
+            const clone = response.clone();
+            void caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(cacheKey, clone));
+          }
           return response;
         })
-        .catch(async () => (await caches.match("/")) ?? Response.error()),
+        .catch(async () => (await caches.match(cacheKey)) ?? Response.error()),
     );
     return;
   }
