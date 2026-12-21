@@ -1896,13 +1896,59 @@ export function HostView({
                     {strings.listenersCount(listenerCount)}
                   </span>
                 ) : null}
-                <button
-                  type="button"
-                  className="btn-chip"
-                  onClick={() => setShowQr(true)}
+                <div
+                  className="segmented lobby-tabs"
+                  role="tablist"
+                  aria-label={strings.hostConsoleTitle}
                 >
-                  {strings.shareRoom}
-                </button>
+                  {HOST_LOBBY_TABS.map((tab, idx) => {
+                    const selected = lobbyTab === tab;
+                    const label =
+                      tab === "active"
+                        ? hostedRooms.length > 0
+                          ? `${strings.hostedRoomsTitle} (${hostedRooms.length})`
+                          : strings.hostedRoomsTitle
+                        : strings.servicesHeading;
+                    return (
+                      <button
+                        key={tab}
+                        id={`lobby-tab-${tab}`}
+                        type="button"
+                        role="tab"
+                        className={selected ? "seg-btn seg-active" : "seg-btn"}
+                        aria-selected={selected}
+                        aria-controls={`lobby-panel-${tab}`}
+                        tabIndex={selected ? 0 : -1}
+                        onClick={() => setLobbyTab(tab)}
+                        onKeyDown={(event) => {
+                          let nextIdx: number;
+                          if (event.key === "ArrowRight") {
+                            nextIdx = (idx + 1) % HOST_LOBBY_TABS.length;
+                          } else if (event.key === "ArrowLeft") {
+                            nextIdx =
+                              (idx - 1 + HOST_LOBBY_TABS.length) %
+                              HOST_LOBBY_TABS.length;
+                          } else if (event.key === "Home") {
+                            nextIdx = 0;
+                          } else if (event.key === "End") {
+                            nextIdx = HOST_LOBBY_TABS.length - 1;
+                          } else {
+                            return;
+                          }
+                          event.preventDefault();
+                          setLobbyTab(HOST_LOBBY_TABS[nextIdx]);
+                          const tabs =
+                            event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                              '[role="tab"]',
+                            );
+                          tabs?.[nextIdx]?.focus();
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
@@ -1911,60 +1957,6 @@ export function HostView({
 
           <div className="host-setup-stack no-print">
             <section className="card-surface section-card">
-              <div
-                className="segmented segmented-2"
-                role="tablist"
-                aria-label={strings.hostConsoleTitle}
-              >
-                {HOST_LOBBY_TABS.map((tab, idx) => {
-                  const selected = lobbyTab === tab;
-                  const label =
-                    tab === "active"
-                      ? hostedRooms.length > 0
-                        ? `${strings.hostedRoomsTitle} (${hostedRooms.length})`
-                        : strings.hostedRoomsTitle
-                      : strings.servicesHeading;
-                  return (
-                    <button
-                      key={tab}
-                      id={`lobby-tab-${tab}`}
-                      type="button"
-                      role="tab"
-                      className={selected ? "seg-btn seg-active" : "seg-btn"}
-                      aria-selected={selected}
-                      aria-controls={`lobby-panel-${tab}`}
-                      tabIndex={selected ? 0 : -1}
-                      onClick={() => setLobbyTab(tab)}
-                      onKeyDown={(event) => {
-                        let nextIdx: number;
-                        if (event.key === "ArrowRight") {
-                          nextIdx = (idx + 1) % HOST_LOBBY_TABS.length;
-                        } else if (event.key === "ArrowLeft") {
-                          nextIdx =
-                            (idx - 1 + HOST_LOBBY_TABS.length) %
-                            HOST_LOBBY_TABS.length;
-                        } else if (event.key === "Home") {
-                          nextIdx = 0;
-                        } else if (event.key === "End") {
-                          nextIdx = HOST_LOBBY_TABS.length - 1;
-                        } else {
-                          return;
-                        }
-                        event.preventDefault();
-                        setLobbyTab(HOST_LOBBY_TABS[nextIdx]);
-                        const tabs =
-                          event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-                            '[role="tab"]',
-                          );
-                        tabs?.[nextIdx]?.focus();
-                      }}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-
               <div
                 id={`lobby-panel-${lobbyTab}`}
                 className="lobby-tab-panel"

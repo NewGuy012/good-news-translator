@@ -1959,6 +1959,16 @@ input[type="range"] {
   font-size: 0.82rem;
 }
 
+.lobby-tabs {
+  padding: 2px;
+}
+
+.lobby-tabs .seg-btn {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 0.82rem;
+}
+
 .host-shell-setup {
   max-width: 560px;
 }
