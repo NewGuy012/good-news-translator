@@ -485,7 +485,7 @@ export function App() {
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      Whisper (large-v3-turbo / small / base / tiny)
+                      Whisper (large-v3 / large-v3-turbo)
                     </a>
                     <span>OpenAI · onnx-community — MIT / Apache-2.0</span>
                   </li>
@@ -503,6 +503,16 @@ export function App() {
                   </li>
                   <li>
                     <a
+                      href="https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Qwen3-4B-Instruct-2507
+                    </a>
+                    <span>Alibaba · onnx-community — Apache-2.0</span>
+                  </li>
+                  <li>
+                    <a
                       href="https://huggingface.co/onnx-community/silero-vad"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -513,26 +523,15 @@ export function App() {
                   </li>
                   <li>
                     <a
-                      href="https://huggingface.co/Xenova/nllb-200-distilled-600M"
+                      href="https://huggingface.co/Supertone/supertonic-3"
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      NLLB-200 (distilled-600M)
+                      Supertonic 3 TTS
                     </a>
-                    <span>Meta AI · Xenova — CC-BY-NC-4.0</span>
-                  </li>
-                  <li>
-                    <a
-                      href="https://huggingface.co/onnx-community/Supertonic-TTS-2-ONNX"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Supertonic 2 TTS
-                    </a>
-                    <span>Supertone · onnx-community — OpenRAIL-M</span>
+                    <span>Supertone — OpenRAIL-M</span>
                   </li>
                 </ul>
-                <p className="hint-text">{strings.licensesNonCommercialNote}</p>
               </details>
 
               <details className="licenses-section">

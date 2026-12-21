@@ -4,8 +4,6 @@ interface LanguageMeta {
   shortLabel: string;
   bcp47: string;
   whisperName: string;
-  nllbCode: string;
-  supertonicSupported: boolean;
   hallucinations: readonly string[];
 }
 
@@ -16,8 +14,6 @@ export const SUPPORTED_LANGUAGES = {
     shortLabel: "EN",
     bcp47: "en-US",
     whisperName: "english",
-    nllbCode: "eng_Latn",
-    supertonicSupported: true,
     hallucinations: [
       "thank you for watching",
       "thanks for watching",
@@ -34,8 +30,6 @@ export const SUPPORTED_LANGUAGES = {
     shortLabel: "KO",
     bcp47: "ko-KR",
     whisperName: "korean",
-    nllbCode: "kor_Hang",
-    supertonicSupported: true,
     hallucinations: [
       "구독과 좋아요",
       "시청해 주셔서 감사합니다",

@@ -1,21 +1,70 @@
 import { useEffect, useRef, useState } from "react";
+import { parseAudioFrame } from "../../shared/audio-codec.ts";
 import {
   MAX_SEGMENTS,
   PRESET_ROOMS,
   type PresetRoomId,
   type TranscriptSegment,
 } from "../../shared/protocol.ts";
-import { aiClient } from "../lib/ai-client.ts";
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
-import { TtsPlayer, type TtsEngine, listNativeVoices } from "../lib/tts.ts";
+import { TtsPlayer, type TtsMode, listNativeVoices } from "../lib/tts.ts";
 import { WakeLockController } from "../lib/wake-lock.ts";
-import type { NeuralVoiceId } from "../workers/ai.worker.ts";
 import { type InterimCaption, TranscriptFeed } from "./TranscriptFeed.tsx";
 
 interface ListenerViewProps {
   roomId: string;
   strings: Strings;
+}
+
+interface ListenerPrefs {
+  bilingual: boolean;
+  fontScale: number;
+  speed: number;
+  ttsMode: TtsMode;
+  nativeVoiceUri: string;
+}
+
+const PREFS_STORAGE_KEY = "gnt-listener-prefs-v1";
+const DEFAULT_PREFS: ListenerPrefs = {
+  bilingual: true,
+  fontScale: 1.1,
+  speed: 1,
+  ttsMode: "broadcast",
+  nativeVoiceUri: "",
+};
+
+function loadListenerPrefs(): ListenerPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<ListenerPrefs>;
+    return {
+      bilingual: parsed.bilingual !== false,
+      fontScale:
+        typeof parsed.fontScale === "number" &&
+        Number.isFinite(parsed.fontScale)
+          ? Math.min(2.0, Math.max(0.9, parsed.fontScale))
+          : DEFAULT_PREFS.fontScale,
+      speed:
+        typeof parsed.speed === "number" && Number.isFinite(parsed.speed)
+          ? Math.min(1.5, Math.max(0.75, parsed.speed))
+          : DEFAULT_PREFS.speed,
+      ttsMode: parsed.ttsMode === "device" ? "device" : "broadcast",
+      nativeVoiceUri:
+        typeof parsed.nativeVoiceUri === "string" ? parsed.nativeVoiceUri : "",
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+function saveListenerPrefs(prefs: ListenerPrefs): void {
+  try {
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage write errors.
+  }
 }
 
 export function ListenerView({ roomId, strings }: ListenerViewProps) {
@@ -25,24 +74,31 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [interim, setInterim] = useState<InterimCaption | null>(null);
 
+  const [initialPrefs] = useState<ListenerPrefs>(loadListenerPrefs);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [wakeLocked, setWakeLocked] = useState(false);
-  const [bilingual, setBilingual] = useState(true);
-  const [fontScale, setFontScale] = useState(1.1);
-
-  const [ttsEngine, setTtsEngine] = useState<TtsEngine>("native");
+  const [bilingual, setBilingual] = useState(initialPrefs.bilingual);
+  const [fontScale, setFontScale] = useState(initialPrefs.fontScale);
+  const [ttsMode, setTtsMode] = useState<TtsMode>(initialPrefs.ttsMode);
   const [nativeVoices, setNativeVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [nativeVoiceUri, setNativeVoiceUri] = useState<string>("");
-  const [neuralVoice, setNeuralVoice] = useState<NeuralVoiceId>("F1");
-  const [neuralReady, setNeuralReady] = useState(false);
-  const [neuralProgress, setNeuralProgress] = useState<number | null>(null);
-  const [neuralError, setNeuralError] = useState<string | null>(null);
-  const [speed, setSpeed] = useState(1);
+  const [nativeVoiceUri, setNativeVoiceUri] = useState(
+    initialPrefs.nativeVoiceUri,
+  );
+  const [speed, setSpeed] = useState(initialPrefs.speed);
   const [skippedCount, setSkippedCount] = useState(0);
 
+  const roomClientRef = useRef<RoomClient | null>(null);
   const ttsRef = useRef<TtsPlayer | null>(null);
   const wakeLockRef = useRef<WakeLockController | null>(null);
   const seenIdsRef = useRef(new Set<string>());
+  const audioEnabledRef = useRef(audioEnabled);
+  const ttsModeRef = useRef(ttsMode);
+  audioEnabledRef.current = audioEnabled;
+  ttsModeRef.current = ttsMode;
+
+  useEffect(() => {
+    saveListenerPrefs({ bilingual, fontScale, speed, ttsMode, nativeVoiceUri });
+  }, [bilingual, fontScale, speed, ttsMode, nativeVoiceUri]);
 
   useEffect(() => {
     const refreshVoices = () => setNativeVoices(listNativeVoices());
@@ -73,12 +129,15 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
   useEffect(() => {
     ttsRef.current?.configure({
       enabled: audioEnabled,
-      engine: ttsEngine,
+      mode: ttsMode,
       speed,
       nativeVoiceUri: nativeVoiceUri || null,
-      neuralVoice,
     });
-  }, [audioEnabled, ttsEngine, speed, nativeVoiceUri, neuralVoice]);
+    roomClientRef.current?.send({
+      type: "audio_sub",
+      enabled: audioEnabled && ttsMode === "broadcast",
+    });
+  }, [audioEnabled, ttsMode, speed, nativeVoiceUri]);
 
   useEffect(() => {
     seenIdsRef.current.clear();
@@ -91,7 +150,21 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
     const client = new RoomClient({
       roomId,
       role: "listener",
-      onStateChange: setConnState,
+      onStateChange: (state) => {
+        setConnState(state);
+        if (state === "connected") {
+          client.send({
+            type: "audio_sub",
+            enabled:
+              audioEnabledRef.current && ttsModeRef.current === "broadcast",
+          });
+        }
+      },
+      onBinary: (data) => {
+        const clip = parseAudioFrame(data);
+        if (!clip) return;
+        ttsRef.current?.enqueueBroadcast(clip);
+      },
       onMessage: (msg) => {
         switch (msg.type) {
           case "snapshot":
@@ -108,10 +181,12 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
               setSegments((prev) =>
                 [...prev, msg.segment].slice(-MAX_SEGMENTS),
               );
-              ttsRef.current?.enqueue({
-                text: msg.segment.translatedText || msg.segment.sourceText,
-                lang: msg.segment.tgtLang,
-              });
+              if (ttsModeRef.current === "device") {
+                ttsRef.current?.enqueueText(
+                  msg.segment.translatedText || msg.segment.sourceText,
+                  msg.segment.tgtLang,
+                );
+              }
             }
             break;
           case "interim":
@@ -137,42 +212,25 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
         }
       },
     });
-    return () => client.close();
+    roomClientRef.current = client;
+    return () => {
+      client.close();
+      roomClientRef.current = null;
+    };
   }, [roomId]);
-
-  useEffect(() => {
-    return aiClient.onProgress((event) => {
-      if (event.task !== "tts") return;
-      setNeuralProgress(
-        event.status === "ready" ? null : Math.round(event.progress),
-      );
-    });
-  }, []);
 
   async function toggleAudio(): Promise<void> {
     const next = !audioEnabled;
-    setAudioEnabled(next);
     if (next) {
-      ttsRef.current?.unlockAudio();
+      ttsRef.current?.configure({
+        enabled: true,
+        mode: ttsMode,
+        speed,
+        nativeVoiceUri: nativeVoiceUri || null,
+      });
     }
+    setAudioEnabled(next);
     await wakeLockRef.current?.setActive(next);
-  }
-
-  async function handleDownloadNeural(): Promise<void> {
-    if (neuralProgress !== null) return;
-    setNeuralError(null);
-    setNeuralProgress(1);
-    try {
-      await aiClient.loadTts();
-      setNeuralReady(true);
-      setNeuralProgress(null);
-      setTtsEngine("neural");
-    } catch (error) {
-      setNeuralError(
-        error instanceof Error ? error.message : "Download failed.",
-      );
-      setNeuralProgress(null);
-    }
   }
 
   const badgeText =
@@ -197,9 +255,9 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
   const settingsSummary = [
     bilingual ? strings.viewBilingual : strings.viewTranslatedOnly,
     `${Math.round(fontScale * 100)}%`,
-    ttsEngine === "neural"
-      ? strings.neuralVoiceShort
-      : strings.deviceVoiceShort,
+    ttsMode === "broadcast"
+      ? strings.ttsBroadcastShort
+      : strings.ttsDeviceShort,
   ].join(" · ");
 
   return (
@@ -316,26 +374,20 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
             <h3>{strings.voiceSectionTitle}</h3>
 
             <div className="field-row">
-              <label htmlFor="tts-engine">{strings.ttsEngine}</label>
+              <label htmlFor="tts-mode">{strings.ttsEngine}</label>
               <select
-                id="tts-engine"
-                value={ttsEngine}
-                disabled={neuralProgress !== null}
-                onChange={(event) => {
-                  const value = event.target.value as TtsEngine;
-                  if (value === "neural" && !neuralReady) {
-                    void handleDownloadNeural();
-                  } else {
-                    setTtsEngine(value);
-                  }
-                }}
+                id="tts-mode"
+                value={ttsMode}
+                onChange={(event) => setTtsMode(event.target.value as TtsMode)}
               >
-                <option value="native">{strings.ttsNative}</option>
-                <option value="neural">{strings.ttsNeural}</option>
+                <option value="broadcast">{strings.ttsBroadcast}</option>
+                <option value="device">{strings.ttsDevice}</option>
               </select>
             </div>
 
-            {ttsEngine === "native" ? (
+            {ttsMode === "broadcast" ? (
+              <p className="hint-text">{strings.ttsBroadcastHint}</p>
+            ) : (
               <div className="field-row">
                 <label htmlFor="tts-voice">{strings.ttsVoice}</label>
                 <select
@@ -349,20 +401,6 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
                       {voice.name} ({voice.lang})
                     </option>
                   ))}
-                </select>
-              </div>
-            ) : (
-              <div className="field-row">
-                <label htmlFor="neural-voice">{strings.ttsVoice}</label>
-                <select
-                  id="neural-voice"
-                  value={neuralVoice}
-                  onChange={(event) =>
-                    setNeuralVoice(event.target.value as NeuralVoiceId)
-                  }
-                >
-                  <option value="F1">Female (F1)</option>
-                  <option value="M1">Male (M1)</option>
                 </select>
               </div>
             )}
@@ -381,24 +419,6 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
                 onChange={(event) => setSpeed(Number(event.target.value))}
               />
             </div>
-
-            {!neuralReady ? (
-              <div className="preload-row">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => void handleDownloadNeural()}
-                  disabled={neuralProgress !== null}
-                >
-                  {neuralProgress !== null
-                    ? `${strings.downloading} ${neuralProgress}%`
-                    : strings.downloadNeural}
-                </button>
-                {neuralError ? (
-                  <span className="error-text">{neuralError}</span>
-                ) : null}
-              </div>
-            ) : null}
           </div>
         </div>
       </details>

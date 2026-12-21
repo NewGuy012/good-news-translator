@@ -37,11 +37,13 @@ export interface Strings {
   viewBilingual: string;
   audioSettings: string;
   ttsEngine: string;
-  ttsNative: string;
-  ttsNeural: string;
+  ttsBroadcast: string;
+  ttsDevice: string;
+  ttsBroadcastShort: string;
+  ttsDeviceShort: string;
+  ttsBroadcastHint: string;
   ttsVoice: string;
   ttsSpeed: string;
-  downloadNeural: string;
   downloading: string;
   catchUpSkipped: (count: number) => string;
   copyTranscript: string;
@@ -76,8 +78,6 @@ export interface Strings {
   readingModeLabel: string;
   textSizeLabel: string;
   audioOffHint: string;
-  deviceVoiceShort: string;
-  neuralVoiceShort: string;
   shareRoom: string;
   copyLink: string;
   micLabel: string;
@@ -89,43 +89,36 @@ export interface Strings {
   aiModeLabel: string;
   aiModeBrowser: string;
   aiModeLocal: string;
-  aiModeCloud: string;
-  sttEngine: string;
-  sttWhisper: string;
-  sttWebSpeech: string;
-  whisperModel: string;
-  whisperAutoOption: string;
-  browserTranslatorLabel: string;
-  browserTranslatorAuto: string;
-  browserTranslatorHyMt: string;
-  browserTranslatorFast: string;
+  browserPresetLabel: string;
+  presetBalanced: string;
+  presetAccurate: string;
+  presetBalancedHint: string;
+  presetAccurateHint: string;
   webGpuRequiredHint: string;
   localSttUrl: string;
   localSttModel: string;
   localTranslateUrl: string;
   localTranslateModel: string;
   localTranslateModelPlaceholder: string;
+  localTtsUrl: string;
+  localTtsUrlPlaceholder: string;
+  localTtsModel: string;
+  localTtsVoice: string;
   testConnection: string;
   localSetupHint: string;
-  cloudProvider: string;
-  cloudServerOption: string;
-  cloudApiKey: string;
-  cloudApiKeyPlaceholder: string;
-  cloudServerKeyHint: string;
-  cloudSttModel: string;
-  cloudTranslateModel: string;
-  cloudSttFallbackHint: string;
-  cloudStartHint: string;
-  glossaryAndOverrides: string;
+  broadcastVoiceSection: string;
+  broadcastVoiceEnable: string;
+  broadcastVoiceHint: string;
+  testVoice: string;
+  testingVoice: string;
+  sermonContextSection: string;
+  sermonTopicLabel: string;
+  sermonTopicPlaceholder: string;
   glossaryLabel: string;
   glossaryPlaceholder: string;
   glossaryStarterHint: string;
-  sttOverride: string;
-  translateOverride: string;
-  overrideInherit: string;
   fallbackNotice: (
-    stage: "stt" | "translate",
-    from: "local" | "cloud",
+    stage: "stt" | "translate" | "tts",
     reason: string,
   ) => string;
   retry: string;
@@ -152,13 +145,11 @@ export interface Strings {
   printQr: string;
   close: string;
   hostErrorNoMic: string;
-  hostErrorWebSpeech: string;
   passcodeMismatch: string;
   infoButton: string;
   infoTitle: string;
   licensesModelsHeading: string;
   licensesLibrariesHeading: string;
-  licensesNonCommercialNote: string;
   licensesBrowserNote: string;
 }
 
@@ -167,7 +158,7 @@ const EN: Strings = {
   tagline: "Live Sermon Translation",
   homeHeroTitle: "Hear every sermon in your heart language.",
   homeHeroBody:
-    "Live sermon translation, audio, and transcripts on your phone.",
+    "Live sermon translation, natural voice audio, and transcripts on your phone.",
   joinRoomTitle: "Join a Service",
   roomCodeLabel: "Room code",
   roomCodePlaceholder: "sunday",
@@ -186,7 +177,7 @@ const EN: Strings = {
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   passcodeRequiredError: "Please enter a host passcode.",
   onDeviceNote:
-    "By default, speech recognition, translation, and voice synthesis run locally in your browser with no cloud AI keys required. Hosts may optionally use a local server or cloud backup.",
+    "Speech recognition, translation, and Supertonic 3 voice synthesis run locally on the AV booth computer with no cloud AI keys required. Congregation phones load instantly with zero model downloads.",
   liveBadge: "LIVE",
   waitingBadge: "WAITING",
   connectingBadge: "CONNECTING",
@@ -202,12 +193,15 @@ const EN: Strings = {
   viewTranslatedOnly: "Translated only",
   viewBilingual: "Bilingual",
   audioSettings: "Voice & Display",
-  ttsEngine: "Voice engine",
-  ttsNative: "Device Voice (Instant)",
-  ttsNeural: "Supertonic 2 Neural (~260 MB)",
+  ttsEngine: "Voice source",
+  ttsBroadcast: "Natural Booth Voice (Recommended)",
+  ttsDevice: "Device Voice (Fallback)",
+  ttsBroadcastShort: "Natural Voice",
+  ttsDeviceShort: "Device Voice",
+  ttsBroadcastHint:
+    "Natural neural voice streamed from the AV booth — no download needed on your phone.",
   ttsVoice: "Voice",
   ttsSpeed: "Speed",
-  downloadNeural: "Download Neural Voice",
   downloading: "Downloading…",
   catchUpSkipped: (n) => `Caught up (skipped ${n})`,
   copyTranscript: "Copy",
@@ -244,8 +238,6 @@ const EN: Strings = {
   readingModeLabel: "Reading mode",
   textSizeLabel: "Text size",
   audioOffHint: "Tap to hear live translated audio",
-  deviceVoiceShort: "Device Voice",
-  neuralVoiceShort: "Neural Voice",
   shareRoom: "Share QR / Link",
   copyLink: "Copy Link",
   micLabel: "Microphone",
@@ -256,48 +248,44 @@ const EN: Strings = {
   startMic: "Start Mic",
   stopMic: "Stop Mic",
   aiModeLabel: "AI Mode",
-  aiModeBrowser: "Browser (Free)",
+  aiModeBrowser: "Browser (WebGPU)",
   aiModeLocal: "Local Server",
-  aiModeCloud: "Cloud Backup",
-  sttEngine: "Speech engine",
-  sttWhisper: "Whisper (On-device)",
-  sttWebSpeech: "Web Speech (Fast)",
-  whisperModel: "Whisper model",
-  whisperAutoOption: "Auto (Turbo on WebGPU / Small on CPU)",
-  browserTranslatorLabel: "Browser translator",
-  browserTranslatorAuto: "Auto (HY-MT1.5 on capable GPU / Chrome otherwise)",
-  browserTranslatorHyMt: "HY-MT1.5 (~1.23 GB · Best Korean↔English · WebGPU)",
-  browserTranslatorFast: "Fast (Chrome Built-in / NLLB-200)",
+  browserPresetLabel: "Quality preset",
+  presetBalanced: "Balanced",
+  presetAccurate: "High Accuracy",
+  presetBalancedHint:
+    "Whisper Large-v3 Turbo (fp16) + HY-MT1.5-1.8B (~2.8 GB). Lowest latency with live interim previews.",
+  presetAccurateHint:
+    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.8 GB). Best theological nuance and ASR typo recovery.",
   webGpuRequiredHint:
-    "Whisper Large-v3 Turbo and HY-MT1.5 require WebGPU on this device.",
+    "Browser mode requires WebGPU (Chrome/Edge on Mac/PC). Switch to Local Server or use a WebGPU browser.",
   localSttUrl: "Local STT URL",
   localSttModel: "Local STT model",
   localTranslateUrl: "Local LLM URL",
   localTranslateModel: "Local LLM model",
   localTranslateModelPlaceholder: "Blank = auto-use loaded llama-server model",
+  localTtsUrl: "Local TTS URL (optional)",
+  localTtsUrlPlaceholder: "Blank = Browser Supertonic 3 (e.g. :8082/v1)",
+  localTtsModel: "Local TTS model",
+  localTtsVoice: "Local TTS voice",
   testConnection: "Test",
   localSetupHint:
-    "Defaults target llama-server (:8080/v1, --jinja) and whisper-server (:8081/v1 --cors).",
-  cloudProvider: "Provider",
-  cloudServerOption: "Church Cloud Default",
-  cloudApiKey: "API key (session only)",
-  cloudApiKeyPlaceholder: "sk-… (cleared when tab closes)",
-  cloudServerKeyHint: "Leave blank to use the church Worker secret.",
-  cloudSttModel: "STT model",
-  cloudTranslateModel: "Translation model",
-  cloudSttFallbackHint:
-    "Leave STT model blank to use on-device Whisper for speech recognition.",
-  cloudStartHint: "Start the service first to authenticate Cloud Backup.",
-  glossaryAndOverrides: "Sermon Glossary & Stage Overrides",
+    "Defaults target llama-server (:8080/v1, --jinja), whisper-server (:8081/v1 --cors), and optional OpenAI /v1/audio/speech TTS.",
+  broadcastVoiceSection: "Broadcast Voice (Supertonic 3)",
+  broadcastVoiceEnable: "Stream natural neural voice to phones",
+  broadcastVoiceHint:
+    "Synthesized once on this AV booth computer (~398 MB cached) and streamed as compact audio clips.",
+  testVoice: "Test Voice",
+  testingVoice: "Synthesizing…",
+  sermonContextSection: "Sermon Context & Glossary",
+  sermonTopicLabel: "Sermon topic / Scripture (optional)",
+  sermonTopicPlaceholder: "e.g. 에베소서 2장 — 구원은 하나님의 은혜",
   glossaryLabel: "Church glossary (names, Scripture, theology)",
   glossaryPlaceholder: "은혜 = grace\n에베소서 = Ephesians\nPastor Kim",
   glossaryStarterHint:
-    "Core Korean/English biblical terms are built in automatically. Entries above override or extend them.",
-  sttOverride: "Speech override",
-  translateOverride: "Translation override",
-  overrideInherit: "Match AI Mode",
-  fallbackNotice: (stage, from, reason) =>
-    `${from === "local" ? "Local Server" : "Cloud Backup"} ${stage === "stt" ? "speech recognition" : "translation"} fell back to Browser: ${reason}`,
+    "All 66 Bible books and ~60 pastoral/theological terms are built in automatically. Entries above override or extend them.",
+  fallbackNotice: (stage, reason) =>
+    `Local ${stage === "stt" ? "speech recognition" : stage === "translate" ? "translation" : "TTS"} fell back to Browser: ${reason}`,
   retry: "Retry",
   dismiss: "Dismiss",
   direction: "Direction",
@@ -322,23 +310,21 @@ const EN: Strings = {
   printQr: "Print QR",
   close: "Close",
   hostErrorNoMic: "Microphone permission was denied or unavailable.",
-  hostErrorWebSpeech: "Web Speech API is not supported in this browser.",
   passcodeMismatch: "Could not claim room. Check the passcode and try again.",
   infoButton: "Info",
   infoTitle: "Info & Licenses",
   licensesModelsHeading: "On-Device AI Models",
   licensesLibrariesHeading: "Open-Source Software",
-  licensesNonCommercialNote:
-    "NLLB-200 fallback translation is licensed under CC-BY-NC-4.0 (non-commercial use only). Supertonic 2 uses OpenRAIL-M responsible-use terms.",
   licensesBrowserNote:
-    "Device voices, Web Speech API, and Chrome Built-in Translator are provided by your browser or OS under their own terms.",
+    "Supertonic 3 uses OpenRAIL-M responsible-use terms. HY-MT1.5-1.8B uses the Tencent Hunyuan Community License. Optional device voices follow your browser or OS terms.",
 };
 
 const KO: Strings = {
   appName: "Good News Translator",
   tagline: "실시간 설교 통역",
   homeHeroTitle: "모든 설교를 가장 편한 언어로 들으세요.",
-  homeHeroBody: "스마트폰에서 실시간 설교 음성 통역과 자막을 바로 만나보세요.",
+  homeHeroBody:
+    "스마트폰에서 실시간 설교 자연스러운 음성 통역과 자막을 바로 만나보세요.",
   joinRoomTitle: "예배 참여하기",
   roomCodeLabel: "예배방 코드",
   roomCodePlaceholder: "sunday",
@@ -357,7 +343,7 @@ const KO: Strings = {
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   passcodeRequiredError: "진행자 암호를 입력해 주세요.",
   onDeviceNote:
-    "기본값은 브라우저 내에서 음성 인식·번역·음성 합성을 실행하며 별도 API 키가 필요 없습니다. 방송실은 필요 시 로컬 서버나 클라우드 백업을 선택할 수 있습니다.",
+    "음성 인식·번역·Supertonic 3 음성 합성은 방송실 컴퓨터에서 로컬로 실행되며 클라우드 API 키가 필요 없습니다. 성도 스마트폰은 별도 모델 다운로드 없이 즉시 실행됩니다.",
   liveBadge: "LIVE",
   waitingBadge: "대기 중",
   connectingBadge: "연결 중",
@@ -373,12 +359,15 @@ const KO: Strings = {
   viewTranslatedOnly: "번역만 보기",
   viewBilingual: "원문 함께 보기",
   audioSettings: "음성 및 화면 설정",
-  ttsEngine: "음성 엔진",
-  ttsNative: "기기 기본 음성 (즉시 실행)",
-  ttsNeural: "Supertonic 2 고음질 음성 (~260 MB)",
+  ttsEngine: "음성 방식",
+  ttsBroadcast: "자연스러운 방송실 음성 (권장)",
+  ttsDevice: "기기 기본 음성 (대체)",
+  ttsBroadcastShort: "자연스러운 음성",
+  ttsDeviceShort: "기기 음성",
+  ttsBroadcastHint:
+    "방송실에서 생성된 자연스러운 신경망 음성을 스트리밍합니다. 스마트폰 다운로드가 필요 없습니다.",
   ttsVoice: "목소리",
   ttsSpeed: "속도",
-  downloadNeural: "고음질 음성 다운로드",
   downloading: "다운로드 중…",
   catchUpSkipped: (n) => `실시간 동기화됨 (${n}문장 건너뜀)`,
   copyTranscript: "복사",
@@ -416,8 +405,6 @@ const KO: Strings = {
   readingModeLabel: "자막 표시",
   textSizeLabel: "글자 크기",
   audioOffHint: "눌러서 실시간 번역 음성 듣기",
-  deviceVoiceShort: "기기 음성",
-  neuralVoiceShort: "고음질 음성",
   shareRoom: "QR / 링크 공유",
   copyLink: "링크 복사",
   micLabel: "마이크 입력",
@@ -428,48 +415,45 @@ const KO: Strings = {
   startMic: "마이크 시작",
   stopMic: "마이크 중지",
   aiModeLabel: "AI 모드",
-  aiModeBrowser: "브라우저 (무료)",
+  aiModeBrowser: "브라우저 (WebGPU)",
   aiModeLocal: "로컬 서버",
-  aiModeCloud: "클라우드 백업",
-  sttEngine: "음성 인식",
-  sttWhisper: "Whisper (기기 내)",
-  sttWebSpeech: "Web Speech (빠름)",
-  whisperModel: "Whisper 모델",
-  whisperAutoOption: "자동 (WebGPU: Turbo / CPU: Small)",
-  browserTranslatorLabel: "브라우저 번역기",
-  browserTranslatorAuto: "자동 (고성능 GPU: HY-MT1.5 / 그 외: Chrome 내장)",
-  browserTranslatorHyMt: "HY-MT1.5 (~1.23 GB · 최고 한국어↔영어 · WebGPU)",
-  browserTranslatorFast: "빠름 (Chrome 내장 / NLLB-200)",
+  browserPresetLabel: "품질 프리셋",
+  presetBalanced: "균형 (빠름)",
+  presetAccurate: "고정밀 (최고 품질)",
+  presetBalancedHint:
+    "Whisper Large-v3 Turbo (fp16) + HY-MT1.5-1.8B (~2.8 GB). 실시간 임시 자막 지원 및 최저 지연.",
+  presetAccurateHint:
+    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.8 GB). 신학 용어·문맥·오인식 보정 최고 품질.",
   webGpuRequiredHint:
-    "Whisper Large-v3 Turbo와 HY-MT1.5는 WebGPU가 필요합니다.",
+    "브라우저 모드는 WebGPU가 필요합니다 (Mac/PC Chrome·Edge). 로컬 서버로 전환하거나 WebGPU 브라우저를 사용하세요.",
   localSttUrl: "로컬 STT URL",
   localSttModel: "로컬 STT 모델",
   localTranslateUrl: "로컬 LLM URL",
   localTranslateModel: "로컬 LLM 모델",
   localTranslateModelPlaceholder: "비워 두면 llama-server 로드 모델 자동 사용",
+  localTtsUrl: "로컬 TTS URL (선택)",
+  localTtsUrlPlaceholder: "비워 두면 브라우저 Supertonic 3 사용 (예: :8082/v1)",
+  localTtsModel: "로컬 TTS 모델",
+  localTtsVoice: "로컬 TTS 목소리",
   testConnection: "테스트",
   localSetupHint:
-    "기본값은 llama-server(:8080/v1, --jinja)와 whisper-server(:8081/v1 --cors)입니다.",
-  cloudProvider: "제공자",
-  cloudServerOption: "교회 클라우드 기본값",
-  cloudApiKey: "API 키 (세션 전용)",
-  cloudApiKeyPlaceholder: "sk-… (탭을 닫으면 삭제됨)",
-  cloudServerKeyHint: "비워 두면 교회 Worker 시크릿을 사용합니다.",
-  cloudSttModel: "STT 모델",
-  cloudTranslateModel: "번역 모델",
-  cloudSttFallbackHint: "STT 모델을 비워 두면 기기 내 Whisper를 사용합니다.",
-  cloudStartHint: "클라우드 백업 인증을 위해 먼저 예배를 시작하세요.",
-  glossaryAndOverrides: "설교 용어집 및 단계별 재정의",
+    "기본값은 llama-server(:8080/v1, --jinja), whisper-server(:8081/v1 --cors), 선택적 OpenAI /v1/audio/speech TTS입니다.",
+  broadcastVoiceSection: "송출 음성 (Supertonic 3)",
+  broadcastVoiceEnable: "자연스러운 신경망 음성 스마트폰 스트리밍",
+  broadcastVoiceHint:
+    "방송실 컴퓨터에서 한 번 합성(~398 MB 캐시)해 압축된 음성 클립으로 성도 스마트폰에 전송합니다.",
+  testVoice: "음성 테스트",
+  testingVoice: "합성 중…",
+  sermonContextSection: "설교 주제 및 용어집",
+  sermonTopicLabel: "설교 주제 / 성경 본문 (선택)",
+  sermonTopicPlaceholder: "예: 에베소서 2장 — 구원은 하나님의 은혜",
   glossaryLabel: "교회 용어집 (이름, 성경, 신학 용어)",
   glossaryPlaceholder:
     "은혜 = grace\n에베소서 = Ephesians\n김목사님 = Pastor Kim",
   glossaryStarterHint:
-    "기본 성경/신학 용어는 자동 포함됩니다. 위 항목은 기본 용어를 덮어쓰거나 추가합니다.",
-  sttOverride: "음성 인식 재정의",
-  translateOverride: "번역 재정의",
-  overrideInherit: "AI 모드 따르기",
-  fallbackNotice: (stage, from, reason) =>
-    `${from === "local" ? "로컬 서버" : "클라우드 백업"} ${stage === "stt" ? "음성 인식" : "번역"} 실패로 브라우저로 자동 전환됨: ${reason}`,
+    "성경 66권 및 주요 신학/교회 용어가 자동 포함됩니다. 위 항목은 기본 용어를 덮어쓰거나 추가합니다.",
+  fallbackNotice: (stage, reason) =>
+    `로컬 ${stage === "stt" ? "음성 인식" : stage === "translate" ? "번역" : "음성 합성"} 실패로 브라우저로 자동 전환됨: ${reason}`,
   retry: "재시도",
   dismiss: "닫기",
   direction: "번역 방향",
@@ -494,16 +478,13 @@ const KO: Strings = {
   printQr: "QR 인쇄",
   close: "닫기",
   hostErrorNoMic: "마이크 권한이 거부되었거나 장치를 사용할 수 없습니다.",
-  hostErrorWebSpeech: "이 브라우저는 Web Speech API를 지원하지 않습니다.",
   passcodeMismatch: "방에 연결하지 못했습니다. 암호를 확인해 주세요.",
   infoButton: "정보",
   infoTitle: "정보 및 라이선스",
   licensesModelsHeading: "기기 내 AI 모델",
   licensesLibrariesHeading: "오픈소스 소프트웨어",
-  licensesNonCommercialNote:
-    "NLLB-200 대체 번역 모델은 CC-BY-NC-4.0(비상업적 용도 전용)이며, Supertonic 2는 OpenRAIL-M 책임감 있는 사용 조건을 따릅니다.",
   licensesBrowserNote:
-    "기기 기본 음성, Web Speech API, Chrome 내장 번역기는 각 브라우저 및 OS 제공업체의 약관을 따릅니다.",
+    "Supertonic 3는 OpenRAIL-M 책임감 있는 사용 조건을 따르며, HY-MT1.5-1.8B는 Tencent Hunyuan 커뮤니티 라이선스를 따릅니다. 선택적 기기 기본 음성은 각 브라우저 및 OS 약관을 따릅니다.",
 };
 
 const STORAGE_KEY = "gnt-ui-lang";
