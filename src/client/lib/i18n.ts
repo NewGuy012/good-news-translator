@@ -30,7 +30,6 @@ export interface Strings {
   listeningActive: string;
   audioBlockedBanner: string;
   tapToResume: string;
-  wakeLockActive: string;
   viewTranslatedOnly: string;
   viewBilingual: string;
   audioSettings: string;
@@ -196,7 +195,6 @@ const EN: Strings = {
   listeningActive: "Audio On",
   audioBlockedBanner: "Audio was paused by your device.",
   tapToResume: "Resume",
-  wakeLockActive: "Screen stays awake",
   viewTranslatedOnly: "Translated only",
   viewBilingual: "Bilingual",
   audioSettings: "Voice & Display",
@@ -370,7 +368,6 @@ const KO: Strings = {
   listeningActive: "음성 재생 중",
   audioBlockedBanner: "기기에서 음성 재생이 일시 중지되었습니다.",
   tapToResume: "다시 듣기",
-  wakeLockActive: "화면 켜짐 유지 중",
   viewTranslatedOnly: "번역만 보기",
   viewBilingual: "원문 함께 보기",
   audioSettings: "음성 및 화면 설정",

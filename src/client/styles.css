@@ -895,25 +895,41 @@ input[type="range"] {
 }
 
 .listener-top-bar {
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(172px, 1fr) minmax(0, auto) minmax(172px, 1fr);
+  align-items: center;
 }
 
-.listener-header-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.listener-top-bar .brand-link {
+  justify-self: start;
   min-width: 0;
+  max-width: 100%;
+}
+
+.listener-top-bar .brand-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.listener-top-bar .header-actions {
+  margin-left: 0;
+  justify-self: end;
 }
 
 .listener-room-identity {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  text-align: center;
   gap: 1px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .listener-room-title {
   margin: 0;
+  max-width: 100%;
   font-size: 0.94rem;
   font-weight: 650;
   letter-spacing: -0.015em;
@@ -926,8 +942,11 @@ input[type="range"] {
 .listener-room-status {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   min-width: 0;
+  max-width: 100%;
+  padding: 0 3px;
   font-size: 0.74rem;
   color: var(--text-muted);
   white-space: nowrap;
@@ -942,6 +961,12 @@ input[type="range"] {
   color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+@media (max-width: 640px) {
+  .listener-top-bar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
 }
 
 .listener-banner-wrap {
@@ -1826,7 +1851,6 @@ input[type="range"] {
 
 .host-shell-setup {
   max-width: 560px;
-  justify-content: center;
 }
 
 .host-setup-stack {
@@ -1931,6 +1955,15 @@ input[type="range"] {
   color: var(--text-muted);
 }
 
+.hosted-room-time {
+  margin-left: auto;
+  font-size: 0.78rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .hosted-room-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1940,9 +1973,11 @@ input[type="range"] {
   color: var(--text-muted);
 }
 
-.hosted-room-meta .status-badge {
-  padding: 2px 8px;
+.hosted-room-meta :is(.status-badge, .pill-meta) {
+  height: 20px;
+  padding: 0 8px;
   font-size: 0.68rem;
+  line-height: 1;
 }
 
 .hosted-room-actions {

@@ -1545,8 +1545,8 @@ export function HostView({
                     }
                   </span>
                 ) : null}
-                {isCurrent ? (
-                  <span className="pill-meta">{strings.roomCurrent}</span>
+                {activeTime ? (
+                  <span className="hosted-room-time">{activeTime}</span>
                 ) : null}
               </div>
               <div className="hosted-room-meta">
@@ -1559,11 +1559,13 @@ export function HostView({
                 >
                   {room.live ? strings.liveBadge : strings.waitingBadge}
                 </span>
+                {isCurrent ? (
+                  <span className="pill-meta">{strings.roomCurrent}</span>
+                ) : null}
                 <span>{strings.listenersCount(room.listenerCount)}</span>
                 {room.segmentCount > 0 ? (
                   <span>{strings.segmentsCount(room.segmentCount)}</span>
                 ) : null}
-                {activeTime ? <span>{activeTime}</span> : null}
                 <span>
                   {room.isHost
                     ? strings.roomUnlocked

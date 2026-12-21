@@ -90,7 +90,6 @@ export function ListenerView({
   const [initialPrefs] = useState<ListenerPrefs>(loadListenerPrefs);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
-  const [wakeLocked, setWakeLocked] = useState(false);
   const [bilingual, setBilingual] = useState(initialPrefs.bilingual);
   const [fontScale, setFontScale] = useState(initialPrefs.fontScale);
   const [ttsMode, setTtsMode] = useState<TtsMode>(initialPrefs.ttsMode);
@@ -190,7 +189,7 @@ export function ListenerView({
         setAudioEnabled(false);
       },
     });
-    const wakeLock = new WakeLockController(setWakeLocked);
+    const wakeLock = new WakeLockController();
     ttsRef.current = tts;
     wakeLockRef.current = wakeLock;
     return () => {
@@ -357,35 +356,34 @@ export function ListenerView({
   return (
     <div className="listener-root">
       <header className="top-bar listener-top-bar no-print">
-        <div className="listener-header-left">
-          <button
-            type="button"
-            className="brand-link"
-            aria-label={strings.homeBackLabel}
-            onClick={onGoHome}
-          >
-            <img
-              src="/icon.svg"
-              alt=""
-              width={28}
-              height={28}
-              className="brand-icon"
-            />
-          </button>
+        <button
+          type="button"
+          className="brand-link"
+          aria-label={strings.homeBackLabel}
+          onClick={onGoHome}
+        >
+          <img
+            src="/icon.svg"
+            alt=""
+            width={28}
+            height={28}
+            className="brand-icon"
+          />
+          <span className="brand-name">{strings.appName}</span>
+        </button>
 
-          <div className="listener-room-identity">
-            <h1 className="listener-room-title">{roomDisplayName}</h1>
-            <div className="listener-room-status">
-              <span className={`status-inline status-inline-${statusTone}`}>
-                <span className="status-dot" aria-hidden="true" />
-                {badgeText}
+        <div className="listener-room-identity">
+          <h1 className="listener-room-title">{roomDisplayName}</h1>
+          <div className="listener-room-status">
+            <span className={`status-inline status-inline-${statusTone}`}>
+              <span className="status-dot" aria-hidden="true" />
+              {badgeText}
+            </span>
+            {listenerCount > 0 ? (
+              <span className="listener-count-inline">
+                · {strings.listenersCount(listenerCount)}
               </span>
-              {listenerCount > 0 ? (
-                <span className="listener-count-inline">
-                  · {strings.listenersCount(listenerCount)}
-                </span>
-              ) : null}
-            </div>
+            ) : null}
           </div>
         </div>
 
@@ -707,12 +705,6 @@ export function ListenerView({
                     </button>
                   </div>
                 </div>
-
-                {wakeLocked ? (
-                  <div className="field-inline">
-                    <span className="pill-meta">{strings.wakeLockActive}</span>
-                  </div>
-                ) : null}
               </div>
 
               <div className="sheet-group">
