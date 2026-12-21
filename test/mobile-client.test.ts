@@ -54,6 +54,7 @@ const savedGlobals = {
   Audio: globalThis.Audio,
   MediaMetadata: globalThis.MediaMetadata,
   WebSocket: globalThis.WebSocket,
+  SpeechSynthesisUtterance: globalThis.SpeechSynthesisUtterance,
   createObjectURLDesc: Object.getOwnPropertyDescriptor(URL, "createObjectURL"),
   revokeObjectURLDesc: Object.getOwnPropertyDescriptor(URL, "revokeObjectURL"),
   clearTimeout: globalThis.clearTimeout,
@@ -71,6 +72,7 @@ function restoreGlobals(): void {
     "WebSocket",
     "clearTimeout",
     "clearInterval",
+    "SpeechSynthesisUtterance",
   ] as const;
   for (const key of keys) {
     Object.defineProperty(globalThis, key, {
@@ -281,6 +283,105 @@ describe("TtsPlayer mobile hardening", () => {
     await Promise.resolve();
     expect(blockedCount).toBe(2);
     expect(mediaSession.playbackState).toBe("paused");
+  });
+
+  test("speakNow replays with speechSynthesis even when disabled, supersedes prior replay, and pauses live audio without firing blocked", async () => {
+    const { audios } = setupAudioEnv();
+    const spoken: Array<{
+      text: string;
+      lang: string;
+      rate: number;
+      onend: (() => void) | null;
+      onerror: (() => void) | null;
+    }> = [];
+    const speechSynthesis = {
+      paused: false,
+      getVoices: () => [],
+      resume: () => {},
+      cancel: () => {},
+      speak: (u: {
+        text: string;
+        lang: string;
+        rate: number;
+        onend: (() => void) | null;
+        onerror: (() => void) | null;
+      }) => {
+        spoken.push(u);
+      },
+    };
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      writable: true,
+      value: { ...globalThis.window, speechSynthesis },
+    });
+    Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+      configurable: true,
+      writable: true,
+      value: class {
+        text: string;
+        lang = "";
+        rate = 1;
+        voice: unknown = null;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      },
+    });
+
+    let blockedCount = 0;
+    const player = new TtsPlayer({
+      onPlaybackBlocked: () => {
+        blockedCount += 1;
+      },
+    });
+    player.configure({
+      enabled: false,
+      mode: "broadcast",
+      speed: 1.25,
+      nativeVoiceUri: null,
+    });
+
+    const done: string[] = [];
+    player.speakNow("First line", "en", () => done.push("first"));
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0].lang).toBe("en-US");
+    expect(spoken[0].rate).toBe(1.25);
+
+    // Supersede first replay with second replay.
+    player.speakNow("안녕하세요", "ko", () => done.push("second"));
+    await Promise.resolve();
+    expect(spoken).toHaveLength(2);
+    expect(spoken[1].lang).toBe("ko-KR");
+    expect(done).toEqual(["first"]);
+
+    spoken[1].onend?.();
+    await Promise.resolve();
+    expect(done).toEqual(["first", "second"]);
+
+    // Replay during live broadcast pauses audio element without firing blocked, then resumes queued clip.
+    player.configure({
+      enabled: true,
+      mode: "broadcast",
+      speed: 1,
+      nativeVoiceUri: null,
+    });
+    player.enqueueBroadcast(makeClip("live-1"));
+    const el = audios[0];
+    const playsBeforeReplay = el.playCount;
+
+    player.speakNow("Replay line", "en", () => done.push("replay"));
+    expect(el.paused).toBe(true);
+    expect(blockedCount).toBe(0);
+
+    player.enqueueBroadcast(makeClip("live-2"));
+    expect(el.playCount).toBe(playsBeforeReplay);
+
+    spoken[2].onend?.();
+    await Promise.resolve();
+    expect(done).toEqual(["first", "second", "replay"]);
+    expect(el.playCount).toBe(playsBeforeReplay + 1);
   });
 });
 

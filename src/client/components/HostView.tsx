@@ -73,7 +73,7 @@ interface AuthSession {
 type SettingsSection = "audio" | "ai" | "glossary";
 const SETTINGS_TABS: readonly SettingsSection[] = ["audio", "ai", "glossary"];
 type HostLobbyTab = "active" | "presets";
-const HOST_LOBBY_TABS: readonly HostLobbyTab[] = ["active", "presets"];
+const HOST_LOBBY_TABS: readonly HostLobbyTab[] = ["presets", "active"];
 
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
 const DEFAULT_HOST_PASSCODE = "1234";
@@ -226,7 +226,7 @@ export function HostView({
   const [testingVoice, setTestingVoice] = useState(false);
 
   const [showQr, setShowQr] = useState(false);
-  const [lobbyTab, setLobbyTab] = useState<HostLobbyTab>("active");
+  const [lobbyTab, setLobbyTab] = useState<HostLobbyTab>("presets");
   const [settingsTab, setSettingsTab] = useState<SettingsSection>("audio");
   const [editingGlossary, setEditingGlossary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -1742,11 +1742,26 @@ export function HostView({
                       <h2>{strings.hostedRoomsTitle}</h2>
                       <button
                         type="button"
-                        className="btn-chip"
+                        className="icon-btn"
+                        aria-label={strings.refreshRooms}
+                        title={strings.refreshRooms}
                         disabled={loadingRooms}
                         onClick={() => void refreshRoomStatuses()}
                       >
-                        {strings.refreshRooms}
+                        <svg
+                          width="18"
+                          height="18"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.9"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+                          <polyline points="21 3 21 8 16 8" />
+                        </svg>
                       </button>
                     </div>
                     {hostedRooms.length > 0 ? (

@@ -12,6 +12,7 @@ import { TtsPlayer, type TtsMode, listNativeVoices } from "../lib/tts.ts";
 import { WakeLockController } from "../lib/wake-lock.ts";
 import {
   CloseIcon,
+  DownloadIcon,
   type InterimCaption,
   TranscriptFeed,
   copyTranscriptText,
@@ -99,6 +100,7 @@ export function ListenerView({
   );
   const [speed, setSpeed] = useState(initialPrefs.speed);
   const [skippedCount, setSkippedCount] = useState(0);
+  const [replayingId, setReplayingId] = useState<string | null>(null);
 
   const [showSheet, setShowSheet] = useState(false);
   const [showExport, setShowExport] = useState(false);
@@ -222,6 +224,7 @@ export function ListenerView({
     setSegments([]);
     setInterim(null);
     setSkippedCount(0);
+    setReplayingId(null);
     ttsRef.current?.stop();
     const client = new RoomClient({
       roomId,
@@ -284,6 +287,8 @@ export function ListenerView({
             seenIdsRef.current.clear();
             setSegments([]);
             setInterim(null);
+            setReplayingId(null);
+            ttsRef.current?.stop();
             break;
         }
       },
@@ -317,6 +322,21 @@ export function ListenerView({
       mode: nextMode,
       speed,
       nativeVoiceUri: nativeVoiceUri || null,
+    });
+  }
+
+  function handleReplay(seg: TranscriptSegment): void {
+    if (replayingId === seg.id) {
+      ttsRef.current?.stop();
+      setReplayingId(null);
+      return;
+    }
+    const text = seg.translatedText || seg.sourceText;
+    if (!text.trim()) return;
+    const lang = seg.translatedText ? seg.tgtLang : seg.srcLang;
+    setReplayingId(seg.id);
+    ttsRef.current?.speakNow(text, lang, () => {
+      setReplayingId((curr) => (curr === seg.id ? null : curr));
     });
   }
 
@@ -387,78 +407,7 @@ export function ListenerView({
           </div>
         </div>
 
-        <div className="header-actions">
-          <div className="popover-anchor" ref={exportMenuRef}>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={strings.exportTranscript}
-              aria-haspopup="menu"
-              aria-expanded={showExport}
-              disabled={segments.length === 0}
-              onClick={() => setShowExport((open) => !open)}
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
-              </svg>
-            </button>
-
-            {showExport ? (
-              <div
-                className="popover-menu"
-                role="menu"
-                aria-label={strings.exportTranscript}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-item"
-                  onClick={() => void handleCopy()}
-                >
-                  <span>
-                    {copied ? strings.copied : strings.copyTranscript}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-item"
-                  onClick={() => {
-                    exportTranscriptFile(segments, "txt", roomId);
-                    setShowExport(false);
-                  }}
-                >
-                  <span>{strings.downloadTxt}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-item"
-                  onClick={() => {
-                    exportTranscriptFile(segments, "md", roomId);
-                    setShowExport(false);
-                  }}
-                >
-                  <span>{strings.downloadMd}</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          {headerActions}
-        </div>
+        <div className="header-actions">{headerActions}</div>
       </header>
 
       {connState === "reconnecting" ||
@@ -499,6 +448,8 @@ export function ListenerView({
             fontScale={fontScale}
             strings={strings}
             variant="listener"
+            replayingId={replayingId}
+            onReplay={handleReplay}
           />
         )}
       </main>
@@ -512,109 +463,171 @@ export function ListenerView({
           </div>
         ) : null}
 
-        <div className="listener-dock">
-          <div
-            className="dock-font-group"
-            role="group"
-            aria-label={strings.textSizeLabel}
-          >
-            <button
-              type="button"
-              className="dock-icon-btn"
-              aria-label={strings.decreaseTextSize}
-              disabled={fontScale <= 0.9}
-              onClick={() =>
-                setFontScale((s) => Math.max(0.9, +(s - 0.1).toFixed(1)))
-              }
+        <div className="listener-dock-row">
+          <div className="listener-dock">
+            <div
+              className="dock-font-group"
+              role="group"
+              aria-label={strings.textSizeLabel}
             >
-              A-
-            </button>
-            <button
-              type="button"
-              className="dock-icon-btn"
-              aria-label={strings.increaseTextSize}
-              disabled={fontScale >= 2.0}
-              onClick={() =>
-                setFontScale((s) => Math.min(2.0, +(s + 0.1).toFixed(1)))
-              }
-            >
-              A+
-            </button>
-          </div>
+              <button
+                type="button"
+                className="dock-icon-btn"
+                aria-label={strings.decreaseTextSize}
+                disabled={fontScale <= 0.9}
+                onClick={() =>
+                  setFontScale((s) => Math.max(0.9, +(s - 0.1).toFixed(1)))
+                }
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                className="dock-icon-btn"
+                aria-label={strings.increaseTextSize}
+                disabled={fontScale >= 2.0}
+                onClick={() =>
+                  setFontScale((s) => Math.min(2.0, +(s + 0.1).toFixed(1)))
+                }
+              >
+                A+
+              </button>
+            </div>
 
-          <button
-            type="button"
-            className={
-              audioEnabled
-                ? "btn-primary listener-play-btn listener-play-active"
-                : "btn-primary listener-play-btn"
-            }
-            aria-pressed={audioEnabled}
-            onClick={() => setAudioActive(!audioEnabled)}
-          >
-            {audioEnabled ? (
+            <button
+              type="button"
+              className={
+                audioEnabled
+                  ? "btn-primary listener-play-btn listener-play-active"
+                  : "btn-primary listener-play-btn"
+              }
+              aria-pressed={audioEnabled}
+              onClick={() => setAudioActive(!audioEnabled)}
+            >
+              {audioEnabled ? (
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </svg>
+              ) : (
+                <svg
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z" />
+                </svg>
+              )}
+              <span>
+                {audioEnabled
+                  ? strings.listeningActive
+                  : strings.startListening}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="dock-settings-btn"
+              aria-label={strings.audioSettings}
+              aria-haspopup="dialog"
+              aria-expanded={showSheet}
+              onClick={() => setShowSheet(true)}
+            >
               <svg
                 width="18"
                 height="18"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2.1"
+                strokeWidth="1.9"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                <line x1="4" y1="21" x2="4" y2="14" />
+                <line x1="4" y1="10" x2="4" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12" y2="3" />
+                <line x1="20" y1="21" x2="20" y2="16" />
+                <line x1="20" y1="12" x2="20" y2="3" />
+                <line x1="2" y1="14" x2="6" y2="14" />
+                <line x1="10" y1="8" x2="14" y2="8" />
+                <line x1="18" y1="16" x2="22" y2="16" />
               </svg>
-            ) : (
-              <svg
-                width="17"
-                height="17"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z" />
-              </svg>
-            )}
-            <span>
-              {audioEnabled ? strings.listeningActive : strings.startListening}
-            </span>
-          </button>
+              <span className="dock-settings-label">
+                {strings.audioSettings}
+              </span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            className="dock-settings-btn"
-            aria-label={strings.audioSettings}
-            aria-haspopup="dialog"
-            aria-expanded={showSheet}
-            onClick={() => setShowSheet(true)}
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          <div className="popover-anchor" ref={exportMenuRef}>
+            <button
+              type="button"
+              className="dock-export-btn"
+              aria-label={strings.exportTranscript}
+              title={strings.exportTranscript}
+              aria-haspopup="menu"
+              aria-expanded={showExport}
+              disabled={segments.length === 0}
+              onClick={() => setShowExport((open) => !open)}
             >
-              <line x1="4" y1="21" x2="4" y2="14" />
-              <line x1="4" y1="10" x2="4" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12" y2="3" />
-              <line x1="20" y1="21" x2="20" y2="16" />
-              <line x1="20" y1="12" x2="20" y2="3" />
-              <line x1="2" y1="14" x2="6" y2="14" />
-              <line x1="10" y1="8" x2="14" y2="8" />
-              <line x1="18" y1="16" x2="22" y2="16" />
-            </svg>
-            <span className="dock-settings-label">{strings.audioSettings}</span>
-          </button>
+              <DownloadIcon />
+            </button>
+
+            {showExport ? (
+              <div
+                className="popover-menu popover-menu-up"
+                role="menu"
+                aria-label={strings.exportTranscript}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => void handleCopy()}
+                >
+                  <span>
+                    {copied ? strings.copied : strings.copyTranscript}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    exportTranscriptFile(segments, "txt", roomId);
+                    setShowExport(false);
+                  }}
+                >
+                  <span>{strings.downloadTxt}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-item"
+                  onClick={() => {
+                    exportTranscriptFile(segments, "md", roomId);
+                    setShowExport(false);
+                  }}
+                >
+                  <span>{strings.downloadMd}</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 

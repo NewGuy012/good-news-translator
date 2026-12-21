@@ -46,8 +46,9 @@ export interface Strings {
   downloadTxt: string;
   downloadMd: string;
   exportTranscript: string;
-  exportShort: string;
   jumpToLive: string;
+  replaySegment: string;
+  stopReplaySegment: string;
   noTranscriptYet: string;
   transcriptTitle: string;
   hostConsoleTitle: string;
@@ -212,8 +213,9 @@ const EN: Strings = {
   downloadTxt: "Download .txt",
   downloadMd: "Download .md",
   exportTranscript: "Export transcript",
-  exportShort: "Export",
   jumpToLive: "Jump to live",
+  replaySegment: "Replay translation",
+  stopReplaySegment: "Stop replay",
   noTranscriptYet: "Translated lines will appear here as they are spoken.",
   transcriptTitle: "Transcript",
   hostConsoleTitle: "AV Booth",
@@ -385,8 +387,9 @@ const KO: Strings = {
   downloadTxt: ".txt 저장",
   downloadMd: ".md 저장",
   exportTranscript: "자막 내보내기",
-  exportShort: "내보내기",
   jumpToLive: "최신 자막으로",
+  replaySegment: "번역 다시 듣기",
+  stopReplaySegment: "다시 듣기 중지",
   noTranscriptYet: "설교가 시작되면 번역된 자막이 여기에 표시됩니다.",
   transcriptTitle: "자막 기록",
   hostConsoleTitle: "방송실 콘솔",

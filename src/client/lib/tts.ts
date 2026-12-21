@@ -250,6 +250,26 @@ export class TtsPlayer {
     this.pushItem({ kind: "text", text: trimmed, lang });
   }
 
+  speakNow(text: string, lang: Lang, onDone?: () => void): void {
+    const trimmed = text.trim();
+    if (!trimmed || !("speechSynthesis" in window)) {
+      onDone?.();
+      return;
+    }
+    this.stop();
+    const gen = this.playbackGen;
+    this.playing = true;
+    void this.playNative(trimmed, lang, gen).finally(() => {
+      onDone?.();
+      if (gen === this.playbackGen) {
+        this.playing = false;
+        if (this.enabled && this.queue.length > 0) {
+          void this.drain();
+        }
+      }
+    });
+  }
+
   private pushItem(item: TtsQueueItem): void {
     this.queue.push(item);
     if (this.queue.length > MAX_BACKLOG) {

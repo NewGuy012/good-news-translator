@@ -896,7 +896,7 @@ input[type="range"] {
 
 .listener-top-bar {
   display: grid;
-  grid-template-columns: minmax(172px, 1fr) minmax(0, auto) minmax(172px, 1fr);
+  grid-template-columns: minmax(128px, 1fr) minmax(0, auto) minmax(128px, 1fr);
   align-items: center;
 }
 
@@ -1061,19 +1061,62 @@ input[type="range"] {
   gap: 6px;
 }
 
-.listener-dock {
+.listener-dock-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 8px;
-  padding: 6px;
+  max-width: 100%;
+}
+
+.listener-dock,
+.dock-export-btn {
   border-radius: 999px;
   background: color-mix(in srgb, var(--surface-raised) 92%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-float);
+}
+
+.listener-dock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px;
+  min-width: 0;
   max-width: 100%;
+}
+
+.dock-export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms ease;
+}
+
+.dock-export-btn:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.dock-export-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.dock-export-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .dock-font-group {
@@ -1088,7 +1131,7 @@ input[type="range"] {
   align-items: center;
   justify-content: center;
   min-width: 36px;
-  height: 36px;
+  height: 34px;
   padding: 0 8px;
   border-radius: 999px;
   border: none;
@@ -1113,9 +1156,9 @@ input[type="range"] {
 }
 
 .listener-play-btn {
-  min-height: 44px;
-  padding: 0 22px;
-  font-size: 0.94rem;
+  min-height: 38px;
+  padding: 0 18px;
+  font-size: 0.9rem;
 }
 
 .listener-play-active {
@@ -1136,7 +1179,7 @@ input[type="range"] {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 36px;
+  height: 34px;
   padding: 0 12px;
   border-radius: 999px;
   border: none;
@@ -1156,6 +1199,15 @@ input[type="range"] {
 }
 
 @media (max-width: 520px) {
+  .listener-dock-wrap {
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+
+  .listener-dock {
+    gap: 4px;
+  }
+
   .dock-settings-label {
     display: none;
   }
@@ -1166,8 +1218,9 @@ input[type="range"] {
   }
 
   .listener-play-btn {
-    padding: 0 18px;
-    font-size: 0.9rem;
+    padding: 0 14px;
+    font-size: 0.88rem;
+    gap: 6px;
   }
 }
 
@@ -1177,13 +1230,18 @@ input[type="range"] {
     padding-right: max(8px, env(safe-area-inset-right));
   }
 
-  .listener-dock {
-    gap: 4px;
-    padding: 5px;
+  .listener-dock-row {
+    gap: 6px;
   }
 
   .dock-icon-btn {
+    min-width: 34px;
     padding: 0 6px;
+  }
+
+  .dock-export-btn {
+    width: 40px;
+    height: 40px;
   }
 
   .listener-play-btn {
@@ -1208,7 +1266,7 @@ input[type="range"] {
   .dock-icon-btn,
   .dock-settings-btn {
     min-width: 40px;
-    height: 40px;
+    height: 38px;
   }
 
   .popover-item {
@@ -1321,8 +1379,57 @@ input[type="range"] {
   color: var(--text-muted);
 }
 
+.segment-translated-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.segment-replay-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  /* Center against the first line of .segment-translated across font scales. */
+  margin: calc((1.18 * 1.55em - 28px) / 2) 0 0 -6px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms ease;
+}
+
+.segment-replay-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.segment-replay-btn:active {
+  transform: scale(0.94);
+}
+
+.segment-replay-active,
+.segment-replay-active:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+@media (min-width: 780px) {
+  .segment-replay-btn {
+    margin-left: -34px;
+  }
+}
+
 .segment-translated {
   margin: 0;
+  min-width: 0;
   font-size: 1.18em;
   font-weight: 500;
   letter-spacing: -0.01em;
@@ -1402,6 +1509,11 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.popover-menu-up {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 
 .popover-item {

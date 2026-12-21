@@ -25,6 +25,26 @@ export function CloseIcon() {
   );
 }
 
+export function DownloadIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  );
+}
+
 export interface InterimCaption {
   srcLang: Lang;
   tgtLang: Lang;
@@ -41,6 +61,8 @@ interface TranscriptFeedProps {
   strings: Strings;
   variant?: "listener" | "host";
   onClear?: () => void;
+  replayingId?: string | null;
+  onReplay?: (segment: TranscriptSegment) => void;
 }
 
 export function exportTranscriptFile(
@@ -95,6 +117,8 @@ export function TranscriptFeed({
   strings,
   variant = "listener",
   onClear,
+  replayingId = null,
+  onReplay,
 }: TranscriptFeedProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
@@ -258,27 +282,15 @@ export function TranscriptFeed({
           <div className="popover-anchor" ref={exportMenuRef}>
             <button
               type="button"
-              className="btn-chip"
+              className="icon-btn"
               aria-label={strings.exportTranscript}
+              title={strings.exportTranscript}
               aria-haspopup="menu"
               aria-expanded={showExport}
               disabled={segments.length === 0 && !(onClear && interim)}
               onClick={() => setShowExport((open) => !open)}
             >
-              <span>{strings.exportShort}</span>
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
+              <DownloadIcon />
             </button>
             {showExport ? (
               <div
@@ -383,9 +395,63 @@ export function TranscriptFeed({
                       {seg.sourceText}
                     </p>
                   ) : null}
-                  <p className="segment-translated" lang={seg.tgtLang}>
-                    {seg.translatedText || seg.sourceText}
-                  </p>
+                  {(() => {
+                    const text = seg.translatedText || seg.sourceText;
+                    const translatedEl = (
+                      <p className="segment-translated" lang={seg.tgtLang}>
+                        {text}
+                      </p>
+                    );
+                    if (!onReplay || !text) return translatedEl;
+                    const isReplaying = replayingId === seg.id;
+                    const label = isReplaying
+                      ? strings.stopReplaySegment
+                      : strings.replaySegment;
+                    return (
+                      <div className="segment-translated-row">
+                        <button
+                          type="button"
+                          className={
+                            isReplaying
+                              ? "segment-replay-btn segment-replay-active no-print"
+                              : "segment-replay-btn no-print"
+                          }
+                          aria-label={label}
+                          title={label}
+                          aria-pressed={isReplaying}
+                          onClick={() => onReplay(seg)}
+                        >
+                          {isReplaying ? (
+                            <svg
+                              width="13"
+                              height="13"
+                              viewBox="0 0 24 24"
+                              fill="currentColor"
+                              aria-hidden="true"
+                            >
+                              <rect x="6" y="6" width="12" height="12" rx="2" />
+                            </svg>
+                          ) : (
+                            <svg
+                              width="15"
+                              height="15"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                            </svg>
+                          )}
+                        </button>
+                        {translatedEl}
+                      </div>
+                    );
+                  })()}
                 </article>
               );
             })}
