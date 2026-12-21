@@ -728,8 +728,8 @@ input[type="range"] {
 
 .home-icon {
   display: block;
-  border-radius: 16px;
-  box-shadow: var(--shadow-float);
+  border-radius: 15px;
+  box-shadow: 0 10px 28px rgba(2, 132, 199, 0.22);
 }
 
 .home-title {
@@ -1220,6 +1220,7 @@ input[type="range"] {
   font-size: 0.86em;
   color: var(--text-muted);
   line-height: 1.5;
+  word-break: keep-all;
 }
 
 .segment-interim .segment-translated {
@@ -1649,7 +1650,7 @@ input[type="range"] {
 .host-setup-stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .section-card {
@@ -1737,6 +1738,12 @@ input[type="range"] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.host-ai-strip .error-text {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  line-height: 1.4;
 }
 
 .host-ai-strip-actions {
