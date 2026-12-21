@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  DEFAULT_DIRECTION,
   type Direction,
   type TranscriptSegment,
   resolveDirection,
@@ -49,7 +50,7 @@ export function HostView({
   const [whisperModel, setWhisperModel] = useState<WhisperModelId>(
     "onnx-community/whisper-base",
   );
-  const [direction, setDirection] = useState<Direction>("en-ko");
+  const [direction, setDirection] = useState<Direction>(DEFAULT_DIRECTION);
   const [textInput, setTextInput] = useState("");
   const [sendingText, setSendingText] = useState(false);
 
@@ -142,10 +143,7 @@ export function HostView({
     if (!text) return;
     queueRef.current = queueRef.current
       .then(async () => {
-        const { srcLang, tgtLang } = resolveDirection(
-          directionRef.current,
-          text,
-        );
+        const { srcLang, tgtLang } = resolveDirection(directionRef.current);
         const { text: translatedText, backend } = await translator.translate(
           text,
           srcLang,
@@ -196,10 +194,7 @@ export function HostView({
       speech.start({
         direction: directionRef.current,
         onInterim: (text) => {
-          const { srcLang, tgtLang } = resolveDirection(
-            directionRef.current,
-            text,
-          );
+          const { srcLang, tgtLang } = resolveDirection(directionRef.current);
           const caption: InterimCaption = {
             srcLang,
             tgtLang,
@@ -231,7 +226,6 @@ export function HostView({
               if (!text) return;
               const { srcLang, tgtLang } = resolveDirection(
                 directionRef.current,
-                text,
               );
               const caption: InterimCaption = {
                 srcLang,
@@ -260,7 +254,6 @@ export function HostView({
               if (!text) return;
               const { srcLang, tgtLang } = resolveDirection(
                 directionRef.current,
-                text,
               );
               const { text: translatedText, backend } =
                 await translator.translate(text, srcLang, tgtLang);
@@ -386,15 +379,6 @@ export function HostView({
             <button
               type="button"
               className={
-                direction === "en-ko" ? "seg-btn seg-active" : "seg-btn"
-              }
-              onClick={() => setDirection("en-ko")}
-            >
-              {strings.dirEnKo}
-            </button>
-            <button
-              type="button"
-              className={
                 direction === "ko-en" ? "seg-btn seg-active" : "seg-btn"
               }
               onClick={() => setDirection("ko-en")}
@@ -404,11 +388,11 @@ export function HostView({
             <button
               type="button"
               className={
-                direction === "auto" ? "seg-btn seg-active" : "seg-btn"
+                direction === "en-ko" ? "seg-btn seg-active" : "seg-btn"
               }
-              onClick={() => setDirection("auto")}
+              onClick={() => setDirection("en-ko")}
             >
-              {strings.dirAuto}
+              {strings.dirEnKo}
             </button>
           </div>
 

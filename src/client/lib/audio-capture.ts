@@ -208,7 +208,7 @@ export class WebSpeechCapture {
     const recognition = new Ctor();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = options.direction === "ko-en" ? "ko-KR" : "en-US";
+    recognition.lang = options.direction === "en-ko" ? "en-US" : "ko-KR";
 
     recognition.onresult = (event) => {
       let interim = "";

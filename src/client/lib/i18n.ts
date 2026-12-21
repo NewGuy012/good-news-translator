@@ -63,7 +63,6 @@ export interface Strings {
   direction: string;
   dirEnKo: string;
   dirKoEn: string;
-  dirAuto: string;
   flipDirection: string;
   textInputPlaceholder: string;
   sendText: string;
@@ -157,7 +156,6 @@ const EN: Strings = {
   direction: "Direction",
   dirEnKo: "EN → KO",
   dirKoEn: "KO → EN",
-  dirAuto: "Auto",
   flipDirection: "Flip",
   textInputPlaceholder: "Type a verse or announcement to translate & send…",
   sendText: "Translate & Send",
@@ -253,7 +251,6 @@ const KO: Strings = {
   direction: "번역 방향",
   dirEnKo: "EN → KO",
   dirKoEn: "KO → EN",
-  dirAuto: "자동",
   flipDirection: "전환",
   textInputPlaceholder: "성경 구절이나 광고를 입력해 번역 및 전송…",
   sendText: "번역 전송",

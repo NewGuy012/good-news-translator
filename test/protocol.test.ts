@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  DEFAULT_DIRECTION,
   MAX_TEXT_LENGTH,
-  detectLang,
   formatTranscript,
   generateRoomId,
   hashHostToken,
@@ -21,20 +21,16 @@ describe("protocol", () => {
     expect(normalizeRoomId(generateRoomId())).not.toBeNull();
   });
 
-  test("detects Hangul vs English and resolves direction", () => {
-    expect(detectLang("은혜와 평강이 함께 하시기를")).toBe("ko");
-    expect(detectLang("Grace and peace be with you")).toBe("en");
-    expect(detectLang("요한복음 3:16 John")).toBe("ko");
-    expect(resolveDirection("en-ko", "안녕하세요")).toEqual({
+  test("defaults to ko-en and resolves explicit directions", () => {
+    expect(DEFAULT_DIRECTION).toBe("ko-en");
+    expect(resolveDirection("ko-en")).toEqual({
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(resolveDirection("en-ko")).toEqual({
       srcLang: "en",
       tgtLang: "ko",
     });
-    expect(resolveDirection("auto", "하나님이 세상을 이처럼 사랑하사")).toEqual(
-      {
-        srcLang: "ko",
-        tgtLang: "en",
-      },
-    );
   });
 
   test("hashes host tokens deterministically and compares in constant time", async () => {

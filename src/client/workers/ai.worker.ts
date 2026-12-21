@@ -185,14 +185,10 @@ async function handleMessage(req: AiRequest): Promise<void> {
 
       case "transcribe": {
         const asr = await ensureStt(req.modelId);
-        const options =
-          req.direction === "auto"
-            ? { task: "transcribe" }
-            : {
-                task: "transcribe",
-                language:
-                  WHISPER_LANG_NAME[req.direction === "ko-en" ? "ko" : "en"],
-              };
+        const options = {
+          task: "transcribe",
+          language: WHISPER_LANG_NAME[req.direction === "en-ko" ? "en" : "ko"],
+        };
         const output = await asr(req.audio, options);
         const text = Array.isArray(output)
           ? output.map((item) => item.text).join(" ")

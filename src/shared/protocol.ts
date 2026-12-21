@@ -1,5 +1,5 @@
 export type Lang = "en" | "ko";
-export type Direction = "en-ko" | "ko-en" | "auto";
+export type Direction = "ko-en" | "en-ko";
 export type Role = "host" | "listener";
 
 export const MAX_FRAME_BYTES = 16_384;
@@ -10,10 +10,9 @@ export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;
 
 export const DEFAULT_ROOM_ID = "sunday";
+export const DEFAULT_DIRECTION: Direction = "ko-en";
 export const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,31}$/;
 const ROOM_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
-const HANGUL_PATTERN = /[\uAC00-\uD7A3\u1100-\u11FF\u3130-\u318F]/g;
-const LATIN_PATTERN = /[A-Za-z]/g;
 const HEX_64_PATTERN = /^[a-f0-9]{64}$/;
 
 export interface TranscriptSegment {
@@ -94,21 +93,13 @@ export function generateRoomId(length = 6): string {
   return out;
 }
 
-export function detectLang(text: string): Lang {
-  const hangulCount = text.match(HANGUL_PATTERN)?.length ?? 0;
-  if (hangulCount === 0) return "en";
-  const latinCount = text.match(LATIN_PATTERN)?.length ?? 0;
-  return hangulCount * 2 >= latinCount ? "ko" : "en";
-}
-
-export function resolveDirection(
-  direction: Direction,
-  text: string,
-): { srcLang: Lang; tgtLang: Lang } {
-  if (direction === "en-ko") return { srcLang: "en", tgtLang: "ko" };
-  if (direction === "ko-en") return { srcLang: "ko", tgtLang: "en" };
-  const srcLang = detectLang(text);
-  return { srcLang, tgtLang: srcLang === "en" ? "ko" : "en" };
+export function resolveDirection(direction: Direction): {
+  srcLang: Lang;
+  tgtLang: Lang;
+} {
+  return direction === "en-ko"
+    ? { srcLang: "en", tgtLang: "ko" }
+    : { srcLang: "ko", tgtLang: "en" };
 }
 
 export async function hashHostToken(

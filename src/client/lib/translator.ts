@@ -96,9 +96,8 @@ class TranslatorFacade {
   async preload(
     onProgress?: (percent: number) => void,
   ): Promise<TranslatorBackend> {
-    const enKo = await this.getChromeInstance("en", "ko", onProgress);
     const koEn = await this.getChromeInstance("ko", "en", onProgress);
-    if (enKo && koEn) {
+    if (koEn) {
       this.backend = "chrome-builtin";
       return "chrome-builtin";
     }
