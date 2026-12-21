@@ -308,14 +308,14 @@ export function TranscriptFeed({
                       </span>
                     ) : null}
                   </div>
-                  <p className="segment-translated" lang={seg.tgtLang}>
-                    {seg.translatedText || seg.sourceText}
-                  </p>
-                  {bilingual && seg.sourceText ? (
+                  {bilingual && seg.sourceText && seg.translatedText ? (
                     <p className="segment-source" lang={seg.srcLang}>
                       {seg.sourceText}
                     </p>
                   ) : null}
+                  <p className="segment-translated" lang={seg.tgtLang}>
+                    {seg.translatedText || seg.sourceText}
+                  </p>
                 </article>
               );
             })}
@@ -326,14 +326,14 @@ export function TranscriptFeed({
                   <span className="interim-dot" aria-hidden="true" />
                   <span>{strings.translatingStatus}</span>
                 </div>
-                <p className="segment-translated" lang={interim.tgtLang}>
-                  {interim.translatedText || interim.sourceText}
-                </p>
                 {bilingual && interim.sourceText && interim.translatedText ? (
                   <p className="segment-source" lang={interim.srcLang}>
                     {interim.sourceText}
                   </p>
                 ) : null}
+                <p className="segment-translated" lang={interim.tgtLang}>
+                  {interim.translatedText || interim.sourceText}
+                </p>
               </article>
             ) : null}
           </div>
