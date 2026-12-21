@@ -4,6 +4,7 @@ import {
   translateClient,
   ttsClient,
 } from "../src/client/lib/ai-client.ts";
+import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
   type HostAiSettings,
   HostSpeechPipeline,
@@ -576,5 +577,50 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     } finally {
       translateSpy.mockRestore();
     }
+  });
+});
+
+describe("createProgressCallback", () => {
+  test("tracks monotonic aggregate progress and ignores per-file progress once totals arrive", () => {
+    const events: Array<[number, string]> = [];
+    const report = createProgressCallback((progress, status) => {
+      events.push([progress, status]);
+    });
+
+    report({ status: "initiate", progress: 0 });
+    report({ status: "progress_total", progress: 12.4 });
+    report({ status: "progress", progress: 100 });
+    report({ status: "progress_total", progress: 12.9 });
+    report({ status: "progress_total", progress: 9.2 });
+    report({ status: "progress", progress: 3 });
+    report({ status: "progress_total", progress: Number.NaN });
+    report({ status: "progress_total", progress: 29.8 });
+    report({ status: "progress_total", progress: 100 });
+    report({ status: "ready" });
+
+    expect(events).toEqual([
+      [12, "progress_total"],
+      [29, "progress_total"],
+      [99, "progress_total"],
+      [100, "ready"],
+    ]);
+  });
+
+  test("falls back to monotonic per-file progress when progress_total is never emitted", () => {
+    const events: Array<[number, string]> = [];
+    const report = createProgressCallback((progress, status) => {
+      events.push([progress, status]);
+    });
+
+    report({ status: "progress", progress: 15.6 });
+    report({ status: "progress", progress: 10 });
+    report({ status: "progress", progress: 42.1 });
+    report({ status: "ready" });
+
+    expect(events).toEqual([
+      [15, "progress"],
+      [42, "progress"],
+      [100, "ready"],
+    ]);
   });
 });

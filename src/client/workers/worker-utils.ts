@@ -45,23 +45,51 @@ export async function detectWebGpuCapabilities(): Promise<WebGpuCapabilities> {
   return cachedCapabilities;
 }
 
+export interface ProgressCallbackInfo {
+  status?: string;
+  progress?: number;
+}
+
+export function createProgressCallback(
+  emit: (progress: number, status: string) => void,
+): (info: ProgressCallbackInfo) => void {
+  let sawTotal = false;
+  let lastPercent = -1;
+  return (info) => {
+    if (!info.status) return;
+    if (info.status === "ready") {
+      lastPercent = 100;
+      emit(100, "ready");
+      return;
+    }
+    // Transformers.js emits progress_total followed by per-file progress on every chunk.
+    if (info.status === "progress_total") {
+      sawTotal = true;
+    } else if (info.status !== "progress" || sawTotal) {
+      return;
+    }
+    if (typeof info.progress !== "number" || !Number.isFinite(info.progress)) {
+      return;
+    }
+    const pct = Math.min(99, Math.max(0, Math.floor(info.progress)));
+    if (pct <= lastPercent) return;
+    lastPercent = pct;
+    emit(pct, info.status);
+  };
+}
+
 export function makeProgressReporter(
   scope: DedicatedWorkerGlobalScope,
   task: WorkerProgressMessage["task"],
   label?: string,
 ) {
-  return (info: { status?: string; progress?: number }) => {
-    if (!info.status) return;
-    const isProgress =
-      (info.status === "progress_total" || info.status === "progress") &&
-      typeof info.progress === "number";
-    if (!isProgress && info.status !== "ready") return;
+  return createProgressCallback((progress, status) => {
     scope.postMessage({
       type: "progress",
       task,
-      progress: isProgress ? (info.progress ?? 0) : 100,
-      status: info.status,
+      progress,
+      status,
       ...(label ? { label } : {}),
     } satisfies WorkerProgressMessage);
-  };
+  });
 }

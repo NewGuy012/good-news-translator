@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cleanTranscriptText, parseCustomGlossary } from "../../shared/ai.ts";
 import { parseAudioFrame } from "../../shared/audio-codec.ts";
 import {
@@ -219,7 +219,10 @@ export function HostView({
   const [sendingText, setSendingText] = useState(false);
 
   const [preloadedKey, setPreloadedKey] = useState<string | null>(null);
-  const [preloadStatus, setPreloadStatus] = useState<string | null>(null);
+  const [preloadStatus, setPreloadStatus] = useState<{
+    label: string;
+    percent: number | null;
+  } | null>(null);
   const [activeBackendLabel, setActiveBackendLabel] = useState<string | null>(
     null,
   );
@@ -252,6 +255,12 @@ export function HostView({
   const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
   const preloadingRef = useRef(false);
   const preloadedKeyRef = useRef<string | null>(null);
+  const preloadTimerRef = useRef<number | null>(null);
+  const pendingPreloadStatusRef = useRef<{
+    label: string;
+    percent: number | null;
+  } | null>(null);
+  const lastPreloadAtRef = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
 
   const onShowSetupChangeRef = useRef(onShowSetupChange);
@@ -551,6 +560,47 @@ export function HostView({
     };
   }, [authSession]);
 
+  const updatePreloadStatus = useCallback(
+    (
+      next: { label: string; percent: number | null } | null,
+      immediate = false,
+    ) => {
+      const clearPending = () => {
+        if (preloadTimerRef.current !== null) {
+          window.clearTimeout(preloadTimerRef.current);
+          preloadTimerRef.current = null;
+        }
+        pendingPreloadStatusRef.current = null;
+      };
+      if (next === null || immediate) {
+        clearPending();
+        lastPreloadAtRef.current = next === null ? 0 : Date.now();
+        setPreloadStatus(next);
+        return;
+      }
+      const elapsed = Date.now() - lastPreloadAtRef.current;
+      if (elapsed >= 120) {
+        clearPending();
+        lastPreloadAtRef.current = Date.now();
+        setPreloadStatus(next);
+        return;
+      }
+      pendingPreloadStatusRef.current = next;
+      if (preloadTimerRef.current === null) {
+        preloadTimerRef.current = window.setTimeout(() => {
+          preloadTimerRef.current = null;
+          const pending = pendingPreloadStatusRef.current;
+          pendingPreloadStatusRef.current = null;
+          if (pending !== null) {
+            lastPreloadAtRef.current = Date.now();
+            setPreloadStatus(pending);
+          }
+        }, 120 - elapsed);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     const onProgress = (event: {
       task: "stt" | "translator" | "tts";
@@ -559,7 +609,7 @@ export function HostView({
       label?: string;
     }) => {
       if (event.status === "ready") {
-        if (!preloadingRef.current) setPreloadStatus(null);
+        if (!preloadingRef.current) updatePreloadStatus(null);
         return;
       }
       const label =
@@ -569,7 +619,10 @@ export function HostView({
           : event.task === "tts"
             ? "Supertonic 3"
             : "Translator");
-      setPreloadStatus(`${label}: ${Math.round(event.progress)}%`);
+      updatePreloadStatus({
+        label,
+        percent: Math.min(100, Math.max(0, Math.round(event.progress))),
+      });
     };
     const u1 = sttClient.onProgress(onProgress);
     const u2 = translateClient.onProgress(onProgress);
@@ -578,8 +631,13 @@ export function HostView({
       u1();
       u2();
       u3();
+      if (preloadTimerRef.current !== null) {
+        window.clearTimeout(preloadTimerRef.current);
+        preloadTimerRef.current = null;
+      }
+      pendingPreloadStatusRef.current = null;
     };
-  }, []);
+  }, [updatePreloadStatus]);
 
   function isPreloadedFor(
     settings: HostAiSettings,
@@ -607,10 +665,13 @@ export function HostView({
     const presetKey = settings.browserPreset;
     const preset = BROWSER_PRESETS[presetKey];
     preloadingRef.current = true;
-    setPreloadStatus(strings.downloading);
+    updatePreloadStatus({ label: strings.downloading, percent: null }, true);
     try {
       await preloadVad((percent) =>
-        setPreloadStatus(`Silero VAD: ${percent}%`),
+        updatePreloadStatus({
+          label: "Silero VAD",
+          percent: Math.min(100, Math.max(0, percent)),
+        }),
       );
       await sttClient.load(preset.whisperModel);
       await translateClient.load(preset.translatorEngine);
@@ -631,7 +692,7 @@ export function HostView({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       preloadingRef.current = false;
-      setPreloadStatus(null);
+      updatePreloadStatus(null);
     }
   }
 
@@ -1189,6 +1250,31 @@ export function HostView({
     </>
   );
 
+  const preloadProgressBar = preloadStatus ? (
+    <div
+      className="preload-progress-track"
+      role="progressbar"
+      aria-label={preloadStatus.label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={preloadStatus.percent ?? undefined}
+    >
+      <div
+        key={preloadStatus.label}
+        className={
+          preloadStatus.percent === null
+            ? "preload-progress-fill preload-progress-indeterminate"
+            : "preload-progress-fill"
+        }
+        style={
+          preloadStatus.percent !== null
+            ? { width: `${preloadStatus.percent}%` }
+            : undefined
+        }
+      />
+    </div>
+  ) : null;
+
   const aiFields = (
     <section className="sheet-group">
       <h3>{strings.aiEngineSection}</h3>
@@ -1197,7 +1283,9 @@ export function HostView({
         <div className="preload-row">
           {preloadStatus ? (
             <span className="pill-meta" role="status">
-              {preloadStatus}
+              {preloadStatus.percent !== null
+                ? `${preloadStatus.label}: ${preloadStatus.percent}%`
+                : preloadStatus.label}
             </span>
           ) : modelsReady ? (
             <span className="pill-meta">✓ {strings.modelsReady}</span>
@@ -1207,6 +1295,7 @@ export function HostView({
               {strings.translatorEngine}: {activeBackendLabel}
             </span>
           ) : null}
+          {preloadProgressBar}
         </div>
       ) : null}
       <div className="field-row">
@@ -1605,8 +1694,14 @@ export function HostView({
         <div className="banner-warn no-print">{strings.offlineError}</div>
       ) : null}
       {preloadStatus ? (
-        <div className="banner-warn no-print" role="status">
-          {preloadStatus}
+        <div className="banner-warn preload-banner no-print">
+          <div className="preload-banner-label" role="status">
+            <span>{preloadStatus.label}</span>
+            {preloadStatus.percent !== null ? (
+              <span>{preloadStatus.percent}%</span>
+            ) : null}
+          </div>
+          {preloadProgressBar}
         </div>
       ) : null}
       {fallbackNotice ? (

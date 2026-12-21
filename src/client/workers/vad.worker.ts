@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import { AutoModel, Tensor, env } from "@huggingface/transformers";
+import { createProgressCallback } from "./worker-utils.ts";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -50,18 +51,13 @@ function ensureModel(): Promise<SileroModel> {
   const next = AutoModel.from_pretrained(SILERO_VAD_MODEL_ID, {
     dtype: "fp32",
     device: "wasm",
-    progress_callback: (info: { status?: string; progress?: number }) => {
-      if (!info.status) return;
-      const isProgress =
-        (info.status === "progress_total" || info.status === "progress") &&
-        typeof info.progress === "number";
-      if (!isProgress && info.status !== "ready") return;
+    progress_callback: createProgressCallback((progress, status) => {
       workerScope.postMessage({
         type: "progress",
-        progress: isProgress ? (info.progress ?? 0) : 100,
-        status: info.status,
+        progress,
+        status,
       } satisfies VadResponse);
-    },
+    }),
   })
     .then((loaded) => {
       model = loaded;
