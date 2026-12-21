@@ -209,6 +209,7 @@ export function HostView({
   const [testingVoice, setTestingVoice] = useState(false);
 
   const [showQr, setShowQr] = useState(false);
+  const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
     {},
@@ -420,13 +421,15 @@ export function HostView({
   }, [initialRoomId]);
 
   useEffect(() => {
-    if (!showQr) return;
+    if (!showQr && !showSettingsDrawer) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowQr(false);
+      if (event.key !== "Escape") return;
+      setShowQr(false);
+      setShowSettingsDrawer(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showQr]);
+  }, [showQr, showSettingsDrawer]);
 
   useEffect(() => {
     return () => {
@@ -935,18 +938,21 @@ export function HostView({
     aiSettings.mode === "local"
       ? strings.aiModeLocal
       : `${activePreset.sttLabel} + ${activePreset.translatorLabel}`;
-  const audioAiSummary = [
-    activeMicLabel,
-    modeSummaryLabel,
-    activeBackendLabel ?? (modelsReady ? strings.modelsReady : null),
-  ]
+  const voiceSummaryLabel = aiSettings.voiceEnabled
+    ? `Supertonic 3 (${aiSettings.voiceId})`
+    : strings.voiceDisabledShort;
+  const audioAiSummary = [activeMicLabel, modeSummaryLabel, voiceSummaryLabel]
     .filter(Boolean)
     .join(" · ");
 
   const { srcLang: dirSrc, tgtLang: dirTgt } = resolveDirection(direction);
   const directionControl =
     LANGUAGE_CODES.length === 2 ? (
-      <div className="segmented dir-switch">
+      <div
+        className="segmented broadcast-dir"
+        role="group"
+        aria-label={strings.direction}
+      >
         {(
           [
             [LANGUAGE_CODES[1], LANGUAGE_CODES[0]],
@@ -1011,272 +1017,283 @@ export function HostView({
     );
 
   const audioAiFields = (
-    <div className="audio-ai-fields">
-      <div className="field-row">
-        <label htmlFor="mic-select">{strings.micLabel}</label>
-        <select
-          id="mic-select"
-          value={selectedDeviceId}
-          disabled={micActive}
-          onChange={(event) => setSelectedDeviceId(event.target.value)}
-        >
-          <option value="">{strings.defaultMic}</option>
-          {devices.map((device) => (
-            <option key={device.deviceId} value={device.deviceId}>
-              {device.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <label className="checkbox-row" htmlFor="raw-audio-toggle">
-        <input
-          id="raw-audio-toggle"
-          type="checkbox"
-          checked={aiSettings.rawAudio}
-          disabled={micActive}
-          onChange={(event) =>
-            updateAiSettings({ rawAudio: event.target.checked })
-          }
-        />
-        <span>{strings.rawAudioLabel}</span>
-      </label>
-      <p className="hint-text">{strings.rawAudioHint}</p>
-
-      <div className="field-row">
-        <span className="field-label">{strings.aiModeLabel}</span>
-        <div className="segmented mode-switch">
-          {(
-            [
-              ["browser", strings.aiModeBrowser],
-              ["local", strings.aiModeLocal],
-            ] as Array<[AiMode, string]>
-          ).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              className={
-                aiSettings.mode === mode ? "seg-btn seg-active" : "seg-btn"
-              }
-              aria-pressed={aiSettings.mode === mode}
-              onClick={() => {
-                setFallbackNotice(null);
-                updateAiSettings({ mode });
-              }}
-            >
-              {label}
-            </button>
-          ))}
+    <>
+      <section className="sheet-group">
+        <h3>{strings.audioInputSection}</h3>
+        <div className="field-row">
+          <label htmlFor="mic-select">{strings.micLabel}</label>
+          <select
+            id="mic-select"
+            value={selectedDeviceId}
+            disabled={micActive}
+            onChange={(event) => setSelectedDeviceId(event.target.value)}
+          >
+            <option value="">{strings.defaultMic}</option>
+            {devices.map((device) => (
+              <option key={device.deviceId} value={device.deviceId}>
+                {device.label}
+              </option>
+            ))}
+          </select>
         </div>
-      </div>
 
-      {aiSettings.mode === "browser" ? (
-        <div className="mode-panel">
-          <div className="field-row">
-            <span className="field-label">{strings.browserPresetLabel}</span>
-            <div className="segmented mode-switch">
-              {(
-                [
-                  ["balanced", strings.presetBalanced],
-                  ["accurate", strings.presetAccurate],
-                ] as Array<[BrowserPreset, string]>
-              ).map(([preset, label]) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className={
-                    aiSettings.browserPreset === preset
-                      ? "seg-btn seg-active"
-                      : "seg-btn"
-                  }
-                  aria-pressed={aiSettings.browserPreset === preset}
-                  disabled={micActive}
-                  onClick={() => {
-                    updateAiSettings({ browserPreset: preset });
-                    setModelsReady(false);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <p className="hint-text">
-            {aiSettings.browserPreset === "balanced"
-              ? strings.presetBalancedHint
-              : strings.presetAccurateHint}
-          </p>
-          {webgpuAvailable === false ? (
-            <p className="error-text">{strings.webGpuRequiredHint}</p>
-          ) : null}
+        <label className="switch-row" htmlFor="raw-audio-toggle">
+          <span>{strings.rawAudioLabel}</span>
+          <input
+            id="raw-audio-toggle"
+            type="checkbox"
+            checked={aiSettings.rawAudio}
+            disabled={micActive}
+            onChange={(event) =>
+              updateAiSettings({ rawAudio: event.target.checked })
+            }
+          />
+        </label>
+        <p className="hint-text">{strings.rawAudioHint}</p>
+      </section>
 
-          <div className="preload-row">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => void handlePreloadModels()}
-              disabled={preloadStatus !== null || webgpuAvailable === false}
-            >
-              {preloadStatus ??
-                (modelsReady
-                  ? `✓ ${strings.modelsReady}`
-                  : strings.preloadModels)}
-            </button>
-            {activeBackendLabel ? (
-              <span className="pill-meta">
-                {strings.translatorEngine}: {activeBackendLabel}
-              </span>
-            ) : null}
+      <section className="sheet-group">
+        <h3>{strings.aiEngineSection}</h3>
+        <div className="field-row">
+          <span className="field-label">{strings.aiModeLabel}</span>
+          <div className="segmented mode-switch">
+            {(
+              [
+                ["browser", strings.aiModeBrowser],
+                ["local", strings.aiModeLocal],
+              ] as Array<[AiMode, string]>
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                className={
+                  aiSettings.mode === mode ? "seg-btn seg-active" : "seg-btn"
+                }
+                aria-pressed={aiSettings.mode === mode}
+                onClick={() => {
+                  setFallbackNotice(null);
+                  updateAiSettings({ mode });
+                }}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
-      ) : (
-        <div className="mode-panel">
-          <div className="field-row">
-            <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
-            <div className="input-with-btn">
-              <input
-                id="local-stt-url"
-                type="text"
-                value={aiSettings.localSttUrl}
-                onChange={(event) =>
-                  updateAiSettings({ localSttUrl: event.target.value })
-                }
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-              <button
-                type="button"
-                className="btn-chip"
-                onClick={() => void handleTestLocal("stt")}
-              >
-                {strings.testConnection}
-              </button>
-            </div>
-          </div>
-          <div className="field-row">
-            <label htmlFor="local-stt-model">{strings.localSttModel}</label>
-            <input
-              id="local-stt-model"
-              type="text"
-              value={aiSettings.localSttModel}
-              onChange={(event) =>
-                updateAiSettings({ localSttModel: event.target.value })
-              }
-              autoCapitalize="none"
-              autoCorrect="off"
-            />
-          </div>
-          <div className="field-row">
-            <label htmlFor="local-translate-url">
-              {strings.localTranslateUrl}
-            </label>
-            <div className="input-with-btn">
-              <input
-                id="local-translate-url"
-                type="text"
-                value={aiSettings.localTranslateUrl}
-                onChange={(event) =>
-                  updateAiSettings({ localTranslateUrl: event.target.value })
-                }
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-              <button
-                type="button"
-                className="btn-chip"
-                onClick={() => void handleTestLocal("translate")}
-              >
-                {strings.testConnection}
-              </button>
-            </div>
-          </div>
-          <div className="field-row">
-            <label htmlFor="local-translate-model">
-              {strings.localTranslateModel}
-            </label>
-            <input
-              id="local-translate-model"
-              type="text"
-              value={aiSettings.localTranslateModel}
-              placeholder={strings.localTranslateModelPlaceholder}
-              onChange={(event) =>
-                updateAiSettings({ localTranslateModel: event.target.value })
-              }
-              autoCapitalize="none"
-              autoCorrect="off"
-            />
-          </div>
-          <div className="field-row">
-            <label htmlFor="local-tts-url">{strings.localTtsUrl}</label>
-            <div className="input-with-btn">
-              <input
-                id="local-tts-url"
-                type="text"
-                value={aiSettings.localTtsUrl}
-                placeholder={strings.localTtsUrlPlaceholder}
-                onChange={(event) =>
-                  updateAiSettings({ localTtsUrl: event.target.value })
-                }
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-              <button
-                type="button"
-                className="btn-chip"
-                disabled={!aiSettings.localTtsUrl.trim()}
-                onClick={() => void handleTestLocal("tts")}
-              >
-                {strings.testConnection}
-              </button>
-            </div>
-          </div>
-          {aiSettings.localTtsUrl.trim() ? (
-            <>
-              <div className="field-row">
-                <label htmlFor="local-tts-model">{strings.localTtsModel}</label>
-                <input
-                  id="local-tts-model"
-                  type="text"
-                  value={aiSettings.localTtsModel}
-                  onChange={(event) =>
-                    updateAiSettings({ localTtsModel: event.target.value })
-                  }
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                />
+
+        {aiSettings.mode === "browser" ? (
+          <div className="mode-panel">
+            <div className="field-row">
+              <span className="field-label">{strings.browserPresetLabel}</span>
+              <div className="segmented mode-switch">
+                {(
+                  [
+                    ["balanced", strings.presetBalanced],
+                    ["accurate", strings.presetAccurate],
+                  ] as Array<[BrowserPreset, string]>
+                ).map(([preset, label]) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={
+                      aiSettings.browserPreset === preset
+                        ? "seg-btn seg-active"
+                        : "seg-btn"
+                    }
+                    aria-pressed={aiSettings.browserPreset === preset}
+                    disabled={micActive}
+                    onClick={() => {
+                      updateAiSettings({ browserPreset: preset });
+                      setModelsReady(false);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
-              <div className="field-row">
-                <label htmlFor="local-tts-voice">{strings.localTtsVoice}</label>
-                <input
-                  id="local-tts-voice"
-                  type="text"
-                  value={aiSettings.localTtsVoice}
-                  onChange={(event) =>
-                    updateAiSettings({ localTtsVoice: event.target.value })
-                  }
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                />
-              </div>
-            </>
-          ) : null}
-          {localTestStatus ? (
-            <p className={localTestStatus.ok ? "hint-text" : "error-text"}>
-              {localTestStatus.target === "stt"
-                ? "STT: "
-                : localTestStatus.target === "tts"
-                  ? "TTS: "
-                  : "LLM: "}
-              {localTestStatus.message}
+            </div>
+            <p className="hint-text">
+              {aiSettings.browserPreset === "balanced"
+                ? strings.presetBalancedHint
+                : strings.presetAccurateHint}
             </p>
-          ) : null}
-          <p className="hint-text">{strings.localSetupHint}</p>
-        </div>
-      )}
+            {webgpuAvailable === false ? (
+              <p className="error-text">{strings.webGpuRequiredHint}</p>
+            ) : null}
 
-      <div className="mode-panel">
-        <span className="field-label">{strings.broadcastVoiceSection}</span>
-        <label className="checkbox-row" htmlFor="voice-enabled-toggle">
+            <div className="preload-row">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void handlePreloadModels()}
+                disabled={preloadStatus !== null || webgpuAvailable === false}
+              >
+                {preloadStatus ??
+                  (modelsReady
+                    ? `✓ ${strings.modelsReady}`
+                    : strings.preloadModels)}
+              </button>
+              {activeBackendLabel ? (
+                <span className="pill-meta">
+                  {strings.translatorEngine}: {activeBackendLabel}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <div className="mode-panel">
+            <div className="field-row">
+              <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
+              <div className="input-with-btn">
+                <input
+                  id="local-stt-url"
+                  type="text"
+                  value={aiSettings.localSttUrl}
+                  onChange={(event) =>
+                    updateAiSettings({ localSttUrl: event.target.value })
+                  }
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                />
+                <button
+                  type="button"
+                  className="btn-chip"
+                  onClick={() => void handleTestLocal("stt")}
+                >
+                  {strings.testConnection}
+                </button>
+              </div>
+            </div>
+            <div className="field-row">
+              <label htmlFor="local-stt-model">{strings.localSttModel}</label>
+              <input
+                id="local-stt-model"
+                type="text"
+                value={aiSettings.localSttModel}
+                onChange={(event) =>
+                  updateAiSettings({ localSttModel: event.target.value })
+                }
+                autoCapitalize="none"
+                autoCorrect="off"
+              />
+            </div>
+            <div className="field-row">
+              <label htmlFor="local-translate-url">
+                {strings.localTranslateUrl}
+              </label>
+              <div className="input-with-btn">
+                <input
+                  id="local-translate-url"
+                  type="text"
+                  value={aiSettings.localTranslateUrl}
+                  onChange={(event) =>
+                    updateAiSettings({ localTranslateUrl: event.target.value })
+                  }
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                />
+                <button
+                  type="button"
+                  className="btn-chip"
+                  onClick={() => void handleTestLocal("translate")}
+                >
+                  {strings.testConnection}
+                </button>
+              </div>
+            </div>
+            <div className="field-row">
+              <label htmlFor="local-translate-model">
+                {strings.localTranslateModel}
+              </label>
+              <input
+                id="local-translate-model"
+                type="text"
+                value={aiSettings.localTranslateModel}
+                placeholder={strings.localTranslateModelPlaceholder}
+                onChange={(event) =>
+                  updateAiSettings({ localTranslateModel: event.target.value })
+                }
+                autoCapitalize="none"
+                autoCorrect="off"
+              />
+            </div>
+            <div className="field-row">
+              <label htmlFor="local-tts-url">{strings.localTtsUrl}</label>
+              <div className="input-with-btn">
+                <input
+                  id="local-tts-url"
+                  type="text"
+                  value={aiSettings.localTtsUrl}
+                  placeholder={strings.localTtsUrlPlaceholder}
+                  onChange={(event) =>
+                    updateAiSettings({ localTtsUrl: event.target.value })
+                  }
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                />
+                <button
+                  type="button"
+                  className="btn-chip"
+                  disabled={!aiSettings.localTtsUrl.trim()}
+                  onClick={() => void handleTestLocal("tts")}
+                >
+                  {strings.testConnection}
+                </button>
+              </div>
+            </div>
+            {aiSettings.localTtsUrl.trim() ? (
+              <>
+                <div className="field-row">
+                  <label htmlFor="local-tts-model">
+                    {strings.localTtsModel}
+                  </label>
+                  <input
+                    id="local-tts-model"
+                    type="text"
+                    value={aiSettings.localTtsModel}
+                    onChange={(event) =>
+                      updateAiSettings({ localTtsModel: event.target.value })
+                    }
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                  />
+                </div>
+                <div className="field-row">
+                  <label htmlFor="local-tts-voice">
+                    {strings.localTtsVoice}
+                  </label>
+                  <input
+                    id="local-tts-voice"
+                    type="text"
+                    value={aiSettings.localTtsVoice}
+                    onChange={(event) =>
+                      updateAiSettings({ localTtsVoice: event.target.value })
+                    }
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                  />
+                </div>
+              </>
+            ) : null}
+            {localTestStatus ? (
+              <p className={localTestStatus.ok ? "hint-text" : "error-text"}>
+                {localTestStatus.target === "stt"
+                  ? "STT: "
+                  : localTestStatus.target === "tts"
+                    ? "TTS: "
+                    : "LLM: "}
+                {localTestStatus.message}
+              </p>
+            ) : null}
+            <p className="hint-text">{strings.localSetupHint}</p>
+          </div>
+        )}
+      </section>
+
+      <section className="sheet-group">
+        <h3>{strings.broadcastVoiceSection}</h3>
+        <label className="switch-row" htmlFor="voice-enabled-toggle">
+          <span>{strings.broadcastVoiceEnable}</span>
           <input
             id="voice-enabled-toggle"
             type="checkbox"
@@ -1285,7 +1302,6 @@ export function HostView({
               updateAiSettings({ voiceEnabled: event.target.checked })
             }
           />
-          <span>{strings.broadcastVoiceEnable}</span>
         </label>
         {aiSettings.voiceEnabled ? (
           <>
@@ -1320,45 +1336,39 @@ export function HostView({
             <p className="hint-text">{strings.broadcastVoiceHint}</p>
           </>
         ) : null}
-      </div>
+      </section>
 
-      <details className="nested-drawer">
-        <summary>
-          <span className="drawer-summary-title">
-            {strings.sermonContextSection}
-          </span>
-        </summary>
-        <div className="drawer-body">
-          <div className="field-row">
-            <label htmlFor="sermon-topic">{strings.sermonTopicLabel}</label>
-            <input
-              id="sermon-topic"
-              type="text"
-              maxLength={MAX_TOPIC_LENGTH}
-              value={aiSettings.sermonTopic}
-              placeholder={strings.sermonTopicPlaceholder}
-              onChange={(event) =>
-                updateAiSettings({ sermonTopic: event.target.value })
-              }
-            />
-          </div>
-          <div className="field-row">
-            <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
-            <textarea
-              id="sermon-glossary"
-              rows={3}
-              maxLength={MAX_GLOSSARY_LENGTH}
-              value={aiSettings.glossary}
-              placeholder={strings.glossaryPlaceholder}
-              onChange={(event) =>
-                updateAiSettings({ glossary: event.target.value })
-              }
-            />
-          </div>
-          <p className="hint-text">{strings.glossaryStarterHint}</p>
+      <section className="sheet-group">
+        <h3>{strings.sermonContextSection}</h3>
+        <div className="field-row">
+          <label htmlFor="sermon-topic">{strings.sermonTopicLabel}</label>
+          <input
+            id="sermon-topic"
+            type="text"
+            maxLength={MAX_TOPIC_LENGTH}
+            value={aiSettings.sermonTopic}
+            placeholder={strings.sermonTopicPlaceholder}
+            onChange={(event) =>
+              updateAiSettings({ sermonTopic: event.target.value })
+            }
+          />
         </div>
-      </details>
-    </div>
+        <div className="field-row">
+          <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
+          <textarea
+            id="sermon-glossary"
+            rows={3}
+            maxLength={MAX_GLOSSARY_LENGTH}
+            value={aiSettings.glossary}
+            placeholder={strings.glossaryPlaceholder}
+            onChange={(event) =>
+              updateAiSettings({ glossary: event.target.value })
+            }
+          />
+        </div>
+        <p className="hint-text">{strings.glossaryStarterHint}</p>
+      </section>
+    </>
   );
 
   const hostedRooms = Object.values(roomStatuses)
@@ -1456,45 +1466,8 @@ export function HostView({
     </div>
   );
 
-  return (
-    <main
-      className={
-        live ? "page-shell host-shell-live" : "page-shell host-shell-setup"
-      }
-    >
-      <div className="room-header no-print">
-        <div className="room-title-group">
-          <div>
-            <span className="eyebrow">{strings.hostConsoleTitle}</span>
-            <h1 className="room-code-title">/{activeRoomId}</h1>
-          </div>
-        </div>
-        <div className="room-badges">
-          <span className={badgeClass}>{badgeText}</span>
-          {authSession ? (
-            <span className="pill-meta">
-              {strings.listenersCount(listenerCount)}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setShowQr(true)}
-          >
-            {strings.shareRoom}
-          </button>
-          {live ? (
-            <button
-              type="button"
-              className="btn-danger"
-              onClick={handleEndService}
-            >
-              {strings.endService}
-            </button>
-          ) : null}
-        </div>
-      </div>
-
+  const banners = (
+    <>
       {authSession && connState === "reconnecting" ? (
         <div className="banner-warn no-print">{strings.offlineError}</div>
       ) : null}
@@ -1528,219 +1501,44 @@ export function HostView({
         </div>
       ) : null}
       {error ? <div className="banner-error no-print">{error}</div> : null}
+    </>
+  );
 
+  return (
+    <>
       {!live ? (
-        <div className="host-setup-stack no-print">
-          {hostedRooms.length > 0 ? (
-            <section className="card-surface section-card">
-              <div className="section-header-row">
-                <h2>{strings.hostedRoomsTitle}</h2>
-                <button
-                  type="button"
-                  className="btn-chip"
-                  disabled={loadingRooms}
-                  onClick={() => void refreshRoomStatuses()}
-                >
-                  {strings.refreshRooms}
-                </button>
+        <main className="page-shell host-shell-setup">
+          <div className="room-header no-print">
+            <div className="room-title-group">
+              <div>
+                <span className="eyebrow">{strings.hostConsoleTitle}</span>
+                <h1 className="room-code-title">/{activeRoomId}</h1>
               </div>
-              {hostedRoomsList}
-            </section>
-          ) : null}
-
-          <section className="card-surface section-card">
-            <h2>{strings.hostSessionTitle}</h2>
-            <form
-              className="host-session-form"
-              onSubmit={(event) => void handleStartService(event)}
-            >
-              <div className="preset-chips">
-                {PRESET_ROOMS.map((presetId) => (
-                  <button
-                    key={presetId}
-                    type="button"
-                    className={
-                      normalizedRoomInput === presetId
-                        ? "btn-chip preset-chip-active"
-                        : "btn-chip"
-                    }
-                    aria-pressed={normalizedRoomInput === presetId}
-                    onClick={() => handleRoomInputChange(presetId)}
-                  >
-                    {strings.presetRoomLabels[presetId]}
-                  </button>
-                ))}
-              </div>
-
-              <div className="field-row">
-                <label htmlFor="host-room">{strings.hostRoomLabel}</label>
-                <div className="input-with-btn">
-                  <input
-                    id="host-room"
-                    type="text"
-                    value={roomInput}
-                    onChange={(event) =>
-                      handleRoomInputChange(event.target.value)
-                    }
-                    placeholder={DEFAULT_ROOM_ID}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                  />
-                  <button
-                    type="button"
-                    className="btn-chip"
-                    onClick={() => handleRoomInputChange(generateRoomId())}
-                  >
-                    {strings.randomRoomButton}
-                  </button>
-                </div>
-              </div>
-
-              <div className="field-row">
-                <label htmlFor="host-passcode">
-                  {strings.hostPasscodeLabel}
-                </label>
-                <input
-                  ref={passcodeInputRef}
-                  id="host-passcode"
-                  type="password"
-                  value={passcode}
-                  maxLength={MAX_PASSCODE_LENGTH}
-                  onChange={(event) => setPasscode(event.target.value)}
-                  placeholder={
-                    isSelectedUnlocked
-                      ? strings.passcodeUnlockedPlaceholder
-                      : strings.hostPasscodePlaceholder
-                  }
-                  autoComplete="current-password"
-                />
-              </div>
-
-              {isSelectedHostedOther && selectedRoomStatus ? (
-                <p className="hint-text">
-                  {strings.roomHostedHint(
-                    selectedRoomStatus.roomId,
-                    selectedRoomStatus.live
-                      ? strings.liveBadge
-                      : strings.waitingBadge,
-                    selectedRoomStatus.listenerCount,
-                  )}
-                </p>
-              ) : isSelectedUnlocked && normalizedRoomInput ? (
-                <p className="hint-text">
-                  {strings.roomUnlockedHint(normalizedRoomInput)}
-                </p>
-              ) : null}
-
-              <div className="host-session-actions">
-                <button
-                  type="submit"
-                  className="btn-primary host-start-btn"
-                  disabled={claiming || deletingRoomId === normalizedRoomInput}
-                >
-                  {isSelectedHostedOther
-                    ? strings.rejoinRoomButton
-                    : strings.startService}
-                </button>
-                {normalizedRoomInput &&
-                (isSelectedUnlocked || isSelectedHostedOther) ? (
-                  <button
-                    type="button"
-                    className="btn-secondary btn-chip-danger"
-                    disabled={
-                      claiming || deletingRoomId === normalizedRoomInput
-                    }
-                    onClick={() =>
-                      void handleDeleteRoom(
-                        normalizedRoomInput,
-                        isSelectedHostedOther,
-                      )
-                    }
-                  >
-                    {strings.deleteRoom}
-                  </button>
-                ) : null}
-              </div>
-            </form>
-          </section>
-
-          <section className="card-surface section-card">
-            <h2>{strings.hostAudioAiTitle}</h2>
-            {audioAiFields}
-          </section>
-        </div>
-      ) : (
-        <div className="host-live-grid no-print">
-          <div className="host-live-controls">
-            <section className="card-surface section-card">
-              <h2>{strings.hostBroadcastTitle}</h2>
-              <div className="mic-control-row">
-                <button
-                  type="button"
-                  className={micActive ? "btn-danger" : "btn-primary"}
-                  onClick={() => (micActive ? stopMic(true) : void startMic())}
-                >
-                  {micActive ? `⏹ ${strings.stopMic}` : `● ${strings.startMic}`}
-                </button>
-                <div className="meter-track" aria-label="Microphone level">
-                  <div
-                    className="meter-fill"
-                    style={{ width: `${Math.round(micLevel * 100)}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="field-row">
-                <span className="field-label">{strings.direction}</span>
-                {directionControl}
-              </div>
-            </section>
-
-            <section className="card-surface section-card">
-              <h2>{strings.hostComposerTitle}</h2>
-              <form
-                className="text-composer-stack"
-                onSubmit={(e) => void handleSendText(e)}
-              >
-                <input
-                  type="text"
-                  value={textInput}
-                  onChange={(event) => setTextInput(event.target.value)}
-                  placeholder={strings.textInputPlaceholder}
-                  maxLength={MAX_TEXT_LENGTH}
-                />
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={!textInput.trim() || sendingText}
-                >
-                  {strings.sendText}
-                </button>
-              </form>
-            </section>
-
-            <details className="card-surface section-drawer">
-              <summary>
-                <span className="drawer-summary-title">
-                  {strings.hostAudioAiTitle}
+            </div>
+            <div className="room-badges">
+              <span className={badgeClass}>{badgeText}</span>
+              {authSession ? (
+                <span className="pill-meta">
+                  {strings.listenersCount(listenerCount)}
                 </span>
-                <span className="drawer-summary-meta">{audioAiSummary}</span>
-              </summary>
-              <div className="drawer-body">{audioAiFields}</div>
-            </details>
+              ) : null}
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => setShowQr(true)}
+              >
+                {strings.shareRoom}
+              </button>
+            </div>
+          </div>
 
+          {banners}
+
+          <div className="host-setup-stack no-print">
             {hostedRooms.length > 0 ? (
-              <details className="card-surface section-drawer">
-                <summary>
-                  <span className="drawer-summary-title">
-                    {strings.hostedRoomsTitle}
-                  </span>
-                  <span className="drawer-summary-meta">
-                    {hostedRooms.length}
-                  </span>
-                </summary>
-                <div className="drawer-body">
-                  {hostedRoomsList}
+              <section className="card-surface section-card">
+                <div className="section-header-row">
+                  <h2>{strings.hostedRoomsTitle}</h2>
                   <button
                     type="button"
                     className="btn-chip"
@@ -1750,23 +1548,356 @@ export function HostView({
                     {strings.refreshRooms}
                   </button>
                 </div>
-              </details>
+                {hostedRoomsList}
+              </section>
             ) : null}
-          </div>
 
-          <div className="host-live-feed">
-            <TranscriptFeed
-              roomId={activeRoomId}
-              segments={segments}
-              interim={interim}
-              bilingual
-              fontScale={1.05}
-              strings={strings}
-              onClear={handleClearTranscript}
+            <section className="card-surface section-card">
+              <h2>{strings.hostSessionTitle}</h2>
+              <form
+                className="host-session-form"
+                onSubmit={(event) => void handleStartService(event)}
+              >
+                <div className="preset-chips">
+                  {PRESET_ROOMS.map((presetId) => (
+                    <button
+                      key={presetId}
+                      type="button"
+                      className={
+                        normalizedRoomInput === presetId
+                          ? "btn-chip preset-chip-active"
+                          : "btn-chip"
+                      }
+                      aria-pressed={normalizedRoomInput === presetId}
+                      onClick={() => handleRoomInputChange(presetId)}
+                    >
+                      {strings.presetRoomLabels[presetId]}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="field-row">
+                  <label htmlFor="host-room">{strings.hostRoomLabel}</label>
+                  <div className="input-with-btn">
+                    <input
+                      id="host-room"
+                      type="text"
+                      value={roomInput}
+                      onChange={(event) =>
+                        handleRoomInputChange(event.target.value)
+                      }
+                      placeholder={DEFAULT_ROOM_ID}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                    />
+                    <button
+                      type="button"
+                      className="btn-chip"
+                      onClick={() => handleRoomInputChange(generateRoomId())}
+                    >
+                      {strings.randomRoomButton}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="field-row">
+                  <label htmlFor="host-passcode">
+                    {strings.hostPasscodeLabel}
+                  </label>
+                  <input
+                    ref={passcodeInputRef}
+                    id="host-passcode"
+                    type="password"
+                    value={passcode}
+                    maxLength={MAX_PASSCODE_LENGTH}
+                    onChange={(event) => setPasscode(event.target.value)}
+                    placeholder={
+                      isSelectedUnlocked
+                        ? strings.passcodeUnlockedPlaceholder
+                        : strings.hostPasscodePlaceholder
+                    }
+                    autoComplete="current-password"
+                  />
+                </div>
+
+                {isSelectedHostedOther && selectedRoomStatus ? (
+                  <p className="hint-text">
+                    {strings.roomHostedHint(
+                      selectedRoomStatus.roomId,
+                      selectedRoomStatus.live
+                        ? strings.liveBadge
+                        : strings.waitingBadge,
+                      selectedRoomStatus.listenerCount,
+                    )}
+                  </p>
+                ) : isSelectedUnlocked && normalizedRoomInput ? (
+                  <p className="hint-text">
+                    {strings.roomUnlockedHint(normalizedRoomInput)}
+                  </p>
+                ) : null}
+
+                <div className="host-session-actions">
+                  <button
+                    type="submit"
+                    className="btn-primary host-start-btn"
+                    disabled={
+                      claiming || deletingRoomId === normalizedRoomInput
+                    }
+                  >
+                    {isSelectedHostedOther
+                      ? strings.rejoinRoomButton
+                      : strings.startService}
+                  </button>
+                  {normalizedRoomInput &&
+                  (isSelectedUnlocked || isSelectedHostedOther) ? (
+                    <button
+                      type="button"
+                      className="btn-secondary btn-chip-danger"
+                      disabled={
+                        claiming || deletingRoomId === normalizedRoomInput
+                      }
+                      onClick={() =>
+                        void handleDeleteRoom(
+                          normalizedRoomInput,
+                          isSelectedHostedOther,
+                        )
+                      }
+                    >
+                      {strings.deleteRoom}
+                    </button>
+                  ) : null}
+                </div>
+              </form>
+            </section>
+
+            <section className="host-ai-strip">
+              <div className="host-ai-strip-info">
+                <span className="host-ai-strip-title">
+                  {strings.hostAudioAiTitle}
+                </span>
+                <span className="host-ai-strip-summary">{audioAiSummary}</span>
+                {aiSettings.mode === "browser" && webgpuAvailable === false ? (
+                  <span className="error-text">
+                    {strings.webGpuRequiredHint}
+                  </span>
+                ) : null}
+              </div>
+              <div className="host-ai-strip-actions">
+                {aiSettings.mode === "browser" ? (
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    onClick={() => void handlePreloadModels()}
+                    disabled={
+                      preloadStatus !== null || webgpuAvailable === false
+                    }
+                  >
+                    {preloadStatus ??
+                      (modelsReady
+                        ? `✓ ${strings.modelsReady}`
+                        : strings.preloadModels)}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn-chip"
+                  aria-haspopup="dialog"
+                  aria-expanded={showSettingsDrawer}
+                  onClick={() => setShowSettingsDrawer(true)}
+                >
+                  {strings.configureAudioAi}
+                </button>
+              </div>
+            </section>
+          </div>
+        </main>
+      ) : (
+        <main className="host-studio">
+          {banners}
+
+          <section className="broadcast-bar no-print">
+            <div className="broadcast-primary">
+              <button
+                type="button"
+                className={
+                  micActive
+                    ? "btn-danger broadcast-mic-btn"
+                    : "btn-primary broadcast-mic-btn"
+                }
+                onClick={() => (micActive ? stopMic(true) : void startMic())}
+              >
+                {micActive ? (
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <rect x="6" y="6" width="12" height="12" rx="2" />
+                  </svg>
+                ) : (
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" y1="19" x2="12" y2="22" />
+                  </svg>
+                )}
+                <span>{micActive ? strings.stopMic : strings.startMic}</span>
+              </button>
+
+              <div className="meter-track" aria-label="Microphone level">
+                <div
+                  className="meter-fill"
+                  style={{ width: `${Math.round(micLevel * 100)}%` }}
+                />
+              </div>
+
+              <div className="broadcast-meta">
+                <span className="broadcast-room-code">/{activeRoomId}</span>
+                <span className={badgeClass}>{badgeText}</span>
+                <span className="pill-meta">
+                  {strings.listenersCount(listenerCount)}
+                </span>
+              </div>
+            </div>
+
+            <div className="broadcast-controls">
+              {directionControl}
+
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => setShowQr(true)}
+              >
+                {strings.shareRoom}
+              </button>
+
+              <button
+                type="button"
+                className="btn-chip"
+                aria-haspopup="dialog"
+                aria-expanded={showSettingsDrawer}
+                onClick={() => setShowSettingsDrawer(true)}
+              >
+                {strings.configureAudioAi}
+              </button>
+
+              <button
+                type="button"
+                className="btn-chip btn-chip-danger"
+                onClick={handleEndService}
+              >
+                {strings.endService}
+              </button>
+            </div>
+          </section>
+
+          <TranscriptFeed
+            roomId={activeRoomId}
+            segments={segments}
+            interim={interim}
+            bilingual
+            fontScale={1.05}
+            strings={strings}
+            variant="host"
+            onClear={handleClearTranscript}
+          />
+
+          <form
+            className="composer-bar no-print"
+            onSubmit={(e) => void handleSendText(e)}
+          >
+            <label htmlFor="host-manual-text" className="sr-only">
+              {strings.hostComposerTitle}
+            </label>
+            <input
+              id="host-manual-text"
+              type="text"
+              value={textInput}
+              onChange={(event) => setTextInput(event.target.value)}
+              placeholder={strings.textInputPlaceholder}
+              maxLength={MAX_TEXT_LENGTH}
             />
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={!textInput.trim() || sendingText}
+            >
+              {strings.sendText}
+            </button>
+          </form>
+        </main>
+      )}
+
+      {showSettingsDrawer ? (
+        <div
+          className="drawer-backdrop no-print"
+          onClick={() => setShowSettingsDrawer(false)}
+        >
+          <div
+            className="side-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="host-settings-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-handle" aria-hidden="true" />
+            <div className="modal-header">
+              <h2 id="host-settings-title">{strings.hostAudioAiTitle}</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={strings.close}
+                onClick={() => setShowSettingsDrawer(false)}
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="modal-body">
+              {audioAiFields}
+              {live && hostedRooms.length > 0 ? (
+                <section className="sheet-group">
+                  <div className="section-header-row">
+                    <h3>{strings.hostedRoomsTitle}</h3>
+                    <button
+                      type="button"
+                      className="btn-chip"
+                      disabled={loadingRooms}
+                      onClick={() => void refreshRoomStatuses()}
+                    >
+                      {strings.refreshRooms}
+                    </button>
+                  </div>
+                  {hostedRoomsList}
+                </section>
+              ) : null}
+            </div>
           </div>
         </div>
-      )}
+      ) : null}
 
       {showQr ? (
         <div className="modal-backdrop" onClick={() => setShowQr(false)}>
@@ -1791,7 +1922,7 @@ export function HostView({
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.8"
+                  strokeWidth="1.9"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
@@ -1827,6 +1958,6 @@ export function HostView({
           </div>
         </div>
       ) : null}
-    </main>
+    </>
   );
 }
