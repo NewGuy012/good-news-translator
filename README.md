@@ -10,7 +10,7 @@
 
 </div>
 
-Good News Translator turns live spoken sermons into real-time captions and spoken audio for your congregation, currently supporting Korean and English. There are no apps to install, no accounts to create, and no per-minute fees — everything runs directly in the browser.
+Good News Translator turns live spoken sermons into real-time captions and spoken audio for your congregation. There are no apps to install, no accounts to create, and no per-minute fees — everything runs directly in the browser.
 
 ![Good News Translator — Host console and Listener phone view](./docs/screenshot.png)
 
@@ -29,9 +29,17 @@ Good News Translator turns live spoken sermons into real-time captions and spoke
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** and click **Host** in the top bar.
 2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Host passcode** (create one for this session, or use your booth passcode), and click **Start Service**.
 3. Click **Share QR / Link** to display or print the QR code (or copy the link) for your congregation.
-4. Pick the translation direction (**KO → EN** or **EN → KO**) and click **Start Mic** to start translating live speech. You can also type verses or announcements under **Manual Text Broadcast**, and click **End Service** when finished.
+4. Pick the translation direction and click **Start Mic** to start translating live speech. You can also type verses or announcements under **Manual Text Broadcast**, and click **End Service** when finished.
 
 > **Tip:** Before service starts, click **Preload Offline Models** under **Audio & AI Setup** so the translation tools are ready ahead of time.
+
+## Features
+
+- **Supported languages:** Korean ↔ English (built to add more languages easily)
+- **Live captions & spoken audio:** Read bilingual or translated-only captions, or listen with headphones using adjustable voices and playback speed
+- **Simple room sharing:** Share a direct link or printable QR code from the Host console
+- **Transcripts & manual messages:** Type verses or announcements to translate on the fly, and copy or download transcripts (`.txt` / `.md`)
+- **Works in any modern browser:** No app downloads, accounts, or per-minute fees, with light and dark themes
 
 ## More Details
 
