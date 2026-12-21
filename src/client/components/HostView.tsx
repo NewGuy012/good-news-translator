@@ -59,6 +59,8 @@ interface HostViewProps {
   initialRoomId: string;
   strings: Strings;
   onRoomChange: (roomId: string) => void;
+  settingsOpen: boolean;
+  onCloseSettings: () => void;
 }
 
 interface AuthSession {
@@ -67,6 +69,7 @@ interface AuthSession {
 }
 
 type SettingsSection = "audio" | "ai" | "glossary";
+const SETTINGS_TABS: readonly SettingsSection[] = ["audio", "ai", "glossary"];
 
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
 const DEFAULT_HOST_PASSCODE = "1234";
@@ -171,6 +174,8 @@ export function HostView({
   initialRoomId,
   strings,
   onRoomChange,
+  settingsOpen,
+  onCloseSettings,
 }: HostViewProps) {
   const [roomInput, setRoomInput] = useState(initialRoomId);
   const [passcode, setPasscode] = useState("");
@@ -215,9 +220,7 @@ export function HostView({
   const [testingVoice, setTestingVoice] = useState(false);
 
   const [showQr, setShowQr] = useState(false);
-  const [settingsDrawer, setSettingsDrawer] = useState<SettingsSection | null>(
-    null,
-  );
+  const [settingsTab, setSettingsTab] = useState<SettingsSection>("audio");
   const [copiedLink, setCopiedLink] = useState(false);
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
     {},
@@ -432,15 +435,15 @@ export function HostView({
   }, [initialRoomId]);
 
   useEffect(() => {
-    if (!showQr && settingsDrawer === null) return;
+    if (!showQr && !settingsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setShowQr(false);
-      setSettingsDrawer(null);
+      onCloseSettings();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showQr, settingsDrawer]);
+  }, [showQr, settingsOpen, onCloseSettings]);
 
   useEffect(() => {
     return () => {
@@ -939,35 +942,6 @@ export function HostView({
       : live
         ? "status-badge badge-live"
         : "status-badge badge-idle";
-
-  const activeMicLabel =
-    devices.find((device) => device.deviceId === selectedDeviceId)?.label ||
-    strings.defaultMic;
-  const activePreset = BROWSER_PRESETS[aiSettings.browserPreset];
-  const modeSummaryLabel =
-    aiSettings.mode === "local"
-      ? strings.aiModeLocal
-      : `${activePreset.sttLabel} + ${activePreset.translatorLabel}`;
-  const voiceSummaryLabel = aiSettings.voiceEnabled
-    ? `Supertonic 3 (${aiSettings.voiceId})`
-    : strings.voiceDisabledShort;
-  const audioSummary = [activeMicLabel, voiceSummaryLabel]
-    .filter(Boolean)
-    .join(" · ");
-  const aiSummary = modeSummaryLabel;
-  const sermonTopicTrimmed = aiSettings.sermonTopic.trim();
-  const glossaryEntryCount = aiSettings.glossary
-    .split(/\r?\n/)
-    .filter((line) => line.trim().length > 0).length;
-  const glossarySummary =
-    [
-      sermonTopicTrimmed,
-      glossaryEntryCount > 0
-        ? strings.glossaryEntryCount(glossaryEntryCount)
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" · ") || strings.glossarySummaryDefault;
 
   const { srcLang: dirSrc, tgtLang: dirTgt } = resolveDirection(direction);
   const directionControl =
@@ -1523,6 +1497,11 @@ export function HostView({
           </div>
         </div>
       ) : null}
+      {aiSettings.mode === "browser" && webgpuAvailable === false ? (
+        <div className="banner-error no-print">
+          {strings.webGpuRequiredHint}
+        </div>
+      ) : null}
       {error ? <div className="banner-error no-print">{error}</div> : null}
     </>
   );
@@ -1550,9 +1529,6 @@ export function HostView({
                 </button>
               </div>
             </div>
-            <p className="room-id-meta">
-              {strings.hostRoomLabel}: /{activeRoomId}
-            </p>
           </div>
 
           {banners}
@@ -1599,40 +1575,42 @@ export function HostView({
                   ))}
                 </div>
 
-                <div className="field-row">
-                  <label htmlFor="host-room">{strings.hostRoomLabel}</label>
-                  <input
-                    id="host-room"
-                    type="text"
-                    value={roomInput}
-                    onChange={(event) =>
-                      handleRoomInputChange(event.target.value)
-                    }
-                    placeholder={DEFAULT_ROOM_ID}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                  />
-                </div>
+                <div className="field-grid-2">
+                  <div className="field-row">
+                    <label htmlFor="host-room">{strings.hostRoomLabel}</label>
+                    <input
+                      id="host-room"
+                      type="text"
+                      value={roomInput}
+                      onChange={(event) =>
+                        handleRoomInputChange(event.target.value)
+                      }
+                      placeholder={DEFAULT_ROOM_ID}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  </div>
 
-                <div className="field-row">
-                  <label htmlFor="host-passcode">
-                    {strings.hostPasscodeLabel}
-                  </label>
-                  <input
-                    ref={passcodeInputRef}
-                    id="host-passcode"
-                    type="password"
-                    value={passcode}
-                    maxLength={MAX_PASSCODE_LENGTH}
-                    onChange={(event) => setPasscode(event.target.value)}
-                    placeholder={
-                      isSelectedUnlocked
-                        ? strings.passcodeUnlockedPlaceholder
-                        : strings.hostPasscodePlaceholder
-                    }
-                    autoComplete="current-password"
-                  />
+                  <div className="field-row">
+                    <label htmlFor="host-passcode">
+                      {strings.hostPasscodeLabel}
+                    </label>
+                    <input
+                      ref={passcodeInputRef}
+                      id="host-passcode"
+                      type="password"
+                      value={passcode}
+                      maxLength={MAX_PASSCODE_LENGTH}
+                      onChange={(event) => setPasscode(event.target.value)}
+                      placeholder={
+                        isSelectedUnlocked
+                          ? strings.passcodeUnlockedPlaceholder
+                          : strings.hostPasscodePlaceholder
+                      }
+                      autoComplete="current-password"
+                    />
+                  </div>
                 </div>
 
                 {isSelectedHostedOther && selectedRoomStatus ? (
@@ -1683,86 +1661,6 @@ export function HostView({
                   ) : null}
                 </div>
               </form>
-            </section>
-
-            <section className="host-ai-strip">
-              <div className="host-ai-strip-info">
-                <span className="host-ai-strip-title">
-                  {strings.hostAudioTitle}
-                </span>
-                <span className="host-ai-strip-summary">{audioSummary}</span>
-              </div>
-              <div className="host-ai-strip-actions">
-                <button
-                  type="button"
-                  className="btn-chip"
-                  aria-haspopup="dialog"
-                  aria-expanded={settingsDrawer === "audio"}
-                  onClick={() => setSettingsDrawer("audio")}
-                >
-                  {strings.configureAudioAi}
-                </button>
-              </div>
-            </section>
-
-            <section className="host-ai-strip">
-              <div className="host-ai-strip-info">
-                <span className="host-ai-strip-title">
-                  {strings.hostAiTitle}
-                </span>
-                <span className="host-ai-strip-summary">{aiSummary}</span>
-                {aiSettings.mode === "browser" && webgpuAvailable === false ? (
-                  <span className="error-text">
-                    {strings.webGpuRequiredHint}
-                  </span>
-                ) : null}
-              </div>
-              <div className="host-ai-strip-actions">
-                {aiSettings.mode === "browser" ? (
-                  <button
-                    type="button"
-                    className="btn-chip"
-                    onClick={() => void handlePreloadModels()}
-                    disabled={
-                      preloadStatus !== null || webgpuAvailable === false
-                    }
-                  >
-                    {preloadStatus ??
-                      (modelsReady
-                        ? `✓ ${strings.modelsReady}`
-                        : strings.preloadModels)}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn-chip"
-                  aria-haspopup="dialog"
-                  aria-expanded={settingsDrawer === "ai"}
-                  onClick={() => setSettingsDrawer("ai")}
-                >
-                  {strings.configureAudioAi}
-                </button>
-              </div>
-            </section>
-
-            <section className="host-ai-strip">
-              <div className="host-ai-strip-info">
-                <span className="host-ai-strip-title">
-                  {strings.hostGlossaryTitle}
-                </span>
-                <span className="host-ai-strip-summary">{glossarySummary}</span>
-              </div>
-              <div className="host-ai-strip-actions">
-                <button
-                  type="button"
-                  className="btn-chip"
-                  aria-haspopup="dialog"
-                  aria-expanded={settingsDrawer === "glossary"}
-                  onClick={() => setSettingsDrawer("glossary")}
-                >
-                  {strings.configureAudioAi}
-                </button>
-              </div>
             </section>
           </div>
         </main>
@@ -1840,36 +1738,6 @@ export function HostView({
 
               <button
                 type="button"
-                className="btn-chip"
-                aria-haspopup="dialog"
-                aria-expanded={settingsDrawer === "audio"}
-                onClick={() => setSettingsDrawer("audio")}
-              >
-                {strings.hostAudioShort}
-              </button>
-
-              <button
-                type="button"
-                className="btn-chip"
-                aria-haspopup="dialog"
-                aria-expanded={settingsDrawer === "ai"}
-                onClick={() => setSettingsDrawer("ai")}
-              >
-                {strings.hostAiShort}
-              </button>
-
-              <button
-                type="button"
-                className="btn-chip"
-                aria-haspopup="dialog"
-                aria-expanded={settingsDrawer === "glossary"}
-                onClick={() => setSettingsDrawer("glossary")}
-              >
-                {strings.hostGlossaryShort}
-              </button>
-
-              <button
-                type="button"
                 className="btn-chip btn-chip-danger"
                 onClick={handleEndService}
               >
@@ -1915,43 +1783,93 @@ export function HostView({
         </main>
       )}
 
-      {settingsDrawer ? (
-        <div
-          className="drawer-backdrop no-print"
-          onClick={() => setSettingsDrawer(null)}
-        >
+      {settingsOpen ? (
+        <div className="modal-backdrop no-print" onClick={onCloseSettings}>
           <div
-            className="side-drawer"
+            className="modal-card modal-settings"
             role="dialog"
             aria-modal="true"
             aria-labelledby="host-settings-title"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="sheet-handle" aria-hidden="true" />
             <div className="modal-header">
-              <h2 id="host-settings-title">
-                {settingsDrawer === "audio"
-                  ? strings.hostAudioTitle
-                  : settingsDrawer === "ai"
-                    ? strings.hostAiTitle
-                    : strings.hostGlossaryTitle}
-              </h2>
+              <h2 id="host-settings-title">{strings.hostSettingsTitle}</h2>
               <button
                 type="button"
                 className="icon-btn"
                 aria-label={strings.close}
-                onClick={() => setSettingsDrawer(null)}
+                onClick={onCloseSettings}
               >
                 <CloseIcon />
               </button>
             </div>
-            <div className="modal-body">
-              {settingsDrawer === "audio"
+            <div className="modal-tabs-bar">
+              <div
+                className="segmented settings-tabs"
+                role="tablist"
+                aria-label={strings.hostSettingsTitle}
+              >
+                {SETTINGS_TABS.map((tab, idx) => {
+                  const selected = settingsTab === tab;
+                  const label =
+                    tab === "audio"
+                      ? strings.hostAudioShort
+                      : tab === "ai"
+                        ? strings.hostAiShort
+                        : strings.hostGlossaryShort;
+                  return (
+                    <button
+                      key={tab}
+                      id={`settings-tab-${tab}`}
+                      type="button"
+                      role="tab"
+                      className={selected ? "seg-btn seg-active" : "seg-btn"}
+                      aria-selected={selected}
+                      aria-controls={`settings-panel-${tab}`}
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => setSettingsTab(tab)}
+                      onKeyDown={(event) => {
+                        let nextIdx: number;
+                        if (event.key === "ArrowRight") {
+                          nextIdx = (idx + 1) % SETTINGS_TABS.length;
+                        } else if (event.key === "ArrowLeft") {
+                          nextIdx =
+                            (idx - 1 + SETTINGS_TABS.length) %
+                            SETTINGS_TABS.length;
+                        } else if (event.key === "Home") {
+                          nextIdx = 0;
+                        } else if (event.key === "End") {
+                          nextIdx = SETTINGS_TABS.length - 1;
+                        } else {
+                          return;
+                        }
+                        event.preventDefault();
+                        setSettingsTab(SETTINGS_TABS[nextIdx]);
+                        const tabs =
+                          event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                            '[role="tab"]',
+                          );
+                        tabs?.[nextIdx]?.focus();
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div
+              id={`settings-panel-${settingsTab}`}
+              className="modal-body"
+              role="tabpanel"
+              aria-labelledby={`settings-tab-${settingsTab}`}
+            >
+              {settingsTab === "audio"
                 ? audioFields
-                : settingsDrawer === "ai"
+                : settingsTab === "ai"
                   ? aiFields
                   : glossaryFields}
-              {settingsDrawer === "ai" && live && hostedRooms.length > 0 ? (
+              {settingsTab === "ai" && live && hostedRooms.length > 0 ? (
                 <section className="sheet-group">
                   <div className="section-header-row">
                     <h3>{strings.hostedRoomsTitle}</h3>

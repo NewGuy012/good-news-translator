@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import {
   DEFAULT_ROOM_ID,
   PRESET_ROOMS,
@@ -81,6 +81,8 @@ export function App() {
     Record<string, RoomStatus>
   >({});
   const [showInfo, setShowInfo] = useState(false);
+  const [hostSettingsOpen, setHostSettingsOpen] = useState(false);
+  const closeHostSettings = useCallback(() => setHostSettingsOpen(false), []);
 
   const strings = getStrings(uiLang);
 
@@ -108,6 +110,10 @@ export function App() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
+
+  useEffect(() => {
+    if (route.kind !== "host") setHostSettingsOpen(false);
+  }, [route.kind]);
 
   useEffect(() => {
     if (!showInfo) return;
@@ -310,7 +316,35 @@ export function App() {
             </button>
           </nav>
 
-          <div className="header-actions">{utilityActions}</div>
+          <div className="header-actions">
+            {utilityActions}
+            {route.kind === "host" ? (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={strings.hostSettingsTitle}
+                title={strings.hostSettingsTitle}
+                aria-haspopup="dialog"
+                aria-expanded={hostSettingsOpen}
+                onClick={() => setHostSettingsOpen(true)}
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+                </svg>
+              </button>
+            ) : null}
+          </div>
         </header>
       ) : null}
 
@@ -330,6 +364,8 @@ export function App() {
               history.replaceState(null, "", `/host/${roomId}`);
               setRoute({ kind: "host", roomId });
             }}
+            settingsOpen={hostSettingsOpen}
+            onCloseSettings={closeHostSettings}
           />
         </Suspense>
       ) : (
@@ -467,7 +503,7 @@ export function App() {
             <div className="modal-body">
               <p className="hint-text">{strings.onDeviceNote}</p>
 
-              <details className="licenses-section" open>
+              <details className="licenses-section">
                 <summary>{strings.licensesModelsHeading}</summary>
                 <table className="licenses-table">
                   <thead>
@@ -547,7 +583,7 @@ export function App() {
                 </table>
               </details>
 
-              <details className="licenses-section" open>
+              <details className="licenses-section">
                 <summary>{strings.licensesLibrariesHeading}</summary>
                 <table className="licenses-table">
                   <thead>

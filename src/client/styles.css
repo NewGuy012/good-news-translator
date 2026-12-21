@@ -494,6 +494,18 @@ input[type="range"] {
   gap: 6px;
 }
 
+.field-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 480px) {
+  .field-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .field-inline {
   display: flex;
   align-items: center;
@@ -1475,45 +1487,6 @@ input[type="range"] {
   color: var(--text-tertiary);
 }
 
-.drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  background: var(--backdrop);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  display: flex;
-  justify-content: flex-end;
-}
-
-.side-drawer {
-  width: 100%;
-  max-width: 440px;
-  height: 100%;
-  background: var(--surface-raised);
-  border-left: 1px solid var(--border);
-  box-shadow: var(--shadow-float);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-@media (max-width: 640px) {
-  .drawer-backdrop {
-    align-items: flex-end;
-  }
-
-  .side-drawer {
-    max-width: 100%;
-    height: auto;
-    max-height: 90dvh;
-    border-left: none;
-    border-top: 1px solid var(--border);
-    border-radius: 22px 22px 0 0;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-}
-
 .modal-card {
   width: 100%;
   max-height: 85dvh;
@@ -1525,6 +1498,21 @@ input[type="range"] {
   flex-direction: column;
   text-align: left;
   box-shadow: var(--shadow-float);
+}
+
+.modal-settings {
+  max-width: 520px;
+}
+
+.modal-tabs-bar {
+  flex-shrink: 0;
+  padding: 12px 20px 0;
+}
+
+.settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
 }
 
 .modal-licenses {
@@ -1772,19 +1760,17 @@ input[type="range"] {
   line-height: 1.2;
 }
 
-.room-id-meta {
-  margin: 0;
-  text-align: center;
-  font-size: 0.9rem;
-  font-weight: 500;
-  color: var(--text-muted);
-}
-
 .room-badges {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.room-badges :is(.status-badge, .pill-meta) {
+  min-height: 34px;
+  padding: 0 13px;
+  font-size: 0.82rem;
 }
 
 .host-shell-setup {
@@ -1844,54 +1830,6 @@ input[type="range"] {
 
 .host-session-actions .host-start-btn {
   flex: 1 1 180px;
-}
-
-.host-ai-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 16px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-
-.host-ai-strip-info {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 200px;
-}
-
-.host-ai-strip-title {
-  font-size: 0.84rem;
-  font-weight: 650;
-  color: var(--text);
-}
-
-.host-ai-strip-summary {
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  line-height: 1.4;
-}
-
-.host-ai-strip .error-text {
-  margin-top: 2px;
-  font-size: 0.78rem;
-  line-height: 1.4;
-}
-
-.host-ai-strip-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-left: auto;
-  flex-shrink: 0;
 }
 
 .hosted-rooms-list {
@@ -1984,12 +1922,12 @@ input[type="range"] {
 }
 
 /* Keep nested controls distinct from tinted cards in light mode without altering dark mode. */
-:where(.card-surface, .host-ai-strip, .broadcast-bar) input[type="text"],
-:where(.card-surface, .host-ai-strip, .broadcast-bar) input[type="password"],
-:where(.card-surface, .host-ai-strip, .broadcast-bar) select,
-:where(.card-surface, .host-ai-strip, .broadcast-bar) textarea,
-:where(.card-surface, .host-ai-strip, .broadcast-bar) .btn-secondary,
-:where(.card-surface, .host-ai-strip, .broadcast-bar)
+:where(.card-surface, .broadcast-bar) input[type="text"],
+:where(.card-surface, .broadcast-bar) input[type="password"],
+:where(.card-surface, .broadcast-bar) select,
+:where(.card-surface, .broadcast-bar) textarea,
+:where(.card-surface, .broadcast-bar) .btn-secondary,
+:where(.card-surface, .broadcast-bar)
   .btn-chip:where(:not(.preset-chip-active)) {
   background-color: var(--control-nested-bg);
 }

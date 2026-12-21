@@ -65,18 +65,12 @@ export interface Strings {
   segmentsCount: (count: number) => string;
   roomHostedHint: (roomId: string, status: string, listeners: number) => string;
   roomUnlockedHint: (roomId: string) => string;
-  hostAudioTitle: string;
-  hostAiTitle: string;
-  hostGlossaryTitle: string;
+  hostSettingsTitle: string;
   hostAudioShort: string;
   hostAiShort: string;
   hostGlossaryShort: string;
-  glossarySummaryDefault: string;
-  glossaryEntryCount: (count: number) => string;
-  configureAudioAi: string;
   audioInputSection: string;
   aiEngineSection: string;
-  voiceDisabledShort: string;
   hostComposerTitle: string;
   confirmEndService: string;
   confirmClearTranscript: string;
@@ -234,19 +228,12 @@ const EN: Strings = {
   roomHostedHint: (roomId, status, listeners) =>
     `/${roomId} is already hosted (${status} · ${listeners} listening). Enter its passcode to rejoin or delete it.`,
   roomUnlockedHint: (roomId) => `/${roomId} is unlocked in this browser.`,
-  hostAudioTitle: "Audio Setup",
-  hostAiTitle: "AI Setup",
-  hostGlossaryTitle: "Sermon Glossary Setup",
+  hostSettingsTitle: "Settings",
   hostAudioShort: "Audio",
   hostAiShort: "AI",
   hostGlossaryShort: "Glossary",
-  glossarySummaryDefault: "66 Bible books & ~60 terms built in",
-  glossaryEntryCount: (count) =>
-    `${count} custom ${count === 1 ? "term" : "terms"}`,
-  configureAudioAi: "Configure",
   audioInputSection: "Microphone",
   aiEngineSection: "AI Engine",
-  voiceDisabledShort: "Voice off",
   hostComposerTitle: "Manual Text Broadcast",
   confirmEndService: "End the live service and turn off the microphone?",
   confirmClearTranscript: "Clear all transcript lines for this room?",
@@ -410,18 +397,12 @@ const KO: Strings = {
     `/${roomId} 방이 이미 운영 중입니다 (${status} · ${listeners}명 청취 중). 다시 입장하거나 삭제하려면 암호를 입력하세요.`,
   roomUnlockedHint: (roomId) =>
     `/${roomId} 방이 이 브라우저에서 인증되어 있습니다.`,
-  hostAudioTitle: "오디오 설정",
-  hostAiTitle: "AI 설정",
-  hostGlossaryTitle: "설교 용어집 설정",
+  hostSettingsTitle: "설정",
   hostAudioShort: "오디오",
   hostAiShort: "AI",
   hostGlossaryShort: "용어집",
-  glossarySummaryDefault: "성경 66권 및 ~60개 용어 기본 내장",
-  glossaryEntryCount: (count) => `사용자 용어 ${count}개`,
-  configureAudioAi: "설정",
   audioInputSection: "마이크",
   aiEngineSection: "AI 엔진",
-  voiceDisabledShort: "음성 꺼짐",
   hostComposerTitle: "텍스트 직접 전송",
   confirmEndService: "실시간 예배 송출을 종료하고 마이크를 끄시겠습니까?",
   confirmClearTranscript: "이 방의 모든 자막 기록을 지우시겠습니까?",

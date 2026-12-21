@@ -81,7 +81,7 @@ Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blo
 | -------------- | --------------------------- | -------------------------------------------------------------------- |
 | Landing & Join | `/`                         | Preset service buttons and manual room-code entry                    |
 | Listener view  | `/r/:roomId`                | Zero-AI captions, wake lock, export, broadcast or device voice TTS   |
-| Host console   | `/host`, `/host/:roomId`    | Room/passcode, booth studio, QR sharing, and Audio & AI drawer       |
+| Host console   | `/host`, `/host/:roomId`    | Room/passcode, booth studio, QR sharing, and tabbed Settings modal   |
 | Health check   | `GET /api/health`           | Returns `{ ok: true }`                                               |
 | Claim room     | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                      |
 | Room status    | `GET /api/rooms/:roomId`    | Hosted, live, listener, and segment status (`x-host-token` optional) |
