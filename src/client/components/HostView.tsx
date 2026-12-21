@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_DIRECTION,
   DEFAULT_ROOM_ID,
-  type Direction,
+  MAX_PASSCODE_LENGTH,
+  MAX_SEGMENTS,
+  MAX_TEXT_LENGTH,
   PRESET_ROOMS,
+  type Direction,
   type TranscriptSegment,
   generateRoomId,
   normalizeRoomId,
@@ -105,6 +108,9 @@ export function HostView({
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const interimBusyRef = useRef(false);
   const pendingStartRef = useRef(false);
+  const startingMicRef = useRef(false);
+  const micGenRef = useRef(0);
+  const copyTimerRef = useRef<number | null>(null);
 
   directionRef.current = direction;
   whisperModelRef.current = whisperModel;
@@ -130,9 +136,31 @@ export function HostView({
 
   useEffect(() => {
     setRoomInput(initialRoomId);
-    const token = readStoredToken(initialRoomId);
-    setAuthSession(token ? { roomId: initialRoomId, tokenHash: token } : null);
+    setAuthSession((prev) => {
+      if (prev?.roomId === initialRoomId) return prev;
+      const token = readStoredToken(initialRoomId);
+      return token ? { roomId: initialRoomId, tokenHash: token } : null;
+    });
   }, [initialRoomId]);
+
+  useEffect(() => {
+    webSpeechRef.current?.setDirection(direction);
+  }, [direction]);
+
+  useEffect(() => {
+    if (!showQr) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShowQr(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showQr]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!authSession) {
@@ -174,7 +202,7 @@ export function HostView({
             setSegments((prev) =>
               prev.some((seg) => seg.id === msg.segment.id)
                 ? prev
-                : [...prev, msg.segment].slice(-200),
+                : [...prev, msg.segment].slice(-MAX_SEGMENTS),
             );
             break;
           case "presence":
@@ -192,8 +220,7 @@ export function HostView({
     });
     roomClientRef.current = client;
     return () => {
-      vadRef.current?.stop();
-      webSpeechRef.current?.stop();
+      stopMic();
       client.close();
       roomClientRef.current = null;
     };
@@ -201,36 +228,46 @@ export function HostView({
 
   useEffect(() => {
     return aiClient.onProgress((event) => {
+      if (event.task === "tts") return;
+      if (event.status === "ready") {
+        setPreloadStatus(null);
+        return;
+      }
       const label = event.task === "stt" ? "Whisper" : "NLLB-200";
       setPreloadStatus(`${label}: ${Math.round(event.progress)}%`);
     });
   }, []);
 
-  function enqueueFinalText(rawText: string): void {
-    const text = rawText.trim();
-    if (!text) return;
-    queueRef.current = queueRef.current
-      .then(async () => {
-        const { srcLang, tgtLang } = resolveDirection(directionRef.current);
-        const { text: translatedText, backend } = await translator.translate(
-          text,
-          srcLang,
-          tgtLang,
-        );
-        setTranslatorBackend(backend);
-        roomClientRef.current?.send({
-          type: "publish",
-          id: crypto.randomUUID(),
-          srcLang,
-          tgtLang,
-          sourceText: text,
-          translatedText,
-          ts: Date.now(),
-        });
-      })
-      .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : String(err));
-      });
+  async function translateAndPublish(
+    rawText: string,
+    expectedMicGen?: number,
+  ): Promise<boolean> {
+    const text = rawText.trim().slice(0, MAX_TEXT_LENGTH);
+    if (!text) return false;
+    const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+    const { text: translatedText, backend } = await translator.translate(
+      text,
+      srcLang,
+      tgtLang,
+    );
+    if (expectedMicGen !== undefined && expectedMicGen !== micGenRef.current) {
+      return false;
+    }
+    setTranslatorBackend(backend);
+    const sent =
+      roomClientRef.current?.send({
+        type: "publish",
+        id: crypto.randomUUID(),
+        srcLang,
+        tgtLang,
+        sourceText: text,
+        translatedText: translatedText.slice(0, MAX_TEXT_LENGTH),
+        ts: Date.now(),
+      }) ?? false;
+    if (!sent) {
+      setError(strings.offlineError);
+    }
+    return sent;
   }
 
   async function handlePreloadModels(): Promise<void> {
@@ -240,7 +277,7 @@ export function HostView({
       await aiClient.loadStt(whisperModel);
       const backend = await translator.preload((percent) => {
         setPreloadStatus(`Translator: ${percent}%`);
-      });
+      }, directionRef.current);
       setTranslatorBackend(backend);
       setModelsReady(true);
       setPreloadStatus(null);
@@ -251,31 +288,50 @@ export function HostView({
   }
 
   async function startMic(): Promise<void> {
+    if (startingMicRef.current || micActive) return;
+    startingMicRef.current = true;
+    const gen = ++micGenRef.current;
     setError(null);
     if (sttEngine === "webspeech") {
-      if (!isWebSpeechSupported()) {
-        setError(strings.hostErrorWebSpeech);
-        return;
+      try {
+        if (!isWebSpeechSupported()) {
+          setError(strings.hostErrorWebSpeech);
+          return;
+        }
+        const speech = new WebSpeechCapture();
+        webSpeechRef.current = speech;
+        speech.start({
+          direction: directionRef.current,
+          onInterim: (text) => {
+            if (gen !== micGenRef.current) return;
+            const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+            const caption: InterimCaption = {
+              srcLang,
+              tgtLang,
+              sourceText: text,
+              translatedText: "",
+            };
+            setInterim(caption);
+            roomClientRef.current?.send({ type: "interim", ...caption });
+          },
+          onFinal: (text) => {
+            queueRef.current = queueRef.current
+              .then(async () => {
+                if (gen !== micGenRef.current) return;
+                await translateAndPublish(text, gen);
+              })
+              .catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : String(err));
+              });
+          },
+          onError: (message) => setError(`Speech: ${message}`),
+        });
+        setMicActive(true);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : strings.hostErrorNoMic);
+      } finally {
+        startingMicRef.current = false;
       }
-      const speech = new WebSpeechCapture();
-      webSpeechRef.current = speech;
-      speech.start({
-        direction: directionRef.current,
-        onInterim: (text) => {
-          const { srcLang, tgtLang } = resolveDirection(directionRef.current);
-          const caption: InterimCaption = {
-            srcLang,
-            tgtLang,
-            sourceText: text,
-            translatedText: "",
-          };
-          setInterim(caption);
-          roomClientRef.current?.send({ type: "interim", ...caption });
-        },
-        onFinal: (text) => enqueueFinalText(text),
-        onError: (message) => setError(`Speech: ${message}`),
-      });
-      setMicActive(true);
       return;
     }
 
@@ -286,12 +342,12 @@ export function HostView({
         deviceId: selectedDeviceId || undefined,
         onLevel: setMicLevel,
         onInterim: (audio) => {
-          if (interimBusyRef.current) return;
+          if (interimBusyRef.current || gen !== micGenRef.current) return;
           interimBusyRef.current = true;
           void aiClient
             .transcribe(whisperModelRef.current, audio, directionRef.current)
             .then(({ text }) => {
-              if (!text) return;
+              if (!text || gen !== micGenRef.current) return;
               const { srcLang, tgtLang } = resolveDirection(
                 directionRef.current,
               );
@@ -314,42 +370,35 @@ export function HostView({
         onUtterance: (audio) => {
           queueRef.current = queueRef.current
             .then(async () => {
+              if (gen !== micGenRef.current) return;
               const { text } = await aiClient.transcribe(
                 whisperModelRef.current,
                 audio,
                 directionRef.current,
               );
-              if (!text) return;
-              const { srcLang, tgtLang } = resolveDirection(
-                directionRef.current,
-              );
-              const { text: translatedText, backend } =
-                await translator.translate(text, srcLang, tgtLang);
-              setTranslatorBackend(backend);
-              roomClientRef.current?.send({
-                type: "publish",
-                id: crypto.randomUUID(),
-                srcLang,
-                tgtLang,
-                sourceText: text,
-                translatedText,
-                ts: Date.now(),
-              });
+              if (!text || gen !== micGenRef.current) return;
+              await translateAndPublish(text, gen);
             })
             .catch((err: unknown) => {
               setError(err instanceof Error ? err.message : String(err));
             });
         },
       });
+      if (gen !== micGenRef.current) return;
       // Re-enumerate devices after permission grant so USB mixer labels appear.
       void listAudioInputs().then(setDevices);
       setMicActive(true);
     } catch {
-      setError(strings.hostErrorNoMic);
+      if (gen === micGenRef.current) {
+        setError(strings.hostErrorNoMic);
+      }
+    } finally {
+      startingMicRef.current = false;
     }
   }
 
   function stopMic(): void {
+    micGenRef.current += 1;
     vadRef.current?.stop();
     vadRef.current = null;
     webSpeechRef.current?.stop();
@@ -363,11 +412,21 @@ export function HostView({
     const text = textInput.trim();
     if (!text || sendingText) return;
     setSendingText(true);
-    setTextInput("");
     setError(null);
     try {
-      enqueueFinalText(text);
-      await queueRef.current;
+      let sent = false;
+      const task = queueRef.current.then(async () => {
+        sent = await translateAndPublish(text);
+      });
+      queueRef.current = task.catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
+      await task;
+      if (sent) {
+        setTextInput("");
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSendingText(false);
     }
@@ -431,6 +490,7 @@ export function HostView({
     if (!window.confirm(strings.confirmEndService)) return;
     pendingStartRef.current = false;
     stopMic();
+    setInterim(null);
     roomClientRef.current?.send({ type: "end" });
   }
 
@@ -451,26 +511,32 @@ export function HostView({
   async function handleCopyLink(): Promise<void> {
     try {
       await navigator.clipboard.writeText(listenerUrl);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
       setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 1800);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedLink(false);
+      }, 1800);
     } catch {
       // Ignore clipboard errors.
     }
   }
 
-  const badgeText = live
-    ? strings.liveBadge
-    : connState === "reconnecting"
+  const badgeText =
+    connState === "reconnecting"
       ? strings.reconnectingBadge
       : connState === "connecting"
         ? strings.connectingBadge
-        : strings.waitingBadge;
+        : live
+          ? strings.liveBadge
+          : strings.waitingBadge;
 
-  const badgeClass = live
-    ? "status-badge badge-live"
-    : connState === "reconnecting" || connState === "connecting"
+  const badgeClass =
+    connState === "reconnecting" || connState === "connecting"
       ? "status-badge badge-warn"
-      : "status-badge badge-idle";
+      : live
+        ? "status-badge badge-live"
+        : "status-badge badge-idle";
 
   const activeMicLabel =
     devices.find((device) => device.deviceId === selectedDeviceId)?.label ||
@@ -481,13 +547,13 @@ export function HostView({
         ? "Whisper Tiny"
         : "Whisper Base"
       : "Web Speech";
-  const backendLabel = translatorBackend
+  const backendEngineName = translatorBackend
     ? translatorBackend === "chrome-builtin"
       ? "Chrome Built-in"
       : "NLLB-200"
-    : modelsReady
-      ? strings.modelsReady
-      : null;
+    : null;
+  const backendLabel =
+    backendEngineName ?? (modelsReady ? strings.modelsReady : null);
   const audioAiSummary = [activeMicLabel, sttShortLabel, backendLabel]
     .filter(Boolean)
     .join(" · ");
@@ -499,6 +565,7 @@ export function HostView({
         <select
           id="mic-select"
           value={selectedDeviceId}
+          disabled={micActive}
           onChange={(event) => setSelectedDeviceId(event.target.value)}
         >
           <option value="">{strings.defaultMic}</option>
@@ -530,9 +597,11 @@ export function HostView({
             id="model-select"
             value={whisperModel}
             disabled={micActive}
-            onChange={(event) =>
-              setWhisperModel(event.target.value as WhisperModelId)
-            }
+            onChange={(event) => {
+              const next = event.target.value as WhisperModelId;
+              setWhisperModel(next);
+              setModelsReady(false);
+            }}
           >
             <option value="onnx-community/whisper-base">
               Whisper Base (~150 MB)
@@ -554,12 +623,9 @@ export function HostView({
           {preloadStatus ??
             (modelsReady ? `✓ ${strings.modelsReady}` : strings.preloadModels)}
         </button>
-        {translatorBackend ? (
+        {backendEngineName ? (
           <span className="pill-meta">
-            {strings.translatorEngine}:{" "}
-            {translatorBackend === "chrome-builtin"
-              ? "Chrome Built-in"
-              : "NLLB-200"}
+            {strings.translatorEngine}: {backendEngineName}
           </span>
         ) : null}
       </div>
@@ -605,6 +671,9 @@ export function HostView({
         </div>
       </div>
 
+      {authSession && connState === "reconnecting" ? (
+        <div className="banner-warn no-print">{strings.offlineError}</div>
+      ) : null}
       {error ? <div className="banner-error no-print">{error}</div> : null}
 
       {!live ? (
@@ -665,6 +734,7 @@ export function HostView({
                   id="host-passcode"
                   type="password"
                   value={passcode}
+                  maxLength={MAX_PASSCODE_LENGTH}
                   onChange={(event) => setPasscode(event.target.value)}
                   placeholder={
                     authSession && authSession.roomId === normalizedRoomInput
@@ -749,7 +819,7 @@ export function HostView({
                   value={textInput}
                   onChange={(event) => setTextInput(event.target.value)}
                   placeholder={strings.textInputPlaceholder}
-                  maxLength={2000}
+                  maxLength={MAX_TEXT_LENGTH}
                 />
                 <button
                   type="submit"

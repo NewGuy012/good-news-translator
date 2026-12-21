@@ -51,7 +51,16 @@ export function TranscriptFeed({
 }: TranscriptFeedProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stickBottomRef = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const lastSegmentId = segments[segments.length - 1]?.id;
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!stickBottomRef.current) return;
@@ -65,7 +74,12 @@ export function TranscriptFeed({
     const el = scrollerRef.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [segments.length, interim?.translatedText, interim?.sourceText]);
+  }, [
+    lastSegmentId,
+    segments.length,
+    interim?.translatedText,
+    interim?.sourceText,
+  ]);
 
   function handleScroll(): void {
     const el = scrollerRef.current;
@@ -79,8 +93,12 @@ export function TranscriptFeed({
     const text = formatTranscript(segments, "txt", roomId);
     try {
       await navigator.clipboard.writeText(text);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
     } catch {
       // Clipboard API may be blocked in insecure contexts.
     }

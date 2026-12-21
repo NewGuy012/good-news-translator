@@ -30,7 +30,6 @@ export interface Strings {
   listenersCount: (count: number) => string;
   startListening: string;
   listeningActive: string;
-  stopListening: string;
   wakeLockActive: string;
   viewTranslatedOnly: string;
   viewBilingual: string;
@@ -90,7 +89,6 @@ export interface Strings {
   uiLanguage: string;
   switchToLight: string;
   switchToDark: string;
-  speakingStatus: string;
   translatingStatus: string;
   qrCaption: string;
   printQr: string;
@@ -142,7 +140,6 @@ const EN: Strings = {
   listenersCount: (n) => `${n} listening`,
   startListening: "Start Listening",
   listeningActive: "Audio On",
-  stopListening: "Mute Audio",
   wakeLockActive: "Screen stays awake",
   viewTranslatedOnly: "Translated only",
   viewBilingual: "Bilingual",
@@ -202,7 +199,6 @@ const EN: Strings = {
   uiLanguage: "Language",
   switchToLight: "Switch to light theme",
   switchToDark: "Switch to dark theme",
-  speakingStatus: "Listening…",
   translatingStatus: "Translating…",
   qrCaption: "Scan to follow along live on your phone.",
   printQr: "Print QR",
@@ -255,7 +251,6 @@ const KO: Strings = {
   listenersCount: (n) => `${n}명 청취 중`,
   startListening: "듣기 시작",
   listeningActive: "음성 재생 중",
-  stopListening: "음소거",
   wakeLockActive: "화면 켜짐 유지 중",
   viewTranslatedOnly: "번역만 보기",
   viewBilingual: "원문 함께 보기",
@@ -315,7 +310,6 @@ const KO: Strings = {
   uiLanguage: "표시 언어",
   switchToLight: "라이트 테마로 전환",
   switchToDark: "다크 테마로 전환",
-  speakingStatus: "듣는 중…",
   translatingStatus: "번역 중…",
   qrCaption: "스마트폰으로 스캔해 실시간 번역을 들으세요.",
   printQr: "QR 인쇄",

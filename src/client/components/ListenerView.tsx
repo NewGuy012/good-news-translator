@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  MAX_SEGMENTS,
   PRESET_ROOMS,
   type PresetRoomId,
   type TranscriptSegment,
@@ -60,7 +61,7 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
 
   useEffect(() => {
     const tts = new TtsPlayer((count) => setSkippedCount(count));
-    const wakeLock = new WakeLockController();
+    const wakeLock = new WakeLockController(setWakeLocked);
     ttsRef.current = tts;
     wakeLockRef.current = wakeLock;
     return () => {
@@ -81,6 +82,12 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
 
   useEffect(() => {
     seenIdsRef.current.clear();
+    setLive(false);
+    setListenerCount(0);
+    setSegments([]);
+    setInterim(null);
+    setSkippedCount(0);
+    ttsRef.current?.stop();
     const client = new RoomClient({
       roomId,
       role: "listener",
@@ -98,7 +105,9 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
             setLive(true);
             if (!seenIdsRef.current.has(msg.segment.id)) {
               seenIdsRef.current.add(msg.segment.id);
-              setSegments((prev) => [...prev, msg.segment].slice(-200));
+              setSegments((prev) =>
+                [...prev, msg.segment].slice(-MAX_SEGMENTS),
+              );
               ttsRef.current?.enqueue({
                 text: msg.segment.translatedText || msg.segment.sourceText,
                 lang: msg.segment.tgtLang,
@@ -133,9 +142,10 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
 
   useEffect(() => {
     return aiClient.onProgress((event) => {
-      if (event.task === "tts") {
-        setNeuralProgress(Math.round(event.progress));
-      }
+      if (event.task !== "tts") return;
+      setNeuralProgress(
+        event.status === "ready" ? null : Math.round(event.progress),
+      );
     });
   }, []);
 
@@ -145,11 +155,11 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
     if (next) {
       ttsRef.current?.unlockAudio();
     }
-    const locked = await wakeLockRef.current?.setActive(next);
-    setWakeLocked(Boolean(locked));
+    await wakeLockRef.current?.setActive(next);
   }
 
   async function handleDownloadNeural(): Promise<void> {
+    if (neuralProgress !== null) return;
     setNeuralError(null);
     setNeuralProgress(1);
     try {
@@ -310,6 +320,7 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
               <select
                 id="tts-engine"
                 value={ttsEngine}
+                disabled={neuralProgress !== null}
                 onChange={(event) => {
                   const value = event.target.value as TtsEngine;
                   if (value === "neural" && !neuralReady) {

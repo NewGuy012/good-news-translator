@@ -14,18 +14,28 @@ type Route =
   | { kind: "listener"; roomId: string }
   | { kind: "host"; roomId: string };
 
+function safeDecodeSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 function parseRoute(pathname: string): Route {
   if (/^\/host\/?$/.test(pathname)) {
     return { kind: "host", roomId: DEFAULT_ROOM_ID };
   }
   const hostMatch = /^\/host\/([^/]+)\/?$/.exec(pathname);
   if (hostMatch) {
-    const roomId = normalizeRoomId(decodeURIComponent(hostMatch[1]));
+    const decoded = safeDecodeSegment(hostMatch[1]);
+    const roomId = decoded ? normalizeRoomId(decoded) : null;
     if (roomId) return { kind: "host", roomId };
   }
   const listenerMatch = /^\/r\/([^/]+)\/?$/.exec(pathname);
   if (listenerMatch) {
-    const roomId = normalizeRoomId(decodeURIComponent(listenerMatch[1]));
+    const decoded = safeDecodeSegment(listenerMatch[1]);
+    const roomId = decoded ? normalizeRoomId(decoded) : null;
     if (roomId) return { kind: "listener", roomId };
   }
   return { kind: "home" };
@@ -122,7 +132,9 @@ export function App() {
   }, []);
 
   function navigate(path: string): void {
-    history.pushState(null, "", path);
+    if (location.pathname !== path) {
+      history.pushState(null, "", path);
+    }
     setRoute(parseRoute(path));
     window.scrollTo(0, 0);
   }
@@ -423,13 +435,13 @@ export function App() {
       {showInfo ? (
         <div
           className="modal-backdrop no-print"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="info-title"
           onClick={() => setShowInfo(false)}
         >
           <div
             className="modal-card modal-licenses"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="info-title"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="modal-header">
