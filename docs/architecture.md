@@ -63,12 +63,12 @@ Each room ID (for example `sunday`) maps to one `TranslationRoom` SQLite Durable
 
 Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blocks the others:
 
-| Stage            | Light (Chrome)                         | Moderate — Default (Liquid AI)         | Heavy (HY-MT1.5)                       | Intensive (Qwen3-4B)                       | Local Server (Optional)                     |
-| ---------------- | -------------------------------------- | -------------------------------------- | -------------------------------------- | ------------------------------------------ | ------------------------------------------- |
+| Stage            | Light (Chrome)                          | Moderate — Default (Liquid AI)          | Heavy (HY-MT1.5)                        | Intensive (Qwen3-4B)                       | Local Server (Optional)                     |
+| ---------------- | --------------------------------------- | --------------------------------------- | --------------------------------------- | ------------------------------------------ | ------------------------------------------- |
 | **STT**          | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Large-v3 (`fp16`/`q4f16`, ~1.9 GB) | `POST :8081/v1/audio/transcriptions`        |
-| **Translation**  | Chrome Translator API (0 MB, desktop)  | LFM2.5-1.2B-Instruct (`q4f16`, ~760 MB) | HY-MT1.5-1.8B (`q4f16`, ~1.23 GB)      | Qwen3-4B-Instruct-2507 (`q4f16`, ~2.89 GB) | `POST :8080/v1/chat/completions`            |
-| **Neural TTS**   | Supertonic 3 (~398 MB)                 | Supertonic 3 (~398 MB)                 | Supertonic 3 (~398 MB)                 | Supertonic 3 (~398 MB)                     | Optional `POST :8082/v1/audio/speech` (MP3) |
-| **Interim text** | Enabled (preemptible)                  | Enabled (preemptible)                  | Enabled (preemptible)                  | Disabled                                   | Enabled (single in-flight, non-latching)    |
+| **Translation**  | Chrome Translator API (0 MB, desktop)   | LFM2.5-1.2B-Instruct (`q4f16`, ~760 MB) | HY-MT1.5-1.8B (`q4f16`, ~1.23 GB)       | Qwen3-4B-Instruct-2507 (`q4f16`, ~2.89 GB) | `POST :8080/v1/chat/completions`            |
+| **Neural TTS**   | Supertonic 3 (~398 MB)                  | Supertonic 3 (~398 MB)                  | Supertonic 3 (~398 MB)                  | Supertonic 3 (~398 MB)                     | Optional `POST :8082/v1/audio/speech` (MP3) |
+| **Interim text** | Enabled (preemptible)                   | Enabled (preemptible)                   | Enabled (preemptible)                   | Disabled                                   | Enabled (single in-flight, non-latching)    |
 
 - **Captions before audio:** Translation publishes text JSON immediately with a generated `segmentId`, then enqueues synthesis on `ttsQueue` (cap 2, drops oldest if behind).
 - **Audio format (`GNTA`):** Browser Supertonic 3 (default **M3** male) outputs 44.1 kHz mono PCM, downsampled 2:1 to 22.05 kHz and encoded as 4-bit IMA-ADPCM (~11 KB/s, ~55 KB per 5 s sentence). Phones decode in <1 ms to a WAV `Blob` with `preservesPitch = true` and `+0.15×` catch-up when queued. Local Server TTS wraps MP3/MP4 in the same `GNTA` envelope.

@@ -1,10 +1,7 @@
 import type { Lang } from "../../shared/protocol.ts";
 
 export type ChromeTranslatorAvailability =
-  | "available"
-  | "downloadable"
-  | "downloading"
-  | "unavailable";
+  "available" | "downloadable" | "downloading" | "unavailable";
 
 interface DownloadProgressEvent {
   loaded: number;
@@ -111,7 +108,9 @@ function getOrCreateTranslator(
                     ? event.loaded / event.total
                     : event.loaded;
                 if (Number.isFinite(ratio)) {
-                  onProgress(Math.min(100, Math.max(0, Math.floor(ratio * 100))));
+                  onProgress(
+                    Math.min(100, Math.max(0, Math.floor(ratio * 100))),
+                  );
                 }
               });
             },
