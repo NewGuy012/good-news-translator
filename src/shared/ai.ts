@@ -10,12 +10,12 @@ export interface TranslationContextItem {
   translatedText: string;
 }
 
-export interface ChatMessage {
+interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
 }
 
-export interface CloudProviderPreset {
+interface CloudProviderPreset {
   label: string;
   baseUrl: string;
   sttModel: string;
@@ -49,10 +49,10 @@ export const CLOUD_PROVIDERS = {
   },
 } as const satisfies Record<string, CloudProviderPreset>;
 
-export type CloudProviderPresetId = keyof typeof CLOUD_PROVIDERS;
+type CloudProviderPresetId = keyof typeof CLOUD_PROVIDERS;
 export type CloudProviderId = "server" | CloudProviderPresetId;
 
-export const ALLOWED_CLOUD_HOSTS: ReadonlySet<string> = new Set(
+const ALLOWED_CLOUD_HOSTS: ReadonlySet<string> = new Set(
   Object.values(CLOUD_PROVIDERS).map((preset) => new URL(preset.baseUrl).host),
 );
 
@@ -178,18 +178,21 @@ export function buildSermonSttPrompt(
   glossary?: string,
   recentSource?: string,
 ): string {
-  const parts: string[] = [];
+  const tail = (recentSource ?? "").trim().slice(-160);
   const cleanGlossary = (glossary ?? "")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
     .join(", ");
-  if (cleanGlossary) parts.push(cleanGlossary);
-
-  const tail = (recentSource ?? "").trim().slice(-160);
-  if (tail) parts.push(tail);
-
-  return parts.join(" | ").slice(0, MAX_STT_PROMPT_LENGTH);
+  if (!cleanGlossary) return tail;
+  if (!tail) return cleanGlossary.slice(0, MAX_STT_PROMPT_LENGTH);
+  const sep = " | ";
+  const glossaryBudget = Math.max(
+    0,
+    MAX_STT_PROMPT_LENGTH - sep.length - tail.length,
+  );
+  if (glossaryBudget === 0) return tail;
+  return `${cleanGlossary.slice(0, glossaryBudget)}${sep}${tail}`;
 }
 
 const NON_SPEECH_TAG_PATTERN =
@@ -197,12 +200,12 @@ const NON_SPEECH_TAG_PATTERN =
 
 const HAS_WORD_CHAR_PATTERN = /[\p{L}\p{N}]/u;
 
+function normalizeToken(token: string): string {
+  return token.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+}
+
 function hasRepetitionLoop(text: string): boolean {
-  const tokens = text
-    .toLowerCase()
-    .split(/\s+/)
-    .map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
-    .filter(Boolean);
+  const tokens = text.split(/\s+/).map(normalizeToken).filter(Boolean);
   if (tokens.length < 4) return false;
 
   // Single-token or 2..4-token phrase repeated 4+ times consecutively.
@@ -234,9 +237,7 @@ export function cleanTranscriptText(text: string, lang: Lang): string {
   }
 
   const lower = stripped.toLowerCase();
-  const normalized = lower
-    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
-    .trim();
+  const normalized = normalizeToken(stripped).trim();
 
   // Only drop boilerplate silence hallucinations, never ordinary gratitude like "Amen" or "감사합니다".
   for (const phrase of SUPPORTED_LANGUAGES[lang].hallucinations) {
@@ -253,10 +254,6 @@ export function cleanTranscriptText(text: string, lang: Lang): string {
     return "";
   }
   return stripped;
-}
-
-function normalizeToken(token: string): string {
-  return token.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 }
 
 export function trimBoundaryOverlap(

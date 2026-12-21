@@ -296,7 +296,7 @@ export function formatTranscript(
       ? `# Good News Translator — ${roomId}`
       : "# Good News Translator";
     const lines = segments.map((seg) => {
-      const header = `**[${formatClock(seg.ts)}] ${seg.srcLang.toUpperCase()} → ${seg.tgtLang.toUpperCase()}**`;
+      const header = `**[${formatClock(seg.ts)}] ${formatDirectionLabel(seg.srcLang, seg.tgtLang)}**`;
       const quotedSource = seg.sourceText.replace(/\r?\n/g, "\n> ");
       return `${header}\n${seg.translatedText}\n> ${quotedSource}`;
     });
@@ -306,7 +306,7 @@ export function formatTranscript(
     segments
       .map(
         (seg) =>
-          `[${formatClock(seg.ts)}] (${seg.srcLang.toUpperCase()} → ${seg.tgtLang.toUpperCase()})\n${seg.translatedText}\n(${seg.sourceText})`,
+          `[${formatClock(seg.ts)}] (${formatDirectionLabel(seg.srcLang, seg.tgtLang)})\n${seg.translatedText}\n(${seg.sourceText})`,
       )
       .join("\n\n") + (segments.length > 0 ? "\n" : "")
   );
