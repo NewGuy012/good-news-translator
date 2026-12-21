@@ -6,11 +6,6 @@ import {
   normalizeRoomId,
   timingSafeEqual,
 } from "../shared/protocol.ts";
-import {
-  handleAiConfig,
-  handleAiTranscribe,
-  handleAiTranslate,
-} from "./ai-proxy.ts";
 import { TranslationRoom, type WorkerEnv } from "./room.ts";
 
 export { TranslationRoom };
@@ -18,10 +13,10 @@ export { TranslationRoom };
 const MAX_CLAIM_BODY_BYTES = 4_096;
 const textDecoder = new TextDecoder();
 
-export async function readBoundedBytes(
+async function readBoundedBody(
   request: Request,
   maxBytes: number,
-): Promise<Uint8Array<ArrayBuffer> | null> {
+): Promise<string | null> {
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     const declared = Number(contentLength);
@@ -29,7 +24,7 @@ export async function readBoundedBytes(
       return null;
     }
   }
-  if (!request.body) return new Uint8Array(0);
+  if (!request.body) return "";
 
   const reader =
     request.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
@@ -56,15 +51,7 @@ export async function readBoundedBytes(
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return merged;
-}
-
-export async function readBoundedBody(
-  request: Request,
-  maxBytes: number,
-): Promise<string | null> {
-  const bytes = await readBoundedBytes(request, maxBytes);
-  return bytes === null ? null : textDecoder.decode(bytes);
+  return textDecoder.decode(merged);
 }
 
 async function handleCreateRoom(
@@ -194,18 +181,6 @@ export default {
       if (request.method === "DELETE") {
         return handleDeleteRoom(request, env, rawRoomId);
       }
-    }
-
-    if (url.pathname === "/api/ai/config" && request.method === "GET") {
-      return handleAiConfig(env);
-    }
-
-    if (url.pathname === "/api/ai/transcribe" && request.method === "POST") {
-      return handleAiTranscribe(request, env);
-    }
-
-    if (url.pathname === "/api/ai/translate" && request.method === "POST") {
-      return handleAiTranslate(request, env);
     }
 
     if (url.pathname.startsWith("/ws/")) {

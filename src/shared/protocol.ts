@@ -67,7 +67,9 @@ export const MAX_TEXT_LENGTH = 2_000;
 export const MAX_ID_LENGTH = 64;
 export const MAX_PASSCODE_LENGTH = 128;
 export const MAX_GLOSSARY_LENGTH = 2_000;
-export const MAX_CONTEXT_SEGMENTS = 3;
+export const MAX_TOPIC_LENGTH = 200;
+export const MAX_AUDIO_FRAME_BYTES = 512_000;
+export const MAX_CONTEXT_SEGMENTS = 8;
 export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;
 const MAX_VALID_TS_MS = 8_640_000_000_000_000;
@@ -117,6 +119,7 @@ export type ClientMessage =
       sourceText: string;
       translatedText: string;
     }
+  | { type: "audio_sub"; enabled: boolean }
   | { type: "start" }
   | { type: "clear" }
   | { type: "end" }
@@ -230,6 +233,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   switch (data.type) {
     case "ping":
       return { type: "ping" };
+    case "audio_sub":
+      return typeof data.enabled === "boolean"
+        ? { type: "audio_sub", enabled: data.enabled }
+        : null;
     case "start":
       return { type: "start" };
     case "clear":

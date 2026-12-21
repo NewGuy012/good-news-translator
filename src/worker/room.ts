@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { isValidAudioFrame } from "../shared/audio-codec.ts";
 import {
   MAX_SEGMENTS,
   PING_FRAME,
@@ -24,10 +25,11 @@ import {
 
 export interface WorkerEnv extends Env {
   HOST_PASSCODE?: string;
-  CLOUD_AI_API_KEY?: string;
-  CLOUD_AI_BASE_URL?: string;
-  CLOUD_AI_STT_MODEL?: string;
-  CLOUD_AI_TRANSLATE_MODEL?: string;
+}
+
+interface SocketAttachment {
+  role: Role;
+  audioSub?: boolean;
 }
 
 const AUTH_PROTOCOL_PREFIX = "auth.";
@@ -196,7 +198,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
   }
 
   private notifyListenerGone(ws: WebSocket): void {
-    const attachment = ws.deserializeAttachment() as { role?: Role } | null;
+    const attachment = ws.deserializeAttachment() as SocketAttachment | null;
     if (attachment?.role === "listener") {
       // Workerd removes the closed socket from getWebSockets after this hook.
       const remaining = this.ctx
@@ -356,27 +358,6 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       });
     }
 
-    if (request.method === "POST" && url.pathname === "/verify-host") {
-      let body: unknown;
-      try {
-        body = await request.json();
-      } catch {
-        return Response.json({ error: "Invalid JSON body." }, { status: 400 });
-      }
-      const tokenHash =
-        typeof body === "object" && body !== null && "tokenHash" in body
-          ? (body as Record<string, unknown>).tokenHash
-          : null;
-      const meta = this.ensureFresh(roomId, now);
-      if (!isHexHash(tokenHash) || !verifyHostToken(meta, tokenHash)) {
-        return Response.json(
-          { error: "Invalid or expired host credentials." },
-          { status: 403 },
-        );
-      }
-      return Response.json({ ok: true });
-    }
-
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
@@ -400,7 +381,9 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server, [role]);
-    server.serializeAttachment({ role });
+    const attachment: SocketAttachment =
+      role === "listener" ? { role, audioSub: false } : { role };
+    server.serializeAttachment(attachment);
 
     const listenerCount = this.countListeners();
     const snapshot: ServerMessage = {
@@ -429,14 +412,40 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     ws: WebSocket,
     message: string | ArrayBuffer,
   ): Promise<void> {
+    const attachment = ws.deserializeAttachment() as SocketAttachment | null;
+
     if (typeof message !== "string") {
-      ws.send(
-        JSON.stringify({
-          type: "error",
-          code: "unsupported_frame",
-          message: "Binary frames are not supported.",
-        } satisfies ServerMessage),
-      );
+      if (attachment?.role !== "host") {
+        ws.send(
+          JSON.stringify({
+            type: "error",
+            code: "read_only",
+            message: "Only the host may broadcast audio to this room.",
+          } satisfies ServerMessage),
+        );
+        return;
+      }
+      if (!isValidAudioFrame(message)) {
+        ws.send(
+          JSON.stringify({
+            type: "error",
+            code: "invalid_audio",
+            message: "Malformed or oversized audio frame.",
+          } satisfies ServerMessage),
+        );
+        return;
+      }
+      // Transient relay: never persist audio to SQLite; send only to subscribed listeners.
+      for (const listener of this.ctx.getWebSockets("listener")) {
+        const meta =
+          listener.deserializeAttachment() as SocketAttachment | null;
+        if (!meta?.audioSub) continue;
+        try {
+          listener.send(message);
+        } catch {
+          // Socket may already be closing during hibernation wake-up.
+        }
+      }
       return;
     }
     const msg = parseClientMessage(message);
@@ -454,8 +463,16 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       ws.send(JSON.stringify({ type: "pong" } satisfies ServerMessage));
       return;
     }
+    if (msg.type === "audio_sub") {
+      if (attachment?.role === "listener") {
+        ws.serializeAttachment({
+          role: "listener",
+          audioSub: msg.enabled,
+        } satisfies SocketAttachment);
+      }
+      return;
+    }
 
-    const attachment = ws.deserializeAttachment() as { role?: Role } | null;
     if (attachment?.role !== "host") {
       ws.send(
         JSON.stringify({
