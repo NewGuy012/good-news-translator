@@ -27,19 +27,19 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 ### Listen In (Congregants)
 
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)**, or scan the QR code / open the room link shared by your church.
-2. Tap your service (**Sunday Service** or **Main Sanctuary**), or tap **Enter room code**, type the code, and select **Listen Live**.
-3. Live captions appear automatically. Plug in headphones and tap **Start Listening** to hear the natural booth-streamed translation aloud — no downloads required on your phone.
+2. Tap a service (**Sunday Service** or **Main Sanctuary**), or type a room code and click **Join**.
+3. Live captions appear automatically. Plug in headphones and tap **Start Listening** in the bottom dock to hear the natural booth-streamed translation aloud — no downloads required on your phone.
 
-> **Tip:** Open **Voice & Display** to adjust text size, switch between **Bilingual** and **Translated only**, adjust playback speed (`0.75×–1.5×`), or fall back to **Device Voice**.
+> **Tip:** Use **A- / A+** in the bottom dock for quick text sizing, open **Voice & Display** to switch between **Bilingual** and **Translated only**, adjust playback speed (`0.75×–1.5×`), or fall back to **Device Voice**, and use the top-bar export button to copy or download the transcript.
 
 ### Host a Service (AV Booth / Operator)
 
-1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome/Edge on your Apple Silicon Mac (or desktop with WebGPU) and click **Host**.
+1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome/Edge on your Apple Silicon Mac (or desktop with WebGPU) and switch to **Host**.
 2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Host passcode**, and click **Start Service**.
-3. Click **Share QR / Link** to display or print the QR code for your congregation.
-4. Under **Audio & AI Setup**, pick **Balanced** or **High Accuracy** (or switch to **Local Server**), choose a **Broadcast Voice** (default **M3** male) and click **Test Voice**, optionally add today's **Sermon topic / Scripture**, then click **Start Mic**.
+3. Click **Share QR** to display or print the QR code for your congregation.
+4. Click **Configure** to open the **Audio & AI Setup** drawer (pick **Balanced** or **High Accuracy**, or switch to **Local Server**; pick a **Broadcast Voice** and click **Test Voice**; optionally set today's **Sermon topic / Scripture**), then click **Start Mic**.
 
-> **Tip:** Before service starts, click **Preload Offline Models** under **Audio & AI Setup** so Whisper, the translator, Silero VAD, and Supertonic 3 are cached locally ahead of time.
+> **Tip:** Before service starts, click **Preload Models** on the Audio & AI strip so Whisper, the translator, Silero VAD, and Supertonic 3 are cached locally ahead of time.
 
 ## More Details
 
