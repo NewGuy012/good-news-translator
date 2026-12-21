@@ -127,20 +127,20 @@ flowchart TD
 - **Room IDs:** 2–32 lowercase letters, numbers, or hyphens.
 - **Bounds:** `16 KB` max WebSocket frame, `2,000` chars max per text field, `4 KB` max claim body, `128` chars max passcode.
 - **Global protection:** Setting the optional `HOST_PASSCODE` Worker secret restricts room creation to booth operators (compared in constant time).
-- **Retention:** Up to `200` recent segments per room; rooms auto-expire after `2 hours` of inactivity.
+- **Retention:** Up to `200` recent segments per room; rooms auto-expire after `2 hours` of inactivity (active host sockets prevent mid-service resets; reclaiming an expired room closes stale host sockets with code `4001`).
 - **Header controls:** **Join** / **Host** route navigation, persistent light/dark theme toggle (defaults to OS preference, pre-paint `data-theme` script prevents flash), an Info & Licenses modal (on-device processing note and attributions), and a Settings dropdown for UI language (`English` / `한국어`).
 - **Language registry:** `SUPPORTED_LANGUAGES` in `src/shared/protocol.ts` centralizes BCP-47, Whisper, and NLLB-200 codes (currently `ko` and `en`).
-- **Offline shell:** Service worker (`gnt-shell-v5`) caches the app shell, manifest, and icons.
+- **Offline shell:** Service worker (`gnt-shell-v6`) caches the app shell, manifest, and icons, preserves `transformers-cache` across updates, and fetches unhashed worker scripts (`/ai-worker.js`, `/pcm-worklet.js`, `/manifest.webmanifest`) network-first.
 
 ## 5. Project Structure
 
-| Path                  | Responsibility                                                                     |
-| --------------------- | ---------------------------------------------------------------------------------- |
-| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `QrCode`, `TranscriptFeed`)        |
-| `src/client/lib/`     | Audio/VAD, translator facade, TTS queue, WebSocket client, i18n, wake lock         |
-| `src/client/workers/` | On-device AI Web Worker (`ai.worker.ts`) and PCM `AudioWorklet` (`pcm-worklet.ts`) |
-| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)         |
-| `src/shared/`         | Shared protocol validation, hashing, export formatter, and room state logic        |
-| `scripts/`            | Pure Bun build (`build.ts`) and local watch server (`dev.ts`)                      |
-| `test/`               | Unit and router tests run with `bun test`                                          |
-| `public/`             | SVG/PNG icons and PWA `manifest.webmanifest`                                       |
+| Path                  | Responsibility                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `QrCode`, `TranscriptFeed`)                |
+| `src/client/lib/`     | Audio/VAD, translator facade, TTS queue, WebSocket client, i18n, wake lock                 |
+| `src/client/workers/` | On-device AI Web Worker (`ai.worker.ts`) and PCM `AudioWorklet` (`pcm-worklet.ts`)         |
+| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                 |
+| `src/shared/`         | Shared protocol validation, hashing, export formatter, and room state logic                |
+| `scripts/`            | Pure Bun build (`build.ts`) and local watch server (`dev.ts`)                              |
+| `test/`               | Unit and router tests run with `bun test`                                                  |
+| `public/`             | SVG/PNG icons, PWA `manifest.webmanifest`, and `_headers` (`Referrer-Policy: no-referrer`) |

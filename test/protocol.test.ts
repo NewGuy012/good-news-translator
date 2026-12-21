@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_DIRECTION,
+  MAX_FRAME_BYTES,
+  MAX_ID_LENGTH,
   MAX_TEXT_LENGTH,
   formatTranscript,
   generateRoomId,
@@ -80,6 +82,68 @@ describe("protocol", () => {
         }),
       ),
     ).toBeNull();
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: "publish",
+          id: "x".repeat(MAX_ID_LENGTH + 1),
+          srcLang: "en",
+          tgtLang: "ko",
+          sourceText: "hello",
+          translatedText: "안녕",
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: "publish",
+          id: "seg-empty",
+          srcLang: "en",
+          tgtLang: "ko",
+          sourceText: "   ",
+          translatedText: "",
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: "publish",
+          id: "seg-bad-ts",
+          srcLang: "en",
+          tgtLang: "ko",
+          sourceText: "hello",
+          translatedText: "안녕",
+          ts: 1e20,
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: "publish",
+          id: "seg-neg-ts",
+          srcLang: "en",
+          tgtLang: "ko",
+          sourceText: "hello",
+          translatedText: "안녕",
+          ts: -1,
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: "publish",
+          id: "seg-utf8",
+          srcLang: "ko",
+          tgtLang: "en",
+          sourceText: "가".repeat(Math.ceil(MAX_FRAME_BYTES / 3)),
+          translatedText: "ok",
+        }),
+      ),
+    ).toBeNull();
     expect(parseClientMessage("not-json")).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: "unknown" }))).toBeNull();
   });
@@ -91,16 +155,26 @@ describe("protocol", () => {
         seq: 1,
         srcLang: "en" as const,
         tgtLang: "ko" as const,
-        sourceText: "Welcome to church.",
+        sourceText: "Welcome to church.\nPlease be seated.",
         translatedText: "교회에 오신 것을 환영합니다.",
         ts: Date.UTC(2026, 11, 20, 18, 30, 0),
+      },
+      {
+        id: "2",
+        seq: 2,
+        srcLang: "en" as const,
+        tgtLang: "ko" as const,
+        sourceText: "Fallback clock",
+        translatedText: "대체 시각",
+        ts: Number.NaN,
       },
     ];
     const txt = formatTranscript(segments, "txt", "sunday");
     expect(txt).toContain("[18:30:00] (EN → KO)");
     expect(txt).toContain("교회에 오신 것을 환영합니다.");
+    expect(txt).toContain("[--:--:--] (EN → KO)");
     const md = formatTranscript(segments, "md", "sunday");
     expect(md).toContain("# Good News Translator — sunday");
-    expect(md).toContain("> Welcome to church.");
+    expect(md).toContain("> Welcome to church.\n> Please be seated.");
   });
 });
