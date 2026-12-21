@@ -1,6 +1,6 @@
 {
   "name": "good-news-translation",
-  "description": "Free-tier live English ↔ Korean sermon translation powered by Cloudflare Workers, Bun 1.5, and on-device WebGPU/WASM AI.",
+  "description": "Free-tier live Korean → English sermon translation (with optional EN → KO) powered by Cloudflare Workers, Bun 1.5, and on-device WebGPU/WASM AI.",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.5.0",

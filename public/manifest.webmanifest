@@ -1,7 +1,7 @@
 {
   "name": "Good News Translation",
   "short_name": "Good News",
-  "description": "Live real-time English ↔ Korean sermon translation with on-device AI.",
+  "description": "Live Korean → English sermon translation (with optional EN → KO) powered by on-device AI.",
   "start_url": "/r/sunday",
   "scope": "/",
   "display": "standalone",

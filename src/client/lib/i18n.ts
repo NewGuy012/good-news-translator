@@ -94,10 +94,10 @@ export interface Strings {
 
 const EN: Strings = {
   appName: "Good News Translation",
-  tagline: "Live EN ↔ KO Sermon Translation",
+  tagline: "Live KO → EN Sermon Translation",
   homeHeroTitle: "Hear every sermon in your heart language.",
   homeHeroBody:
-    "Real-time English ↔ Korean speech translation and live transcripts for church gatherings—powered by on-device AI with zero per-minute fees.",
+    "Real-time Korean → English speech translation (with optional EN → KO) and live transcripts for church gatherings—powered by on-device AI with zero per-minute fees.",
   joinRoomTitle: "Join a Service",
   roomCodeLabel: "Room code",
   roomCodePlaceholder: "sunday",
@@ -192,10 +192,10 @@ const EN: Strings = {
 
 const KO: Strings = {
   appName: "Good News Translation",
-  tagline: "실시간 한·영 설교 통역",
+  tagline: "실시간 한 → 영 설교 통역",
   homeHeroTitle: "모든 설교를 가장 편한 언어로 들으세요.",
   homeHeroBody:
-    "교회 예배를 위한 실시간 영어 ↔ 한국어 음성 통역과 자막 서비스입니다. 모든 AI 처리가 기기에서 직접 실행되어 이용 요금이 들지 않습니다.",
+    "교회 예배를 위한 실시간 한국어 → 영어 음성 통역(영어 → 한국어 전환 가능)과 자막 서비스입니다. 모든 AI 처리가 기기에서 직접 실행되어 이용 요금이 들지 않습니다.",
   joinRoomTitle: "예배 참여하기",
   roomCodeLabel: "예배방 코드",
   roomCodePlaceholder: "sunday",

@@ -80,17 +80,17 @@ flowchart TD
   subgraph Capture["1. Speech Input (Host)"]
     Mic["Microphone -> AudioWorklet (16 kHz, 100 ms PCM)"]
     VAD["RMS Voice Activity Detection (300 ms pre-roll, 700 ms silence, 7 s max)"]
-    Whisper["Whisper (base / tiny) via WebGPU (fp32/q4) or WASM (q8)"]
-    WebSpeech["Optional Web Speech API"]
+    Whisper["Whisper (base / tiny, explicit ko/en) via WebGPU (fp32/q4) or WASM (q8)"]
+    WebSpeech["Optional Web Speech API (ko-KR default, en-US on flip)"]
     Typed["Manual Text Input"]
     Mic --> VAD --> Whisper
   end
 
   subgraph Translate["2. Translation (Host)"]
-    Detect["Direction: EN->KO, KO->EN, or Auto (Hangul/Latin ratio)"]
-    Chrome["Chrome Built-in Translator API"]
+    Direction["Direction: KO->EN default (toggleable to EN->KO)"]
+    Chrome["Chrome Built-in Translator (preloads ko->en, lazy en->ko)"]
     NLLB["Fallback: NLLB-200 distilled 600M (WASM q8)"]
-    Detect --> Chrome
+    Direction --> Chrome
     Chrome -. "If unavailable or fails" .-> NLLB
   end
 
@@ -102,9 +102,9 @@ flowchart TD
     Queue --> Neural
   end
 
-  Whisper --> Detect
-  WebSpeech --> Detect
-  Typed --> Detect
+  Whisper --> Direction
+  WebSpeech --> Direction
+  Typed --> Direction
   Chrome --> Relay["WebSocket JSON Relay"]
   NLLB --> Relay
   Relay --> Queue
@@ -112,20 +112,21 @@ flowchart TD
 
 ## 4. Routes & Key Constraints
 
-| Surface         | Route / Endpoint  | Purpose                                             |
-| --------------- | ----------------- | --------------------------------------------------- |
-| Landing & forms | `/`               | Join a room, claim a host room, view model licenses |
-| Listener view   | `/r/:roomId`      | Live transcript, wake lock, export, optional TTS    |
-| Host console    | `/host/:roomId`   | Mic selector, AI controls, text input, QR modal     |
-| Health check    | `GET /api/health` | Returns `{ ok: true }`                              |
-| Claim room      | `POST /api/rooms` | Validates room/passcode and returns `tokenHash`     |
-| Live relay      | `WS /ws/:roomId`  | Hibernating WebSocket (`?role=host` for booth)      |
+| Surface         | Route / Endpoint  | Purpose                                                                    |
+| --------------- | ----------------- | -------------------------------------------------------------------------- |
+| Landing & forms | `/`               | Join a room or claim a host room (theme & Settings live in the top header) |
+| Listener view   | `/r/:roomId`      | Live transcript, wake lock, export, optional TTS                           |
+| Host console    | `/host/:roomId`   | Mic selector, AI controls, text input, QR modal                            |
+| Health check    | `GET /api/health` | Returns `{ ok: true }`                                                     |
+| Claim room      | `POST /api/rooms` | Validates room/passcode and returns `tokenHash`                            |
+| Live relay      | `WS /ws/:roomId`  | Hibernating WebSocket (`?role=host` for booth)                             |
 
 - **Room IDs:** 2–32 lowercase letters, numbers, or hyphens.
 - **Bounds:** `16 KB` max WebSocket frame, `2,000` chars max per text field, `4 KB` max claim body, `128` chars max passcode.
 - **Global protection:** Setting the optional `HOST_PASSCODE` Worker secret restricts room creation to booth operators (compared in constant time).
 - **Retention:** Up to `200` recent segments per room; rooms auto-expire after `2 hours` of inactivity.
-- **Offline shell:** Service worker (`gnt-shell-v2`) caches the app shell, manifest, and icons.
+- **Header controls:** Persistent light/dark theme toggle (defaults to OS preference, pre-paint `data-theme` script prevents flash) and a Settings modal housing UI language (`English` / `한국어`) and Licenses.
+- **Offline shell:** Service worker (`gnt-shell-v3`) caches the app shell, manifest, and icons.
 
 ## 5. Project Structure
 

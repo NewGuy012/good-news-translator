@@ -4,7 +4,7 @@
 
 # Good News Translation
 
-**Live English ↔ Korean sermon translation powered by on-device AI.**
+**Live Korean → English sermon translation (with optional EN → KO), powered by on-device AI.**
 
 **Live app:** [https://good-news-translation.juyoung-m-yoo.workers.dev/](https://good-news-translation.juyoung-m-yoo.workers.dev/)
 
@@ -18,7 +18,7 @@
 
 ---
 
-Broadcast live English ↔ Korean sermon translation to congregants' phones with **\$0 per-minute AI fees** and **no cloud AI API keys**. AI runs in the browser; Cloudflare Workers only relays compact transcript JSON.
+Broadcast live Korean → English sermon translation (with optional EN → KO) to congregants' phones with **\$0 per-minute AI fees** and **no cloud AI API keys**. AI runs in the browser; Cloudflare Workers only relays compact transcript JSON.
 
 See **[docs/architecture.md](./docs/architecture.md)** for system diagrams and technical details.
 
