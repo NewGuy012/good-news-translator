@@ -459,6 +459,85 @@ input[type="range"] {
   font-size: 1.05rem;
 }
 
+.section-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hosted-rooms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hosted-room-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.hosted-room-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hosted-room-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.95rem;
+}
+
+.hosted-room-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.hosted-room-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.hosted-room-meta .status-badge {
+  padding: 3px 8px;
+  font-size: 0.68rem;
+}
+
+.hosted-room-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.host-session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.host-session-actions .host-start-btn {
+  flex: 1 1 180px;
+  margin-top: 0;
+}
+
 .host-session-form,
 .audio-ai-fields,
 .text-composer-stack,

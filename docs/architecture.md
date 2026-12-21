@@ -131,17 +131,19 @@ flowchart TD
 
 ## 4. Routes & Key Constraints
 
-| Surface        | Route / Endpoint          | Purpose                                                                      |
-| -------------- | ------------------------- | ---------------------------------------------------------------------------- |
-| Landing & Join | `/`                       | Preset service buttons with collapsible manual room-code entry               |
-| Listener view  | `/r/:roomId`              | Live transcript, wake lock, export, optional TTS                             |
-| Host console   | `/host`, `/host/:roomId`  | Room/passcode, Start/End Service, mic/raw audio, AI mode, glossary, QR modal |
-| Health check   | `GET /api/health`         | Returns `{ ok: true }`                                                       |
-| Claim room     | `POST /api/rooms`         | Validates room/passcode and returns `tokenHash`                              |
-| AI config      | `GET /api/ai/config`      | Non-secret Cloud Backup availability and default models                      |
-| Cloud STT      | `POST /api/ai/transcribe` | Host-authenticated OpenAI-compatible STT proxy (4 MB limit, SSRF allowlist)  |
-| Cloud LLM      | `POST /api/ai/translate`  | Host-authenticated sermon translation proxy (16 KB limit, SSRF allowlist)    |
-| Live relay     | `WS /ws/:roomId`          | Hibernating WebSocket (`?role=host` for booth)                               |
+| Surface        | Route / Endpoint            | Purpose                                                                      |
+| -------------- | --------------------------- | ---------------------------------------------------------------------------- |
+| Landing & Join | `/`                         | Preset service buttons with collapsible manual room-code entry               |
+| Listener view  | `/r/:roomId`                | Live transcript, wake lock, export, optional TTS                             |
+| Host console   | `/host`, `/host/:roomId`    | Room/passcode, Start/End Service, mic/raw audio, AI mode, glossary, QR modal |
+| Health check   | `GET /api/health`           | Returns `{ ok: true }`                                                       |
+| Claim room     | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                              |
+| Room status    | `GET /api/rooms/:roomId`    | Returns hosted/live/listener/segment status (`x-host-token` sets `isHost`)   |
+| Delete room    | `DELETE /api/rooms/:roomId` | Host-authenticated room deletion (clears state, closes host sockets)         |
+| AI config      | `GET /api/ai/config`        | Non-secret Cloud Backup availability and default models                      |
+| Cloud STT      | `POST /api/ai/transcribe`   | Host-authenticated OpenAI-compatible STT proxy (4 MB limit, SSRF allowlist)  |
+| Cloud LLM      | `POST /api/ai/translate`    | Host-authenticated sermon translation proxy (16 KB limit, SSRF allowlist)    |
+| Live relay     | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                               |
 
 - **Room IDs:** 2–32 lowercase letters, numbers, or hyphens.
 - **Bounds:** `16 KB` max WebSocket frame, `2,000` chars max per text/glossary field, `4 KB` max claim body, `128` chars max passcode, `4 MB` max cloud STT upload.

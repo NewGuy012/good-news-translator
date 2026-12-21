@@ -83,6 +83,10 @@ function createRoomHarness() {
         alarmAt = ts;
         return Promise.resolve();
       },
+      deleteAlarm: () => {
+        alarmAt = null;
+        return Promise.resolve();
+      },
     },
     acceptWebSocket: (ws: FakeSocket, tags: string[] = []) => {
       ws.tags = tags;
@@ -267,6 +271,51 @@ describe("cloudflare worker router", () => {
     const body: unknown = await ok.json();
     expect(body).toMatchObject({ roomId: "sunday" });
     expect((body as { tokenHash: string }).tokenHash).toHaveLength(64);
+  });
+
+  test("validates GET and DELETE /api/rooms/:roomId", async () => {
+    const token = await hashHostToken("sunday", "pass");
+    const env = createMockEnv();
+
+    const badGet = await worker.fetch(
+      new Request("https://example.test/api/rooms/BAD/ROOM"),
+      env,
+    );
+    expect(badGet.status).toBe(400);
+
+    const okGet = await worker.fetch(
+      new Request("https://example.test/api/rooms/sunday", {
+        headers: { "x-host-token": token },
+      }),
+      env,
+    );
+    expect(okGet.status).toBe(200);
+
+    const badDeleteRoom = await worker.fetch(
+      new Request("https://example.test/api/rooms/X", {
+        method: "DELETE",
+        headers: { "x-host-token": token },
+      }),
+      env,
+    );
+    expect(badDeleteRoom.status).toBe(400);
+
+    const unauthDelete = await worker.fetch(
+      new Request("https://example.test/api/rooms/sunday", {
+        method: "DELETE",
+      }),
+      env,
+    );
+    expect(unauthDelete.status).toBe(403);
+
+    const okDelete = await worker.fetch(
+      new Request("https://example.test/api/rooms/sunday", {
+        method: "DELETE",
+        headers: { "x-host-token": token },
+      }),
+      env,
+    );
+    expect(okDelete.status).toBe(200);
   });
 
   test("rejects invalid websocket room slugs", async () => {
@@ -529,6 +578,139 @@ describe("TranslationRoom Durable Object", () => {
       }),
     );
     expect(expiredVerify.status).toBe(403);
+  });
+
+  test("reports room status without writing empty rows and deletes rooms safely", async () => {
+    activeHarness = createRoomHarness();
+    const { room, db, connect, getAlarm, backdateActivity } = activeHarness;
+    const tokenA = await hashHostToken("sunday", "pass-a");
+    const tokenB = await hashHostToken("sunday", "pass-b");
+
+    const emptyStatus = await room.fetch(
+      new Request("https://room.internal/status", {
+        headers: { "x-room-id": "sunday" },
+      }),
+    );
+    expect(emptyStatus.status).toBe(200);
+    expect(emptyStatus.headers.get("cache-control")).toBe("no-store");
+    expect(await emptyStatus.json()).toEqual({
+      roomId: "sunday",
+      hosted: false,
+      live: false,
+      listenerCount: 0,
+      segmentCount: 0,
+      lastActivityAt: 0,
+      isHost: false,
+    });
+    const metaCount = db.query("SELECT COUNT(*) as count FROM meta").get() as {
+      count: number;
+    };
+    expect(metaCount.count).toBe(0);
+
+    await room.fetch(
+      new Request("https://room.internal/claim", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash: tokenA }),
+      }),
+    );
+    const host = await connect("host", tokenA);
+    const listener = await connect("listener");
+    if (!host.ws || !listener.ws) return;
+
+    await room.webSocketMessage(
+      host.ws as unknown as WebSocket,
+      JSON.stringify({
+        type: "publish",
+        id: "seg-del",
+        srcLang: "ko",
+        tgtLang: "en",
+        sourceText: "평강",
+        translatedText: "Peace",
+      }),
+    );
+
+    const hostStatus: unknown = await (
+      await room.fetch(
+        new Request("https://room.internal/status", {
+          headers: { "x-room-id": "sunday", "x-host-token": tokenA },
+        }),
+      )
+    ).json();
+    expect(hostStatus).toMatchObject({
+      roomId: "sunday",
+      hosted: true,
+      live: true,
+      listenerCount: 1,
+      segmentCount: 1,
+      isHost: true,
+    });
+
+    const otherStatus: unknown = await (
+      await room.fetch(
+        new Request("https://room.internal/status", {
+          headers: { "x-room-id": "sunday", "x-host-token": tokenB },
+        }),
+      )
+    ).json();
+    expect(otherStatus).toMatchObject({ hosted: true, isHost: false });
+
+    const wrongDelete = await room.fetch(
+      new Request("https://room.internal/delete", {
+        method: "DELETE",
+        headers: { "x-room-id": "sunday", "x-host-token": tokenB },
+      }),
+    );
+    expect(wrongDelete.status).toBe(403);
+    expect(host.ws.closedWith).toBeNull();
+
+    const okDelete = await room.fetch(
+      new Request("https://room.internal/delete", {
+        method: "DELETE",
+        headers: { "x-room-id": "sunday", "x-host-token": tokenA },
+      }),
+    );
+    expect(okDelete.status).toBe(200);
+    expect(host.ws.closedWith).toEqual({
+      code: 4001,
+      reason: "Room deleted",
+    });
+    expect(getAlarm()).toBeNull();
+    expect(
+      listener.ws.sent.some(
+        (raw) =>
+          raw.includes('"type":"status"') && raw.includes('"live":false'),
+      ),
+    ).toBe(true);
+    expect(
+      listener.ws.sent.some((raw) => raw.includes('"type":"cleared"')),
+    ).toBe(true);
+
+    const repeatDelete = await room.fetch(
+      new Request("https://room.internal/delete", {
+        method: "DELETE",
+        headers: { "x-room-id": "sunday", "x-host-token": tokenA },
+      }),
+    );
+    expect(repeatDelete.status).toBe(404);
+
+    // Reclaim, close host, and expire past TTL; status and delete reflect expiry.
+    await room.fetch(
+      new Request("https://room.internal/claim", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash: tokenA }),
+      }),
+    );
+    backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
+    const expiredStatus: unknown = await (
+      await room.fetch(
+        new Request("https://room.internal/status", {
+          headers: { "x-room-id": "sunday", "x-host-token": tokenA },
+        }),
+      )
+    ).json();
+    expect(expiredStatus).toMatchObject({ hosted: false, isHost: false });
   });
 });
 

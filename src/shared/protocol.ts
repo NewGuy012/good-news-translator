@@ -80,6 +80,16 @@ const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,31}$/;
 const ROOM_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 const HEX_64_PATTERN = /^[a-f0-9]{64}$/;
 
+export interface RoomStatus {
+  roomId: string;
+  hosted: boolean;
+  live: boolean;
+  listenerCount: number;
+  segmentCount: number;
+  lastActivityAt: number;
+  isHost: boolean;
+}
+
 export interface TranscriptSegment {
   id: string;
   seq: number;

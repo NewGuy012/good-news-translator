@@ -7,6 +7,7 @@ import {
   WS_PROTOCOL,
   type Lang,
   type Role,
+  type RoomStatus,
   type ServerMessage,
   type TranscriptSegment,
   isHexHash,
@@ -231,6 +232,82 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const url = new URL(request.url);
     const roomId = request.headers.get("x-room-id") ?? "";
     const now = Date.now();
+
+    if (request.method === "GET" && url.pathname === "/status") {
+      const tokenHash = request.headers.get("x-host-token");
+      const current = this.readMeta(roomId);
+      const expired =
+        isRoomExpired(current, now) &&
+        this.ctx.getWebSockets("host").length === 0;
+      const meta = expired ? this.ensureFresh(roomId, now) : current;
+      const hosted = meta.hostTokenHash !== null;
+      const segmentCount = hosted
+        ? (this.ctx.storage.sql
+            .exec<{ count: number }>("SELECT COUNT(*) as count FROM segments")
+            .toArray()[0]?.count ?? 0)
+        : 0;
+      const status: RoomStatus = {
+        roomId: meta.roomId || roomId,
+        hosted,
+        live: hosted && meta.live,
+        listenerCount: this.countListeners(),
+        segmentCount,
+        lastActivityAt: hosted ? meta.lastActivityAt : 0,
+        isHost: verifyHostToken(meta, isHexHash(tokenHash) ? tokenHash : null),
+      };
+      return Response.json(status, {
+        headers: { "cache-control": "no-store" },
+      });
+    }
+
+    if (request.method === "DELETE" && url.pathname === "/delete") {
+      const tokenHash = request.headers.get("x-host-token");
+      if (!isHexHash(tokenHash)) {
+        return Response.json(
+          { error: "Invalid host credentials." },
+          { status: 403 },
+        );
+      }
+      const current = this.readMeta(roomId);
+      if (
+        isRoomExpired(current, now) &&
+        this.ctx.getWebSockets("host").length === 0
+      ) {
+        this.ensureFresh(roomId, now);
+        return Response.json(
+          { error: "Room is not currently hosted." },
+          { status: 404 },
+        );
+      }
+      if (!current.hostTokenHash) {
+        return Response.json(
+          { error: "Room is not currently hosted." },
+          { status: 404 },
+        );
+      }
+      if (!verifyHostToken(current, tokenHash)) {
+        return Response.json(
+          { error: "Invalid host credentials." },
+          { status: 403 },
+        );
+      }
+      for (const hostWs of this.ctx.getWebSockets("host")) {
+        try {
+          hostWs.close(4001, "Room deleted");
+        } catch {
+          // Lingering host socket may already be closing.
+        }
+      }
+      this.ctx.storage.sql.exec("DELETE FROM segments");
+      this.ctx.storage.sql.exec("DELETE FROM meta");
+      if (current.live) {
+        this.broadcast({ type: "status", live: false });
+      }
+      this.broadcast({ type: "cleared" });
+      this.lastAlarmAt = 0;
+      await this.ctx.storage.deleteAlarm();
+      return Response.json({ ok: true, roomId: current.roomId || roomId });
+    }
 
     if (request.method === "POST" && url.pathname === "/claim") {
       let body: unknown;

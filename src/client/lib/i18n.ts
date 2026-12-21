@@ -52,6 +52,19 @@ export interface Strings {
   transcriptTitle: string;
   hostConsoleTitle: string;
   hostSessionTitle: string;
+  hostedRoomsTitle: string;
+  refreshRooms: string;
+  rejoinRoom: string;
+  rejoinRoomButton: string;
+  deleteRoom: string;
+  deleteShort: string;
+  confirmDeleteRoom: (roomId: string) => string;
+  roomPasscodeRequired: string;
+  roomUnlocked: string;
+  roomCurrent: string;
+  segmentsCount: (count: number) => string;
+  roomHostedHint: (roomId: string, status: string, listeners: number) => string;
+  roomUnlockedHint: (roomId: string) => string;
   hostAudioAiTitle: string;
   hostBroadcastTitle: string;
   hostComposerTitle: string;
@@ -205,6 +218,21 @@ const EN: Strings = {
   transcriptTitle: "Transcript",
   hostConsoleTitle: "AV Booth Console",
   hostSessionTitle: "Service Session",
+  hostedRoomsTitle: "Hosted Rooms",
+  refreshRooms: "Refresh",
+  rejoinRoom: "Rejoin",
+  rejoinRoomButton: "Rejoin Room",
+  deleteRoom: "Delete Room",
+  deleteShort: "Delete",
+  confirmDeleteRoom: (roomId) =>
+    `Delete room /${roomId}? Listeners will be cleared and this room ID will be freed.`,
+  roomPasscodeRequired: "Passcode required",
+  roomUnlocked: "Unlocked",
+  roomCurrent: "Current",
+  segmentsCount: (n) => `${n} lines`,
+  roomHostedHint: (roomId, status, listeners) =>
+    `/${roomId} is already hosted (${status} · ${listeners} listening). Enter its passcode to rejoin or delete it.`,
+  roomUnlockedHint: (roomId) => `/${roomId} is unlocked in this browser.`,
   hostAudioAiTitle: "Audio & AI Setup",
   hostBroadcastTitle: "Live Broadcast",
   hostComposerTitle: "Manual Text Broadcast",
@@ -284,7 +312,7 @@ const EN: Strings = {
   clearTranscript: "Clear",
   startService: "Start Service",
   endService: "End Service",
-  passcodeUnlockedPlaceholder: "Unlocked for this session",
+  passcodeUnlockedPlaceholder: "Unlocked in this browser",
   settings: "Settings",
   uiLanguage: "Language",
   switchToLight: "Switch to light theme",
@@ -361,6 +389,22 @@ const KO: Strings = {
   transcriptTitle: "자막 기록",
   hostConsoleTitle: "방송실 송출 콘솔",
   hostSessionTitle: "예배 세션",
+  hostedRoomsTitle: "운영 중인 방",
+  refreshRooms: "새로고침",
+  rejoinRoom: "다시 입장",
+  rejoinRoomButton: "방 다시 입장",
+  deleteRoom: "방 삭제",
+  deleteShort: "삭제",
+  confirmDeleteRoom: (roomId) =>
+    `/${roomId} 방을 삭제하시겠습니까? 청취자 자막이 지워지고 이 방 코드가 해제됩니다.`,
+  roomPasscodeRequired: "암호 필요",
+  roomUnlocked: "인증됨",
+  roomCurrent: "현재 방",
+  segmentsCount: (n) => `${n}문장`,
+  roomHostedHint: (roomId, status, listeners) =>
+    `/${roomId} 방이 이미 운영 중입니다 (${status} · ${listeners}명 청취 중). 다시 입장하거나 삭제하려면 암호를 입력하세요.`,
+  roomUnlockedHint: (roomId) =>
+    `/${roomId} 방이 이 브라우저에서 인증되어 있습니다.`,
   hostAudioAiTitle: "오디오 및 AI 설정",
   hostBroadcastTitle: "실시간 송출",
   hostComposerTitle: "텍스트 직접 전송",
@@ -440,7 +484,7 @@ const KO: Strings = {
   clearTranscript: "자막 지우기",
   startService: "예배 시작",
   endService: "예배 종료",
-  passcodeUnlockedPlaceholder: "이 세션에서 인증됨",
+  passcodeUnlockedPlaceholder: "이 브라우저에서 인증됨",
   settings: "설정",
   uiLanguage: "표시 언어",
   switchToLight: "라이트 테마로 전환",

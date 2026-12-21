@@ -2,6 +2,7 @@ import {
   MAX_PASSCODE_LENGTH,
   generateRoomId,
   hashHostToken,
+  isHexHash,
   normalizeRoomId,
   timingSafeEqual,
 } from "../shared/protocol.ts";
@@ -132,6 +133,47 @@ async function handleCreateRoom(
   return Response.json({ ok: true, roomId, tokenHash });
 }
 
+async function handleGetRoom(
+  request: Request,
+  env: WorkerEnv,
+  rawRoomId: string,
+): Promise<Response> {
+  const roomId = normalizeRoomId(rawRoomId);
+  if (!roomId) {
+    return Response.json({ error: "Invalid room ID." }, { status: 400 });
+  }
+  const tokenHash = request.headers.get("x-host-token")?.trim() ?? "";
+  const headers: Record<string, string> = { "x-room-id": roomId };
+  if (isHexHash(tokenHash)) {
+    headers["x-host-token"] = tokenHash;
+  }
+  const stub = env.ROOM.get(env.ROOM.idFromName(roomId));
+  return stub.fetch("https://room.internal/status", { headers });
+}
+
+async function handleDeleteRoom(
+  request: Request,
+  env: WorkerEnv,
+  rawRoomId: string,
+): Promise<Response> {
+  const roomId = normalizeRoomId(rawRoomId);
+  if (!roomId) {
+    return Response.json({ error: "Invalid room ID." }, { status: 400 });
+  }
+  const tokenHash = request.headers.get("x-host-token")?.trim() ?? "";
+  if (!isHexHash(tokenHash)) {
+    return Response.json(
+      { error: "Valid host authentication header is required." },
+      { status: 403 },
+    );
+  }
+  const stub = env.ROOM.get(env.ROOM.idFromName(roomId));
+  return stub.fetch("https://room.internal/delete", {
+    method: "DELETE",
+    headers: { "x-room-id": roomId, "x-host-token": tokenHash },
+  });
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -142,6 +184,16 @@ export default {
 
     if (url.pathname === "/api/rooms" && request.method === "POST") {
       return handleCreateRoom(request, env);
+    }
+
+    if (url.pathname.startsWith("/api/rooms/")) {
+      const rawRoomId = url.pathname.slice("/api/rooms/".length);
+      if (request.method === "GET") {
+        return handleGetRoom(request, env, rawRoomId);
+      }
+      if (request.method === "DELETE") {
+        return handleDeleteRoom(request, env, rawRoomId);
+      }
     }
 
     if (url.pathname === "/api/ai/config" && request.method === "GET") {

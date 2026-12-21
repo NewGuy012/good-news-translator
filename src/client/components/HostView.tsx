@@ -16,10 +16,13 @@ import {
   MAX_SEGMENTS,
   MAX_TEXT_LENGTH,
   PRESET_ROOMS,
+  type RoomStatus,
   SUPPORTED_LANGUAGES,
   type TranscriptSegment,
   formatDirectionLabel,
   generateRoomId,
+  hashHostToken,
+  isHexHash,
   normalizeRoomId,
   resolveDirection,
 } from "../../shared/protocol.ts";
@@ -72,31 +75,87 @@ interface AuthSession {
   tokenHash: string;
 }
 
-function tokenStorageKey(roomId: string): string {
-  return `gnt-host-token:${roomId}`;
+const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
+
+function readStoredTokens(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(HOST_TOKENS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return {};
+    }
+    const clean: Record<string, string> = {};
+    for (const [roomId, tokenHash] of Object.entries(parsed)) {
+      const normalized = normalizeRoomId(roomId);
+      if (normalized && isHexHash(tokenHash)) {
+        clean[normalized] = tokenHash;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredTokens(tokens: Record<string, string>): void {
+  try {
+    if (Object.keys(tokens).length === 0) {
+      localStorage.removeItem(HOST_TOKENS_STORAGE_KEY);
+    } else {
+      localStorage.setItem(HOST_TOKENS_STORAGE_KEY, JSON.stringify(tokens));
+    }
+  } catch {
+    // Ignore localStorage restrictions.
+  }
 }
 
 function readStoredToken(roomId: string): string | null {
-  try {
-    return sessionStorage.getItem(tokenStorageKey(roomId));
-  } catch {
-    return null;
-  }
+  return readStoredTokens()[roomId] ?? null;
 }
 
 function saveStoredToken(roomId: string, tokenHash: string): void {
-  try {
-    sessionStorage.setItem(tokenStorageKey(roomId), tokenHash);
-  } catch {
-    // Ignore sessionStorage restrictions.
-  }
+  const tokens = readStoredTokens();
+  tokens[roomId] = tokenHash;
+  writeStoredTokens(tokens);
 }
 
 function clearStoredToken(roomId: string): void {
+  const tokens = readStoredTokens();
+  if (!(roomId in tokens)) return;
+  delete tokens[roomId];
+  writeStoredTokens(tokens);
+}
+
+function formatActivityTime(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return "";
+  return new Date(ts).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+async function fetchRoomStatus(
+  roomId: string,
+  tokenHash?: string,
+): Promise<RoomStatus | null> {
   try {
-    sessionStorage.removeItem(tokenStorageKey(roomId));
+    const headers: Record<string, string> = {};
+    if (tokenHash && isHexHash(tokenHash)) {
+      headers["x-host-token"] = tokenHash;
+    }
+    const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
+      cache: "no-store",
+      headers,
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as RoomStatus;
   } catch {
-    // Ignore sessionStorage restrictions.
+    return null;
   }
 }
 
@@ -163,6 +222,11 @@ export function HostView({
 
   const [showQr, setShowQr] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
+    {},
+  );
+  const [loadingRooms, setLoadingRooms] = useState(false);
+  const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
 
   const roomClientRef = useRef<RoomClient | null>(null);
   const vadRef = useRef<VadAudioCapture | null>(null);
@@ -179,6 +243,9 @@ export function HostView({
   const startingMicRef = useRef(false);
   const micGenRef = useRef(0);
   const sessionGenRef = useRef(0);
+  const roomRefreshGenRef = useRef(0);
+  const deletingRoomRef = useRef<string | null>(null);
+  const passcodeInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   directionRef.current = direction;
@@ -222,6 +289,89 @@ export function HostView({
     authSession?.roomId ?? normalizedRoomInput ?? DEFAULT_ROOM_ID;
   const listenerUrl = `${location.origin}/r/${activeRoomId}`;
   const effective = resolveEffectiveEngines(aiSettings);
+  const selectedRoomStatus = normalizedRoomInput
+    ? roomStatuses[normalizedRoomInput]
+    : undefined;
+  const isSelectedUnlocked = Boolean(
+    authSession && authSession.roomId === normalizedRoomInput,
+  );
+  const isSelectedHostedOther = Boolean(
+    selectedRoomStatus?.hosted && !isSelectedUnlocked,
+  );
+
+  async function refreshRoomStatuses(
+    extraRoomIds: string[] = [],
+  ): Promise<void> {
+    const gen = ++roomRefreshGenRef.current;
+    const stored = readStoredTokens();
+    const candidates = new Set<string>([
+      ...PRESET_ROOMS,
+      ...Object.keys(stored),
+      ...(normalizedRoomInput ? [normalizedRoomInput] : []),
+      ...extraRoomIds,
+    ]);
+    setLoadingRooms(true);
+    try {
+      const results = await Promise.all(
+        Array.from(candidates, async (roomId) => ({
+          roomId,
+          sentToken: stored[roomId],
+          status: await fetchRoomStatus(roomId, stored[roomId]),
+        })),
+      );
+      if (gen !== roomRefreshGenRef.current) return;
+      const latestStored = readStoredTokens();
+      const prunedIds = new Set<string>();
+      const nextStatuses: Record<string, RoomStatus> = {};
+      for (const { roomId, sentToken, status } of results) {
+        if (!status) continue;
+        nextStatuses[roomId] = status;
+        // Skip pruning if a newer token was saved while this fetch was in flight.
+        if (
+          sentToken &&
+          latestStored[roomId] === sentToken &&
+          (!status.hosted || !status.isHost)
+        ) {
+          clearStoredToken(roomId);
+          prunedIds.add(roomId);
+        }
+      }
+      setRoomStatuses((prev) => ({ ...prev, ...nextStatuses }));
+      if (prunedIds.size > 0) {
+        setAuthSession((prev) =>
+          prev && prunedIds.has(prev.roomId) ? null : prev,
+        );
+      }
+    } finally {
+      if (gen === roomRefreshGenRef.current) {
+        setLoadingRooms(false);
+      }
+    }
+  }
+
+  const refreshRoomStatusesRef = useRef(refreshRoomStatuses);
+  refreshRoomStatusesRef.current = refreshRoomStatuses;
+
+  useEffect(() => {
+    void refreshRoomStatusesRef.current();
+  }, [initialRoomId]);
+
+  useEffect(() => {
+    if (!normalizedRoomInput || roomStatuses[normalizedRoomInput]) return;
+    let cancelled = false;
+    const target = normalizedRoomInput;
+    const timer = window.setTimeout(() => {
+      const tokenHash = readStoredToken(target) ?? undefined;
+      void fetchRoomStatus(target, tokenHash).then((status) => {
+        if (cancelled || !status) return;
+        setRoomStatuses((prev) => ({ ...prev, [target]: status }));
+      });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [normalizedRoomInput, roomStatuses]);
 
   function updateAiSettings(patch: Partial<HostAiSettings>): void {
     setAiSettings((prev) => ({ ...prev, ...patch }));
@@ -373,7 +523,10 @@ export function HostView({
         stopMic();
         clearStoredToken(authSession.roomId);
         setAuthSession(null);
-        if (reason) setError(reason);
+        if (reason && deletingRoomRef.current !== authSession.roomId) {
+          setError(reason);
+        }
+        void refreshRoomStatusesRef.current([authSession.roomId]);
       },
       onMessage: (msg) => {
         switch (msg.type) {
@@ -679,18 +832,122 @@ export function HostView({
       };
       if (!res.ok || !data.roomId || !data.tokenHash) {
         setError(data.error ?? strings.passcodeMismatch);
+        void refreshRoomStatuses([normalized]);
         return;
       }
       saveStoredToken(data.roomId, data.tokenHash);
       setRoomInput(data.roomId);
       setPasscode("");
-      pendingStartRef.current = true;
+      pendingStartRef.current = !isSelectedHostedOther;
       setAuthSession({ roomId: data.roomId, tokenHash: data.tokenHash });
+      setRoomStatuses((prev) => ({
+        ...prev,
+        [data.roomId!]: {
+          roomId: data.roomId!,
+          hosted: true,
+          live: prev[data.roomId!]?.live ?? false,
+          listenerCount: prev[data.roomId!]?.listenerCount ?? 0,
+          segmentCount: prev[data.roomId!]?.segmentCount ?? 0,
+          lastActivityAt: Date.now(),
+          isHost: true,
+        },
+      }));
       onRoomChange(data.roomId);
+      void refreshRoomStatuses([data.roomId]);
     } catch {
       setError(strings.passcodeMismatch);
     } finally {
       setClaiming(false);
+    }
+  }
+
+  function handleRejoinRoom(room: RoomStatus): void {
+    setError(null);
+    const storedToken = readStoredToken(room.roomId);
+    if (room.isHost && storedToken) {
+      pendingStartRef.current = false;
+      setPasscode("");
+      setRoomInput(room.roomId);
+      setAuthSession({ roomId: room.roomId, tokenHash: storedToken });
+      onRoomChange(room.roomId);
+      return;
+    }
+    handleRoomInputChange(room.roomId);
+    window.setTimeout(() => passcodeInputRef.current?.focus(), 0);
+  }
+
+  async function handleDeleteRoom(
+    targetRoomId: string,
+    useFormPasscode = false,
+  ): Promise<void> {
+    if (deletingRoomId) return;
+    const storedToken =
+      authSession?.roomId === targetRoomId
+        ? authSession.tokenHash
+        : readStoredToken(targetRoomId);
+    let tokenHash = storedToken;
+    if (!tokenHash || useFormPasscode) {
+      const trimmedPasscode = passcode.trim();
+      if (!trimmedPasscode) {
+        setError(strings.passcodeRequiredError);
+        passcodeInputRef.current?.focus();
+        return;
+      }
+      tokenHash = await hashHostToken(targetRoomId, trimmedPasscode);
+    }
+    if (!window.confirm(strings.confirmDeleteRoom(targetRoomId))) return;
+    setError(null);
+    setDeletingRoomId(targetRoomId);
+    deletingRoomRef.current = targetRoomId;
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(targetRoomId)}`,
+        {
+          method: "DELETE",
+          headers: { "x-host-token": tokenHash },
+        },
+      );
+      if (res.ok || res.status === 404) {
+        clearStoredToken(targetRoomId);
+        if (authSession?.roomId === targetRoomId) {
+          pendingStartRef.current = false;
+          sessionGenRef.current += 1;
+          stopMic();
+          setInterim(null);
+          setAuthSession(null);
+          setLive(false);
+          setListenerCount(0);
+          setSegments([]);
+        }
+        if (useFormPasscode) setPasscode("");
+        setRoomStatuses((prev) => ({
+          ...prev,
+          [targetRoomId]: {
+            roomId: targetRoomId,
+            hosted: false,
+            live: false,
+            listenerCount: 0,
+            segmentCount: 0,
+            lastActivityAt: 0,
+            isHost: false,
+          },
+        }));
+        return;
+      }
+      let message: string | undefined;
+      try {
+        const data = (await res.json()) as { error?: string };
+        message = data.error;
+      } catch {
+        // Ignore non-JSON error bodies.
+      }
+      setError(message ?? strings.passcodeMismatch);
+      void refreshRoomStatuses([targetRoomId]);
+    } catch {
+      setError(strings.passcodeMismatch);
+    } finally {
+      deletingRoomRef.current = null;
+      setDeletingRoomId(null);
     }
   }
 
@@ -711,10 +968,21 @@ export function HostView({
 
   function handleRoomInputChange(value: string): void {
     setRoomInput(value);
+    if (live) return;
     const normalized = normalizeRoomId(value);
-    if (authSession && normalized !== authSession.roomId && !live) {
+    if (authSession && normalized !== authSession.roomId) {
       pendingStartRef.current = false;
-      setAuthSession(null);
+      const storedToken = normalized ? readStoredToken(normalized) : null;
+      setAuthSession(
+        normalized && storedToken
+          ? { roomId: normalized, tokenHash: storedToken }
+          : null,
+      );
+    } else if (!authSession && normalized) {
+      const storedToken = readStoredToken(normalized);
+      if (storedToken) {
+        setAuthSession({ roomId: normalized, tokenHash: storedToken });
+      }
     }
   }
 
@@ -1253,6 +1521,101 @@ export function HostView({
     </div>
   );
 
+  const hostedRooms = Object.values(roomStatuses)
+    .filter((room) => room.hosted)
+    .map((room) =>
+      authSession?.roomId === room.roomId
+        ? {
+            ...room,
+            live,
+            listenerCount,
+            segmentCount: segments.length,
+            isHost: true,
+          }
+        : room,
+    )
+    .sort((a, b) => {
+      if (a.live !== b.live) return a.live ? -1 : 1;
+      if (a.isHost !== b.isHost) return a.isHost ? -1 : 1;
+      return b.lastActivityAt - a.lastActivityAt;
+    });
+
+  const hostedRoomsList = (
+    <div className="hosted-rooms-list">
+      {hostedRooms.map((room) => {
+        const isPreset = (PRESET_ROOMS as readonly string[]).includes(
+          room.roomId,
+        );
+        const isCurrent = authSession?.roomId === room.roomId;
+        const activeTime = formatActivityTime(room.lastActivityAt);
+        return (
+          <div key={room.roomId} className="hosted-room-row">
+            <div className="hosted-room-info">
+              <div className="hosted-room-title">
+                <strong>/{room.roomId}</strong>
+                {isPreset ? (
+                  <span className="hosted-room-label">
+                    {
+                      strings.presetRoomLabels[
+                        room.roomId as (typeof PRESET_ROOMS)[number]
+                      ]
+                    }
+                  </span>
+                ) : null}
+                {isCurrent ? (
+                  <span className="pill-meta">{strings.roomCurrent}</span>
+                ) : null}
+              </div>
+              <div className="hosted-room-meta">
+                <span
+                  className={
+                    room.live
+                      ? "status-badge badge-live"
+                      : "status-badge badge-idle"
+                  }
+                >
+                  {room.live ? strings.liveBadge : strings.waitingBadge}
+                </span>
+                <span>{strings.listenersCount(room.listenerCount)}</span>
+                {room.segmentCount > 0 ? (
+                  <span>{strings.segmentsCount(room.segmentCount)}</span>
+                ) : null}
+                {activeTime ? <span>{activeTime}</span> : null}
+                <span>
+                  {room.isHost
+                    ? strings.roomUnlocked
+                    : strings.roomPasscodeRequired}
+                </span>
+              </div>
+            </div>
+            <div className="hosted-room-actions">
+              {!isCurrent ? (
+                <button
+                  type="button"
+                  className="btn-chip"
+                  disabled={deletingRoomId === room.roomId}
+                  onClick={() => handleRejoinRoom(room)}
+                >
+                  {strings.rejoinRoom}
+                </button>
+              ) : null}
+              {room.isHost ? (
+                <button
+                  type="button"
+                  className="btn-chip btn-chip-danger"
+                  disabled={deletingRoomId === room.roomId}
+                  onClick={() => void handleDeleteRoom(room.roomId)}
+                >
+                  {strings.deleteShort}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <main
       className={
@@ -1329,6 +1692,23 @@ export function HostView({
 
       {!live ? (
         <div className="host-setup-stack no-print">
+          {hostedRooms.length > 0 ? (
+            <section className="card-surface section-card">
+              <div className="section-header-row">
+                <h2>{strings.hostedRoomsTitle}</h2>
+                <button
+                  type="button"
+                  className="btn-chip"
+                  disabled={loadingRooms}
+                  onClick={() => void refreshRoomStatuses()}
+                >
+                  {strings.refreshRooms}
+                </button>
+              </div>
+              {hostedRoomsList}
+            </section>
+          ) : null}
+
           <section className="card-surface section-card">
             <h2>{strings.hostSessionTitle}</h2>
             <form
@@ -1382,13 +1762,14 @@ export function HostView({
                   {strings.hostPasscodeLabel}
                 </label>
                 <input
+                  ref={passcodeInputRef}
                   id="host-passcode"
                   type="password"
                   value={passcode}
                   maxLength={MAX_PASSCODE_LENGTH}
                   onChange={(event) => setPasscode(event.target.value)}
                   placeholder={
-                    authSession && authSession.roomId === normalizedRoomInput
+                    isSelectedUnlocked
                       ? strings.passcodeUnlockedPlaceholder
                       : strings.hostPasscodePlaceholder
                   }
@@ -1396,13 +1777,51 @@ export function HostView({
                 />
               </div>
 
-              <button
-                type="submit"
-                className="btn-primary host-start-btn"
-                disabled={claiming}
-              >
-                {strings.startService}
-              </button>
+              {isSelectedHostedOther && selectedRoomStatus ? (
+                <p className="hint-text">
+                  {strings.roomHostedHint(
+                    selectedRoomStatus.roomId,
+                    selectedRoomStatus.live
+                      ? strings.liveBadge
+                      : strings.waitingBadge,
+                    selectedRoomStatus.listenerCount,
+                  )}
+                </p>
+              ) : isSelectedUnlocked && normalizedRoomInput ? (
+                <p className="hint-text">
+                  {strings.roomUnlockedHint(normalizedRoomInput)}
+                </p>
+              ) : null}
+
+              <div className="host-session-actions">
+                <button
+                  type="submit"
+                  className="btn-primary host-start-btn"
+                  disabled={claiming || deletingRoomId === normalizedRoomInput}
+                >
+                  {isSelectedHostedOther
+                    ? strings.rejoinRoomButton
+                    : strings.startService}
+                </button>
+                {normalizedRoomInput &&
+                (isSelectedUnlocked || isSelectedHostedOther) ? (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-chip-danger"
+                    disabled={
+                      claiming || deletingRoomId === normalizedRoomInput
+                    }
+                    onClick={() =>
+                      void handleDeleteRoom(
+                        normalizedRoomInput,
+                        isSelectedHostedOther,
+                      )
+                    }
+                  >
+                    {strings.deleteRoom}
+                  </button>
+                ) : null}
+              </div>
             </form>
           </section>
 
@@ -1470,6 +1889,30 @@ export function HostView({
               </summary>
               <div className="drawer-body">{audioAiFields}</div>
             </details>
+
+            {hostedRooms.length > 0 ? (
+              <details className="card-surface section-drawer">
+                <summary>
+                  <span className="drawer-summary-title">
+                    {strings.hostedRoomsTitle}
+                  </span>
+                  <span className="drawer-summary-meta">
+                    {hostedRooms.length}
+                  </span>
+                </summary>
+                <div className="drawer-body">
+                  {hostedRoomsList}
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    disabled={loadingRooms}
+                    onClick={() => void refreshRoomStatuses()}
+                  >
+                    {strings.refreshRooms}
+                  </button>
+                </div>
+              </details>
+            ) : null}
           </div>
 
           <div className="host-live-feed">
