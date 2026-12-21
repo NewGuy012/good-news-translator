@@ -141,9 +141,13 @@ export function buildSermonTranslationMessages(params: {
     "Output ONLY the translation text with no explanations, quotation marks, labels, or preamble.",
   ];
 
-  const cleanGlossary = (params.glossary ?? "").trim().slice(0, MAX_GLOSSARY_LENGTH);
+  const cleanGlossary = (params.glossary ?? "")
+    .trim()
+    .slice(0, MAX_GLOSSARY_LENGTH);
   if (cleanGlossary) {
-    rules.push(`Church glossary (prefer these exact renderings):\n${cleanGlossary}`);
+    rules.push(
+      `Church glossary (prefer these exact renderings):\n${cleanGlossary}`,
+    );
   }
 
   const messages: ChatMessage[] = [
@@ -155,7 +159,9 @@ export function buildSermonTranslationMessages(params: {
     .slice(-MAX_CONTEXT_SEGMENTS);
   if (recent.length > 0) {
     const history = recent
-      .map((item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`)
+      .map(
+        (item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`,
+      )
       .join("\n");
     messages.push({
       role: "user",
@@ -235,7 +241,10 @@ export function cleanTranscriptText(text: string, lang: Lang): string {
   // Only drop boilerplate silence hallucinations, never ordinary gratitude like "Amen" or "감사합니다".
   for (const phrase of SUPPORTED_LANGUAGES[lang].hallucinations) {
     const p = phrase.toLowerCase();
-    if (normalized === p || (stripped.length <= p.length + 12 && lower.includes(p))) {
+    if (
+      normalized === p ||
+      (stripped.length <= p.length + 12 && lower.includes(p))
+    ) {
       return "";
     }
   }
@@ -247,9 +256,7 @@ export function cleanTranscriptText(text: string, lang: Lang): string {
 }
 
 function normalizeToken(token: string): string {
-  return token
-    .toLowerCase()
-    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  return token.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 }
 
 export function trimBoundaryOverlap(
@@ -279,4 +286,226 @@ export function trimBoundaryOverlap(
     }
   }
   return nextSource.trim();
+}
+
+const AUDIO_SAMPLE_RATE = 16_000;
+const VAD_FRAME_SAMPLES = 512;
+const VAD_FRAME_MS = (VAD_FRAME_SAMPLES / AUDIO_SAMPLE_RATE) * 1_000; // 32 ms
+const VAD_RMS_THRESHOLD = 0.012;
+const SPEECH_START_PROB = 0.5;
+const SPEECH_CONT_PROB = 0.35;
+const PRE_ROLL_FRAMES = 12; // ~384 ms
+const MIN_UTTERANCE_SAMPLES = AUDIO_SAMPLE_RATE * 0.45;
+const MIN_VOICED_FRAMES = 6; // ~192 ms actual speech
+const MIN_VOICED_RATIO = 0.2;
+const SILENCE_HANG_FRAMES = Math.round(900 / VAD_FRAME_MS); // ~896 ms rhetorical pause tolerance
+const SOFT_MAX_FRAMES = Math.round(6_500 / VAD_FRAME_MS); // ~6.5 s
+const SOFT_PAUSE_FRAMES = Math.round(250 / VAD_FRAME_MS); // ~256 ms breath dip
+const HARD_MAX_FRAMES = Math.round(14_000 / VAD_FRAME_MS); // ~14 s safety cap
+const SEARCH_TAIL_FRAMES = Math.round(1_500 / VAD_FRAME_MS); // final ~1.5 s dip search
+const OVERLAP_FRAMES = Math.round(350 / VAD_FRAME_MS); // ~352 ms overlap on hard split
+const INTERIM_INTERVAL_FRAMES = Math.round(2_000 / VAD_FRAME_MS); // ~2 s
+
+function concatFrames(frames: readonly Float32Array[]): Float32Array {
+  let total = 0;
+  for (const frame of frames) total += frame.length;
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const frame of frames) {
+    out.set(frame, offset);
+    offset += frame.length;
+  }
+  return out;
+}
+
+export type ChunkEvent =
+  | { type: "interim"; audio: Float32Array }
+  | { type: "utterance"; audio: Float32Array };
+
+interface BufferedFrame {
+  samples: Float32Array;
+  rms: number;
+  voiced: boolean;
+}
+
+export class VadChunker {
+  private preRoll: BufferedFrame[] = [];
+  private utterance: BufferedFrame[] = [];
+  private speaking = false;
+  private silenceFrames = 0;
+  private framesSinceInterim = 0;
+  private enableInterim: boolean;
+
+  constructor(options?: { enableInterim?: boolean }) {
+    this.enableInterim = options?.enableInterim ?? true;
+  }
+
+  setInterimEnabled(enabled: boolean): void {
+    this.enableInterim = enabled;
+  }
+
+  reset(): void {
+    this.preRoll = [];
+    this.utterance = [];
+    this.speaking = false;
+    this.silenceFrames = 0;
+    this.framesSinceInterim = 0;
+  }
+
+  private passesSpeechGate(frames: readonly BufferedFrame[]): boolean {
+    let totalSamples = 0;
+    let firstVoiced = -1;
+    let lastVoiced = -1;
+    let voicedCount = 0;
+    for (let i = 0; i < frames.length; i++) {
+      totalSamples += frames[i].samples.length;
+      if (frames[i].voiced) {
+        if (firstVoiced === -1) firstVoiced = i;
+        lastVoiced = i;
+        voicedCount += 1;
+      }
+    }
+    if (
+      totalSamples < MIN_UTTERANCE_SAMPLES ||
+      voicedCount < MIN_VOICED_FRAMES
+    ) {
+      return false;
+    }
+    const activeSpan = lastVoiced - firstVoiced + 1;
+    return voicedCount / activeSpan >= MIN_VOICED_RATIO;
+  }
+
+  private emitIfValid(
+    frames: readonly BufferedFrame[],
+    events: ChunkEvent[],
+  ): void {
+    if (!this.passesSpeechGate(frames)) return;
+    events.push({
+      type: "utterance",
+      audio: concatFrames(frames.map((frame) => frame.samples)),
+    });
+  }
+
+  push(
+    samples: Float32Array,
+    rms: number,
+    speechProb: number | null,
+  ): ChunkEvent[] {
+    const events: ChunkEvent[] = [];
+    const voiced =
+      speechProb !== null
+        ? speechProb >= (this.speaking ? SPEECH_CONT_PROB : SPEECH_START_PROB)
+        : rms >= VAD_RMS_THRESHOLD;
+    const entry: BufferedFrame = { samples, rms, voiced };
+
+    if (!this.speaking) {
+      if (voiced) {
+        this.speaking = true;
+        this.silenceFrames = 0;
+        this.framesSinceInterim = 0;
+        this.utterance = [...this.preRoll, entry];
+        this.preRoll = [];
+      } else {
+        this.preRoll.push(entry);
+        if (this.preRoll.length > PRE_ROLL_FRAMES) this.preRoll.shift();
+      }
+      return events;
+    }
+
+    this.utterance.push(entry);
+    this.framesSinceInterim += 1;
+    if (voiced) {
+      this.silenceFrames = 0;
+    } else {
+      this.silenceFrames += 1;
+    }
+
+    const hangExpired = this.silenceFrames >= SILENCE_HANG_FRAMES;
+    const softSplit =
+      this.utterance.length >= SOFT_MAX_FRAMES &&
+      this.silenceFrames >= SOFT_PAUSE_FRAMES;
+
+    if (hangExpired || softSplit) {
+      const toEmit = this.utterance;
+      this.utterance = [];
+      this.speaking = false;
+      this.silenceFrames = 0;
+      this.framesSinceInterim = 0;
+      this.emitIfValid(toEmit, events);
+      return events;
+    }
+
+    if (this.utterance.length >= HARD_MAX_FRAMES) {
+      const searchStart = Math.max(
+        0,
+        this.utterance.length - SEARCH_TAIL_FRAMES,
+      );
+      let splitIdx = this.utterance.length - 1;
+      let lowestRms = Number.POSITIVE_INFINITY;
+      for (let i = searchStart; i < this.utterance.length; i++) {
+        if (this.utterance[i].rms < lowestRms) {
+          lowestRms = this.utterance[i].rms;
+          splitIdx = i;
+        }
+      }
+      const head = this.utterance.slice(0, splitIdx + 1);
+      const overlapStart = Math.max(0, splitIdx + 1 - OVERLAP_FRAMES);
+      this.utterance = this.utterance.slice(overlapStart);
+      this.silenceFrames = 0;
+      this.framesSinceInterim = 0;
+      this.emitIfValid(head, events);
+      return events;
+    }
+
+    if (
+      this.enableInterim &&
+      this.framesSinceInterim >= INTERIM_INTERVAL_FRAMES
+    ) {
+      this.framesSinceInterim = 0;
+      events.push({
+        type: "interim",
+        audio: concatFrames(this.utterance.map((frame) => frame.samples)),
+      });
+    }
+    return events;
+  }
+}
+
+export function encodeWav16kMono(samples: Float32Array): ArrayBuffer {
+  const bytesPerSample = 2;
+  const dataBytes = samples.length * bytesPerSample;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  const writeAscii = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i++) {
+      view.setUint8(offset + i, value.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, AUDIO_SAMPLE_RATE, true);
+  view.setUint32(28, AUDIO_SAMPLE_RATE * bytesPerSample, true);
+  view.setUint16(32, bytesPerSample, true);
+  view.setUint16(34, 16, true); // bits per sample
+  writeAscii(36, "data");
+  view.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(
+      offset,
+      clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff),
+      true,
+    );
+    offset += 2;
+  }
+  return buffer;
 }

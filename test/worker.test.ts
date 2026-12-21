@@ -1,6 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import {
+  MAX_SEGMENTS,
+  PING_FRAME,
+  PONG_FRAME,
   ROOM_TTL_MS,
   WS_PROTOCOL,
   hashHostToken,
@@ -58,9 +61,13 @@ function createRoomHarness() {
   const db = new Database(":memory:");
   const sockets: FakeSocket[] = [];
   let alarmAt: number | null = null;
+  let autoResponse: { req: string; resp: string } | null = null;
 
   const ctx = {
     blockConcurrencyWhile: <T>(fn: () => Promise<T>) => fn(),
+    setWebSocketAutoResponse: (pair: { req: string; resp: string }) => {
+      autoResponse = pair;
+    },
     storage: {
       sql: {
         exec: (query: string, ...params: unknown[]) => {
@@ -90,6 +97,10 @@ function createRoomHarness() {
     globalThis,
     "WebSocketPair",
   );
+  const originalAutoPairDesc = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "WebSocketRequestResponsePair",
+  );
   let lastServer: FakeSocket | null = null;
   Object.defineProperty(globalThis, "WebSocketPair", {
     configurable: true,
@@ -100,6 +111,17 @@ function createRoomHarness() {
         this[0] = createFakeSocket();
         this[1] = createFakeSocket();
         lastServer = this[1];
+      }
+    },
+  });
+  Object.defineProperty(globalThis, "WebSocketRequestResponsePair", {
+    configurable: true,
+    value: class {
+      req: string;
+      resp: string;
+      constructor(req: string, resp: string) {
+        this.req = req;
+        this.resp = resp;
       }
     },
   });
@@ -135,6 +157,7 @@ function createRoomHarness() {
     db,
     connect,
     getAlarm: () => alarmAt,
+    getAutoResponse: () => autoResponse,
     backdateActivity: (ts: number) => {
       db.query("UPDATE meta SET last_activity_at = ? WHERE id = 1").run(ts);
     },
@@ -145,23 +168,42 @@ function createRoomHarness() {
       } else {
         Reflect.deleteProperty(globalThis, "WebSocketPair");
       }
+      if (originalAutoPairDesc) {
+        Object.defineProperty(
+          globalThis,
+          "WebSocketRequestResponsePair",
+          originalAutoPairDesc,
+        );
+      } else {
+        Reflect.deleteProperty(globalThis, "WebSocketRequestResponsePair");
+      }
     },
   };
 }
 
 let activeHarness: ReturnType<typeof createRoomHarness> | null = null;
+const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   activeHarness?.restore();
   activeHarness = null;
+  globalThis.fetch = originalFetch;
 });
 
-function createMockEnv(hostPasscode?: string): WorkerEnv {
+function createMockEnv(
+  overrides: Partial<WorkerEnv> & { verifyOk?: boolean } = {},
+): WorkerEnv {
+  const { verifyOk = true, ...envOverrides } = overrides;
   const stub = {
-    fetch: async () => Response.json({ ok: true }),
+    fetch: async (input: string | Request) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/verify-host") && !verifyOk) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+      return Response.json({ ok: true });
+    },
   };
   return {
-    HOST_PASSCODE: hostPasscode,
     ROOM: {
       idFromName: (name: string) => name,
       get: () => stub,
@@ -169,6 +211,7 @@ function createMockEnv(hostPasscode?: string): WorkerEnv {
     ASSETS: {
       fetch: async () => new Response("asset-ok", { status: 200 }),
     },
+    ...envOverrides,
   } as unknown as WorkerEnv;
 }
 
@@ -190,7 +233,7 @@ describe("cloudflare worker router", () => {
   });
 
   test("validates room creation and enforces optional HOST_PASSCODE", async () => {
-    const env = createMockEnv("booth-secret");
+    const env = createMockEnv({ HOST_PASSCODE: "booth-secret" });
 
     const badRoom = await worker.fetch(
       new Request("https://example.test/api/rooms", {
@@ -414,5 +457,238 @@ describe("TranslationRoom Durable Object", () => {
     };
     expect(postSnap.live).toBe(false);
     expect(postSnap.segments).toHaveLength(0);
+  });
+
+  test("registers ping auto-response, trims SQLite to MAX_SEGMENTS, and verifies host tokens", async () => {
+    activeHarness = createRoomHarness();
+    const { room, db, connect, getAutoResponse, backdateActivity } =
+      activeHarness;
+    expect(getAutoResponse()).toEqual({ req: PING_FRAME, resp: PONG_FRAME });
+
+    const tokenA = await hashHostToken("sunday", "pass-a");
+    await room.fetch(
+      new Request("https://room.internal/claim", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash: tokenA }),
+      }),
+    );
+
+    const validVerify = await room.fetch(
+      new Request("https://room.internal/verify-host", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash: tokenA }),
+      }),
+    );
+    expect(validVerify.status).toBe(200);
+
+    const badVerify = await room.fetch(
+      new Request("https://room.internal/verify-host", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({
+          tokenHash: await hashHostToken("sunday", "wrong"),
+        }),
+      }),
+    );
+    expect(badVerify.status).toBe(403);
+
+    const host = await connect("host", tokenA);
+    if (!host.ws) return;
+    for (let i = 1; i <= MAX_SEGMENTS + 2; i++) {
+      await room.webSocketMessage(
+        host.ws as unknown as WebSocket,
+        JSON.stringify({
+          type: "publish",
+          id: `seg-${i}`,
+          srcLang: "ko",
+          tgtLang: "en",
+          sourceText: `문장 ${i}`,
+          translatedText: `Line ${i}`,
+        }),
+      );
+    }
+    const row = db
+      .query("SELECT COUNT(*) as count, MIN(seq) as minSeq FROM segments")
+      .get() as { count: number; minSeq: number };
+    expect(row.count).toBe(MAX_SEGMENTS);
+    expect(row.minSeq).toBe(3);
+
+    // Close host and backdate past TTL; verify-host must reject expired room.
+    host.ws.close(1000, "done");
+    backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
+    const expiredVerify = await room.fetch(
+      new Request("https://room.internal/verify-host", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash: tokenA }),
+      }),
+    );
+    expect(expiredVerify.status).toBe(403);
+  });
+});
+
+describe("Cloud AI proxy", () => {
+  test("gates server Cloud key behind HOST_PASSCODE in /api/ai/config", async () => {
+    const noPass = await worker.fetch(
+      new Request("https://example.test/api/ai/config"),
+      createMockEnv({ CLOUD_AI_API_KEY: "sk-secret" }),
+    );
+    const noPassJson = (await noPass.json()) as { serverCloudEnabled: boolean };
+    expect(noPassJson.serverCloudEnabled).toBe(false);
+    expect(JSON.stringify(noPassJson)).not.toContain("sk-secret");
+
+    const withPass = await worker.fetch(
+      new Request("https://example.test/api/ai/config"),
+      createMockEnv({
+        HOST_PASSCODE: "booth-pass",
+        CLOUD_AI_API_KEY: "sk-secret",
+        CLOUD_AI_BASE_URL: "https://custom.church-ai.example/v1",
+      }),
+    );
+    expect(await withPass.json()).toMatchObject({
+      serverCloudEnabled: true,
+      defaultBaseUrlOrigin: "https://custom.church-ai.example",
+    });
+  });
+
+  test("enforces auth, SSRF allowlist, body bounds, and BYOK precedence on /api/ai/translate", async () => {
+    const token = await hashHostToken("sunday", "pass");
+    const env = createMockEnv({
+      HOST_PASSCODE: "pass",
+      CLOUD_AI_API_KEY: "sk-server",
+      CLOUD_AI_BASE_URL: "https://custom.church-ai.example/v1",
+    });
+
+    const unauth = await worker.fetch(
+      new Request("https://example.test/api/ai/translate", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: "openai",
+          srcLang: "ko",
+          tgtLang: "en",
+          text: "아멘",
+        }),
+      }),
+      env,
+    );
+    expect(unauth.status).toBe(403);
+
+    const ssrf = await worker.fetch(
+      new Request("https://example.test/api/ai/translate", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "x-host-token": token },
+        body: JSON.stringify({
+          provider: "openai",
+          baseUrl: "http://127.0.0.1:11434/v1",
+          srcLang: "ko",
+          tgtLang: "en",
+          text: "아멘",
+        }),
+      }),
+      env,
+    );
+    expect(ssrf.status).toBe(400);
+
+    const oversized = await worker.fetch(
+      new Request("https://example.test/api/ai/translate", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "x-host-token": token },
+        body: "x".repeat(20_000),
+      }),
+      env,
+    );
+    expect(oversized.status).toBe(413);
+
+    let seenAuth = "";
+    let seenUrl = "";
+    globalThis.fetch = (async (input: string | Request, init?: RequestInit) => {
+      seenUrl = typeof input === "string" ? input : input.url;
+      seenAuth =
+        new Headers(init?.headers as Record<string, string> | undefined).get(
+          "authorization",
+        ) ?? "";
+      return Response.json({
+        choices: [{ message: { content: "Grace and peace." } }],
+      });
+    }) as unknown as typeof fetch;
+
+    const okByok = await worker.fetch(
+      new Request("https://example.test/api/ai/translate", {
+        method: "POST",
+        headers: {
+          "x-room-id": "sunday",
+          "x-host-token": token,
+          "x-cloud-api-key": "sk-byok",
+        },
+        body: JSON.stringify({
+          provider: "server",
+          baseUrl: "https://custom.church-ai.example/v1",
+          srcLang: "ko",
+          tgtLang: "en",
+          text: "은혜와 평강",
+        }),
+      }),
+      env,
+    );
+    expect(okByok.status).toBe(200);
+    expect(await okByok.json()).toEqual({ text: "Grace and peace." });
+    expect(seenUrl).toBe(
+      "https://custom.church-ai.example/v1/chat/completions",
+    );
+    expect(seenAuth).toBe("Bearer sk-byok");
+  });
+
+  test("forwards multipart audio to STT upstream and enforces 4 MB cap", async () => {
+    const token = await hashHostToken("sunday", "pass");
+    const env = createMockEnv({
+      HOST_PASSCODE: "pass",
+      CLOUD_AI_API_KEY: "sk-server",
+    });
+
+    const tooBig = await worker.fetch(
+      new Request("https://example.test/api/ai/transcribe", {
+        method: "POST",
+        headers: {
+          "x-room-id": "sunday",
+          "x-host-token": token,
+          "content-length": String(5 * 1024 * 1024),
+        },
+        body: new Uint8Array(10),
+      }),
+      env,
+    );
+    expect(tooBig.status).toBe(413);
+
+    let seenUrl = "";
+    let seenLang = "";
+    globalThis.fetch = (async (input: string | Request, init?: RequestInit) => {
+      seenUrl = typeof input === "string" ? input : input.url;
+      const body = init?.body as FormData;
+      seenLang = String(body.get("language") ?? "");
+      return Response.json({ text: "은혜와 평강" });
+    }) as unknown as typeof fetch;
+
+    const form = new FormData();
+    form.set(
+      "file",
+      new Blob([new Uint8Array(64)], { type: "audio/wav" }),
+      "a.wav",
+    );
+    form.set("provider", "groq");
+    form.set("language", "ko");
+    const ok = await worker.fetch(
+      new Request("https://example.test/api/ai/transcribe", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "x-host-token": token },
+        body: form,
+      }),
+      env,
+    );
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ text: "은혜와 평강" });
+    expect(seenUrl).toBe("https://api.groq.com/openai/v1/audio/transcriptions");
+    expect(seenLang).toBe("ko");
   });
 });

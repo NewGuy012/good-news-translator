@@ -5,6 +5,7 @@ import {
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
   cleanTranscriptText,
+  encodeWav16kMono,
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../../shared/ai.ts";
@@ -64,7 +65,6 @@ const BYOK_STORAGE_KEY = "gnt-cloud-byok-key";
 const MAX_PENDING_UTTERANCES = 4;
 const LOCAL_STT_TIMEOUT_MS = 20_000;
 const LOCAL_TRANSLATE_TIMEOUT_MS = 15_000;
-const SAMPLE_RATE = 16_000;
 
 export const WHISPER_LARGE_TURBO_MODEL: WhisperModelId =
   "onnx-community/whisper-large-v3-turbo";
@@ -87,7 +87,12 @@ export const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
 };
 
 const VALID_MODES = new Set<string>(["browser", "local", "cloud"]);
-const VALID_OVERRIDES = new Set<string>(["inherit", "browser", "local", "cloud"]);
+const VALID_OVERRIDES = new Set<string>([
+  "inherit",
+  "browser",
+  "local",
+  "cloud",
+]);
 const VALID_WHISPER = new Set<string>([
   "onnx-community/whisper-large-v3-turbo",
   "onnx-community/whisper-base",
@@ -194,7 +199,8 @@ export function resolveEffectiveEngines(settings: HostAiSettings): {
   translate: AiMode;
 } {
   return {
-    stt: settings.sttOverride === "inherit" ? settings.mode : settings.sttOverride,
+    stt:
+      settings.sttOverride === "inherit" ? settings.mode : settings.sttOverride,
     translate:
       settings.translateOverride === "inherit"
         ? settings.mode
@@ -207,45 +213,6 @@ export function shouldEnableInterim(settings: HostAiSettings): boolean {
   if (stt !== "browser") return false;
   if (settings.browserSttEngine === "webspeech") return true;
   return settings.whisperModel !== WHISPER_LARGE_TURBO_MODEL;
-}
-
-export function encodeWav16kMono(samples: Float32Array): Blob {
-  const bytesPerSample = 2;
-  const dataBytes = samples.length * bytesPerSample;
-  const buffer = new ArrayBuffer(44 + dataBytes);
-  const view = new DataView(buffer);
-
-  const writeAscii = (offset: number, value: string) => {
-    for (let i = 0; i < value.length; i++) {
-      view.setUint8(offset + i, value.charCodeAt(i));
-    }
-  };
-
-  writeAscii(0, "RIFF");
-  view.setUint32(4, 36 + dataBytes, true);
-  writeAscii(8, "WAVE");
-  writeAscii(12, "fmt ");
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, SAMPLE_RATE, true);
-  view.setUint32(28, SAMPLE_RATE * bytesPerSample, true);
-  view.setUint16(32, bytesPerSample, true);
-  view.setUint16(34, 16, true); // bits per sample
-  writeAscii(36, "data");
-  view.setUint32(40, dataBytes, true);
-
-  let offset = 44;
-  for (let i = 0; i < samples.length; i++) {
-    const clamped = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(
-      offset,
-      clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff),
-      true,
-    );
-    offset += 2;
-  }
-  return new Blob([buffer], { type: "audio/wav" });
 }
 
 export async function fetchCloudConfig(): Promise<CloudServerConfig> {
@@ -285,7 +252,8 @@ export async function testLocalEndpoint(
   if (!baseUrl) {
     return {
       ok: false,
-      message: "Use http://localhost:<port>/v1 or https:// for local endpoints.",
+      message:
+        "Use http://localhost:<port>/v1 or https:// for local endpoints.",
     };
   }
   try {
@@ -321,7 +289,9 @@ function buildCloudHeaders(
 
 async function readErrorMessage(res: Response): Promise<string> {
   try {
-    const data = (await res.json()) as { error?: string | { message?: string } };
+    const data = (await res.json()) as {
+      error?: string | { message?: string };
+    };
     if (typeof data.error === "string") return data.error;
     if (typeof data.error?.message === "string") return data.error.message;
   } catch {
@@ -339,7 +309,7 @@ async function transcribeRemote(params: {
   auth: HostAuthHeaders | null;
   byokKey: string;
 }): Promise<string> {
-  const wav = encodeWav16kMono(params.audio);
+  const wav = new Blob([encodeWav16kMono(params.audio)], { type: "audio/wav" });
   const form = new FormData();
   form.set("file", wav, "chunk.wav");
   form.set("language", params.srcLang);
@@ -516,7 +486,10 @@ export class HostSpeechPipeline {
     const { stt } = resolveEffectiveEngines(settings);
     const prompt = buildSermonSttPrompt(settings.glossary, this.lastSourceText);
 
-    if (stt === "local" || (stt === "cloud" && this.hasCloudSttModel(settings))) {
+    if (
+      stt === "local" ||
+      (stt === "cloud" && this.hasCloudSttModel(settings))
+    ) {
       try {
         return await transcribeRemote({
           target: stt,
