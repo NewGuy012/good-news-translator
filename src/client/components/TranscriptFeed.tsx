@@ -68,6 +68,7 @@ export interface InterimCaption {
   tgtLang: Lang;
   sourceText: string;
   translatedText: string;
+  stage?: "listening" | "translating";
 }
 
 interface TranscriptFeedProps {
@@ -479,7 +480,11 @@ export function TranscriptFeed({
               <article className="segment-row segment-interim">
                 <div className="segment-meta">
                   <span className="interim-dot" aria-hidden="true" />
-                  <span>{strings.translatingStatus}</span>
+                  <span>
+                    {interim.stage === "translating" || interim.translatedText
+                      ? strings.translatingStatus
+                      : strings.listeningStatus}
+                  </span>
                 </div>
                 {bilingual && interim.sourceText && interim.translatedText ? (
                   <p className="segment-source" lang={interim.srcLang}>

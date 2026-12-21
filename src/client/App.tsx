@@ -577,28 +577,54 @@ export function App() {
                     <tr>
                       <td>
                         <a
-                          href="https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX"
+                          href="https://developer.chrome.com/docs/ai/translator-api"
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          TranslateGemma 4B
+                          Chrome Translator API
                         </a>
                       </td>
                       <td>Google</td>
-                      <td>Gemma Terms of Use</td>
+                      <td>Chrome Built-in AI</td>
                     </tr>
                     <tr>
                       <td>
                         <a
-                          href="https://huggingface.co/onnx-community/gemma-3-4b-it-ONNX"
+                          href="https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-ONNX"
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          Gemma 3 4B IT
+                          LFM2.5-1.2B-Instruct
                         </a>
                       </td>
-                      <td>Google</td>
-                      <td>Gemma Terms of Use</td>
+                      <td>Liquid AI</td>
+                      <td>LFM Open License v1.0</td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <a
+                          href="https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          HY-MT1.5-1.8B
+                        </a>
+                      </td>
+                      <td>Tencent</td>
+                      <td>Hunyuan Community</td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <a
+                          href="https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Qwen3-4B-Instruct
+                        </a>
+                      </td>
+                      <td>Alibaba</td>
+                      <td>Apache-2.0</td>
                     </tr>
                     <tr>
                       <td>

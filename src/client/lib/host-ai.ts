@@ -2,7 +2,6 @@ import {
   type TranslationContextItem,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
-  buildTranslateGemmaMessages,
   cleanTranscriptText,
   stripThinkingTags,
   trimBoundaryOverlap,
@@ -29,9 +28,10 @@ import type { WhisperModelId } from "../workers/stt.worker.ts";
 import type { BrowserTranslatorEngine } from "../workers/translate.worker.ts";
 import type { SupertonicVoiceId } from "../workers/tts.worker.ts";
 import { sttClient, translateClient, ttsClient } from "./ai-client.ts";
+import { translateWithChrome } from "./chrome-translator.ts";
 
 export type AiMode = "browser" | "local";
-export type BrowserPreset = "balanced" | "accurate";
+export type BrowserPreset = "light" | "moderate" | "heavy" | "intensive";
 
 const DEFAULT_VOICE_ID: SupertonicVoiceId = "M3";
 
@@ -71,6 +71,7 @@ export interface HostAiSettings {
 export interface FallbackEvent {
   stage: "stt" | "translate" | "tts";
   message: string;
+  source?: "local" | "chrome";
 }
 
 const SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v3";
@@ -92,23 +93,35 @@ export const BROWSER_PRESETS: Record<
     translatorLabel: string;
   }
 > = {
-  balanced: {
+  light: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
-    translatorEngine: "translategemma",
+    translatorEngine: "chrome",
     sttLabel: "Whisper Turbo",
-    translatorLabel: "TranslateGemma 4B",
+    translatorLabel: "Chrome Translator",
   },
-  accurate: {
+  moderate: {
+    whisperModel: "onnx-community/whisper-large-v3-turbo",
+    translatorEngine: "lfm2",
+    sttLabel: "Whisper Turbo",
+    translatorLabel: "LFM2.5-1.2B",
+  },
+  heavy: {
+    whisperModel: "onnx-community/whisper-large-v3-turbo",
+    translatorEngine: "hymt",
+    sttLabel: "Whisper Turbo",
+    translatorLabel: "HY-MT1.5",
+  },
+  intensive: {
     whisperModel: "onnx-community/whisper-large-v3-ONNX",
-    translatorEngine: "gemma3",
+    translatorEngine: "qwen3",
     sttLabel: "Whisper Large-v3",
-    translatorLabel: "Gemma 3 4B",
+    translatorLabel: "Qwen3-4B",
   },
 };
 
 const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
-  browserPreset: "balanced",
+  browserPreset: "moderate",
   rawAudio: false,
   voiceEnabled: true,
   voiceId: DEFAULT_VOICE_ID,
@@ -129,6 +142,22 @@ function readString(value: unknown, fallback: string, maxLen = 256): string {
   return typeof value === "string" ? value.slice(0, maxLen) : fallback;
 }
 
+function parseBrowserPreset(raw: unknown): BrowserPreset {
+  switch (raw) {
+    case "light":
+    case "moderate":
+    case "heavy":
+    case "intensive":
+      return raw;
+    case "balanced":
+      return "moderate";
+    case "accurate":
+      return "heavy";
+    default:
+      return "moderate";
+  }
+}
+
 export function loadHostAiSettings(): HostAiSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -136,8 +165,7 @@ export function loadHostAiSettings(): HostAiSettings {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     return {
       mode: parsed.mode === "local" ? "local" : "browser",
-      browserPreset:
-        parsed.browserPreset === "accurate" ? "accurate" : "balanced",
+      browserPreset: parseBrowserPreset(parsed.browserPreset),
       rawAudio: parsed.rawAudio === true,
       voiceEnabled: parsed.voiceEnabled !== false,
       voiceId: VALID_VOICE_IDS.has(String(parsed.voiceId))
@@ -192,7 +220,7 @@ export function saveHostAiSettings(settings: HostAiSettings): void {
 }
 
 export function shouldEnableInterim(settings: HostAiSettings): boolean {
-  return settings.mode === "local" || settings.browserPreset === "balanced";
+  return settings.mode === "local" || settings.browserPreset !== "intensive";
 }
 
 export interface LocalEndpointProbe {
@@ -314,7 +342,6 @@ async function translateLocal(params: {
   tgtLang: Lang;
   context: readonly TranslationContextItem[];
   settings: HostAiSettings;
-  detectedModel?: string | null;
 }): Promise<string> {
   const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
   if (!baseUrl) {
@@ -323,24 +350,14 @@ async function translateLocal(params: {
     );
   }
   const model = params.settings.localTranslateModel.trim();
-  const effectiveModel = model || params.detectedModel?.trim() || "";
-  const isTranslateGemma = effectiveModel
-    .toLowerCase()
-    .includes("translategemma");
-  const messages = isTranslateGemma
-    ? buildTranslateGemmaMessages({
-        text: params.text,
-        srcLang: params.srcLang,
-        tgtLang: params.tgtLang,
-      })
-    : buildSermonTranslationMessages({
-        text: params.text,
-        srcLang: params.srcLang,
-        tgtLang: params.tgtLang,
-        context: params.context,
-        glossary: params.settings.glossary,
-        topic: params.settings.sermonTopic,
-      });
+  const messages = buildSermonTranslationMessages({
+    text: params.text,
+    srcLang: params.srcLang,
+    tgtLang: params.tgtLang,
+    context: params.context,
+    glossary: params.settings.glossary,
+    topic: params.settings.sermonTopic,
+  });
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -349,9 +366,7 @@ async function translateLocal(params: {
       messages,
       temperature: 0.1,
       max_tokens: 512,
-      ...(isTranslateGemma
-        ? {}
-        : { chat_template_kwargs: { enable_thinking: false } }),
+      chat_template_kwargs: { enable_thinking: false },
     }),
     signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
   });
@@ -432,6 +447,11 @@ interface PipelineSegmentResult {
 
 interface PipelineCallbacks {
   getSettings: () => HostAiSettings;
+  onTranslating?: (info: {
+    srcLang: Lang;
+    tgtLang: Lang;
+    sourceText: string;
+  }) => void;
   onPublish: (segment: PipelineSegmentResult) => void;
   onPublishAudio?: (frame: ArrayBuffer) => void;
   onFallback: (event: FallbackEvent) => void;
@@ -490,8 +510,7 @@ export class HostSpeechPipeline {
   private lastSttDirection: Direction | null = null;
   private lastTranslateDirection: Direction | null = null;
   private interimInFlight = false;
-  private fallbackStages = new Set<"stt" | "translate" | "tts">();
-  private detectedTranslateModel: string | null = null;
+  private fallbackStages = new Set<"stt" | "translate" | "tts" | "chrome">();
   private readonly callbacks: PipelineCallbacks;
 
   constructor(callbacks: PipelineCallbacks) {
@@ -504,12 +523,11 @@ export class HostSpeechPipeline {
     this.ttsQueue = new SerialQueue(MAX_PENDING_TTS, callbacks.onError);
   }
 
-  setDetectedTranslateModel(model: string | null): void {
-    this.detectedTranslateModel = model?.trim() || null;
-  }
-
   clearFallback(stage?: "stt" | "translate" | "tts"): void {
-    if (stage) {
+    if (stage === "translate") {
+      this.fallbackStages.delete("translate");
+      this.fallbackStages.delete("chrome");
+    } else if (stage) {
       this.fallbackStages.delete(stage);
     } else {
       this.fallbackStages.clear();
@@ -586,7 +604,6 @@ export class HostSpeechPipeline {
           tgtLang,
           context: this.context,
           settings,
-          detectedModel: this.detectedTranslateModel,
         });
         if (translated) {
           return { text: translated, backendLabel: "Local LLM" };
@@ -596,12 +613,47 @@ export class HostSpeechPipeline {
         this.fallbackStages.add("translate");
         this.callbacks.onFallback({
           stage: "translate",
+          source: "local",
           message: err instanceof Error ? err.message : String(err),
         });
       }
     }
 
     const preset = BROWSER_PRESETS[settings.browserPreset];
+    if (preset.translatorEngine === "chrome") {
+      if (!this.fallbackStages.has("chrome")) {
+        try {
+          const translated = await translateWithChrome(text, srcLang, tgtLang);
+          if (translated) {
+            return { text: translated, backendLabel: preset.translatorLabel };
+          }
+          throw new Error("Empty translation response.");
+        } catch (err) {
+          this.fallbackStages.add("chrome");
+          this.callbacks.onFallback({
+            stage: "translate",
+            source: "chrome",
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      const fallback = await translateClient.translate(
+        "lfm2",
+        text,
+        srcLang,
+        tgtLang,
+        {
+          context: this.context,
+          glossary: settings.glossary,
+          topic: settings.sermonTopic,
+        },
+      );
+      return {
+        text: fallback.text,
+        backendLabel: BROWSER_PRESETS.moderate.translatorLabel,
+      };
+    }
+
     const result = await translateClient.translate(
       preset.translatorEngine,
       text,
@@ -684,6 +736,11 @@ export class HostSpeechPipeline {
     const boundedSource = sourceText.trim().slice(0, MAX_TEXT_LENGTH);
     if (!boundedSource || !isActive()) return false;
 
+    this.callbacks.onTranslating?.({
+      srcLang,
+      tgtLang,
+      sourceText: boundedSource,
+    });
     const { text: translatedText, backendLabel } = await this.runTranslate(
       boundedSource,
       srcLang,

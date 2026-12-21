@@ -30,6 +30,10 @@ import {
   preloadVad,
 } from "../lib/audio-capture.ts";
 import {
+  checkAnyChromeTranslatorPair,
+  warmChromeTranslator,
+} from "../lib/chrome-translator.ts";
+import {
   type AiMode,
   BROWSER_PRESETS,
   type BrowserPreset,
@@ -209,6 +213,9 @@ export function HostView({
   const [aiSettings, setAiSettings] =
     useState<HostAiSettings>(loadHostAiSettings);
   const [webgpuAvailable, setWebgpuAvailable] = useState<boolean | null>(null);
+  const [chromeTranslatorAvailable, setChromeTranslatorAvailable] = useState<
+    boolean | null
+  >(null);
   const [localTestStatus, setLocalTestStatus] = useState<{
     target: "stt" | "translate" | "tts";
     ok: boolean;
@@ -281,6 +288,15 @@ export function HostView({
   if (!pipelineRef.current) {
     pipelineRef.current = new HostSpeechPipeline({
       getSettings: () => aiSettingsRef.current,
+      onTranslating: ({ srcLang, tgtLang, sourceText }) => {
+        setInterim({
+          srcLang,
+          tgtLang,
+          sourceText,
+          translatedText: "",
+          stage: "translating",
+        });
+      },
       onPublish: (result) => {
         setActiveBackendLabel(result.backendLabel);
         const sent =
@@ -424,9 +440,6 @@ export function HostView({
       ]);
       if (gen !== localProbeGenRef.current) return;
       setLocalProbe({ stt, translate, ...(tts ? { tts } : {}) });
-      pipelineRef.current?.setDetectedTranslateModel(
-        translate.detectedModel ?? null,
-      );
     } finally {
       if (gen === localProbeGenRef.current) {
         setProbingLocal(false);
@@ -436,7 +449,6 @@ export function HostView({
 
   useEffect(() => {
     if (aiSettings.mode !== "local") return;
-    pipelineRef.current?.setDetectedTranslateModel(null);
     void probeLocalEndpoints();
   }, [
     aiSettings.mode,
@@ -470,6 +482,9 @@ export function HostView({
       .catch(() => {
         if (!cancelled) setWebgpuAvailable(false);
       });
+    void checkAnyChromeTranslatorPair().then((available) => {
+      if (!cancelled) setChromeTranslatorAvailable(available);
+    });
     return () => {
       cancelled = true;
     };
@@ -709,6 +724,18 @@ export function HostView({
     }
     const presetKey = settings.browserPreset;
     const preset = BROWSER_PRESETS[presetKey];
+    const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+    // Kick off Chrome Translator synchronously before any await so user activation is preserved.
+    const chromeWarm =
+      preset.translatorEngine === "chrome" &&
+      chromeTranslatorAvailable !== false
+        ? warmChromeTranslator(srcLang, tgtLang, (percent) =>
+            updatePreloadStatus({ label: preset.translatorLabel, percent }),
+          )
+        : null;
+    if (chromeWarm) {
+      void translateClient.dispose();
+    }
     preloadingRef.current = true;
     updatePreloadStatus({ label: strings.downloading, percent: null }, true);
     try {
@@ -719,7 +746,34 @@ export function HostView({
         }),
       );
       await sttClient.load(preset.whisperModel);
-      await translateClient.load(preset.translatorEngine);
+      let loadedLabel = preset.translatorLabel;
+      if (preset.translatorEngine === "chrome") {
+        let chromeReady = false;
+        if (chromeWarm) {
+          try {
+            await chromeWarm;
+            chromeReady = true;
+          } catch (err) {
+            setFallbackNotice({
+              stage: "translate",
+              source: "chrome",
+              message: err instanceof Error ? err.message : String(err),
+            });
+          }
+        } else {
+          setFallbackNotice({
+            stage: "translate",
+            source: "chrome",
+            message: strings.chromeTranslatorUnavailableHint,
+          });
+        }
+        if (!chromeReady) {
+          await translateClient.load("lfm2");
+          loadedLabel = BROWSER_PRESETS.moderate.translatorLabel;
+        }
+      } else {
+        await translateClient.load(preset.translatorEngine);
+      }
       const includeTts = aiSettingsRef.current.voiceEnabled;
       if (includeTts) {
         await ttsClient.load(aiSettingsRef.current.voiceId);
@@ -728,7 +782,7 @@ export function HostView({
       preloadedKeyRef.current = key;
       setPreloadedKey(key);
       if (aiSettingsRef.current.browserPreset === presetKey) {
-        setActiveBackendLabel(preset.translatorLabel);
+        setActiveBackendLabel(loadedLabel);
       }
     } catch (err) {
       // Workers may have disposed the previous preset before failing.
@@ -794,11 +848,6 @@ export function HostView({
     });
     setLocalTestStatus({ target, ...result });
     setLocalProbe((prev) => ({ ...prev, [target]: result }));
-    if (target === "translate") {
-      pipelineRef.current?.setDetectedTranslateModel(
-        result.detectedModel ?? null,
-      );
-    }
   }
 
   function formatLocalStatus(probe?: LocalEndpointProbe): string {
@@ -821,6 +870,14 @@ export function HostView({
     startingMicRef.current = true;
     const gen = ++micGenRef.current;
     setError(null);
+    if (
+      aiSettingsRef.current.mode === "browser" &&
+      aiSettingsRef.current.browserPreset === "light" &&
+      chromeTranslatorAvailable !== false
+    ) {
+      const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+      void warmChromeTranslator(srcLang, tgtLang).catch(() => {});
+    }
 
     try {
       const sessionGen = sessionGenRef.current;
@@ -846,6 +903,7 @@ export function HostView({
                 tgtLang,
                 sourceText: cleaned,
                 translatedText: "",
+                stage: "listening",
               };
               setInterim(caption);
               roomClientRef.current?.send({ type: "interim", ...caption });
@@ -1156,6 +1214,18 @@ export function HostView({
         ? "status-badge badge-live"
         : "status-badge badge-idle";
 
+  function changeDirection(nextDir: Direction): void {
+    setDirection(nextDir);
+    if (
+      aiSettingsRef.current.mode === "browser" &&
+      aiSettingsRef.current.browserPreset === "light" &&
+      chromeTranslatorAvailable !== false
+    ) {
+      const { srcLang, tgtLang } = resolveDirection(nextDir);
+      void warmChromeTranslator(srcLang, tgtLang).catch(() => {});
+    }
+  }
+
   const { srcLang: dirSrc, tgtLang: dirTgt } = resolveDirection(direction);
   const directionControl =
     LANGUAGE_CODES.length === 2 ? (
@@ -1177,7 +1247,7 @@ export function HostView({
               type="button"
               className={direction === dir ? "seg-btn seg-active" : "seg-btn"}
               aria-pressed={direction === dir}
-              onClick={() => setDirection(dir)}
+              onClick={() => changeDirection(dir)}
             >
               {formatDirectionLabel(src, tgt)}
             </button>
@@ -1192,7 +1262,7 @@ export function HostView({
           onChange={(event) => {
             const nextSrc = event.target.value as Lang;
             const nextTgt = nextSrc === dirTgt ? dirSrc : dirTgt;
-            setDirection(`${nextSrc}-${nextTgt}` as Direction);
+            changeDirection(`${nextSrc}-${nextTgt}` as Direction);
           }}
         >
           {LANGUAGE_CODES.map((code) => (
@@ -1205,7 +1275,7 @@ export function HostView({
           type="button"
           className="btn-chip"
           aria-label={strings.swapDirection}
-          onClick={() => setDirection(`${dirTgt}-${dirSrc}` as Direction)}
+          onClick={() => changeDirection(`${dirTgt}-${dirSrc}` as Direction)}
         >
           ⇄
         </button>
@@ -1215,7 +1285,7 @@ export function HostView({
           onChange={(event) => {
             const nextTgt = event.target.value as Lang;
             const nextSrc = nextTgt === dirSrc ? dirTgt : dirSrc;
-            setDirection(`${nextSrc}-${nextTgt}` as Direction);
+            changeDirection(`${nextSrc}-${nextTgt}` as Direction);
           }}
         >
           {LANGUAGE_CODES.map((code) => (
@@ -1397,11 +1467,13 @@ export function HostView({
         <div className="mode-panel">
           <div className="field-row">
             <span className="field-label">{strings.browserPresetLabel}</span>
-            <div className="segmented mode-switch">
+            <div className="segmented preset-grid">
               {(
                 [
-                  ["balanced", strings.presetBalanced],
-                  ["accurate", strings.presetAccurate],
+                  ["light", strings.presetLight],
+                  ["moderate", strings.presetModerate],
+                  ["heavy", strings.presetHeavy],
+                  ["intensive", strings.presetIntensive],
                 ] as Array<[BrowserPreset, string]>
               ).map(([preset, label]) => (
                 <button
@@ -1413,8 +1485,22 @@ export function HostView({
                       : "seg-btn"
                   }
                   aria-pressed={aiSettings.browserPreset === preset}
-                  disabled={micActive}
-                  onClick={() => updateAiSettings({ browserPreset: preset })}
+                  disabled={
+                    micActive ||
+                    (preset === "light" && chromeTranslatorAvailable === false)
+                  }
+                  onClick={() => {
+                    pipelineRef.current?.clearFallback("translate");
+                    setFallbackNotice((prev) =>
+                      prev?.source === "chrome" ? null : prev,
+                    );
+                    updateAiSettings({ browserPreset: preset });
+                    if (preset === "light") {
+                      // Invoke synchronously inside click handler to preserve Chrome user activation.
+                      void warmChromeTranslator(dirSrc, dirTgt).catch(() => {});
+                      void translateClient.dispose();
+                    }
+                  }}
                 >
                   {label}
                 </button>
@@ -1422,10 +1508,19 @@ export function HostView({
             </div>
           </div>
           <p className="hint-text">
-            {aiSettings.browserPreset === "balanced"
-              ? strings.presetBalancedHint
-              : strings.presetAccurateHint}
+            {aiSettings.browserPreset === "light"
+              ? strings.presetLightHint
+              : aiSettings.browserPreset === "moderate"
+                ? strings.presetModerateHint
+                : aiSettings.browserPreset === "heavy"
+                  ? strings.presetHeavyHint
+                  : strings.presetIntensiveHint}
           </p>
+          {chromeTranslatorAvailable === false ? (
+            <p className="hint-text">
+              {strings.chromeTranslatorUnavailableHint}
+            </p>
+          ) : null}
           {webgpuAvailable === false ? (
             <p className="error-text">{strings.webGpuRequiredHint}</p>
           ) : null}
@@ -1850,6 +1945,7 @@ export function HostView({
             {strings.fallbackNotice(
               fallbackNotice.stage,
               fallbackNotice.message,
+              fallbackNotice.source,
             )}
           </span>
           <div className="banner-actions">

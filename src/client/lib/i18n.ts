@@ -94,10 +94,15 @@ export interface Strings {
   aiModeBrowser: string;
   aiModeLocal: string;
   browserPresetLabel: string;
-  presetBalanced: string;
-  presetAccurate: string;
-  presetBalancedHint: string;
-  presetAccurateHint: string;
+  presetLight: string;
+  presetModerate: string;
+  presetHeavy: string;
+  presetIntensive: string;
+  presetLightHint: string;
+  presetModerateHint: string;
+  presetHeavyHint: string;
+  presetIntensiveHint: string;
+  chromeTranslatorUnavailableHint: string;
   webGpuRequiredHint: string;
   localSttUrl: string;
   localSttModel: string;
@@ -133,6 +138,7 @@ export interface Strings {
   fallbackNotice: (
     stage: "stt" | "translate" | "tts",
     reason: string,
+    source?: "local" | "chrome",
   ) => string;
   retry: string;
   dismiss: string;
@@ -153,6 +159,7 @@ export interface Strings {
   homeBackLabel: string;
   switchToLight: string;
   switchToDark: string;
+  listeningStatus: string;
   translatingStatus: string;
   qrCaption: string;
   printQr: string;
@@ -269,12 +276,20 @@ const EN: Strings = {
   aiModeBrowser: "Browser (WebGPU)",
   aiModeLocal: "Local Server",
   browserPresetLabel: "Quality preset",
-  presetBalanced: "Balanced",
-  presetAccurate: "High Accuracy",
-  presetBalancedHint:
-    "Whisper Large-v3 Turbo (fp16) + TranslateGemma 4B (~4.3 GB). Fast dedicated translation with live interim previews.",
-  presetAccurateHint:
-    "Whisper Large-v3 + Gemma 3 4B IT (~4.7 GB). Best theological nuance and ASR typo recovery.",
+  presetLight: "Light",
+  presetModerate: "Moderate",
+  presetHeavy: "Heavy",
+  presetIntensive: "Intensive",
+  presetLightHint:
+    "Whisper Turbo (fp16/q4f16) + Chrome Translator (~1.47 GB). Fastest zero-download translation with live interim previews (no glossary/context).",
+  presetModerateHint:
+    "Whisper Turbo (fp16/q4f16) + Liquid AI LFM2.5-1.2B (~2.23 GB). Fast on-device translation with compact glossary & context.",
+  presetHeavyHint:
+    "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). Dedicated translation model with glossary, topic & live previews.",
+  presetIntensiveHint:
+    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.77 GB). Highest theological nuance, full glossary & 8-line context (interim off).",
+  chromeTranslatorUnavailableHint:
+    "Chrome Translator API requires Chrome 138+ on desktop with Korean/English support. Using Moderate (LFM2.5-1.2B) instead.",
   webGpuRequiredHint:
     "Browser mode requires WebGPU (Chrome/Edge on Mac/PC). Switch to Local Server or use a WebGPU browser.",
   localSttUrl: "Local STT URL",
@@ -311,8 +326,10 @@ const EN: Strings = {
   glossaryEditText: "Edit text",
   glossaryViewTable: "Table",
   glossaryEmpty: "No custom terms yet. Use Edit text to paste entries.",
-  fallbackNotice: (stage, reason) =>
-    `Local ${stage === "stt" ? "speech recognition" : stage === "translate" ? "translation" : "TTS"} fell back to Browser: ${reason}`,
+  fallbackNotice: (stage, reason, source) =>
+    source === "chrome"
+      ? `Chrome Translator fell back to LFM2.5-1.2B: ${reason}`
+      : `Local ${stage === "stt" ? "speech recognition" : stage === "translate" ? "translation" : "TTS"} fell back to Browser: ${reason}`,
   retry: "Retry",
   dismiss: "Dismiss",
   direction: "Direction",
@@ -332,6 +349,7 @@ const EN: Strings = {
   homeBackLabel: "Back to home",
   switchToLight: "Switch to light theme",
   switchToDark: "Switch to dark theme",
+  listeningStatus: "Listening…",
   translatingStatus: "Translating…",
   qrCaption: "Scan to follow along live on your phone.",
   printQr: "Print QR",
@@ -449,12 +467,20 @@ const KO: Strings = {
   aiModeBrowser: "브라우저 (WebGPU)",
   aiModeLocal: "로컬 서버",
   browserPresetLabel: "품질 프리셋",
-  presetBalanced: "균형 (빠름)",
-  presetAccurate: "고정밀 (최고 품질)",
-  presetBalancedHint:
-    "Whisper Large-v3 Turbo (fp16) + TranslateGemma 4B (~4.3 GB). 실시간 임시 자막 지원, 빠른 전용 번역 모델.",
-  presetAccurateHint:
-    "Whisper Large-v3 + Gemma 3 4B IT (~4.7 GB). 신학 용어·문맥·오인식 보정 최고 품질.",
+  presetLight: "경량",
+  presetModerate: "보통",
+  presetHeavy: "정밀",
+  presetIntensive: "최고",
+  presetLightHint:
+    "Whisper Turbo (fp16/q4f16) + Chrome 번역기 (~1.47 GB). 추가 다운로드 없이 가장 빠름, 임시 자막 지원 (용어집/문맥 미적용).",
+  presetModerateHint:
+    "Whisper Turbo (fp16/q4f16) + Liquid AI LFM2.5-1.2B (~2.23 GB). 빠른 온디바이스 번역, 핵심 용어집·문맥 지원.",
+  presetHeavyHint:
+    "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). 전용 번역 모델, 용어집·주제·실시간 임시 자막 지원.",
+  presetIntensiveHint:
+    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.77 GB). 신학 용어·문맥 최고 품질, 전체 용어집·8문장 문맥 (임시 자막 꺼짐).",
+  chromeTranslatorUnavailableHint:
+    "Chrome 번역기 API는 한국어/영어를 지원하는 데스크톱 Chrome 138+가 필요합니다. 보통(LFM2.5-1.2B) 모델을 대신 사용합니다.",
   webGpuRequiredHint:
     "브라우저 모드는 WebGPU가 필요합니다 (Mac/PC Chrome·Edge). 로컬 서버로 전환하거나 WebGPU 브라우저를 사용하세요.",
   localSttUrl: "로컬 STT URL",
@@ -492,8 +518,10 @@ const KO: Strings = {
   glossaryEditText: "텍스트 편집",
   glossaryViewTable: "표로 보기",
   glossaryEmpty: "등록된 용어가 없습니다. 텍스트 편집을 눌러 붙여넣으세요.",
-  fallbackNotice: (stage, reason) =>
-    `로컬 ${stage === "stt" ? "음성 인식" : stage === "translate" ? "번역" : "음성 합성"} 실패로 브라우저로 자동 전환됨: ${reason}`,
+  fallbackNotice: (stage, reason, source) =>
+    source === "chrome"
+      ? `Chrome 번역기 실패로 LFM2.5-1.2B로 자동 전환됨: ${reason}`
+      : `로컬 ${stage === "stt" ? "음성 인식" : stage === "translate" ? "번역" : "음성 합성"} 실패로 브라우저로 자동 전환됨: ${reason}`,
   retry: "재시도",
   dismiss: "닫기",
   direction: "번역 방향",
@@ -513,6 +541,7 @@ const KO: Strings = {
   homeBackLabel: "홈으로 돌아가기",
   switchToLight: "라이트 테마로 전환",
   switchToDark: "다크 테마로 전환",
+  listeningStatus: "듣는 중…",
   translatingStatus: "번역 중…",
   qrCaption: "스마트폰으로 스캔해 실시간 번역을 들으세요.",
   printQr: "QR 인쇄",
