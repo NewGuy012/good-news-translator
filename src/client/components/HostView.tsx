@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { cleanTranscriptText } from "../../shared/ai.ts";
+import { cleanTranscriptText, parseCustomGlossary } from "../../shared/ai.ts";
 import { parseAudioFrame } from "../../shared/audio-codec.ts";
 import {
   DEFAULT_DIRECTION,
@@ -221,6 +221,7 @@ export function HostView({
 
   const [showQr, setShowQr] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsSection>("audio");
+  const [editingGlossary, setEditingGlossary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
     {},
@@ -241,6 +242,7 @@ export function HostView({
   const roomRefreshGenRef = useRef(0);
   const deletingRoomRef = useRef<string | null>(null);
   const passcodeInputRef = useRef<HTMLInputElement | null>(null);
+  const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   directionRef.current = direction;
@@ -793,6 +795,16 @@ export function HostView({
 
   function handleRejoinRoom(room: RoomStatus): void {
     setError(null);
+    if (authSession?.roomId === room.roomId && room.isHost) {
+      setPasscode("");
+      setRoomInput(room.roomId);
+      if (connState === "connected" && roomClientRef.current) {
+        roomClientRef.current.send({ type: "start" });
+      } else {
+        pendingStartRef.current = true;
+      }
+      return;
+    }
     const storedToken = readStoredToken(room.roomId);
     if (room.isHost && storedToken) {
       pendingStartRef.current = false;
@@ -1103,6 +1115,26 @@ export function HostView({
   const aiFields = (
     <section className="sheet-group">
       <h3>{strings.aiEngineSection}</h3>
+      {aiSettings.mode === "browser" ? (
+        <div className="preload-row">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => void handlePreloadModels()}
+            disabled={preloadStatus !== null || webgpuAvailable === false}
+          >
+            {preloadStatus ??
+              (modelsReady
+                ? `✓ ${strings.modelsReady}`
+                : strings.preloadModels)}
+          </button>
+          {activeBackendLabel ? (
+            <span className="pill-meta">
+              {strings.translatorEngine}: {activeBackendLabel}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="field-row">
         <span className="field-label">{strings.aiModeLabel}</span>
         <div className="segmented mode-switch">
@@ -1169,25 +1201,6 @@ export function HostView({
           {webgpuAvailable === false ? (
             <p className="error-text">{strings.webGpuRequiredHint}</p>
           ) : null}
-
-          <div className="preload-row">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => void handlePreloadModels()}
-              disabled={preloadStatus !== null || webgpuAvailable === false}
-            >
-              {preloadStatus ??
-                (modelsReady
-                  ? `✓ ${strings.modelsReady}`
-                  : strings.preloadModels)}
-            </button>
-            {activeBackendLabel ? (
-              <span className="pill-meta">
-                {strings.translatorEngine}: {activeBackendLabel}
-              </span>
-            ) : null}
-          </div>
         </div>
       ) : (
         <div className="mode-panel">
@@ -1336,6 +1349,7 @@ export function HostView({
     </section>
   );
 
+  const glossaryEntries = parseCustomGlossary(aiSettings.glossary);
   const glossaryFields = (
     <section className="sheet-group">
       <div className="field-row">
@@ -1352,17 +1366,68 @@ export function HostView({
         />
       </div>
       <div className="field-row">
-        <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
-        <textarea
-          id="sermon-glossary"
-          rows={3}
-          maxLength={MAX_GLOSSARY_LENGTH}
-          value={aiSettings.glossary}
-          placeholder={strings.glossaryPlaceholder}
-          onChange={(event) =>
-            updateAiSettings({ glossary: event.target.value })
-          }
-        />
+        <div className="field-inline">
+          {editingGlossary ? (
+            <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
+          ) : (
+            <span className="field-label">{strings.glossaryLabel}</span>
+          )}
+          <button
+            type="button"
+            className="btn-chip glossary-mode-btn"
+            onClick={() => {
+              const next = !editingGlossary;
+              setEditingGlossary(next);
+              if (next) {
+                window.setTimeout(() => glossaryInputRef.current?.focus(), 0);
+              }
+            }}
+          >
+            {editingGlossary
+              ? strings.glossaryViewTable
+              : strings.glossaryEditText}
+          </button>
+        </div>
+        {editingGlossary ? (
+          <textarea
+            ref={glossaryInputRef}
+            id="sermon-glossary"
+            rows={4}
+            maxLength={MAX_GLOSSARY_LENGTH}
+            value={aiSettings.glossary}
+            placeholder={strings.glossaryPlaceholder}
+            onChange={(event) =>
+              updateAiSettings({ glossary: event.target.value })
+            }
+          />
+        ) : (
+          <div className="glossary-table-wrap">
+            <table className="glossary-table">
+              <thead>
+                <tr>
+                  <th scope="col">{strings.glossaryColTerm}</th>
+                  <th scope="col">{strings.glossaryColTranslation}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {glossaryEntries.length > 0 ? (
+                  glossaryEntries.map((entry) => (
+                    <tr key={entry.source.toLowerCase()}>
+                      <td>{entry.source}</td>
+                      <td>{entry.target || "—"}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={2} className="glossary-table-empty">
+                      {strings.glossaryEmpty}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
       <p className="hint-text">{strings.glossaryStarterHint}</p>
     </section>
@@ -1436,16 +1501,14 @@ export function HostView({
               </div>
             </div>
             <div className="hosted-room-actions">
-              {!isCurrent ? (
-                <button
-                  type="button"
-                  className="btn-chip"
-                  disabled={deletingRoomId === room.roomId}
-                  onClick={() => handleRejoinRoom(room)}
-                >
-                  {strings.rejoinRoom}
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className="btn-chip"
+                disabled={deletingRoomId === room.roomId}
+                onClick={() => handleRejoinRoom(room)}
+              >
+                {strings.rejoinRoom}
+              </button>
               {room.isHost ? (
                 <button
                   type="button"
@@ -1877,22 +1940,6 @@ export function HostView({
                 : settingsTab === "ai"
                   ? aiFields
                   : glossaryFields}
-              {settingsTab === "ai" && live && hostedRooms.length > 0 ? (
-                <section className="sheet-group">
-                  <div className="section-header-row">
-                    <h3>{strings.hostedRoomsTitle}</h3>
-                    <button
-                      type="button"
-                      className="btn-chip"
-                      disabled={loadingRooms}
-                      onClick={() => void refreshRoomStatuses()}
-                    >
-                      {strings.refreshRooms}
-                    </button>
-                  </div>
-                  {hostedRoomsList}
-                </section>
-              ) : null}
             </div>
           </div>
         </div>

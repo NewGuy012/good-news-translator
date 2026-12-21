@@ -19,6 +19,7 @@ import {
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
   cleanTranscriptText,
+  parseCustomGlossary,
   parseGlossaryEntries,
   rankNativeVoices,
   stripThinkingTags,
@@ -138,6 +139,14 @@ describe("sermon transcript cleanup and prompting", () => {
   test("includes all 66 Bible books, expanded glossary, topic priming, and 8-segment KV-cacheable context", () => {
     expect(BIBLE_BOOKS_GLOSSARY).toHaveLength(66);
     expect(CORE_BIBLICAL_GLOSSARY.length).toBeGreaterThanOrEqual(50);
+
+    const custom = parseCustomGlossary(
+      "은혜 = favor\nPastor Kim\n은혜 = grace\nPastor Kim\n빈값 =\n= 무효",
+    );
+    expect(custom).toEqual([
+      { source: "은혜", target: "grace" },
+      { source: "Pastor Kim", target: "" },
+    ]);
 
     const entries = parseGlossaryEntries("은혜 = favor\n김목사님 = Pastor Kim");
     expect(entries.find((e) => e.source === "하나님")?.target).toBe("God");

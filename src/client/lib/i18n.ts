@@ -118,6 +118,11 @@ export interface Strings {
   glossaryLabel: string;
   glossaryPlaceholder: string;
   glossaryStarterHint: string;
+  glossaryColTerm: string;
+  glossaryColTranslation: string;
+  glossaryEditText: string;
+  glossaryViewTable: string;
+  glossaryEmpty: string;
   fallbackNotice: (
     stage: "stt" | "translate" | "tts",
     reason: string,
@@ -288,6 +293,11 @@ const EN: Strings = {
   glossaryPlaceholder: "은혜 = grace\n에베소서 = Ephesians\nPastor Kim",
   glossaryStarterHint:
     "All 66 Bible books and ~60 pastoral/theological terms are built in automatically. Entries above override or extend them.",
+  glossaryColTerm: "Term",
+  glossaryColTranslation: "Translation",
+  glossaryEditText: "Edit text",
+  glossaryViewTable: "Table",
+  glossaryEmpty: "No custom terms yet. Use Edit text to paste entries.",
   fallbackNotice: (stage, reason) =>
     `Local ${stage === "stt" ? "speech recognition" : stage === "translate" ? "translation" : "TTS"} fell back to Browser: ${reason}`,
   retry: "Retry",
@@ -458,6 +468,11 @@ const KO: Strings = {
     "은혜 = grace\n에베소서 = Ephesians\n김목사님 = Pastor Kim",
   glossaryStarterHint:
     "성경 66권 및 주요 신학/교회 용어가 자동 포함됩니다. 위 항목은 기본 용어를 덮어쓰거나 추가합니다.",
+  glossaryColTerm: "용어",
+  glossaryColTranslation: "번역",
+  glossaryEditText: "텍스트 편집",
+  glossaryViewTable: "표로 보기",
+  glossaryEmpty: "등록된 용어가 없습니다. 텍스트 편집을 눌러 붙여넣으세요.",
   fallbackNotice: (stage, reason) =>
     `로컬 ${stage === "stt" ? "음성 인식" : stage === "translate" ? "번역" : "음성 합성"} 실패로 브라우저로 자동 전환됨: ${reason}`,
   retry: "재시도",

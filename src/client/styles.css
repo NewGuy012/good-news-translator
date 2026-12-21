@@ -1566,6 +1566,8 @@ input[type="range"] {
 :is(.modal-licenses, .side-drawer) .modal-header {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr) 34px;
+  min-height: var(--header-h);
+  padding: 6px 20px;
 }
 
 :is(.modal-licenses, .side-drawer) .modal-header h2 {
@@ -1810,6 +1812,7 @@ input[type="range"] {
 
 .host-shell-setup {
   max-width: 560px;
+  justify-content: center;
 }
 
 .host-setup-stack {
@@ -2073,9 +2076,71 @@ input[type="range"] {
 
 .preload-row {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.preload-row .btn-secondary {
+  width: 100%;
+}
+
+.glossary-mode-btn {
+  flex-shrink: 0;
+}
+
+.glossary-table-wrap {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.glossary-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.glossary-table th,
+.glossary-table td {
+  width: 50%;
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+  border-bottom: 1px solid var(--border);
+}
+
+.glossary-table :is(th, td) + :is(th, td) {
+  border-left: 1px solid var(--border);
+}
+
+.glossary-table th {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  background: var(--surface-subtle);
+}
+
+.glossary-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.glossary-table td:first-child {
+  font-weight: 500;
+}
+
+.glossary-table tbody td.glossary-table-empty {
+  padding: 16px 12px;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: 0.84rem;
+  font-weight: 400;
 }
 
 @media (prefers-reduced-motion: reduce) {

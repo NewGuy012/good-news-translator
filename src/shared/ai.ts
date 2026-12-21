@@ -268,6 +268,31 @@ function normalizeTopic(topic?: string): string {
   return (topic ?? "").trim().replace(/\s+/g, " ").slice(0, MAX_TOPIC_LENGTH);
 }
 
+export function parseCustomGlossary(
+  customGlossary?: string,
+): Array<{ source: string; target: string }> {
+  const bounded = (customGlossary ?? "").trim().slice(0, MAX_GLOSSARY_LENGTH);
+  if (!bounded) return [];
+  const bySource = new Map<string, { source: string; target: string }>();
+  for (const rawLine of bounded.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx === -1) {
+      const key = line.toLowerCase();
+      if (!bySource.has(key)) {
+        bySource.set(key, { source: line, target: "" });
+      }
+      continue;
+    }
+    const source = line.slice(0, eqIdx).trim();
+    const target = line.slice(eqIdx + 1).trim();
+    if (!source || !target) continue;
+    bySource.set(source.toLowerCase(), { source, target });
+  }
+  return Array.from(bySource.values());
+}
+
 export function parseGlossaryEntries(
   customGlossary?: string,
   srcLang: Lang = "ko",
@@ -280,24 +305,10 @@ export function parseGlossaryEntries(
     bySource.set(entry.source.toLowerCase(), entry);
   }
 
-  const bounded = (customGlossary ?? "").trim().slice(0, MAX_GLOSSARY_LENGTH);
-  if (bounded) {
-    for (const rawLine of bounded.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      const eqIdx = line.indexOf("=");
-      if (eqIdx === -1) {
-        const key = line.toLowerCase();
-        if (!bySource.has(key)) {
-          bySource.set(key, { source: line, target: "", isCustom: true });
-        }
-        continue;
-      }
-      const source = line.slice(0, eqIdx).trim();
-      const target = line.slice(eqIdx + 1).trim();
-      if (!source || !target) continue;
-      bySource.set(source.toLowerCase(), { source, target, isCustom: true });
-    }
+  for (const { source, target } of parseCustomGlossary(customGlossary)) {
+    const key = source.toLowerCase();
+    if (!target && bySource.has(key)) continue;
+    bySource.set(key, { source, target, isCustom: true });
   }
   return Array.from(bySource.values());
 }
