@@ -2,7 +2,7 @@
 
 **Good News Translator** runs speech recognition, translation, and text-to-speech **directly in the browser**. Cloudflare Workers and SQLite Durable Objects only serve static assets and relay compact JSON messages between the booth and listeners.
 
-> For setup and deployment, see [README.md](../README.md).
+> For local development and deployment, see [development.md](./development.md). For user instructions, see [README.md](../README.md).
 
 ## 1. System Overview
 
