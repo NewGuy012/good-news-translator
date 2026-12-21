@@ -1,4 +1,6 @@
-import type { Lang, PresetRoomId } from "../../shared/protocol.ts";
+import type { PresetRoomId } from "../../shared/protocol.ts";
+
+export type UiLang = "en" | "ko";
 
 export interface Strings {
   appName: string;
@@ -67,15 +69,51 @@ export interface Strings {
   copyLink: string;
   micLabel: string;
   defaultMic: string;
+  rawAudioLabel: string;
+  rawAudioHint: string;
   startMic: string;
   stopMic: string;
+  aiModeLabel: string;
+  aiModeBrowser: string;
+  aiModeLocal: string;
+  aiModeCloud: string;
   sttEngine: string;
   sttWhisper: string;
   sttWebSpeech: string;
   whisperModel: string;
+  webGpuRequiredHint: string;
+  localSttUrl: string;
+  localSttModel: string;
+  localTranslateUrl: string;
+  localTranslateModel: string;
+  testConnection: string;
+  localSetupHint: string;
+  cloudProvider: string;
+  cloudServerOption: string;
+  cloudApiKey: string;
+  cloudApiKeyPlaceholder: string;
+  cloudServerKeyHint: string;
+  cloudSttModel: string;
+  cloudTranslateModel: string;
+  cloudSttFallbackHint: string;
+  cloudStartHint: string;
+  glossaryAndOverrides: string;
+  glossaryLabel: string;
+  glossaryPlaceholder: string;
+  sttOverride: string;
+  translateOverride: string;
+  overrideInherit: string;
+  fallbackNotice: (
+    stage: "stt" | "translate",
+    from: "local" | "cloud",
+    reason: string,
+  ) => string;
+  retry: string;
+  dismiss: string;
   direction: string;
-  dirEnKo: string;
-  dirKoEn: string;
+  sourceLangLabel: string;
+  targetLangLabel: string;
+  swapDirection: string;
   textInputPlaceholder: string;
   sendText: string;
   preloadModels: string;
@@ -128,7 +166,7 @@ const EN: Strings = {
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   passcodeRequiredError: "Please enter a host passcode.",
   onDeviceNote:
-    "Speech recognition, translation, and voice synthesis run locally in your browser—no cloud AI API keys required.",
+    "By default, speech recognition, translation, and voice synthesis run locally in your browser with no cloud AI keys required. Hosts may optionally use a local server or cloud backup.",
   liveBadge: "LIVE",
   waitingBadge: "WAITING",
   connectingBadge: "CONNECTING",
@@ -177,15 +215,50 @@ const EN: Strings = {
   copyLink: "Copy Link",
   micLabel: "Microphone",
   defaultMic: "Default Microphone",
+  rawAudioLabel: "Direct Soundboard (Raw Audio)",
+  rawAudioHint: "Turn on for USB mixer/line-in feeds to skip browser filtering.",
   startMic: "Start Mic",
   stopMic: "Stop Mic",
+  aiModeLabel: "AI Mode",
+  aiModeBrowser: "Browser (Free)",
+  aiModeLocal: "Local Server",
+  aiModeCloud: "Cloud Backup",
   sttEngine: "Speech engine",
   sttWhisper: "Whisper (On-device)",
   sttWebSpeech: "Web Speech (Fast)",
   whisperModel: "Whisper model",
+  webGpuRequiredHint: "Whisper Large-v3 Turbo requires WebGPU on this device.",
+  localSttUrl: "Local STT URL",
+  localSttModel: "Local STT model",
+  localTranslateUrl: "Local LLM URL",
+  localTranslateModel: "Local LLM model",
+  testConnection: "Test",
+  localSetupHint:
+    "Use OpenAI-compatible localhost servers (e.g., whisper-server --cors, OLLAMA_ORIGINS=*).",
+  cloudProvider: "Provider",
+  cloudServerOption: "Church Cloud Default",
+  cloudApiKey: "API key (session only)",
+  cloudApiKeyPlaceholder: "sk-… (cleared when tab closes)",
+  cloudServerKeyHint: "Leave blank to use the church Worker secret.",
+  cloudSttModel: "STT model",
+  cloudTranslateModel: "Translation model",
+  cloudSttFallbackHint:
+    "Leave STT model blank to use on-device Whisper for speech recognition.",
+  cloudStartHint: "Start the service first to authenticate Cloud Backup.",
+  glossaryAndOverrides: "Sermon Glossary & Stage Overrides",
+  glossaryLabel: "Church glossary (names, Scripture, theology)",
+  glossaryPlaceholder: "은혜 = grace\n에베소서 = Ephesians\nPastor Kim",
+  sttOverride: "Speech override",
+  translateOverride: "Translation override",
+  overrideInherit: "Match AI Mode",
+  fallbackNotice: (stage, from, reason) =>
+    `${from === "local" ? "Local Server" : "Cloud Backup"} ${stage === "stt" ? "speech recognition" : "translation"} fell back to Browser: ${reason}`,
+  retry: "Retry",
+  dismiss: "Dismiss",
   direction: "Direction",
-  dirEnKo: "EN → KO",
-  dirKoEn: "KO → EN",
+  sourceLangLabel: "Source language",
+  targetLangLabel: "Target language",
+  swapDirection: "Swap languages",
   textInputPlaceholder: "Type a verse or announcement to translate & send…",
   sendText: "Translate & Send",
   preloadModels: "Preload Offline Models",
@@ -239,7 +312,7 @@ const KO: Strings = {
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   passcodeRequiredError: "진행자 암호를 입력해 주세요.",
   onDeviceNote:
-    "음성 인식, 번역, 음성 합성이 브라우저 기기 내에서 실행되므로 별도의 클라우드 AI 키가 필요 없습니다.",
+    "기본값은 브라우저 내에서 음성 인식·번역·음성 합성을 실행하며 별도 API 키가 필요 없습니다. 방송실은 필요 시 로컬 서버나 클라우드 백업을 선택할 수 있습니다.",
   liveBadge: "LIVE",
   waitingBadge: "대기 중",
   connectingBadge: "연결 중",
@@ -288,15 +361,49 @@ const KO: Strings = {
   copyLink: "링크 복사",
   micLabel: "마이크 입력",
   defaultMic: "기본 마이크",
+  rawAudioLabel: "사운드보드 직결 (원본 오디오)",
+  rawAudioHint: "USB 믹서/라인 입력 시 브라우저 음질 보정을 끕니다.",
   startMic: "마이크 시작",
   stopMic: "마이크 중지",
+  aiModeLabel: "AI 모드",
+  aiModeBrowser: "브라우저 (무료)",
+  aiModeLocal: "로컬 서버",
+  aiModeCloud: "클라우드 백업",
   sttEngine: "음성 인식",
   sttWhisper: "Whisper (기기 내)",
   sttWebSpeech: "Web Speech (빠름)",
   whisperModel: "Whisper 모델",
+  webGpuRequiredHint: "Whisper Large-v3 Turbo는 WebGPU가 필요합니다.",
+  localSttUrl: "로컬 STT URL",
+  localSttModel: "로컬 STT 모델",
+  localTranslateUrl: "로컬 LLM URL",
+  localTranslateModel: "로컬 LLM 모델",
+  testConnection: "테스트",
+  localSetupHint:
+    "OpenAI 호환 localhost 서버를 사용하세요 (예: whisper-server --cors, OLLAMA_ORIGINS=*).",
+  cloudProvider: "제공자",
+  cloudServerOption: "교회 클라우드 기본값",
+  cloudApiKey: "API 키 (세션 전용)",
+  cloudApiKeyPlaceholder: "sk-… (탭을 닫으면 삭제됨)",
+  cloudServerKeyHint: "비워 두면 교회 Worker 시크릿을 사용합니다.",
+  cloudSttModel: "STT 모델",
+  cloudTranslateModel: "번역 모델",
+  cloudSttFallbackHint: "STT 모델을 비워 두면 기기 내 Whisper를 사용합니다.",
+  cloudStartHint: "클라우드 백업 인증을 위해 먼저 예배를 시작하세요.",
+  glossaryAndOverrides: "설교 용어집 및 단계별 재정의",
+  glossaryLabel: "교회 용어집 (이름, 성경, 신학 용어)",
+  glossaryPlaceholder: "은혜 = grace\n에베소서 = Ephesians\n김목사님 = Pastor Kim",
+  sttOverride: "음성 인식 재정의",
+  translateOverride: "번역 재정의",
+  overrideInherit: "AI 모드 따르기",
+  fallbackNotice: (stage, from, reason) =>
+    `${from === "local" ? "로컬 서버" : "클라우드 백업"} ${stage === "stt" ? "음성 인식" : "번역"} 실패로 브라우저로 자동 전환됨: ${reason}`,
+  retry: "재시도",
+  dismiss: "닫기",
   direction: "번역 방향",
-  dirEnKo: "EN → KO",
-  dirKoEn: "KO → EN",
+  sourceLangLabel: "원본 언어",
+  targetLangLabel: "번역 언어",
+  swapDirection: "언어 맞바꾸기",
   textInputPlaceholder: "성경 구절이나 광고를 입력해 번역 및 전송…",
   sendText: "번역 전송",
   preloadModels: "모델 미리 받기",
@@ -329,7 +436,7 @@ const KO: Strings = {
 
 const STORAGE_KEY = "gnt-ui-lang";
 
-export function getInitialUiLang(): Lang {
+export function getInitialUiLang(): UiLang {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === "en" || saved === "ko") return saved;
@@ -339,7 +446,7 @@ export function getInitialUiLang(): Lang {
   return navigator.language.toLowerCase().startsWith("ko") ? "ko" : "en";
 }
 
-export function saveUiLang(lang: Lang): void {
+export function saveUiLang(lang: UiLang): void {
   try {
     localStorage.setItem(STORAGE_KEY, lang);
   } catch {
@@ -347,6 +454,6 @@ export function saveUiLang(lang: Lang): void {
   }
 }
 
-export function getStrings(lang: Lang): Strings {
+export function getStrings(lang: UiLang): Strings {
   return lang === "ko" ? KO : EN;
 }

@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_ROOM_ID,
-  type Lang,
   PRESET_ROOMS,
   normalizeRoomId,
 } from "../shared/protocol.ts";
 import { HostView } from "./components/HostView.tsx";
 import { ListenerView } from "./components/ListenerView.tsx";
-import { getInitialUiLang, getStrings, saveUiLang } from "./lib/i18n.ts";
+import {
+  type UiLang,
+  getInitialUiLang,
+  getStrings,
+  saveUiLang,
+} from "./lib/i18n.ts";
 
 type Route =
   | { kind: "home" }
@@ -60,7 +64,7 @@ function getInitialTheme(): Theme {
 }
 
 export function App() {
-  const [uiLang, setUiLang] = useState<Lang>(getInitialUiLang);
+  const [uiLang, setUiLang] = useState<UiLang>(getInitialUiLang);
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [route, setRoute] = useState<Route>(() =>
     parseRoute(location.pathname),
@@ -139,7 +143,7 @@ export function App() {
     window.scrollTo(0, 0);
   }
 
-  function selectUiLang(next: Lang): void {
+  function selectUiLang(next: UiLang): void {
     setUiLang(next);
     saveUiLang(next);
   }
@@ -477,13 +481,23 @@ export function App() {
                 <ul className="licenses-list">
                   <li>
                     <a
-                      href="https://huggingface.co/onnx-community/whisper-base"
+                      href="https://huggingface.co/onnx-community/whisper-large-v3-turbo"
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      Whisper (base / tiny)
+                      Whisper (large-v3-turbo / base / tiny)
                     </a>
-                    <span>OpenAI · onnx-community — Apache-2.0</span>
+                    <span>OpenAI · onnx-community — MIT / Apache-2.0</span>
+                  </li>
+                  <li>
+                    <a
+                      href="https://huggingface.co/onnx-community/silero-vad"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Silero VAD
+                    </a>
+                    <span>Silero Team · onnx-community — MIT</span>
                   </li>
                   <li>
                     <a

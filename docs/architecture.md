@@ -1,6 +1,6 @@
 # Architecture Overview
 
-**Good News Translator** runs speech recognition, translation, and text-to-speech **directly in the browser**. Cloudflare Workers and SQLite Durable Objects only serve static assets and relay compact JSON messages between the booth and listeners.
+**Good News Translator** runs speech recognition, translation, and text-to-speech **directly in the browser by default**. Hosts may optionally connect to a local OpenAI-compatible server on the AV booth machine or a host-authenticated Cloudflare Worker proxy for Cloud Backup. Cloudflare Workers and SQLite Durable Objects serve static assets, relay compact JSON messages, and optionally proxy Cloud Backup AI requests.
 
 > For local development and deployment, see [development.md](./development.md). For user instructions, see [README.md](../README.md).
 
@@ -9,16 +9,24 @@
 ```mermaid
 flowchart LR
   subgraph Host["AV Booth / Speaker Browser"]
-    Input["Mic (USB / Built-in) or Text"]
+    Input["Mic / USB Soundboard (85 Hz HPF, 16 kHz)"]
+    Vad["Silero VAD Worker + Sermon Chunker"]
+    Router["Host Speech Pipeline (Auto Browser Fallback)"]
     AI["On-Device AI Worker (Whisper, NLLB-200)"]
-    Input --> AI
+    Input --> Vad --> Router --> AI
+  end
+
+  subgraph Local["Optional Local Server (localhost)"]
+    LocalAI["whisper.cpp / mlx-audio · Ollama / LM Studio"]
   end
 
   subgraph Edge["Cloudflare Edge (Free Tier)"]
-    Assets["Static Assets (PWA + Bundles)"]
+    Assets["Static Assets (Hashed PWA + Bundles)"]
     Worker["Worker Router (/api/*, /ws/*)"]
+    Proxy["Cloud AI Proxy (/api/ai/*)"]
     DO["TranslationRoom (SQLite Durable Object)"]
     Worker --> DO
+    Worker --> Proxy
   end
 
   subgraph Listeners["Congregation Phones (/r/room)"]
@@ -27,14 +35,18 @@ flowchart LR
   end
 
   HF["Hugging Face CDN (first load, cached)"] -.-> AI
+  HF -.-> Vad
   HF -.-> TTS
+  Cloud["Cloud AI Providers (OpenAI, Groq, Gemini, OpenRouter)"]
+  Router -. "Optional Local HTTP" .-> LocalAI
+  Router -. "Optional Cloud Backup" .-> Proxy --> Cloud
   Host -- "POST /api/rooms + WSS publish" --> Worker
-  DO -- "WSS broadcast (Hibernation)" --> Listeners
+  DO -- "WSS broadcast (Hibernation + Auto-Ping)" --> Listeners
   Assets -. "Direct static delivery" .-> Host
   Assets -. "Direct static delivery" .-> Listeners
 ```
 
-Static requests bypass the Worker (`run_worker_first: ["/api/*", "/ws/*"]`). Only API calls and WebSocket traffic wake the Worker and Durable Object.
+Static requests bypass the Worker (`run_worker_first: ["/api/*", "/ws/*"]`). Only API calls and WebSocket mutations wake the Worker and Durable Object.
 
 ## 2. Live Room & Messaging Flow
 
@@ -62,7 +74,7 @@ sequenceDiagram
   R-->>L: interim
 
   H->>R: publish (final segment with ID)
-  R->>R: Deduplicate & store in SQLite (max 200 rows)
+  R->>R: O(log N) dedup & trim in SQLite (max 200 rows)
   R-->>L: segment
 
   H->>R: end or clear
@@ -71,76 +83,81 @@ sequenceDiagram
 ```
 
 - **Auth without URL secrets:** Host tokens are SHA-256 hashed (`gnt-v1:<roomId>:<passcode>`) and sent in `Sec-WebSocket-Protocol`, never query parameters.
-- **Keepalive & reconnect:** Clients ping every 25 s and reconnect with exponential backoff (up to 10 s).
-- **Idempotent publishing:** Segments are deduplicated by client `id` and assigned monotonic `seq` numbers.
+- **Zero-cost keepalive & reconnect:** Clients send exact `PING_FRAME` every 25 s; `setWebSocketAutoResponse` replies `PONG_FRAME` at the edge without waking the DO from hibernation.
+- **Idempotent publishing:** Segments are deduplicated via indexed `WHERE id = ?` lookup, trimmed with `DELETE FROM segments WHERE seq <= ?`, and alarm updates are throttled (5 min).
 
-## 3. On-Device AI Pipeline
+## 3. Sermon Audio & AI Pipeline
 
-All AI models download from Hugging Face once and stay cached in browser storage (`env.useBrowserCache = true`).
+All browser AI models download from Hugging Face once and stay cached in browser storage (`env.useBrowserCache = true`).
 
 ```mermaid
 flowchart TD
-  subgraph Capture["1. Speech Input (Host)"]
-    Mic["Microphone -> AudioWorklet (16 kHz, 100 ms PCM)"]
-    VAD["RMS Voice Activity Detection (300 ms pre-roll, 700 ms silence, 7 s max)"]
-    Whisper["Whisper (base / tiny, explicit source lang) via WebGPU (fp32/q4) or WASM (q8)"]
-    WebSpeech["Optional Web Speech API (source BCP-47 from registry)"]
-    Typed["Manual Text Input"]
-    Mic --> VAD --> Whisper
+  subgraph Capture["1. Sanctuary Speech Capture (Host)"]
+    Mic["Mic / USB Soundboard (optional Raw Audio mode)"]
+    HPF["AudioContext 16 kHz + 85 Hz High-Pass Filter"]
+    Worklet["AudioWorklet (512-sample / 32 ms PCM frames)"]
+    Silero["Silero VAD Worker (ONNX WASM, RMS fallback)"]
+    Chunker["Sermon Chunker: 900 ms hang · 6.5 s soft-pause · 14 s cap (350 ms overlap)"]
+    Mic --> HPF --> Worklet --> Silero --> Chunker
   end
 
-  subgraph Translate["2. Translation (Host)"]
-    Direction["Direction (currently KO->EN default, toggleable to EN->KO)"]
-    Chrome["Chrome Built-in Translator (preloads default pair, lazy others)"]
-    NLLB["Fallback: NLLB-200 distilled 600M (WASM q8)"]
-    Direction --> Chrome
-    Chrome -. "If unavailable or fails" .-> NLLB
+  subgraph STT["2. Speech Recognition & Cleanup"]
+    Whisper["Browser Whisper (large-v3-turbo WebGPU / base / tiny) + anti-loop"]
+    RemoteSTT["Optional Local (/v1/audio/transcriptions) or Cloud (/api/ai/transcribe)"]
+    Cleanup["cleanTranscriptText + trimBoundaryOverlap"]
+    Chunker --> Whisper --> Cleanup
+    Chunker -. "Optional + Auto Fallback" .-> RemoteSTT --> Cleanup
   end
 
-  subgraph Playback["3. Audio Output (Listener, Optional)"]
+  subgraph Translate["3. Sermon Translation"]
+    Chrome["Browser: Chrome Built-in Translator -> NLLB-200 (WASM q8)"]
+    RemoteLLM["Optional Local/Cloud LLM (pastoral prompt, 3-seg context, glossary)"]
+    Cleanup --> Chrome
+    Cleanup -. "Optional + Auto Fallback" .-> RemoteLLM
+  end
+
+  subgraph Playback["4. Audio Output (Listener, Optional)"]
     Queue["Playback Queue (max 2 queued, drops oldest when behind)"]
     Native["Device SpeechSynthesis (instant)"]
-    Neural["Opt-in: Supertonic 2 ONNX (F1 / M1, WebGPU or WASM)"]
+    Neural["Opt-in: Supertonic 2 ONNX (where supported by registry)"]
     Queue --> Native
     Queue --> Neural
   end
 
-  Whisper --> Direction
-  WebSpeech --> Direction
-  Typed --> Direction
   Chrome --> Relay["WebSocket JSON Relay"]
-  NLLB --> Relay
+  RemoteLLM --> Relay
   Relay --> Queue
 ```
 
 ## 4. Routes & Key Constraints
 
-| Surface        | Route / Endpoint         | Purpose                                                                           |
-| -------------- | ------------------------ | --------------------------------------------------------------------------------- |
-| Landing & Join | `/`                      | Preset service buttons with collapsible manual room-code entry                    |
-| Listener view  | `/r/:roomId`             | Live transcript, wake lock, export, optional TTS                                  |
-| Host console   | `/host`, `/host/:roomId` | Room/passcode, Start/End Service, mic selector, AI controls, text input, QR modal |
-| Health check   | `GET /api/health`        | Returns `{ ok: true }`                                                            |
-| Claim room     | `POST /api/rooms`        | Validates room/passcode and returns `tokenHash`                                   |
-| Live relay     | `WS /ws/:roomId`         | Hibernating WebSocket (`?role=host` for booth)                                    |
+| Surface        | Route / Endpoint         | Purpose                                                                               |
+| -------------- | ------------------------ | ------------------------------------------------------------------------------------- |
+| Landing & Join | `/`                      | Preset service buttons with collapsible manual room-code entry                        |
+| Listener view  | `/r/:roomId`             | Live transcript, wake lock, export, optional TTS                                      |
+| Host console   | `/host`, `/host/:roomId` | Room/passcode, Start/End Service, mic/raw audio, AI mode, glossary, QR modal          |
+| Health check   | `GET /api/health`        | Returns `{ ok: true }`                                                                |
+| Claim room     | `POST /api/rooms`        | Validates room/passcode and returns `tokenHash`                                       |
+| AI config      | `GET /api/ai/config`     | Non-secret Cloud Backup availability and default models                               |
+| Cloud STT      | `POST /api/ai/transcribe`| Host-authenticated OpenAI-compatible STT proxy (4 MB limit, SSRF allowlist)           |
+| Cloud LLM      | `POST /api/ai/translate` | Host-authenticated sermon translation proxy (16 KB limit, SSRF allowlist)             |
+| Live relay     | `WS /ws/:roomId`         | Hibernating WebSocket (`?role=host` for booth)                                        |
 
 - **Room IDs:** 2–32 lowercase letters, numbers, or hyphens.
-- **Bounds:** `16 KB` max WebSocket frame, `2,000` chars max per text field, `4 KB` max claim body, `128` chars max passcode.
-- **Global protection:** Setting the optional `HOST_PASSCODE` Worker secret restricts room creation to booth operators (compared in constant time).
-- **Retention:** Up to `200` recent segments per room; rooms auto-expire after `2 hours` of inactivity (active host sockets prevent mid-service resets; reclaiming an expired room closes stale host sockets with code `4001`).
-- **Header controls:** **Join** / **Host** route navigation, persistent light/dark theme toggle (defaults to OS preference, pre-paint `data-theme` script prevents flash), an Info & Licenses modal (on-device processing note and attributions), and a Settings dropdown for UI language (`English` / `한국어`).
-- **Language registry:** `SUPPORTED_LANGUAGES` in `src/shared/protocol.ts` centralizes BCP-47, Whisper, and NLLB-200 codes (currently `ko` and `en`).
-- **Offline shell:** Service worker (`gnt-shell-v6`) caches the app shell, manifest, and icons, preserves `transformers-cache` across updates, and fetches unhashed worker scripts (`/ai-worker.js`, `/pcm-worklet.js`, `/manifest.webmanifest`) network-first.
+- **Bounds:** `16 KB` max WebSocket frame, `2,000` chars max per text/glossary field, `4 KB` max claim body, `128` chars max passcode, `4 MB` max cloud STT upload.
+- **Cloud Backup security:** `CLOUD_AI_API_KEY` only activates when `HOST_PASSCODE` is also configured on the Worker. Host-entered BYOK keys live only in `sessionStorage` and are never stored server-side. Upstream URLs are restricted to allowlisted hosts (`api.openai.com`, `api.groq.com`, `generativelanguage.googleapis.com`, `openrouter.ai`) or exact origin match with `CLOUD_AI_BASE_URL`.
+- **Multi-language scaling:** `SUPPORTED_LANGUAGES` in `src/shared/protocol.ts` is the single registry for language names, BCP-47, Whisper, NLLB-200, Supertonic 2 support, and hallucination filters. `UiLang` (`en` / `ko`) is decoupled from translation `Lang`; adding a 3rd language automatically switches Host direction controls to source/target dropdowns.
+- **Offline shell & WASM:** Build emits content-hashed worker/worklet/shared chunks (`ai.worker-[hash].js`, `vad.worker-[hash].js`, `pcm-worklet-[hash].js`, `chunk-[hash].js`) and auto-versions `gnt-shell-<hash>` in `sw.js`. `public/_headers` sends `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `COOP: same-origin` / `COEP: credentialless` for multi-threaded WASM.
 
 ## 5. Project Structure
 
-| Path                  | Responsibility                                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------ |
-| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `QrCode`, `TranscriptFeed`)                |
-| `src/client/lib/`     | Audio/VAD, translator facade, TTS queue, WebSocket client, i18n, wake lock                 |
-| `src/client/workers/` | On-device AI Web Worker (`ai.worker.ts`) and PCM `AudioWorklet` (`pcm-worklet.ts`)         |
-| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                 |
-| `src/shared/`         | Shared protocol validation, hashing, export formatter, and room state logic                |
-| `scripts/`            | Pure Bun build (`build.ts`) and local watch server (`dev.ts`)                              |
-| `test/`               | Unit and router tests run with `bun test`                                                  |
-| `public/`             | SVG/PNG icons, PWA `manifest.webmanifest`, and `_headers` (`Referrer-Policy: no-referrer`) |
+| Path                  | Responsibility                                                                                             |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `QrCode`, `TranscriptFeed`)                                |
+| `src/client/lib/`     | Audio/Silero chunker, priority AI client, `host-ai.ts` (settings/WAV/remote/pipeline), TTS, WS, i18n       |
+| `src/client/workers/` | AI Web Worker (`ai.worker.ts`), Silero VAD worker (`vad.worker.ts`), PCM `AudioWorklet` (`pcm-worklet.ts`) |
+| `src/worker/`         | Worker router (`index.ts`), `TranslationRoom` DO (`room.ts`), Cloud AI proxy (`ai-proxy.ts`)               |
+| `src/shared/`         | Language registry/protocol (`protocol.ts`), sermon AI prompts/validators (`ai.ts`), `room-state.ts`        |
+| `scripts/`            | Pure Bun build (`build.ts`) with hashed workers/SW cache and local watch server (`dev.ts`)                 |
+| `test/`               | Protocol, room state, AI pipeline, and Worker/DO/proxy tests run with `bun test`                           |
+| `public/`             | SVG/PNG icons, PWA `manifest.webmanifest`, and `_headers` (`COOP`/`COEP`, `immutable`, `no-referrer`)      |

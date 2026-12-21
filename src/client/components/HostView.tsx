@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  CLOUD_PROVIDERS,
+  type CloudProviderId,
+  cleanTranscriptText,
+} from "../../shared/ai.ts";
+import {
   DEFAULT_DIRECTION,
   DEFAULT_ROOM_ID,
+  type Direction,
+  LANGUAGE_CODES,
+  type Lang,
+  MAX_GLOSSARY_LENGTH,
   MAX_PASSCODE_LENGTH,
   MAX_SEGMENTS,
   MAX_TEXT_LENGTH,
   PRESET_ROOMS,
-  type Direction,
+  SUPPORTED_LANGUAGES,
   type TranscriptSegment,
+  formatDirectionLabel,
   generateRoomId,
   normalizeRoomId,
   resolveDirection,
@@ -19,15 +29,32 @@ import {
   WebSpeechCapture,
   isWebSpeechSupported,
   listAudioInputs,
+  preloadVad,
 } from "../lib/audio-capture.ts";
+import {
+  type AiMode,
+  type BrowserSttEngine,
+  type CloudServerConfig,
+  type FallbackEvent,
+  type HostAiSettings,
+  HostSpeechPipeline,
+  type StageOverride,
+  WHISPER_LARGE_TURBO_MODEL,
+  fetchCloudConfig,
+  loadCloudByokKey,
+  loadHostAiSettings,
+  resolveEffectiveEngines,
+  saveCloudByokKey,
+  saveHostAiSettings,
+  shouldEnableInterim,
+  testLocalEndpoint,
+} from "../lib/host-ai.ts";
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
-import { type TranslatorBackend, translator } from "../lib/translator.ts";
+import { translator } from "../lib/translator.ts";
 import type { WhisperModelId } from "../workers/ai.worker.ts";
 import { QrCode } from "./QrCode.tsx";
 import { type InterimCaption, TranscriptFeed } from "./TranscriptFeed.tsx";
-
-type SttEngine = "whisper" | "webspeech";
 
 interface HostViewProps {
   initialRoomId: string;
@@ -60,6 +87,11 @@ function saveStoredToken(roomId: string, tokenHash: string): void {
   }
 }
 
+function whisperShortLabel(modelId: WhisperModelId): string {
+  if (modelId === WHISPER_LARGE_TURBO_MODEL) return "Whisper Turbo";
+  return modelId.endsWith("tiny") ? "Whisper Tiny" : "Whisper Base";
+}
+
 export function HostView({
   initialRoomId,
   strings,
@@ -78,24 +110,37 @@ export function HostView({
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [interim, setInterim] = useState<InterimCaption | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<FallbackEvent | null>(
+    null,
+  );
 
   const [devices, setDevices] = useState<AudioInputDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [micActive, setMicActive] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
 
-  const [sttEngine, setSttEngine] = useState<SttEngine>("whisper");
-  const [whisperModel, setWhisperModel] = useState<WhisperModelId>(
-    "onnx-community/whisper-base",
+  const [aiSettings, setAiSettings] =
+    useState<HostAiSettings>(loadHostAiSettings);
+  const [byokKey, setByokKey] = useState<string>(loadCloudByokKey);
+  const [webgpuAvailable, setWebgpuAvailable] = useState<boolean | null>(null);
+  const [cloudConfig, setCloudConfig] = useState<CloudServerConfig | null>(
+    null,
   );
+  const [localTestStatus, setLocalTestStatus] = useState<{
+    target: "stt" | "translate";
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
   const [direction, setDirection] = useState<Direction>(DEFAULT_DIRECTION);
   const [textInput, setTextInput] = useState("");
   const [sendingText, setSendingText] = useState(false);
 
   const [modelsReady, setModelsReady] = useState(false);
   const [preloadStatus, setPreloadStatus] = useState<string | null>(null);
-  const [translatorBackend, setTranslatorBackend] =
-    useState<TranslatorBackend | null>(null);
+  const [activeBackendLabel, setActiveBackendLabel] = useState<string | null>(
+    null,
+  );
 
   const [showQr, setShowQr] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -104,21 +149,100 @@ export function HostView({
   const vadRef = useRef<VadAudioCapture | null>(null);
   const webSpeechRef = useRef<WebSpeechCapture | null>(null);
   const directionRef = useRef<Direction>(direction);
-  const whisperModelRef = useRef<WhisperModelId>(whisperModel);
-  const queueRef = useRef<Promise<void>>(Promise.resolve());
-  const interimBusyRef = useRef(false);
+  const aiSettingsRef = useRef<HostAiSettings>(aiSettings);
+  const authSessionRef = useRef<AuthSession | null>(authSession);
+  const byokKeyRef = useRef<string>(byokKey);
+  const webgpuRef = useRef<boolean>(false);
+  const offlineErrorRef = useRef(strings.offlineError);
+  const pipelineRef = useRef<HostSpeechPipeline | null>(null);
   const pendingStartRef = useRef(false);
   const startingMicRef = useRef(false);
   const micGenRef = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
 
   directionRef.current = direction;
-  whisperModelRef.current = whisperModel;
+  aiSettingsRef.current = aiSettings;
+  authSessionRef.current = authSession;
+  byokKeyRef.current = byokKey;
+  webgpuRef.current = webgpuAvailable === true;
+  offlineErrorRef.current = strings.offlineError;
+
+  if (!pipelineRef.current) {
+    pipelineRef.current = new HostSpeechPipeline({
+      getSettings: () => aiSettingsRef.current,
+      getAuth: () => authSessionRef.current,
+      getByokKey: () => byokKeyRef.current,
+      hasWebGpu: () => webgpuRef.current,
+      onPublish: (result) => {
+        setActiveBackendLabel(result.backendLabel);
+        const sent =
+          roomClientRef.current?.send({
+            type: "publish",
+            id: crypto.randomUUID(),
+            srcLang: result.srcLang,
+            tgtLang: result.tgtLang,
+            sourceText: result.sourceText,
+            translatedText: result.translatedText,
+            ts: Date.now(),
+          }) ?? false;
+        if (!sent) {
+          setError(offlineErrorRef.current);
+        }
+      },
+      onFallback: (event) => setFallbackNotice(event),
+      onError: (message) => setError(message),
+    });
+  }
 
   const normalizedRoomInput = normalizeRoomId(roomInput);
   const activeRoomId =
     authSession?.roomId ?? normalizedRoomInput ?? DEFAULT_ROOM_ID;
   const listenerUrl = `${location.origin}/r/${activeRoomId}`;
+  const effective = resolveEffectiveEngines(aiSettings);
+
+  function updateAiSettings(patch: Partial<HostAiSettings>): void {
+    setAiSettings((prev) => ({ ...prev, ...patch }));
+  }
+
+  useEffect(() => {
+    saveHostAiSettings(aiSettings);
+    vadRef.current?.setInterimEnabled(shouldEnableInterim(aiSettings));
+  }, [aiSettings]);
+
+  useEffect(() => {
+    saveCloudByokKey(byokKey);
+  }, [byokKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void aiClient
+      .getCapabilities()
+      .then((caps) => {
+        if (!cancelled) setWebgpuAvailable(caps.webgpu);
+      })
+      .catch(() => {
+        if (!cancelled) setWebgpuAvailable(false);
+      });
+    void fetchCloudConfig().then((cfg) => {
+      if (cancelled) return;
+      setCloudConfig(cfg);
+      if (!cfg.serverCloudEnabled) {
+        setAiSettings((prev) =>
+          prev.cloudProvider === "server"
+            ? {
+                ...prev,
+                cloudProvider: "openai",
+                cloudSttModel: CLOUD_PROVIDERS.openai.sttModel,
+                cloudTranslateModel: CLOUD_PROVIDERS.openai.translateModel,
+              }
+            : prev,
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const refreshDevices = () => {
@@ -163,6 +287,7 @@ export function HostView({
   }, []);
 
   useEffect(() => {
+    pipelineRef.current?.resetContext();
     if (!authSession) {
       setConnState("closed");
       setLive(false);
@@ -188,12 +313,14 @@ export function HostView({
             setLive(msg.live);
             setListenerCount(msg.listenerCount);
             setSegments(msg.segments);
+            pipelineRef.current?.seedContext(msg.segments);
             break;
           case "status":
             setLive(msg.live);
             if (!msg.live) {
               stopMic();
               setInterim(null);
+              pipelineRef.current?.resetContext();
             }
             break;
           case "segment":
@@ -211,6 +338,7 @@ export function HostView({
           case "cleared":
             setSegments([]);
             setInterim(null);
+            pipelineRef.current?.resetContext();
             break;
           case "error":
             setError(msg.message);
@@ -238,47 +366,25 @@ export function HostView({
     });
   }, []);
 
-  async function translateAndPublish(
-    rawText: string,
-    expectedMicGen?: number,
-  ): Promise<boolean> {
-    const text = rawText.trim().slice(0, MAX_TEXT_LENGTH);
-    if (!text) return false;
-    const { srcLang, tgtLang } = resolveDirection(directionRef.current);
-    const { text: translatedText, backend } = await translator.translate(
-      text,
-      srcLang,
-      tgtLang,
-    );
-    if (expectedMicGen !== undefined && expectedMicGen !== micGenRef.current) {
-      return false;
-    }
-    setTranslatorBackend(backend);
-    const sent =
-      roomClientRef.current?.send({
-        type: "publish",
-        id: crypto.randomUUID(),
-        srcLang,
-        tgtLang,
-        sourceText: text,
-        translatedText: translatedText.slice(0, MAX_TEXT_LENGTH),
-        ts: Date.now(),
-      }) ?? false;
-    if (!sent) {
-      setError(strings.offlineError);
-    }
-    return sent;
-  }
-
   async function handlePreloadModels(): Promise<void> {
     setError(null);
     setPreloadStatus(strings.downloading);
     try {
-      await aiClient.loadStt(whisperModel);
+      await preloadVad((percent) => setPreloadStatus(`Silero VAD: ${percent}%`));
+      if (aiSettings.browserSttEngine === "whisper") {
+        const modelToLoad =
+          aiSettings.whisperModel === WHISPER_LARGE_TURBO_MODEL &&
+          webgpuAvailable === false
+            ? "onnx-community/whisper-base"
+            : aiSettings.whisperModel;
+        await aiClient.loadStt(modelToLoad);
+      }
       const backend = await translator.preload((percent) => {
         setPreloadStatus(`Translator: ${percent}%`);
       }, directionRef.current);
-      setTranslatorBackend(backend);
+      setActiveBackendLabel(
+        backend === "chrome-builtin" ? "Chrome Built-in" : "NLLB-200",
+      );
       setModelsReady(true);
       setPreloadStatus(null);
     } catch (err) {
@@ -287,12 +393,25 @@ export function HostView({
     }
   }
 
+  async function handleTestLocal(target: "stt" | "translate"): Promise<void> {
+    const url =
+      target === "stt" ? aiSettings.localSttUrl : aiSettings.localTranslateUrl;
+    setLocalTestStatus({ target, ok: true, message: "…" });
+    const result = await testLocalEndpoint(url);
+    setLocalTestStatus({ target, ...result });
+  }
+
   async function startMic(): Promise<void> {
     if (startingMicRef.current || micActive) return;
     startingMicRef.current = true;
     const gen = ++micGenRef.current;
     setError(null);
-    if (sttEngine === "webspeech") {
+
+    const { stt } = resolveEffectiveEngines(aiSettingsRef.current);
+    if (
+      stt === "browser" &&
+      aiSettingsRef.current.browserSttEngine === "webspeech"
+    ) {
       try {
         if (!isWebSpeechSupported()) {
           setError(strings.hostErrorWebSpeech);
@@ -305,24 +424,23 @@ export function HostView({
           onInterim: (text) => {
             if (gen !== micGenRef.current) return;
             const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+            const cleaned = cleanTranscriptText(text, srcLang);
+            if (!cleaned) return;
             const caption: InterimCaption = {
               srcLang,
               tgtLang,
-              sourceText: text,
+              sourceText: cleaned,
               translatedText: "",
             };
             setInterim(caption);
             roomClientRef.current?.send({ type: "interim", ...caption });
           },
           onFinal: (text) => {
-            queueRef.current = queueRef.current
-              .then(async () => {
-                if (gen !== micGenRef.current) return;
-                await translateAndPublish(text, gen);
-              })
-              .catch((err: unknown) => {
-                setError(err instanceof Error ? err.message : String(err));
-              });
+            pipelineRef.current?.enqueueText(
+              text,
+              directionRef.current,
+              () => gen === micGenRef.current,
+            );
           },
           onError: (message) => setError(`Speech: ${message}`),
         });
@@ -340,21 +458,29 @@ export function HostView({
       vadRef.current = capture;
       await capture.start({
         deviceId: selectedDeviceId || undefined,
+        rawAudio: aiSettingsRef.current.rawAudio,
+        enableInterim: shouldEnableInterim(aiSettingsRef.current),
         onLevel: setMicLevel,
         onInterim: (audio) => {
-          if (interimBusyRef.current || gen !== micGenRef.current) return;
-          interimBusyRef.current = true;
+          if (
+            gen !== micGenRef.current ||
+            !shouldEnableInterim(aiSettingsRef.current)
+          ) {
+            return;
+          }
+          const modelId = aiSettingsRef.current.whisperModel;
+          const activeDir = directionRef.current;
           void aiClient
-            .transcribe(whisperModelRef.current, audio, directionRef.current)
+            .transcribeInterim(modelId, audio, activeDir)
             .then(({ text }) => {
               if (!text || gen !== micGenRef.current) return;
-              const { srcLang, tgtLang } = resolveDirection(
-                directionRef.current,
-              );
+              const { srcLang, tgtLang } = resolveDirection(activeDir);
+              const cleaned = cleanTranscriptText(text, srcLang);
+              if (!cleaned) return;
               const caption: InterimCaption = {
                 srcLang,
                 tgtLang,
-                sourceText: text,
+                sourceText: cleaned,
                 translatedText: "",
               };
               setInterim(caption);
@@ -362,30 +488,17 @@ export function HostView({
             })
             .catch(() => {
               // Skip transient interim errors without interrupting live speech.
-            })
-            .finally(() => {
-              interimBusyRef.current = false;
             });
         },
         onUtterance: (audio) => {
-          queueRef.current = queueRef.current
-            .then(async () => {
-              if (gen !== micGenRef.current) return;
-              const { text } = await aiClient.transcribe(
-                whisperModelRef.current,
-                audio,
-                directionRef.current,
-              );
-              if (!text || gen !== micGenRef.current) return;
-              await translateAndPublish(text, gen);
-            })
-            .catch((err: unknown) => {
-              setError(err instanceof Error ? err.message : String(err));
-            });
+          pipelineRef.current?.enqueueAudio(
+            audio,
+            directionRef.current,
+            () => gen === micGenRef.current,
+          );
         },
       });
       if (gen !== micGenRef.current) return;
-      // Re-enumerate devices after permission grant so USB mixer labels appear.
       void listAudioInputs().then(setDevices);
       setMicActive(true);
     } catch {
@@ -410,18 +523,14 @@ export function HostView({
   async function handleSendText(event: React.FormEvent): Promise<void> {
     event.preventDefault();
     const text = textInput.trim();
-    if (!text || sendingText) return;
+    if (!text || sendingText || !pipelineRef.current) return;
     setSendingText(true);
     setError(null);
     try {
-      let sent = false;
-      const task = queueRef.current.then(async () => {
-        sent = await translateAndPublish(text);
-      });
-      queueRef.current = task.catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : String(err));
-      });
-      await task;
+      const sent = await pipelineRef.current.sendManualText(
+        text,
+        directionRef.current,
+      );
       if (sent) {
         setTextInput("");
       }
@@ -491,6 +600,7 @@ export function HostView({
     pendingStartRef.current = false;
     stopMic();
     setInterim(null);
+    pipelineRef.current?.resetContext();
     roomClientRef.current?.send({ type: "end" });
   }
 
@@ -506,6 +616,26 @@ export function HostView({
       pendingStartRef.current = false;
       setAuthSession(null);
     }
+  }
+
+  function handleCloudProviderChange(next: CloudProviderId): void {
+    if (next === "server") {
+      updateAiSettings({
+        cloudProvider: "server",
+        cloudSttModel:
+          cloudConfig?.defaultSttModel ?? CLOUD_PROVIDERS.openai.sttModel,
+        cloudTranslateModel:
+          cloudConfig?.defaultTranslateModel ??
+          CLOUD_PROVIDERS.openai.translateModel,
+      });
+      return;
+    }
+    const preset = CLOUD_PROVIDERS[next];
+    updateAiSettings({
+      cloudProvider: next,
+      cloudSttModel: preset.sttModel,
+      cloudTranslateModel: preset.translateModel,
+    });
   }
 
   async function handleCopyLink(): Promise<void> {
@@ -541,22 +671,93 @@ export function HostView({
   const activeMicLabel =
     devices.find((device) => device.deviceId === selectedDeviceId)?.label ||
     strings.defaultMic;
-  const sttShortLabel =
-    sttEngine === "whisper"
-      ? whisperModel.endsWith("tiny")
-        ? "Whisper Tiny"
-        : "Whisper Base"
-      : "Web Speech";
-  const backendEngineName = translatorBackend
-    ? translatorBackend === "chrome-builtin"
-      ? "Chrome Built-in"
-      : "NLLB-200"
-    : null;
-  const backendLabel =
-    backendEngineName ?? (modelsReady ? strings.modelsReady : null);
-  const audioAiSummary = [activeMicLabel, sttShortLabel, backendLabel]
+  const modeSummaryLabel =
+    aiSettings.mode === "local"
+      ? strings.aiModeLocal
+      : aiSettings.mode === "cloud"
+        ? strings.aiModeCloud
+        : aiSettings.browserSttEngine === "whisper"
+          ? whisperShortLabel(aiSettings.whisperModel)
+          : "Web Speech";
+  const audioAiSummary = [
+    activeMicLabel,
+    modeSummaryLabel,
+    activeBackendLabel ?? (modelsReady ? strings.modelsReady : null),
+  ]
     .filter(Boolean)
     .join(" · ");
+
+  const usesBrowserControls =
+    effective.stt === "browser" || effective.translate === "browser";
+  const usesLocalControls =
+    effective.stt === "local" || effective.translate === "local";
+  const usesCloudControls =
+    effective.stt === "cloud" || effective.translate === "cloud";
+
+  const { srcLang: dirSrc, tgtLang: dirTgt } = resolveDirection(direction);
+  const directionControl =
+    LANGUAGE_CODES.length === 2 ? (
+      <div className="segmented dir-switch">
+        {([
+          [LANGUAGE_CODES[1], LANGUAGE_CODES[0]],
+          [LANGUAGE_CODES[0], LANGUAGE_CODES[1]],
+        ] as Array<[Lang, Lang]>).map(([src, tgt]) => {
+          const dir = `${src}-${tgt}` as Direction;
+          return (
+            <button
+              key={dir}
+              type="button"
+              className={direction === dir ? "seg-btn seg-active" : "seg-btn"}
+              aria-pressed={direction === dir}
+              onClick={() => setDirection(dir)}
+            >
+              {formatDirectionLabel(src, tgt)}
+            </button>
+          );
+        })}
+      </div>
+    ) : (
+      <div className="dir-select-row">
+        <select
+          aria-label={strings.sourceLangLabel}
+          value={dirSrc}
+          onChange={(event) => {
+            const nextSrc = event.target.value as Lang;
+            const nextTgt = nextSrc === dirTgt ? dirSrc : dirTgt;
+            setDirection(`${nextSrc}-${nextTgt}` as Direction);
+          }}
+        >
+          {LANGUAGE_CODES.map((code) => (
+            <option key={code} value={code}>
+              {SUPPORTED_LANGUAGES[code].nativeName}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="btn-chip"
+          aria-label={strings.swapDirection}
+          onClick={() => setDirection(`${dirTgt}-${dirSrc}` as Direction)}
+        >
+          ⇄
+        </button>
+        <select
+          aria-label={strings.targetLangLabel}
+          value={dirTgt}
+          onChange={(event) => {
+            const nextTgt = event.target.value as Lang;
+            const nextSrc = nextTgt === dirSrc ? dirTgt : dirSrc;
+            setDirection(`${nextSrc}-${nextTgt}` as Direction);
+          }}
+        >
+          {LANGUAGE_CODES.map((code) => (
+            <option key={code} value={code}>
+              {SUPPORTED_LANGUAGES[code].nativeName}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
 
   const audioAiFields = (
     <div className="audio-ai-fields">
@@ -577,58 +778,342 @@ export function HostView({
         </select>
       </div>
 
-      <div className="field-row">
-        <label htmlFor="stt-select">{strings.sttEngine}</label>
-        <select
-          id="stt-select"
-          value={sttEngine}
+      <label className="checkbox-row" htmlFor="raw-audio-toggle">
+        <input
+          id="raw-audio-toggle"
+          type="checkbox"
+          checked={aiSettings.rawAudio}
           disabled={micActive}
-          onChange={(event) => setSttEngine(event.target.value as SttEngine)}
-        >
-          <option value="whisper">{strings.sttWhisper}</option>
-          <option value="webspeech">{strings.sttWebSpeech}</option>
-        </select>
+          onChange={(event) =>
+            updateAiSettings({ rawAudio: event.target.checked })
+          }
+        />
+        <span>{strings.rawAudioLabel}</span>
+      </label>
+      <p className="hint-text">{strings.rawAudioHint}</p>
+
+      <div className="field-row">
+        <span className="field-label">{strings.aiModeLabel}</span>
+        <div className="segmented mode-switch">
+          {(
+            [
+              ["browser", strings.aiModeBrowser],
+              ["local", strings.aiModeLocal],
+              ["cloud", strings.aiModeCloud],
+            ] as Array<[AiMode, string]>
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={
+                aiSettings.mode === mode ? "seg-btn seg-active" : "seg-btn"
+              }
+              aria-pressed={aiSettings.mode === mode}
+              onClick={() => {
+                setFallbackNotice(null);
+                updateAiSettings({ mode });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {sttEngine === "whisper" ? (
-        <div className="field-row">
-          <label htmlFor="model-select">{strings.whisperModel}</label>
-          <select
-            id="model-select"
-            value={whisperModel}
-            disabled={micActive}
-            onChange={(event) => {
-              const next = event.target.value as WhisperModelId;
-              setWhisperModel(next);
-              setModelsReady(false);
-            }}
-          >
-            <option value="onnx-community/whisper-base">
-              Whisper Base (~150 MB)
-            </option>
-            <option value="onnx-community/whisper-tiny">
-              Whisper Tiny (~75 MB)
-            </option>
-          </select>
+      {usesBrowserControls ? (
+        <div className="mode-panel">
+          <div className="field-row">
+            <label htmlFor="stt-select">{strings.sttEngine}</label>
+            <select
+              id="stt-select"
+              value={aiSettings.browserSttEngine}
+              disabled={micActive}
+              onChange={(event) =>
+                updateAiSettings({
+                  browserSttEngine: event.target.value as BrowserSttEngine,
+                })
+              }
+            >
+              <option value="whisper">{strings.sttWhisper}</option>
+              <option value="webspeech">{strings.sttWebSpeech}</option>
+            </select>
+          </div>
+
+          {aiSettings.browserSttEngine === "whisper" ? (
+            <>
+              <div className="field-row">
+                <label htmlFor="model-select">{strings.whisperModel}</label>
+                <select
+                  id="model-select"
+                  value={aiSettings.whisperModel}
+                  disabled={micActive}
+                  onChange={(event) => {
+                    updateAiSettings({
+                      whisperModel: event.target.value as WhisperModelId,
+                    });
+                    setModelsReady(false);
+                  }}
+                >
+                  <option value="onnx-community/whisper-base">
+                    Whisper Base (~150 MB)
+                  </option>
+                  <option
+                    value={WHISPER_LARGE_TURBO_MODEL}
+                    disabled={webgpuAvailable === false}
+                  >
+                    Whisper Large-v3 Turbo (~600 MB · Best Korean · WebGPU)
+                  </option>
+                  <option value="onnx-community/whisper-tiny">
+                    Whisper Tiny (~75 MB)
+                  </option>
+                </select>
+              </div>
+              {webgpuAvailable === false ? (
+                <p className="hint-text">{strings.webGpuRequiredHint}</p>
+              ) : null}
+            </>
+          ) : null}
+
+          <div className="preload-row">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => void handlePreloadModels()}
+              disabled={preloadStatus !== null}
+            >
+              {preloadStatus ??
+                (modelsReady
+                  ? `✓ ${strings.modelsReady}`
+                  : strings.preloadModels)}
+            </button>
+            {activeBackendLabel ? (
+              <span className="pill-meta">
+                {strings.translatorEngine}: {activeBackendLabel}
+              </span>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
-      <div className="preload-row">
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => void handlePreloadModels()}
-          disabled={preloadStatus !== null}
-        >
-          {preloadStatus ??
-            (modelsReady ? `✓ ${strings.modelsReady}` : strings.preloadModels)}
-        </button>
-        {backendEngineName ? (
-          <span className="pill-meta">
-            {strings.translatorEngine}: {backendEngineName}
+      {usesLocalControls ? (
+        <div className="mode-panel">
+          <div className="field-row">
+            <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
+            <div className="input-with-btn">
+              <input
+                id="local-stt-url"
+                type="text"
+                value={aiSettings.localSttUrl}
+                onChange={(event) =>
+                  updateAiSettings({ localSttUrl: event.target.value })
+                }
+                autoCapitalize="none"
+                autoCorrect="off"
+              />
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => void handleTestLocal("stt")}
+              >
+                {strings.testConnection}
+              </button>
+            </div>
+          </div>
+          <div className="field-row">
+            <label htmlFor="local-stt-model">{strings.localSttModel}</label>
+            <input
+              id="local-stt-model"
+              type="text"
+              value={aiSettings.localSttModel}
+              onChange={(event) =>
+                updateAiSettings({ localSttModel: event.target.value })
+              }
+              autoCapitalize="none"
+              autoCorrect="off"
+            />
+          </div>
+          <div className="field-row">
+            <label htmlFor="local-translate-url">
+              {strings.localTranslateUrl}
+            </label>
+            <div className="input-with-btn">
+              <input
+                id="local-translate-url"
+                type="text"
+                value={aiSettings.localTranslateUrl}
+                onChange={(event) =>
+                  updateAiSettings({ localTranslateUrl: event.target.value })
+                }
+                autoCapitalize="none"
+                autoCorrect="off"
+              />
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => void handleTestLocal("translate")}
+              >
+                {strings.testConnection}
+              </button>
+            </div>
+          </div>
+          <div className="field-row">
+            <label htmlFor="local-translate-model">
+              {strings.localTranslateModel}
+            </label>
+            <input
+              id="local-translate-model"
+              type="text"
+              value={aiSettings.localTranslateModel}
+              onChange={(event) =>
+                updateAiSettings({ localTranslateModel: event.target.value })
+              }
+              autoCapitalize="none"
+              autoCorrect="off"
+            />
+          </div>
+          {localTestStatus ? (
+            <p className={localTestStatus.ok ? "hint-text" : "error-text"}>
+              {localTestStatus.target === "stt" ? "STT: " : "LLM: "}
+              {localTestStatus.message}
+            </p>
+          ) : null}
+          <p className="hint-text">{strings.localSetupHint}</p>
+        </div>
+      ) : null}
+
+      {usesCloudControls ? (
+        <div className="mode-panel">
+          <div className="field-row">
+            <label htmlFor="cloud-provider">{strings.cloudProvider}</label>
+            <select
+              id="cloud-provider"
+              value={aiSettings.cloudProvider}
+              onChange={(event) =>
+                handleCloudProviderChange(event.target.value as CloudProviderId)
+              }
+            >
+              {cloudConfig?.serverCloudEnabled ? (
+                <option value="server">{strings.cloudServerOption}</option>
+              ) : null}
+              {Object.entries(CLOUD_PROVIDERS).map(([id, preset]) => (
+                <option key={id} value={id}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field-row">
+            <label htmlFor="cloud-api-key">{strings.cloudApiKey}</label>
+            <input
+              id="cloud-api-key"
+              type="password"
+              value={byokKey}
+              onChange={(event) => setByokKey(event.target.value)}
+              placeholder={
+                aiSettings.cloudProvider === "server"
+                  ? strings.cloudServerKeyHint
+                  : strings.cloudApiKeyPlaceholder
+              }
+              autoComplete="off"
+            />
+          </div>
+          <div className="field-row">
+            <label htmlFor="cloud-stt-model">{strings.cloudSttModel}</label>
+            <input
+              id="cloud-stt-model"
+              type="text"
+              value={aiSettings.cloudSttModel}
+              onChange={(event) =>
+                updateAiSettings({ cloudSttModel: event.target.value })
+              }
+              autoCapitalize="none"
+              autoCorrect="off"
+            />
+          </div>
+          <div className="field-row">
+            <label htmlFor="cloud-translate-model">
+              {strings.cloudTranslateModel}
+            </label>
+            <input
+              id="cloud-translate-model"
+              type="text"
+              value={aiSettings.cloudTranslateModel}
+              onChange={(event) =>
+                updateAiSettings({ cloudTranslateModel: event.target.value })
+              }
+              autoCapitalize="none"
+              autoCorrect="off"
+            />
+          </div>
+          {!aiSettings.cloudSttModel.trim() &&
+          aiSettings.cloudProvider !== "server" ? (
+            <p className="hint-text">{strings.cloudSttFallbackHint}</p>
+          ) : null}
+          {!authSession ? (
+            <p className="hint-text">{strings.cloudStartHint}</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <details className="nested-drawer">
+        <summary>
+          <span className="drawer-summary-title">
+            {strings.glossaryAndOverrides}
           </span>
-        ) : null}
-      </div>
+        </summary>
+        <div className="drawer-body">
+          <div className="field-row">
+            <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
+            <textarea
+              id="sermon-glossary"
+              rows={3}
+              maxLength={MAX_GLOSSARY_LENGTH}
+              value={aiSettings.glossary}
+              placeholder={strings.glossaryPlaceholder}
+              onChange={(event) =>
+                updateAiSettings({ glossary: event.target.value })
+              }
+            />
+          </div>
+          <div className="field-row">
+            <label htmlFor="stt-override">{strings.sttOverride}</label>
+            <select
+              id="stt-override"
+              value={aiSettings.sttOverride}
+              disabled={micActive}
+              onChange={(event) =>
+                updateAiSettings({
+                  sttOverride: event.target.value as StageOverride,
+                })
+              }
+            >
+              <option value="inherit">{strings.overrideInherit}</option>
+              <option value="browser">{strings.aiModeBrowser}</option>
+              <option value="local">{strings.aiModeLocal}</option>
+              <option value="cloud">{strings.aiModeCloud}</option>
+            </select>
+          </div>
+          <div className="field-row">
+            <label htmlFor="translate-override">
+              {strings.translateOverride}
+            </label>
+            <select
+              id="translate-override"
+              value={aiSettings.translateOverride}
+              onChange={(event) =>
+                updateAiSettings({
+                  translateOverride: event.target.value as StageOverride,
+                })
+              }
+            >
+              <option value="inherit">{strings.overrideInherit}</option>
+              <option value="browser">{strings.aiModeBrowser}</option>
+              <option value="local">{strings.aiModeLocal}</option>
+              <option value="cloud">{strings.aiModeCloud}</option>
+            </select>
+          </div>
+        </div>
+      </details>
     </div>
   );
 
@@ -673,6 +1158,33 @@ export function HostView({
 
       {authSession && connState === "reconnecting" ? (
         <div className="banner-warn no-print">{strings.offlineError}</div>
+      ) : null}
+      {fallbackNotice ? (
+        <div className="banner-warn banner-with-actions no-print">
+          <span>
+            {strings.fallbackNotice(
+              fallbackNotice.stage,
+              fallbackNotice.from,
+              fallbackNotice.message,
+            )}
+          </span>
+          <div className="banner-actions">
+            <button
+              type="button"
+              className="btn-chip"
+              onClick={() => setFallbackNotice(null)}
+            >
+              {strings.retry}
+            </button>
+            <button
+              type="button"
+              className="btn-chip"
+              onClick={() => setFallbackNotice(null)}
+            >
+              {strings.dismiss}
+            </button>
+          </div>
+        </div>
       ) : null}
       {error ? <div className="banner-error no-print">{error}</div> : null}
 
@@ -783,28 +1295,7 @@ export function HostView({
 
               <div className="field-row">
                 <span className="field-label">{strings.direction}</span>
-                <div className="segmented dir-switch">
-                  <button
-                    type="button"
-                    className={
-                      direction === "ko-en" ? "seg-btn seg-active" : "seg-btn"
-                    }
-                    aria-pressed={direction === "ko-en"}
-                    onClick={() => setDirection("ko-en")}
-                  >
-                    {strings.dirKoEn}
-                  </button>
-                  <button
-                    type="button"
-                    className={
-                      direction === "en-ko" ? "seg-btn seg-active" : "seg-btn"
-                    }
-                    aria-pressed={direction === "en-ko"}
-                    onClick={() => setDirection("en-ko")}
-                  >
-                    {strings.dirEnKo}
-                  </button>
-                </div>
+                {directionControl}
               </div>
             </section>
 
