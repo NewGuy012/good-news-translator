@@ -39,7 +39,7 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 3. Click **Share QR** to display or print the QR code for your congregation.
 4. Click the **Settings** icon in the top-right header to open the **Audio**, **AI**, and **Glossary** tabs (choose a microphone and **Broadcast Voice**, pick **Balanced** or **High Accuracy** or **Local Server**, and optionally add today's **Sermon topic / Scripture**), then click **Start Mic**.
 
-> **Tip:** Before service starts, open **Settings → AI** and click **Preload Models** so everything is downloaded and ready on the booth computer ahead of time.
+> **Tip:** In **Browser** mode, the AI models download and initialize automatically on the booth computer when you click **Start Service** (and stay cached for future services).
 
 ## More Details
 

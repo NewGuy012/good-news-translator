@@ -56,7 +56,6 @@ export interface Strings {
   refreshRooms: string;
   rejoinRoom: string;
   rejoinRoomButton: string;
-  deleteRoom: string;
   deleteShort: string;
   confirmDeleteRoom: (roomId: string) => string;
   roomPasscodeRequired: string;
@@ -135,7 +134,6 @@ export interface Strings {
   swapDirection: string;
   textInputPlaceholder: string;
   sendText: string;
-  preloadModels: string;
   modelsReady: string;
   translatorEngine: string;
   clearTranscript: string;
@@ -222,7 +220,6 @@ const EN: Strings = {
   refreshRooms: "Refresh",
   rejoinRoom: "Rejoin",
   rejoinRoomButton: "Rejoin Room",
-  deleteRoom: "Delete Room",
   deleteShort: "Delete",
   confirmDeleteRoom: (roomId) =>
     `Delete room /${roomId}? Listeners will be cleared and this room ID will be freed.`,
@@ -231,7 +228,7 @@ const EN: Strings = {
   roomCurrent: "Current",
   segmentsCount: (n) => `${n} lines`,
   roomHostedHint: (roomId, status, listeners) =>
-    `/${roomId} is already hosted (${status} · ${listeners} listening). Enter its passcode to rejoin or delete it.`,
+    `/${roomId} is already hosted (${status} · ${listeners} listening). Enter its passcode to rejoin it.`,
   roomUnlockedHint: (roomId) => `/${roomId} is unlocked in this browser.`,
   hostSettingsTitle: "Settings",
   hostAudioShort: "Audio",
@@ -308,7 +305,6 @@ const EN: Strings = {
   swapDirection: "Swap languages",
   textInputPlaceholder: "Type a verse or announcement to translate & send…",
   sendText: "Send",
-  preloadModels: "Preload Models",
   modelsReady: "Models Ready",
   translatorEngine: "Translator",
   clearTranscript: "Clear",
@@ -395,7 +391,6 @@ const KO: Strings = {
   refreshRooms: "새로고침",
   rejoinRoom: "다시 입장",
   rejoinRoomButton: "방 다시 입장",
-  deleteRoom: "방 삭제",
   deleteShort: "삭제",
   confirmDeleteRoom: (roomId) =>
     `/${roomId} 방을 삭제하시겠습니까? 청취자 자막이 지워지고 이 방 코드가 해제됩니다.`,
@@ -404,7 +399,7 @@ const KO: Strings = {
   roomCurrent: "현재 방",
   segmentsCount: (n) => `${n}문장`,
   roomHostedHint: (roomId, status, listeners) =>
-    `/${roomId} 방이 이미 운영 중입니다 (${status} · ${listeners}명 청취 중). 다시 입장하거나 삭제하려면 암호를 입력하세요.`,
+    `/${roomId} 방이 이미 운영 중입니다 (${status} · ${listeners}명 청취 중). 다시 입장하려면 암호를 입력하세요.`,
   roomUnlockedHint: (roomId) =>
     `/${roomId} 방이 이 브라우저에서 인증되어 있습니다.`,
   hostSettingsTitle: "설정",
@@ -483,7 +478,6 @@ const KO: Strings = {
   swapDirection: "언어 맞바꾸기",
   textInputPlaceholder: "성경 구절이나 광고를 입력해 번역 및 전송…",
   sendText: "전송",
-  preloadModels: "모델 미리 받기",
   modelsReady: "모델 준비 완료",
   translatorEngine: "번역 엔진",
   clearTranscript: "지우기",

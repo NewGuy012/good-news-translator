@@ -212,7 +212,7 @@ export function HostView({
   const [textInput, setTextInput] = useState("");
   const [sendingText, setSendingText] = useState(false);
 
-  const [modelsReady, setModelsReady] = useState(false);
+  const [preloadedKey, setPreloadedKey] = useState<string | null>(null);
   const [preloadStatus, setPreloadStatus] = useState<string | null>(null);
   const [activeBackendLabel, setActiveBackendLabel] = useState<string | null>(
     null,
@@ -243,6 +243,8 @@ export function HostView({
   const deletingRoomRef = useRef<string | null>(null);
   const passcodeInputRef = useRef<HTMLInputElement | null>(null);
   const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const preloadingRef = useRef(false);
+  const preloadedKeyRef = useRef<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   directionRef.current = direction;
@@ -542,7 +544,7 @@ export function HostView({
       label?: string;
     }) => {
       if (event.status === "ready") {
-        setPreloadStatus(null);
+        if (!preloadingRef.current) setPreloadStatus(null);
         return;
       }
       const label =
@@ -564,24 +566,56 @@ export function HostView({
     };
   }, []);
 
-  async function handlePreloadModels(): Promise<void> {
-    setError(null);
+  function isPreloadedFor(
+    settings: HostAiSettings,
+    key: string | null,
+  ): boolean {
+    const preset = settings.browserPreset;
+    return (
+      key === `${preset}:${settings.voiceEnabled ? "tts" : "no-tts"}` ||
+      (!settings.voiceEnabled && key === `${preset}:tts`)
+    );
+  }
+
+  const modelsReady = isPreloadedFor(aiSettings, preloadedKey);
+
+  async function preloadModels(): Promise<void> {
+    const settings = aiSettingsRef.current;
+    if (
+      settings.mode !== "browser" ||
+      webgpuAvailable === false ||
+      preloadingRef.current ||
+      isPreloadedFor(settings, preloadedKeyRef.current)
+    ) {
+      return;
+    }
+    const presetKey = settings.browserPreset;
+    const preset = BROWSER_PRESETS[presetKey];
+    preloadingRef.current = true;
     setPreloadStatus(strings.downloading);
     try {
-      const preset = BROWSER_PRESETS[aiSettings.browserPreset];
       await preloadVad((percent) =>
         setPreloadStatus(`Silero VAD: ${percent}%`),
       );
       await sttClient.load(preset.whisperModel);
       await translateClient.load(preset.translatorEngine);
-      if (aiSettings.voiceEnabled) {
-        await ttsClient.load(aiSettings.voiceId);
+      const includeTts = aiSettingsRef.current.voiceEnabled;
+      if (includeTts) {
+        await ttsClient.load(aiSettingsRef.current.voiceId);
       }
-      setActiveBackendLabel(preset.translatorLabel);
-      setModelsReady(true);
-      setPreloadStatus(null);
+      const key = `${presetKey}:${includeTts ? "tts" : "no-tts"}`;
+      preloadedKeyRef.current = key;
+      setPreloadedKey(key);
+      if (aiSettingsRef.current.browserPreset === presetKey) {
+        setActiveBackendLabel(preset.translatorLabel);
+      }
     } catch (err) {
+      // Workers may have disposed the previous preset before failing.
+      preloadedKeyRef.current = null;
+      setPreloadedKey(null);
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      preloadingRef.current = false;
       setPreloadStatus(null);
     }
   }
@@ -742,6 +776,7 @@ export function HostView({
       } else {
         pendingStartRef.current = true;
       }
+      void preloadModels();
       return;
     }
 
@@ -772,6 +807,7 @@ export function HostView({
       setPasscode("");
       pendingStartRef.current = !isSelectedHostedOther;
       setAuthSession({ roomId: data.roomId, tokenHash: data.tokenHash });
+      void preloadModels();
       setRoomStatuses((prev) => ({
         ...prev,
         [data.roomId!]: {
@@ -803,6 +839,7 @@ export function HostView({
       } else {
         pendingStartRef.current = true;
       }
+      void preloadModels();
       return;
     }
     const storedToken = readStoredToken(room.roomId);
@@ -818,22 +855,18 @@ export function HostView({
     window.setTimeout(() => passcodeInputRef.current?.focus(), 0);
   }
 
-  async function handleDeleteRoom(
-    targetRoomId: string,
-    useFormPasscode = false,
-  ): Promise<void> {
+  async function handleDeleteRoom(targetRoomId: string): Promise<void> {
     if (deletingRoomId) return;
     const storedToken =
       authSession?.roomId === targetRoomId
         ? authSession.tokenHash
         : readStoredToken(targetRoomId);
-    let tokenHash = storedToken;
-    if (!tokenHash || useFormPasscode) {
-      tokenHash = await hashHostToken(
+    const tokenHash =
+      storedToken ??
+      (await hashHostToken(
         targetRoomId,
         passcode.trim() || DEFAULT_HOST_PASSCODE,
-      );
-    }
+      ));
     if (!window.confirm(strings.confirmDeleteRoom(targetRoomId))) return;
     setError(null);
     setDeletingRoomId(targetRoomId);
@@ -858,7 +891,6 @@ export function HostView({
           setListenerCount(0);
           setSegments([]);
         }
-        if (useFormPasscode) setPasscode("");
         setRoomStatuses((prev) => ({
           ...prev,
           [targetRoomId]: {
@@ -1115,19 +1147,16 @@ export function HostView({
   const aiFields = (
     <section className="sheet-group">
       <h3>{strings.aiEngineSection}</h3>
-      {aiSettings.mode === "browser" ? (
+      {aiSettings.mode === "browser" &&
+      (preloadStatus || modelsReady || activeBackendLabel) ? (
         <div className="preload-row">
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => void handlePreloadModels()}
-            disabled={preloadStatus !== null || webgpuAvailable === false}
-          >
-            {preloadStatus ??
-              (modelsReady
-                ? `✓ ${strings.modelsReady}`
-                : strings.preloadModels)}
-          </button>
+          {preloadStatus ? (
+            <span className="pill-meta" role="status">
+              {preloadStatus}
+            </span>
+          ) : modelsReady ? (
+            <span className="pill-meta">✓ {strings.modelsReady}</span>
+          ) : null}
           {activeBackendLabel ? (
             <span className="pill-meta">
               {strings.translatorEngine}: {activeBackendLabel}
@@ -1183,10 +1212,7 @@ export function HostView({
                   }
                   aria-pressed={aiSettings.browserPreset === preset}
                   disabled={micActive}
-                  onClick={() => {
-                    updateAiSettings({ browserPreset: preset });
-                    setModelsReady(false);
-                  }}
+                  onClick={() => updateAiSettings({ browserPreset: preset })}
                 >
                   {label}
                 </button>
@@ -1531,6 +1557,11 @@ export function HostView({
       {authSession && connState === "reconnecting" ? (
         <div className="banner-warn no-print">{strings.offlineError}</div>
       ) : null}
+      {preloadStatus ? (
+        <div className="banner-warn no-print" role="status">
+          {preloadStatus}
+        </div>
+      ) : null}
       {fallbackNotice ? (
         <div className="banner-warn banner-with-actions no-print">
           <span>
@@ -1633,9 +1664,6 @@ export function HostView({
                   </button>
                 ))}
               </div>
-            </section>
-
-            <section className="card-surface section-card">
               <h2>{strings.hostRoomDetailsTitle}</h2>
               <form
                 className="host-session-form"
@@ -1695,37 +1723,15 @@ export function HostView({
                   </p>
                 ) : null}
 
-                <div className="host-session-actions">
-                  <button
-                    type="submit"
-                    className="btn-primary host-start-btn"
-                    disabled={
-                      claiming || deletingRoomId === normalizedRoomInput
-                    }
-                  >
-                    {isSelectedHostedOther
-                      ? strings.rejoinRoomButton
-                      : strings.startService}
-                  </button>
-                  {normalizedRoomInput &&
-                  (isSelectedUnlocked || isSelectedHostedOther) ? (
-                    <button
-                      type="button"
-                      className="btn-secondary btn-chip-danger"
-                      disabled={
-                        claiming || deletingRoomId === normalizedRoomInput
-                      }
-                      onClick={() =>
-                        void handleDeleteRoom(
-                          normalizedRoomInput,
-                          isSelectedHostedOther,
-                        )
-                      }
-                    >
-                      {strings.deleteRoom}
-                    </button>
-                  ) : null}
-                </div>
+                <button
+                  type="submit"
+                  className="btn-primary host-start-btn"
+                  disabled={claiming || deletingRoomId === normalizedRoomInput}
+                >
+                  {isSelectedHostedOther
+                    ? strings.rejoinRoomButton
+                    : strings.startService}
+                </button>
               </form>
             </section>
           </div>
