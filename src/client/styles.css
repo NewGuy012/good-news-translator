@@ -109,14 +109,18 @@ body {
     "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  overscroll-behavior-y: none;
 }
 
 button,
+a,
 input,
 select,
 textarea {
   font: inherit;
   color: inherit;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 :focus-visible {
@@ -148,12 +152,13 @@ textarea {
   position: sticky;
   top: 0;
   z-index: 20;
-  height: var(--header-h);
+  height: calc(var(--header-h) + env(safe-area-inset-top));
   flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 0 16px;
+  padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0
+    max(16px, env(safe-area-inset-left));
   background: color-mix(in srgb, var(--bg) 86%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -242,7 +247,8 @@ textarea {
 @media (max-width: 640px) {
   .top-bar {
     gap: 10px;
-    padding: 0 12px;
+    padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0
+      max(12px, env(safe-area-inset-left));
   }
 
   .brand-name {
@@ -263,7 +269,7 @@ textarea {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  font-size: 0.94rem;
+  font-size: 1rem;
   transition:
     border-color 140ms ease,
     background-color 140ms ease;
@@ -704,7 +710,9 @@ input[type="range"] {
   width: 100%;
   max-width: 960px;
   margin: 0 auto;
-  padding: 24px 16px 40px;
+  padding: 24px max(16px, env(safe-area-inset-right))
+    calc(40px + env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -714,7 +722,9 @@ input[type="range"] {
 .home-shell {
   max-width: 460px;
   justify-content: center;
-  padding: 36px 20px 64px;
+  padding: 36px max(20px, env(safe-area-inset-right))
+    calc(64px + env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
   gap: 28px;
 }
 
@@ -891,17 +901,29 @@ input[type="range"] {
   display: flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   font-size: 0.74rem;
   color: var(--text-muted);
   white-space: nowrap;
+  overflow: hidden;
+}
+
+.listener-room-status .status-inline {
+  flex-shrink: 0;
 }
 
 .listener-count-inline {
   color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .listener-banner-wrap {
-  padding: 10px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px max(16px, env(safe-area-inset-right)) 0
+    max(16px, env(safe-area-inset-left));
   max-width: 720px;
   width: 100%;
   margin: 0 auto;
@@ -970,7 +992,9 @@ input[type="range"] {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px calc(14px + env(safe-area-inset-bottom));
+  padding: 10px max(16px, env(safe-area-inset-right))
+    calc(14px + env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
   background: linear-gradient(
     to top,
     var(--bg) 72%,
@@ -1102,6 +1126,59 @@ input[type="range"] {
   }
 }
 
+@media (max-width: 374px) {
+  .listener-dock-wrap {
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+
+  .listener-dock {
+    gap: 4px;
+    padding: 5px;
+  }
+
+  .dock-icon-btn {
+    padding: 0 6px;
+  }
+
+  .listener-play-btn {
+    padding: 0 12px;
+    font-size: 0.86rem;
+    gap: 6px;
+  }
+}
+
+@media (pointer: coarse) {
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .brand-link {
+    min-width: 40px;
+    min-height: 40px;
+    justify-content: center;
+  }
+
+  .dock-icon-btn,
+  .dock-settings-btn {
+    min-width: 40px;
+    height: 40px;
+  }
+
+  .popover-item {
+    min-height: 44px;
+  }
+
+  .jump-live-btn {
+    min-height: 40px;
+  }
+
+  .modal-licenses .modal-header {
+    grid-template-columns: 40px minmax(0, 1fr) 40px;
+  }
+}
+
 /* ---------- Open Document Transcript Stream ---------- */
 
 .transcript-stream {
@@ -1147,7 +1224,9 @@ input[type="range"] {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px 20px 40px;
+  overscroll-behavior: contain;
+  padding: 24px max(20px, env(safe-area-inset-right)) 40px
+    max(20px, env(safe-area-inset-left));
   line-height: 1.55;
 }
 
@@ -1209,6 +1288,7 @@ input[type="range"] {
   letter-spacing: -0.01em;
   color: var(--text);
   word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .segment-latest .segment-translated {
@@ -1221,6 +1301,7 @@ input[type="range"] {
   color: var(--text-muted);
   line-height: 1.5;
   word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .segment-interim .segment-translated {
@@ -1312,7 +1393,9 @@ input[type="range"] {
   -webkit-backdrop-filter: blur(4px);
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
 }
 
 .sheet-backdrop {
@@ -1482,6 +1565,7 @@ input[type="range"] {
 
 .modal-body {
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px 20px 22px;
   display: flex;
   flex-direction: column;
@@ -1590,15 +1674,15 @@ input[type="range"] {
 }
 
 .licenses-table th:nth-child(1) {
-  width: 41%;
+  width: 38%;
 }
 
 .licenses-table th:nth-child(2) {
-  width: 24%;
+  width: 28%;
 }
 
 .licenses-table th:nth-child(3) {
-  width: 35%;
+  width: 34%;
 }
 
 .licenses-table th,
@@ -1606,6 +1690,7 @@ input[type="range"] {
   padding: 5px 8px 5px 0;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .licenses-table th:last-child,
@@ -1874,9 +1959,11 @@ input[type="range"] {
 .host-studio {
   width: 100%;
   max-width: 960px;
-  height: calc(100dvh - var(--header-h));
+  height: calc(100dvh - var(--header-h) - env(safe-area-inset-top));
   margin: 0 auto;
-  padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+  padding: 14px max(16px, env(safe-area-inset-right))
+    calc(14px + env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1898,6 +1985,7 @@ input[type="range"] {
 
 .broadcast-primary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   flex: 1 1 240px;

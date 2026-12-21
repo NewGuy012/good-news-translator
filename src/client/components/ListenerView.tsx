@@ -172,7 +172,6 @@ export function ListenerView({
       onPlaybackBlocked: () => {
         setAudioBlocked(true);
         setAudioEnabled(false);
-        void wakeLockRef.current?.setActive(false);
       },
       onMediaAction: (action) => {
         if (action === "play") {
@@ -184,12 +183,10 @@ export function ListenerView({
             nativeVoiceUri: nativeVoiceUriRef.current || null,
           });
           setAudioEnabled(true);
-          void wakeLockRef.current?.setActive(true);
           return;
         }
         setAudioBlocked(false);
         setAudioEnabled(false);
-        void wakeLockRef.current?.setActive(false);
       },
     });
     const wakeLock = new WakeLockController(setWakeLocked);
@@ -200,6 +197,10 @@ export function ListenerView({
       void wakeLock.setActive(false);
     };
   }, []);
+
+  useEffect(() => {
+    void wakeLockRef.current?.setActive(audioEnabled || live);
+  }, [audioEnabled, live]);
 
   useEffect(() => {
     ttsRef.current?.configure({
@@ -294,7 +295,7 @@ export function ListenerView({
     };
   }, [roomId]);
 
-  async function setAudioActive(next: boolean): Promise<void> {
+  function setAudioActive(next: boolean): void {
     setAudioBlocked(false);
     if (next) {
       ttsRef.current?.configure({
@@ -305,7 +306,6 @@ export function ListenerView({
       });
     }
     setAudioEnabled(next);
-    await wakeLockRef.current?.setActive(next);
   }
 
   function switchTtsMode(nextMode: TtsMode): void {
@@ -475,7 +475,7 @@ export function ListenerView({
               <button
                 type="button"
                 className="btn-chip"
-                onClick={() => void setAudioActive(true)}
+                onClick={() => setAudioActive(true)}
               >
                 {strings.tapToResume}
               </button>
@@ -556,7 +556,7 @@ export function ListenerView({
                 : "btn-primary listener-play-btn"
             }
             aria-pressed={audioEnabled}
-            onClick={() => void setAudioActive(!audioEnabled)}
+            onClick={() => setAudioActive(!audioEnabled)}
           >
             {audioEnabled ? (
               <svg

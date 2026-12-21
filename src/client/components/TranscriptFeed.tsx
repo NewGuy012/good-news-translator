@@ -42,7 +42,8 @@ export function exportTranscriptFile(
   link.href = url;
   link.download = `good-news-${roomId}.${format}`;
   link.click();
-  URL.revokeObjectURL(url);
+  // Defer revoke so iOS Safari finishes reading the Blob URL before it is freed.
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export async function copyTranscriptText(
@@ -79,6 +80,10 @@ export function TranscriptFeed({
 }: TranscriptFeedProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stickBottomRef = useRef(true);
+  const initialScrolledRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const programmaticScrollRef = useRef(false);
+  const scrollEndTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [showJumpLive, setShowJumpLive] = useState(false);
@@ -91,21 +96,57 @@ export function TranscriptFeed({
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      if (scrollEndTimerRef.current !== null) {
+        clearTimeout(scrollEndTimerRef.current);
+      }
     };
   }, []);
+
+  useEffect(() => {
+    initialScrolledRef.current = false;
+    stickBottomRef.current = true;
+    lastScrollTopRef.current = 0;
+    programmaticScrollRef.current = false;
+    setShowJumpLive(false);
+  }, [roomId]);
+
+  function scrollToBottom(behavior: ScrollBehavior): void {
+    const el = scrollerRef.current;
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    if (scrollEndTimerRef.current !== null) {
+      clearTimeout(scrollEndTimerRef.current);
+    }
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    lastScrollTopRef.current = el.scrollTop;
+    scrollEndTimerRef.current = window.setTimeout(
+      () => {
+        scrollEndTimerRef.current = null;
+        programmaticScrollRef.current = false;
+        if (scrollerRef.current) {
+          lastScrollTopRef.current = scrollerRef.current.scrollTop;
+        }
+      },
+      behavior === "smooth" ? 1_000 : 60,
+    );
+  }
 
   useEffect(() => {
     if (!hasContent) {
       setShowJumpLive(false);
       return;
     }
+    if (!initialScrolledRef.current) {
+      initialScrolledRef.current = true;
+      stickBottomRef.current = true;
+      scrollToBottom("instant");
+      return;
+    }
     if (!stickBottomRef.current) {
       setShowJumpLive(true);
       return;
     }
-    const el = scrollerRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    scrollToBottom("smooth");
   }, [
     hasContent,
     lastSegmentId,
@@ -114,22 +155,41 @@ export function TranscriptFeed({
     interim?.sourceText,
   ]);
 
+  useEffect(() => {
+    if (!hasContent || !stickBottomRef.current) return;
+    scrollToBottom("instant");
+  }, [fontScale, bilingual, hasContent]);
+
   function handleScroll(): void {
     const el = scrollerRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const currentTop = el.scrollTop;
+    const scrollingUp = currentTop < lastScrollTopRef.current - 2;
+    lastScrollTopRef.current = currentTop;
+    const distanceFromBottom = el.scrollHeight - currentTop - el.clientHeight;
     const atBottom = distanceFromBottom < 80;
-    stickBottomRef.current = atBottom;
-    setShowJumpLive(!atBottom && hasContent);
+    if (atBottom) {
+      programmaticScrollRef.current = false;
+      stickBottomRef.current = true;
+      setShowJumpLive(false);
+      return;
+    }
+    if (scrollingUp) {
+      programmaticScrollRef.current = false;
+      stickBottomRef.current = false;
+      setShowJumpLive(hasContent);
+      return;
+    }
+    if (!programmaticScrollRef.current) {
+      stickBottomRef.current = false;
+      setShowJumpLive(hasContent);
+    }
   }
 
   function handleJumpToLive(): void {
     stickBottomRef.current = true;
     setShowJumpLive(false);
-    const el = scrollerRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    }
+    scrollToBottom("smooth");
   }
 
   async function handleCopy(): Promise<void> {

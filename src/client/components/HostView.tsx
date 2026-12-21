@@ -64,6 +64,7 @@ interface AuthSession {
 }
 
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
+const DEFAULT_HOST_PASSCODE = "1234";
 
 function readStoredTokens(): Record<string, string> {
   try {
@@ -727,16 +728,16 @@ export function HostView({
       return;
     }
 
-    if (!trimmedPasscode) {
-      setError(strings.passcodeRequiredError);
-      return;
-    }
+    const effectivePasscode = trimmedPasscode || DEFAULT_HOST_PASSCODE;
     setClaiming(true);
     try {
       const res = await fetch("/api/rooms", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ roomId: normalized, passcode: trimmedPasscode }),
+        body: JSON.stringify({
+          roomId: normalized,
+          passcode: effectivePasscode,
+        }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -801,13 +802,10 @@ export function HostView({
         : readStoredToken(targetRoomId);
     let tokenHash = storedToken;
     if (!tokenHash || useFormPasscode) {
-      const trimmedPasscode = passcode.trim();
-      if (!trimmedPasscode) {
-        setError(strings.passcodeRequiredError);
-        passcodeInputRef.current?.focus();
-        return;
-      }
-      tokenHash = await hashHostToken(targetRoomId, trimmedPasscode);
+      tokenHash = await hashHostToken(
+        targetRoomId,
+        passcode.trim() || DEFAULT_HOST_PASSCODE,
+      );
     }
     if (!window.confirm(strings.confirmDeleteRoom(targetRoomId))) return;
     setError(null);
@@ -1589,6 +1587,7 @@ export function HostView({
                       placeholder={DEFAULT_ROOM_ID}
                       autoCapitalize="none"
                       autoCorrect="off"
+                      spellCheck={false}
                     />
                     <button
                       type="button"

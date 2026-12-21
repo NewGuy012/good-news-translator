@@ -417,6 +417,8 @@ export function App() {
                 placeholder={strings.roomCodePlaceholder}
                 autoCapitalize="none"
                 autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
               />
               <button
                 type="submit"
