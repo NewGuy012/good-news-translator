@@ -39,6 +39,20 @@ sw.addEventListener("activate", (event) => {
   );
 });
 
+function cachePut(
+  event: FetchEvent,
+  key: RequestInfo | URL,
+  response: Response,
+): void {
+  const clone = response.clone();
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.put(key, clone))
+      .catch(() => {}),
+  );
+}
+
 sw.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -58,8 +72,7 @@ sw.addEventListener("fetch", (event) => {
       fetch(request)
         .then((response) => {
           if (response.ok) {
-            const clone = response.clone();
-            void caches.open(CACHE_NAME).then((cache) => cache.put("/", clone));
+            cachePut(event, "/", response);
           }
           return response;
         })
@@ -74,10 +87,7 @@ sw.addEventListener("fetch", (event) => {
         if (cached) return cached;
         const response = await fetch(request);
         if (response.ok && response.type === "basic") {
-          const clone = response.clone();
-          void caches
-            .open(CACHE_NAME)
-            .then((cache) => cache.put(request, clone));
+          cachePut(event, request, response);
         }
         return response;
       }),
@@ -91,10 +101,7 @@ sw.addEventListener("fetch", (event) => {
       fetch(request)
         .then((response) => {
           if (response.ok && response.type === "basic") {
-            const clone = response.clone();
-            void caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(request, clone));
+            cachePut(event, request, response);
           }
           return response;
         })
@@ -108,10 +115,7 @@ sw.addEventListener("fetch", (event) => {
       const revalidate = fetch(request)
         .then((response) => {
           if (response.ok && response.type === "basic") {
-            const clone = response.clone();
-            void caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(request, clone));
+            cachePut(event, request, response);
           }
           return response;
         })

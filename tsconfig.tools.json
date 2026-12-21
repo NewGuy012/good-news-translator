@@ -17,5 +17,5 @@
     "noUncheckedSideEffectImports": true,
     "types": ["bun", "./worker-configuration.d.ts"]
   },
-  "include": ["scripts", "test", "src/shared"]
+  "include": ["scripts", "test", "src/shared", "src/client/env.d.ts"]
 }

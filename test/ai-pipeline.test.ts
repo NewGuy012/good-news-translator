@@ -1,5 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
+  type HostAiSettings,
+  HostSpeechPipeline,
+  shouldEnableInterim,
+} from "../src/client/lib/host-ai.ts";
+import { translator } from "../src/client/lib/translator.ts";
+import {
+  MAX_STT_PROMPT_LENGTH,
   VadChunker,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
@@ -105,6 +112,15 @@ describe("sermon transcript cleanup and prompting", () => {
     );
     expect(sttPrompt).toContain("에베소서, Pastor Kim");
     expect(sttPrompt).toContain("하나님의 은혜 안에서");
+
+    const longGlossaryPrompt = buildSermonSttPrompt(
+      "은혜 ".repeat(200),
+      "최근 설교 문장입니다",
+    );
+    expect(longGlossaryPrompt.length).toBeLessThanOrEqual(
+      MAX_STT_PROMPT_LENGTH,
+    );
+    expect(longGlossaryPrompt.endsWith("최근 설교 문장입니다")).toBe(true);
   });
 });
 
@@ -165,7 +181,7 @@ describe("VadChunker sermon timing", () => {
 
   test("splits on breath pause after 6.5 s and hard-splits at 14 s with overlap", () => {
     const chunker = new VadChunker({ enableInterim: false });
-    let softEvents = [];
+    const softEvents = [];
     // 205 frames (~6.56 s) speech + 8 frames (~256 ms) pause.
     for (let i = 0; i < 205; i++) {
       softEvents.push(...chunker.push(makeFrame(0.2), 0.2, 0.9));
@@ -203,5 +219,88 @@ describe("VadChunker sermon timing", () => {
     }
     expect(offCount).toBe(0);
     expect(onCount).toBe(1);
+  });
+});
+
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
+  return {
+    mode: "browser",
+    sttOverride: "inherit",
+    translateOverride: "inherit",
+    rawAudio: false,
+    browserSttEngine: "whisper",
+    whisperModel: "onnx-community/whisper-base",
+    localSttUrl: "http://localhost:8080/v1",
+    localSttModel: "whisper-large-v3-turbo",
+    localTranslateUrl: "http://localhost:11434/v1",
+    localTranslateModel: "qwen2.5:7b",
+    cloudProvider: "openai",
+    cloudSttModel: "gpt-4o-mini-transcribe",
+    cloudTranslateModel: "gpt-4o-mini",
+    glossary: "",
+    ...overrides,
+  };
+}
+
+describe("host AI interim gating and fallback latch", () => {
+  test("enables Whisper interim previews only for browser non-turbo Whisper", () => {
+    expect(shouldEnableInterim(makeSettings())).toBe(true);
+    expect(
+      shouldEnableInterim(makeSettings({ browserSttEngine: "webspeech" })),
+    ).toBe(false);
+    expect(
+      shouldEnableInterim(
+        makeSettings({ whisperModel: "onnx-community/whisper-large-v3-turbo" }),
+      ),
+    ).toBe(false);
+    expect(shouldEnableInterim(makeSettings({ mode: "local" }))).toBe(false);
+    expect(shouldEnableInterim(makeSettings({ mode: "cloud" }))).toBe(false);
+  });
+
+  test("latches remote fallback until clearFallback() is called", async () => {
+    const translateSpy = spyOn(translator, "translate").mockResolvedValue({
+      text: "Browser fallback",
+      backend: "nllb-wasm",
+    });
+    let fetchCalls = 0;
+    const fallbacks: string[] = [];
+    const published: string[] = [];
+    globalThis.fetch = (() => {
+      fetchCalls += 1;
+      return Promise.reject(new Error("Connection refused"));
+    }) as unknown as typeof fetch;
+
+    try {
+      const pipeline = new HostSpeechPipeline({
+        getSettings: () => makeSettings({ mode: "local" }),
+        getAuth: () => null,
+        getByokKey: () => "",
+        hasWebGpu: () => false,
+        onPublish: (seg) => published.push(seg.translatedText),
+        onFallback: (ev) => fallbacks.push(`${ev.stage}:${ev.from}`),
+        onError: (msg) => {
+          throw new Error(msg);
+        },
+      });
+
+      await pipeline.sendManualText("첫째", "ko-en");
+      await pipeline.sendManualText("둘째", "ko-en");
+      expect(fetchCalls).toBe(1);
+      expect(fallbacks).toEqual(["translate:local"]);
+      expect(published).toEqual(["Browser fallback", "Browser fallback"]);
+
+      pipeline.clearFallback("translate");
+      await pipeline.sendManualText("셋째", "ko-en");
+      expect(fetchCalls).toBe(2);
+      expect(fallbacks).toEqual(["translate:local", "translate:local"]);
+    } finally {
+      translateSpy.mockRestore();
+    }
   });
 });

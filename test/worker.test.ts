@@ -264,9 +264,9 @@ describe("cloudflare worker router", () => {
       env,
     );
     expect(ok.status).toBe(200);
-    const body = (await ok.json()) as { roomId: string; tokenHash: string };
-    expect(body.roomId).toBe("sunday");
-    expect(body.tokenHash).toHaveLength(64);
+    const body: unknown = await ok.json();
+    expect(body).toMatchObject({ roomId: "sunday" });
+    expect((body as { tokenHash: string }).tokenHash).toHaveLength(64);
   });
 
   test("rejects invalid websocket room slugs", async () => {
@@ -538,8 +538,8 @@ describe("Cloud AI proxy", () => {
       new Request("https://example.test/api/ai/config"),
       createMockEnv({ CLOUD_AI_API_KEY: "sk-secret" }),
     );
-    const noPassJson = (await noPass.json()) as { serverCloudEnabled: boolean };
-    expect(noPassJson.serverCloudEnabled).toBe(false);
+    const noPassJson: unknown = await noPass.json();
+    expect(noPassJson).toMatchObject({ serverCloudEnabled: false });
     expect(JSON.stringify(noPassJson)).not.toContain("sk-secret");
 
     const withPass = await worker.fetch(
@@ -550,9 +550,13 @@ describe("Cloud AI proxy", () => {
         CLOUD_AI_BASE_URL: "https://custom.church-ai.example/v1",
       }),
     );
-    const withPassJson = (await withPass.json()) as Record<string, unknown>;
+    const withPassJson: unknown = await withPass.json();
     expect(withPassJson).toMatchObject({ serverCloudEnabled: true });
-    expect("defaultBaseUrlOrigin" in withPassJson).toBe(false);
+    expect(
+      typeof withPassJson === "object" &&
+        withPassJson !== null &&
+        "defaultBaseUrlOrigin" in withPassJson,
+    ).toBe(false);
     expect(JSON.stringify(withPassJson)).not.toContain(
       "custom.church-ai.example",
     );
@@ -647,10 +651,7 @@ describe("Cloud AI proxy", () => {
     globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
       fetchCalls += 1;
       seenUrl = typeof input === "string" ? input : input.url;
-      seenAuth =
-        new Headers(init?.headers as Record<string, string> | undefined).get(
-          "authorization",
-        ) ?? "";
+      seenAuth = new Headers(init?.headers).get("authorization") ?? "";
       return Promise.resolve(
         Response.json({
           choices: [{ message: { content: "Grace and peace." } }],
@@ -763,10 +764,7 @@ describe("Cloud AI proxy", () => {
     let seenAuth = "";
     globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
       seenUrl = typeof input === "string" ? input : input.url;
-      seenAuth =
-        new Headers(init?.headers as Record<string, string> | undefined).get(
-          "authorization",
-        ) ?? "";
+      seenAuth = new Headers(init?.headers).get("authorization") ?? "";
       const body = init?.body as FormData;
       const lang = body.get("language");
       seenLang = typeof lang === "string" ? lang : "";

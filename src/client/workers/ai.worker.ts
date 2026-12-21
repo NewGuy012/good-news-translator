@@ -81,9 +81,8 @@ let webGpuSupported: boolean | null = null;
 async function hasWebGpu(): Promise<boolean> {
   if (webGpuSupported !== null) return webGpuSupported;
   try {
-    const gpu = (
-      navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }
-    ).gpu;
+    const gpu = (navigator as { gpu?: { requestAdapter(): Promise<unknown> } })
+      .gpu;
     webGpuSupported = Boolean(gpu && (await gpu.requestAdapter()));
   } catch {
     webGpuSupported = false;

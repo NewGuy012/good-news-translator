@@ -60,6 +60,17 @@ describe("protocol", () => {
     expect(
       parseClientMessage(
         JSON.stringify({
+          type: "interim",
+          srcLang: "ko",
+          tgtLang: "en",
+          sourceText: "은혜와 평강",
+          translatedText: "",
+        }),
+      ),
+    ).toMatchObject({ type: "interim", sourceText: "은혜와 평강" });
+    expect(
+      parseClientMessage(
+        JSON.stringify({
           type: "publish",
           id: "seg-1",
           srcLang: "en",

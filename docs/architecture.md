@@ -145,7 +145,7 @@ flowchart TD
 
 - **Room IDs:** 2–32 lowercase letters, numbers, or hyphens.
 - **Bounds:** `16 KB` max WebSocket frame, `2,000` chars max per text/glossary field, `4 KB` max claim body, `128` chars max passcode, `4 MB` max cloud STT upload.
-- **Cloud Backup security:** `CLOUD_AI_API_KEY` only activates when `HOST_PASSCODE` is also configured on the Worker. Host-entered BYOK keys live only in `sessionStorage` and are never stored server-side. Upstream URLs are restricted to allowlisted hosts (`api.openai.com`, `api.groq.com`, `generativelanguage.googleapis.com`, `openrouter.ai`) or exact origin match with `CLOUD_AI_BASE_URL`.
+- **Cloud Backup security:** `CLOUD_AI_API_KEY` only activates when `HOST_PASSCODE` is also configured on the Worker, and is strictly bound to `provider: "server"` and `CLOUD_AI_BASE_URL` (default OpenAI) so it is never sent to third-party providers. Host-entered BYOK keys live only in `sessionStorage` and are never stored server-side. Upstream URLs are restricted to allowlisted hosts (`api.openai.com`, `api.groq.com`, `generativelanguage.googleapis.com`, `openrouter.ai`) or exact origin match with `CLOUD_AI_BASE_URL`.
 - **Multi-language scaling:** `SUPPORTED_LANGUAGES` in `src/shared/protocol.ts` is the single registry for language names, BCP-47, Whisper, NLLB-200, Supertonic 2 support, and hallucination filters. `UiLang` (`en` / `ko`) is decoupled from translation `Lang`; adding a 3rd language automatically switches Host direction controls to source/target dropdowns.
 - **Offline shell & WASM:** Build emits content-hashed worker/worklet/shared chunks (`ai.worker-[hash].js`, `vad.worker-[hash].js`, `pcm-worklet-[hash].js`, `chunk-[hash].js`) and auto-versions `gnt-shell-<hash>` in `sw.js`. `public/_headers` sends `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `COOP: same-origin` / `COEP: credentialless` for multi-threaded WASM.
 
@@ -154,10 +154,10 @@ flowchart TD
 | Path                  | Responsibility                                                                                             |
 | --------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `QrCode`, `TranscriptFeed`)                                |
-| `src/client/lib/`     | Audio/Silero chunker, priority AI client, `host-ai.ts` (settings/WAV/remote/pipeline), TTS, WS, i18n       |
+| `src/client/lib/`     | Audio/Silero capture, priority AI client, `host-ai.ts` (settings/remote/pipeline), TTS, WS, i18n           |
 | `src/client/workers/` | AI Web Worker (`ai.worker.ts`), Silero VAD worker (`vad.worker.ts`), PCM `AudioWorklet` (`pcm-worklet.ts`) |
 | `src/worker/`         | Worker router (`index.ts`), `TranslationRoom` DO (`room.ts`), Cloud AI proxy (`ai-proxy.ts`)               |
-| `src/shared/`         | Language registry/protocol (`protocol.ts`), sermon AI prompts/validators (`ai.ts`), `room-state.ts`        |
+| `src/shared/`         | Language registry/protocol (`protocol.ts`), `VadChunker`/WAV/prompts (`ai.ts`), `room-state.ts`            |
 | `scripts/`            | Pure Bun build (`build.ts`) with hashed workers/SW cache and local watch server (`dev.ts`)                 |
 | `test/`               | Protocol, room state, AI pipeline, and Worker/DO/proxy tests run with `bun test`                           |
 | `public/`             | SVG/PNG icons, PWA `manifest.webmanifest`, and `_headers` (`COOP`/`COEP`, `immutable`, `no-referrer`)      |

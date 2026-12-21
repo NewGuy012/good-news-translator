@@ -8,11 +8,11 @@ const PUBLIC_DIR = join(ROOT, "public");
 
 function assertSuccess(label: string, result: Bun.BuildOutput): void {
   if (result.success) return;
-  console.error(`Build failed (${label}):`);
-  for (const log of result.logs) {
-    console.error(log);
-  }
-  process.exit(1);
+  const details = result.logs
+    .map((log) => log.message)
+    .filter(Boolean)
+    .join("\n");
+  throw new Error(`Build failed (${label})${details ? `:\n${details}` : "."}`);
 }
 
 function findEntryJs(result: Bun.BuildOutput, prefix?: string): string {
@@ -49,7 +49,7 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
       splitting: true,
       naming: {
         entry: dev ? "[name].[ext]" : "[name]-[hash].[ext]",
-        chunk: dev ? "chunk-[name].[ext]" : "chunk-[hash].[ext]",
+        chunk: dev ? "chunk.[name].[ext]" : "chunk-[hash].[ext]",
       },
       minify: !dev,
       sourcemap: dev ? "inline" : "none",
