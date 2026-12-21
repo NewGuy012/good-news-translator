@@ -2,6 +2,7 @@ import {
   type Lang,
   MAX_CONTEXT_SEGMENTS,
   MAX_GLOSSARY_LENGTH,
+  MAX_TOPIC_LENGTH,
   SUPPORTED_LANGUAGES,
 } from "./protocol.ts";
 
@@ -15,48 +16,6 @@ interface ChatMessage {
   content: string;
 }
 
-interface CloudProviderPreset {
-  label: string;
-  baseUrl: string;
-  sttModel: string;
-  translateModel: string;
-}
-
-export const CLOUD_PROVIDERS = {
-  openai: {
-    label: "OpenAI",
-    baseUrl: "https://api.openai.com/v1",
-    sttModel: "gpt-4o-transcribe",
-    translateModel: "gpt-4o-mini",
-  },
-  groq: {
-    label: "Groq",
-    baseUrl: "https://api.groq.com/openai/v1",
-    sttModel: "whisper-large-v3",
-    translateModel: "llama-3.3-70b-versatile",
-  },
-  gemini: {
-    label: "Google Gemini",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    sttModel: "gemini-2.5-flash",
-    translateModel: "gemini-2.5-flash",
-  },
-  openrouter: {
-    label: "OpenRouter",
-    baseUrl: "https://openrouter.ai/api/v1",
-    sttModel: "",
-    translateModel: "google/gemini-2.5-flash",
-  },
-} as const satisfies Record<string, CloudProviderPreset>;
-
-type CloudProviderPresetId = keyof typeof CLOUD_PROVIDERS;
-export type CloudProviderId = "server" | CloudProviderPresetId;
-
-const ALLOWED_CLOUD_HOSTS: ReadonlySet<string> = new Set(
-  Object.values(CLOUD_PROVIDERS).map((preset) => new URL(preset.baseUrl).host),
-);
-
-export const MAX_CLOUD_KEY_LENGTH = 256;
 export const MAX_STT_PROMPT_LENGTH = 400;
 
 function stripTrailingSlash(url: URL): string {
@@ -77,28 +36,6 @@ function parseCleanUrl(rawUrl: string): URL | null {
     return null;
   }
   return parsed;
-}
-
-export function validateCloudBaseUrl(
-  rawUrl: string,
-  adminBaseUrl?: string,
-): string | null {
-  const parsed = parseCleanUrl(rawUrl);
-  if (!parsed || parsed.protocol !== "https:") return null;
-  if (ALLOWED_CLOUD_HOSTS.has(parsed.host)) {
-    return stripTrailingSlash(parsed);
-  }
-  if (adminBaseUrl) {
-    const adminParsed = parseCleanUrl(adminBaseUrl);
-    if (
-      adminParsed &&
-      adminParsed.protocol === "https:" &&
-      parsed.origin === adminParsed.origin
-    ) {
-      return stripTrailingSlash(parsed);
-    }
-  }
-  return null;
 }
 
 function isLoopbackOrLocalHost(hostname: string): boolean {
@@ -129,27 +66,207 @@ export interface GlossaryEntry {
   isCustom: boolean;
 }
 
-const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<readonly [ko: string, en: string]> =
-  [
-    ["하나님", "God"],
-    ["예수 그리스도", "Jesus Christ"],
-    ["성령", "Holy Spirit"],
-    ["독생자", "one and only Son"],
-    ["은혜", "grace"],
-    ["구원", "salvation"],
-    ["복음", "gospel"],
-    ["영생", "eternal life"],
-    ["십자가", "cross"],
-    ["부활", "resurrection"],
-    ["회개", "repentance"],
-    ["멸망", "perish"],
-    ["말씀", "the Word"],
-    ["믿음", "faith"],
-    ["기도", "prayer"],
-    ["예배", "worship"],
-    ["교회", "church"],
-    ["아멘", "Amen"],
-  ];
+export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
+  readonly [ko: string, en: string]
+> = [
+  ["하나님", "God"],
+  ["여호와", "the LORD"],
+  ["주님", "Lord"],
+  ["예수 그리스도", "Jesus Christ"],
+  ["성부", "God the Father"],
+  ["성자", "God the Son"],
+  ["성령", "Holy Spirit"],
+  ["삼위일체", "Trinity"],
+  ["독생자", "one and only Son"],
+  ["은혜", "grace"],
+  ["구원", "salvation"],
+  ["복음", "gospel"],
+  ["영생", "eternal life"],
+  ["십자가", "cross"],
+  ["보혈", "precious blood"],
+  ["부활", "resurrection"],
+  ["승천", "ascension"],
+  ["재림", "second coming"],
+  ["회개", "repentance"],
+  ["죄사함", "forgiveness of sins"],
+  ["칭의", "justification"],
+  ["성화", "sanctification"],
+  ["구속", "redemption"],
+  ["언약", "covenant"],
+  ["멸망", "perish"],
+  ["천국", "Kingdom of Heaven"],
+  ["하나님 나라", "Kingdom of God"],
+  ["말씀", "the Word"],
+  ["성경", "Scripture"],
+  ["믿음", "faith"],
+  ["소망", "hope"],
+  ["사랑", "love"],
+  ["순종", "obedience"],
+  ["겸손", "humility"],
+  ["평강", "peace"],
+  ["축복", "blessing"],
+  ["기도", "prayer"],
+  ["중보기도", "intercessory prayer"],
+  ["예배", "worship"],
+  ["찬양", "praise"],
+  ["경배", "adoration"],
+  ["교회", "church"],
+  ["성찬", "Communion"],
+  ["세례", "baptism"],
+  ["십일조", "tithe"],
+  ["헌금", "offering"],
+  ["축도", "benediction"],
+  ["사도신경", "Apostles' Creed"],
+  ["주기도문", "the Lord's Prayer"],
+  ["간증", "testimony"],
+  ["사명", "calling"],
+  ["제자", "disciple"],
+  ["선교", "mission"],
+  ["전도", "evangelism"],
+  ["목자", "shepherd"],
+  ["광야", "wilderness"],
+  ["가나안", "Canaan"],
+  ["할렐루야", "Hallelujah"],
+  ["아멘", "Amen"],
+  ["목사님", "Pastor"],
+  ["장로님", "Elder"],
+  ["권사님", "Deaconess"],
+  ["집사님", "Deacon"],
+  ["전도사님", "Evangelist"],
+  ["성도님", "believer"],
+];
+
+export const BIBLE_BOOKS_GLOSSARY: ReadonlyArray<
+  readonly [ko: string, en: string]
+> = [
+  ["창세기", "Genesis"],
+  ["출애굽기", "Exodus"],
+  ["레위기", "Leviticus"],
+  ["민수기", "Numbers"],
+  ["신명기", "Deuteronomy"],
+  ["여호수아", "Joshua"],
+  ["사사기", "Judges"],
+  ["룻기", "Ruth"],
+  ["사무엘상", "1 Samuel"],
+  ["사무엘하", "2 Samuel"],
+  ["열왕기상", "1 Kings"],
+  ["열왕기하", "2 Kings"],
+  ["역대상", "1 Chronicles"],
+  ["역대하", "2 Chronicles"],
+  ["에스라", "Ezra"],
+  ["느헤미야", "Nehemiah"],
+  ["에스더", "Esther"],
+  ["욥기", "Job"],
+  ["시편", "Psalms"],
+  ["잠언", "Proverbs"],
+  ["전도서", "Ecclesiastes"],
+  ["아가", "Song of Songs"],
+  ["이사야", "Isaiah"],
+  ["예레미야", "Jeremiah"],
+  ["예레미야애가", "Lamentations"],
+  ["에스겔", "Ezekiel"],
+  ["다니엘", "Daniel"],
+  ["호세아", "Hosea"],
+  ["요엘", "Joel"],
+  ["아모스", "Amos"],
+  ["오바댜", "Obadiah"],
+  ["요나", "Jonah"],
+  ["미가", "Micah"],
+  ["나훔", "Nahum"],
+  ["하박국", "Habakkuk"],
+  ["스바냐", "Zephaniah"],
+  ["학개", "Haggai"],
+  ["스가랴", "Zechariah"],
+  ["말라기", "Malachi"],
+  ["마태복음", "Matthew"],
+  ["마가복음", "Mark"],
+  ["누가복음", "Luke"],
+  ["요한복음", "John"],
+  ["사도행전", "Acts"],
+  ["로마서", "Romans"],
+  ["고린도전서", "1 Corinthians"],
+  ["고린도후서", "2 Corinthians"],
+  ["갈라디아서", "Galatians"],
+  ["에베소서", "Ephesians"],
+  ["빌립보서", "Philippians"],
+  ["골로새서", "Colossians"],
+  ["데살로니가전서", "1 Thessalonians"],
+  ["데살로니가후서", "2 Thessalonians"],
+  ["디모데전서", "1 Timothy"],
+  ["디모데후서", "2 Timothy"],
+  ["디도서", "Titus"],
+  ["빌레몬서", "Philemon"],
+  ["히브리서", "Hebrews"],
+  ["야고보서", "James"],
+  ["베드로전서", "1 Peter"],
+  ["베드로후서", "2 Peter"],
+  ["요한일서", "1 John"],
+  ["요한이서", "2 John"],
+  ["요한삼서", "3 John"],
+  ["유다서", "Jude"],
+  ["요한계시록", "Revelation"],
+];
+
+function pairToEntry(
+  pair: readonly [ko: string, en: string],
+  swap: boolean,
+): GlossaryEntry {
+  return {
+    source: swap ? pair[1] : pair[0],
+    target: swap ? pair[0] : pair[1],
+    isCustom: false,
+  };
+}
+
+function isAsciiWordChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95
+  );
+}
+
+function matchesTerm(haystackLower: string, term: string, lang: Lang): boolean {
+  const needle = term.toLowerCase();
+  if (!needle) return false;
+  if (lang !== "en") return haystackLower.includes(needle);
+  let start = 0;
+  while (start <= haystackLower.length - needle.length) {
+    const idx = haystackLower.indexOf(needle, start);
+    if (idx === -1) return false;
+    const beforeOk = idx === 0 || !isAsciiWordChar(haystackLower[idx - 1]);
+    const end = idx + needle.length;
+    const afterOk =
+      end === haystackLower.length || !isAsciiWordChar(haystackLower[end]);
+    if (beforeOk && afterOk) return true;
+    start = idx + 1;
+  }
+  return false;
+}
+
+function matchBibleBooks(
+  text: string,
+  srcLang: Lang,
+  tgtLang: Lang,
+): GlossaryEntry[] {
+  const lower = text.trim().toLowerCase();
+  if (!lower) return [];
+  const swap = srcLang === "en" && tgtLang === "ko";
+  const matched: GlossaryEntry[] = [];
+  for (const pair of BIBLE_BOOKS_GLOSSARY) {
+    const entry = pairToEntry(pair, swap);
+    if (matchesTerm(lower, entry.source, srcLang)) {
+      matched.push(entry);
+    }
+  }
+  return matched;
+}
+
+function normalizeTopic(topic?: string): string {
+  return (topic ?? "").trim().replace(/\s+/g, " ").slice(0, MAX_TOPIC_LENGTH);
+}
 
 export function parseGlossaryEntries(
   customGlossary?: string,
@@ -158,10 +275,9 @@ export function parseGlossaryEntries(
 ): GlossaryEntry[] {
   const bySource = new Map<string, GlossaryEntry>();
   const swapCore = srcLang === "en" && tgtLang === "ko";
-  for (const [ko, en] of CORE_BIBLICAL_GLOSSARY) {
-    const source = swapCore ? en : ko;
-    const target = swapCore ? ko : en;
-    bySource.set(source.toLowerCase(), { source, target, isCustom: false });
+  for (const pair of CORE_BIBLICAL_GLOSSARY) {
+    const entry = pairToEntry(pair, swapCore);
+    bySource.set(entry.source.toLowerCase(), entry);
   }
 
   const bounded = (customGlossary ?? "").trim().slice(0, MAX_GLOSSARY_LENGTH);
@@ -186,12 +302,8 @@ export function parseGlossaryEntries(
   return Array.from(bySource.values());
 }
 
-function formatGlossaryLines(
-  entries: readonly GlossaryEntry[],
-  onlyCustom = false,
-): string {
+function formatGlossaryLines(entries: readonly GlossaryEntry[]): string {
   return entries
-    .filter((entry) => !onlyCustom || entry.isCustom)
     .map((entry) =>
       entry.target ? `${entry.source} = ${entry.target}` : entry.source,
     )
@@ -204,9 +316,11 @@ export function buildSermonTranslationMessages(params: {
   tgtLang: Lang;
   context?: readonly TranslationContextItem[];
   glossary?: string;
+  topic?: string;
 }): ChatMessage[] {
   const srcName = SUPPORTED_LANGUAGES[params.srcLang].name;
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
+  const topic = normalizeTopic(params.topic);
   const rules = [
     `You are a live church sermon interpreter translating from ${srcName} to ${tgtName}.`,
     "Preserve a reverent, natural pastoral tone—not stiff word-for-word literalism and not overly casual slang.",
@@ -217,12 +331,25 @@ export function buildSermonTranslationMessages(params: {
     "Output ONLY the translation text with no explanations, quotation marks, labels, or preamble.",
   ];
 
+  // Keep system prompt static across turns (topic + topic-matched books + glossary) for LLM KV-cache reuse.
+  if (topic) {
+    rules.push(`Today's sermon topic / Scripture: ${topic}`);
+  }
   const entries = parseGlossaryEntries(
     params.glossary,
     params.srcLang,
     params.tgtLang,
   );
-  const glossaryText = formatGlossaryLines(entries);
+  const topicBooks = matchBibleBooks(topic, params.srcLang, params.tgtLang);
+  const systemGlossary = [...topicBooks, ...entries];
+  const seenSystem = new Set<string>();
+  const dedupedSystem = systemGlossary.filter((entry) => {
+    const key = entry.source.toLowerCase();
+    if (seenSystem.has(key)) return false;
+    seenSystem.add(key);
+    return true;
+  });
+  const glossaryText = formatGlossaryLines(dedupedSystem);
   if (glossaryText) {
     rules.push(
       `Church glossary (prefer these exact renderings):\n${glossaryText}`,
@@ -236,24 +363,43 @@ export function buildSermonTranslationMessages(params: {
   const recent = (params.context ?? [])
     .filter((item) => item.sourceText.trim() && item.translatedText.trim())
     .slice(-MAX_CONTEXT_SEGMENTS);
+  const sourceText = params.text.trim();
+  const scanText = [sourceText, ...recent.map((item) => item.sourceText)].join(
+    "\n",
+  );
+  const matchedBooks = matchBibleBooks(
+    scanText,
+    params.srcLang,
+    params.tgtLang,
+  ).filter((entry) => !seenSystem.has(entry.source.toLowerCase()));
+
+  const userParts: string[] = [];
+  if (matchedBooks.length > 0) {
+    userParts.push(
+      `Referenced Scripture books:\n${formatGlossaryLines(matchedBooks)}`,
+    );
+  }
   if (recent.length > 0) {
     const history = recent
       .map(
         (item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`,
       )
       .join("\n");
-    messages.push({
-      role: "user",
-      content: `Recent sermon context for continuity (do not re-translate):\n${history}\n\nTranslate this next line into ${tgtName}:\n${params.text.trim()}`,
-    });
+    userParts.push(
+      `Recent sermon context for continuity (do not re-translate):\n${history}`,
+    );
+  }
+  if (userParts.length > 0) {
+    userParts.push(`Translate this next line into ${tgtName}:\n${sourceText}`);
+    messages.push({ role: "user", content: userParts.join("\n\n") });
   } else {
-    messages.push({ role: "user", content: params.text.trim() });
+    messages.push({ role: "user", content: sourceText });
   }
 
   return messages;
 }
 
-const MAX_HY_MT_TERMS = 8;
+const MAX_HY_MT_TERMS = 12;
 
 export function buildHyMtPrompt(params: {
   text: string;
@@ -261,25 +407,33 @@ export function buildHyMtPrompt(params: {
   tgtLang: Lang;
   context?: readonly TranslationContextItem[];
   glossary?: string;
+  topic?: string;
 }): string {
   const sourceText = params.text.trim();
-  const sourceLower = sourceText.toLowerCase();
+  const topic = normalizeTopic(params.topic);
+  const matchHaystack = `${topic}\n${sourceText}`.toLowerCase();
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
   const entries = parseGlossaryEntries(
     params.glossary,
     params.srcLang,
     params.tgtLang,
   ).filter((entry) => entry.target.length > 0);
+  const matchedBooks = matchBibleBooks(
+    `${topic}\n${sourceText}`,
+    params.srcLang,
+    params.tgtLang,
+  );
 
-  // Prefer entries directly mentioned in the current line, then host custom entries.
-  const matched = entries.filter((entry) =>
-    sourceLower.includes(entry.source.toLowerCase()),
+  // Prefer entries directly mentioned in topic/current line, then host custom entries.
+  const matchedEntries = entries.filter((entry) =>
+    matchesTerm(matchHaystack, entry.source, params.srcLang),
   );
   const selected: GlossaryEntry[] = [];
   const seen = new Set<string>();
   for (const entry of [
-    ...matched.filter((item) => item.isCustom),
-    ...matched.filter((item) => !item.isCustom),
+    ...matchedEntries.filter((item) => item.isCustom),
+    ...matchedBooks,
+    ...matchedEntries.filter((item) => !item.isCustom),
     ...entries.filter((item) => item.isCustom),
   ]) {
     const key = entry.source.toLowerCase();
@@ -297,13 +451,16 @@ export function buildHyMtPrompt(params: {
     sections.push(`参考下面的翻译：\n${termLines}`);
   }
 
+  const contextLines: string[] = [];
+  if (topic) contextLines.push(`Sermon topic: ${topic}`);
   const recentSources = (params.context ?? [])
     .map((item) => item.sourceText.trim())
     .filter(Boolean)
-    .slice(-2);
-  if (recentSources.length > 0) {
+    .slice(-4);
+  contextLines.push(...recentSources);
+  if (contextLines.length > 0) {
     sections.push(
-      `Previous context (for reference only, do not translate):\n${recentSources.join("\n")}`,
+      `Previous context (for reference only, do not translate):\n${contextLines.join("\n")}`,
     );
   }
 
@@ -342,12 +499,19 @@ export function buildSermonSttPrompt(
   srcLang: Lang,
   glossary?: string,
   recentSource?: string,
+  topic?: string,
 ): string {
   const tail = (recentSource ?? "").trim().slice(-160);
   const tgtLang: Lang = srcLang === "ko" ? "en" : "ko";
+  const normalizedTopic = normalizeTopic(topic);
+  const topicBooks = matchBibleBooks(normalizedTopic, srcLang, tgtLang).map(
+    (entry) => entry.source,
+  );
   const entries = parseGlossaryEntries(glossary, srcLang, tgtLang);
-  // Keep host-specific terms ahead of built-in biblical terms so they always fit budget.
+  // Prioritize sermon topic + matched Bible books + custom glossary ahead of core biblical terms.
   const orderedTerms = [
+    ...(normalizedTopic ? [normalizedTopic] : []),
+    ...topicBooks,
     ...entries.filter((entry) => entry.isCustom).map((entry) => entry.source),
     ...entries.filter((entry) => !entry.isCustom).map((entry) => entry.source),
   ];
@@ -357,7 +521,11 @@ export function buildSermonSttPrompt(
     : MAX_STT_PROMPT_LENGTH;
 
   let termsText = "";
+  const seen = new Set<string>();
   for (const term of orderedTerms) {
+    const key = term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     const candidate = termsText ? `${termsText}, ${term}` : term;
     if (candidate.length > glossaryBudget) break;
     termsText = candidate;
@@ -668,43 +836,4 @@ export class VadChunker {
     }
     return events;
   }
-}
-
-export function encodeWav16kMono(samples: Float32Array): ArrayBuffer {
-  const bytesPerSample = 2;
-  const dataBytes = samples.length * bytesPerSample;
-  const buffer = new ArrayBuffer(44 + dataBytes);
-  const view = new DataView(buffer);
-
-  const writeAscii = (offset: number, value: string) => {
-    for (let i = 0; i < value.length; i++) {
-      view.setUint8(offset + i, value.charCodeAt(i));
-    }
-  };
-
-  writeAscii(0, "RIFF");
-  view.setUint32(4, 36 + dataBytes, true);
-  writeAscii(8, "WAVE");
-  writeAscii(12, "fmt ");
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, AUDIO_SAMPLE_RATE, true);
-  view.setUint32(28, AUDIO_SAMPLE_RATE * bytesPerSample, true);
-  view.setUint16(32, bytesPerSample, true);
-  view.setUint16(34, 16, true); // bits per sample
-  writeAscii(36, "data");
-  view.setUint32(40, dataBytes, true);
-
-  let offset = 44;
-  for (let i = 0; i < samples.length; i++) {
-    const clamped = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(
-      offset,
-      clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff),
-      true,
-    );
-    offset += 2;
-  }
-  return buffer;
 }
