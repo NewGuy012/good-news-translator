@@ -1,9 +1,13 @@
-import type { ClientMessage, ServerMessage } from "../../shared/protocol.ts";
+import {
+  WS_PROTOCOL,
+  type ClientMessage,
+  type ServerMessage,
+} from "../../shared/protocol.ts";
 
 export type ConnectionState =
   "connecting" | "connected" | "reconnecting" | "closed";
 
-export interface RoomClientOptions {
+interface RoomClientOptions {
   roomId: string;
   role: "host" | "listener";
   hostTokenHash?: string;
@@ -11,7 +15,6 @@ export interface RoomClientOptions {
   onStateChange: (state: ConnectionState) => void;
 }
 
-const WS_PROTOCOL = "gnt-v1";
 const PING_INTERVAL_MS = 25_000;
 
 export class RoomClient {
@@ -69,19 +72,27 @@ export class RoomClient {
     });
 
     ws.addEventListener("message", (event) => {
-      if (typeof event.data !== "string") return;
+      if (this.disposed || typeof event.data !== "string") return;
+      let msg: ServerMessage;
       try {
-        const msg = JSON.parse(event.data) as ServerMessage;
-        this.options.onMessage(msg);
+        msg = JSON.parse(event.data) as ServerMessage;
       } catch {
-        // Ignore malformed frames.
+        return;
       }
+      this.options.onMessage(msg);
     });
 
     ws.addEventListener("close", (event) => {
       this.clearTimers();
       if (this.ws === ws) this.ws = null;
-      if (this.disposed || event.code === 1000) return;
+      if (
+        this.disposed ||
+        event.code === 1000 ||
+        (event.code >= 4000 && event.code < 5000)
+      ) {
+        if (!this.disposed) this.options.onStateChange("closed");
+        return;
+      }
       const delay = Math.min(10_000, 800 * 2 ** this.retryCount);
       this.retryCount += 1;
       this.options.onStateChange("reconnecting");

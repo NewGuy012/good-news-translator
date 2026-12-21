@@ -1,6 +1,11 @@
 export class WakeLockController {
   private sentinel: WakeLockSentinel | null = null;
   private wanted = false;
+  private readonly onChange?: (locked: boolean) => void;
+
+  constructor(onChange?: (locked: boolean) => void) {
+    this.onChange = onChange;
+  }
 
   private readonly handleVisibility = (): void => {
     if (this.wanted && document.visibilityState === "visible") {
@@ -25,10 +30,18 @@ export class WakeLockController {
     }
     try {
       const sentinel = await navigator.wakeLock.request("screen");
+      if (!this.wanted) {
+        await sentinel.release().catch(() => {});
+        return false;
+      }
       this.sentinel = sentinel;
       sentinel.addEventListener("release", () => {
-        if (this.sentinel === sentinel) this.sentinel = null;
+        if (this.sentinel === sentinel) {
+          this.sentinel = null;
+          this.onChange?.(false);
+        }
       });
+      this.onChange?.(true);
       return true;
     } catch {
       return false;
@@ -39,6 +52,7 @@ export class WakeLockController {
     if (!this.sentinel) return;
     const current = this.sentinel;
     this.sentinel = null;
+    this.onChange?.(false);
     try {
       await current.release();
     } catch {

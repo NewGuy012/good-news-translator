@@ -4,7 +4,7 @@ import { aiClient } from "./ai-client.ts";
 
 export type TtsEngine = "native" | "neural";
 
-export interface TtsQueueItem {
+interface TtsQueueItem {
   text: string;
   lang: Lang;
 }
@@ -35,6 +35,8 @@ export class TtsPlayer {
   private neuralVoice: NeuralVoiceId = "F1";
   private audioContext: AudioContext | null = null;
   private activeSource: AudioBufferSourceNode | null = null;
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private playbackGen = 0;
   private skippedCount = 0;
   private readonly onSkipChange?: (count: number) => void;
 
@@ -92,8 +94,10 @@ export class TtsPlayer {
   }
 
   stop(): void {
+    this.playbackGen += 1;
     this.queue = [];
     this.playing = false;
+    this.activeUtterance = null;
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
@@ -117,31 +121,40 @@ export class TtsPlayer {
   }
 
   private async drain(): Promise<void> {
+    const gen = this.playbackGen;
     this.playing = true;
-    while (this.enabled && this.queue.length > 0) {
+    while (this.enabled && gen === this.playbackGen && this.queue.length > 0) {
       const next = this.queue.shift();
       if (!next) break;
       try {
         if (this.engine === "neural") {
-          await this.playNeural(next);
+          await this.playNeural(next, gen);
         } else {
-          await this.playNative(next);
+          await this.playNative(next, gen);
         }
       } catch {
-        if (this.engine === "neural" && this.enabled) {
+        if (
+          this.engine === "neural" &&
+          this.enabled &&
+          gen === this.playbackGen
+        ) {
           try {
-            await this.playNative(next);
+            await this.playNative(next, gen);
           } catch {
             // Ignore fallback speech errors on locked devices.
           }
         }
       }
     }
-    this.playing = false;
+    if (gen === this.playbackGen) {
+      this.playing = false;
+    }
   }
 
-  private playNative(item: TtsQueueItem): Promise<void> {
-    if (!("speechSynthesis" in window)) return Promise.resolve();
+  private playNative(item: TtsQueueItem, gen: number): Promise<void> {
+    if (!("speechSynthesis" in window) || gen !== this.playbackGen) {
+      return Promise.resolve();
+    }
     return new Promise((resolve) => {
       const utterance = new SpeechSynthesisUtterance(item.text);
       utterance.lang = SUPPORTED_LANGUAGES[item.lang].bcp47;
@@ -159,23 +172,34 @@ export class TtsPlayer {
           );
       if (selected) utterance.voice = selected;
 
-      utterance.onend = () => resolve();
-      utterance.onerror = () => resolve();
+      const finish = () => {
+        if (this.activeUtterance === utterance) this.activeUtterance = null;
+        resolve();
+      };
+      this.activeUtterance = utterance;
+      utterance.onend = finish;
+      utterance.onerror = finish;
       window.speechSynthesis.speak(utterance);
     });
   }
 
-  private async playNeural(item: TtsQueueItem): Promise<void> {
+  private async playNeural(item: TtsQueueItem, gen: number): Promise<void> {
     const { audio, sampleRate } = await aiClient.speak(
       item.text,
       item.lang,
       this.neuralVoice,
       this.speed,
     );
-    if (!this.enabled) return;
+    if (!this.enabled || gen !== this.playbackGen || audio.length === 0) {
+      return;
+    }
     this.unlockAudio();
     const ctx = this.audioContext;
     if (!ctx) return;
+    if (ctx.state === "suspended") {
+      await ctx.resume();
+    }
+    if (!this.enabled || gen !== this.playbackGen) return;
 
     const buffer = ctx.createBuffer(1, audio.length, sampleRate);
     buffer.getChannelData(0).set(audio);

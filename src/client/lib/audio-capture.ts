@@ -39,7 +39,7 @@ function concatFrames(frames: Float32Array[]): Float32Array {
   return out;
 }
 
-export interface VadCaptureOptions {
+interface VadCaptureOptions {
   deviceId?: string;
   onLevel: (level: number) => void;
   onInterim: (audio: Float32Array) => void;
@@ -56,9 +56,11 @@ export class VadAudioCapture {
   private speaking = false;
   private lastVoiceAt = 0;
   private lastInterimAt = 0;
+  private startGen = 0;
 
   async start(options: VadCaptureOptions): Promise<void> {
     this.stop();
+    const gen = this.startGen;
     const audioConstraints: MediaTrackConstraints = {
       channelCount: 1,
       echoCancellation: true,
@@ -69,71 +71,95 @@ export class VadAudioCapture {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: audioConstraints,
     });
-    const context = new AudioContext();
-    await context.audioWorklet.addModule("/pcm-worklet.js");
+    if (gen !== this.startGen) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    let context: AudioContext | null = null;
+    try {
+      context = new AudioContext();
+      if (context.state === "suspended") {
+        await context.resume();
+      }
+      await context.audioWorklet.addModule("/pcm-worklet.js");
+      if (gen !== this.startGen) {
+        void context.close();
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
 
-    const source = context.createMediaStreamSource(stream);
-    const worklet = new AudioWorkletNode(context, "pcm-downsample-processor");
+      const source = context.createMediaStreamSource(stream);
+      const worklet = new AudioWorkletNode(context, "pcm-downsample-processor");
 
-    worklet.port.onmessage = (
-      event: MessageEvent<{ type: string; samples: Float32Array; rms: number }>,
-    ) => {
-      if (event.data.type !== "pcm") return;
-      const { samples, rms } = event.data;
-      const normalizedLevel = Math.min(1, rms * 12);
-      options.onLevel(normalizedLevel);
+      worklet.port.onmessage = (
+        event: MessageEvent<{
+          type: string;
+          samples: Float32Array;
+          rms: number;
+        }>,
+      ) => {
+        if (event.data.type !== "pcm") return;
+        const { samples, rms } = event.data;
+        const normalizedLevel = Math.min(1, rms * 12);
+        options.onLevel(normalizedLevel);
 
-      const now = performance.now();
-      const voiced = rms >= VAD_RMS_THRESHOLD;
+        const now = performance.now();
+        const voiced = rms >= VAD_RMS_THRESHOLD;
 
-      if (!this.speaking) {
-        if (voiced) {
-          this.speaking = true;
-          this.lastVoiceAt = now;
-          this.lastInterimAt = now;
-          this.utterance = [...this.preRoll, samples];
-          this.utteranceSamples = this.utterance.reduce(
-            (sum, frame) => sum + frame.length,
-            0,
-          );
-          this.preRoll = [];
-        } else {
-          this.preRoll.push(samples);
-          if (this.preRoll.length > PRE_ROLL_FRAMES) this.preRoll.shift();
+        if (!this.speaking) {
+          if (voiced) {
+            this.speaking = true;
+            this.lastVoiceAt = now;
+            this.lastInterimAt = now;
+            this.utterance = [...this.preRoll, samples];
+            this.utteranceSamples = this.utterance.reduce(
+              (sum, frame) => sum + frame.length,
+              0,
+            );
+            this.preRoll = [];
+          } else {
+            this.preRoll.push(samples);
+            if (this.preRoll.length > PRE_ROLL_FRAMES) this.preRoll.shift();
+          }
+          return;
         }
-        return;
-      }
 
-      this.utterance.push(samples);
-      this.utteranceSamples += samples.length;
-      if (voiced) this.lastVoiceAt = now;
+        this.utterance.push(samples);
+        this.utteranceSamples += samples.length;
+        if (voiced) this.lastVoiceAt = now;
 
-      const silenceExpired = now - this.lastVoiceAt >= SILENCE_HANG_MS;
-      const maxWindowReached = this.utteranceSamples >= MAX_UTTERANCE_SAMPLES;
+        const silenceExpired = now - this.lastVoiceAt >= SILENCE_HANG_MS;
+        const maxWindowReached = this.utteranceSamples >= MAX_UTTERANCE_SAMPLES;
 
-      if (silenceExpired || maxWindowReached) {
-        const audio = concatFrames(this.utterance);
-        const longEnough = audio.length >= MIN_UTTERANCE_SAMPLES;
-        this.utterance = [];
-        this.utteranceSamples = 0;
-        this.speaking = false;
-        if (longEnough) options.onUtterance(audio);
-        return;
-      }
+        if (silenceExpired || maxWindowReached) {
+          const audio = concatFrames(this.utterance);
+          const longEnough = audio.length >= MIN_UTTERANCE_SAMPLES;
+          this.utterance = [];
+          this.utteranceSamples = 0;
+          this.speaking = false;
+          if (longEnough) options.onUtterance(audio);
+          return;
+        }
 
-      if (now - this.lastInterimAt >= INTERIM_INTERVAL_MS) {
-        this.lastInterimAt = now;
-        options.onInterim(concatFrames(this.utterance));
-      }
-    };
+        if (now - this.lastInterimAt >= INTERIM_INTERVAL_MS) {
+          this.lastInterimAt = now;
+          options.onInterim(concatFrames(this.utterance));
+        }
+      };
 
-    source.connect(worklet);
-    this.stream = stream;
-    this.context = context;
-    this.worklet = worklet;
+      source.connect(worklet);
+      this.stream = stream;
+      this.context = context;
+      this.worklet = worklet;
+    } catch (error) {
+      if (context) void context.close();
+      for (const track of stream.getTracks()) track.stop();
+      throw error;
+    }
   }
 
   stop(): void {
+    this.startGen += 1;
     if (this.worklet) {
       this.worklet.port.onmessage = null;
       this.worklet.disconnect();
@@ -197,6 +223,7 @@ export function isWebSpeechSupported(): boolean {
 export class WebSpeechCapture {
   private recognition: SpeechRecognitionLike | null = null;
   private active = false;
+  private lang: string | null = null;
 
   start(options: {
     direction: Direction;
@@ -213,7 +240,8 @@ export class WebSpeechCapture {
     recognition.continuous = true;
     recognition.interimResults = true;
     const { srcLang } = resolveDirection(options.direction);
-    recognition.lang = SUPPORTED_LANGUAGES[srcLang].bcp47;
+    this.lang = SUPPORTED_LANGUAGES[srcLang].bcp47;
+    recognition.lang = this.lang;
 
     recognition.onresult = (event) => {
       let interim = "";
@@ -250,8 +278,22 @@ export class WebSpeechCapture {
     return true;
   }
 
+  setDirection(direction: Direction): void {
+    const { srcLang } = resolveDirection(direction);
+    const nextLang = SUPPORTED_LANGUAGES[srcLang].bcp47;
+    if (!this.recognition || !this.active || this.lang === nextLang) return;
+    this.lang = nextLang;
+    this.recognition.lang = nextLang;
+    try {
+      this.recognition.stop();
+    } catch {
+      // Recognition may already be restarting.
+    }
+  }
+
   stop(): void {
     this.active = false;
+    this.lang = null;
     if (this.recognition) {
       this.recognition.onend = null;
       this.recognition.onresult = null;

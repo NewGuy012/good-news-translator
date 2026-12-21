@@ -40,62 +40,49 @@ function getBrowserTranslator(): BrowserTranslatorStatic | null {
 }
 
 class TranslatorFacade {
-  private chromeInstances = new Map<string, BrowserTranslatorInstance>();
+  private chromeInstances = new Map<
+    string,
+    Promise<BrowserTranslatorInstance | null>
+  >();
   private backend: TranslatorBackend | null = null;
 
-  get activeBackend(): TranslatorBackend | null {
-    return this.backend;
-  }
-
-  async isChromeTranslatorAvailable(
-    srcLang: Lang,
-    tgtLang: Lang,
-  ): Promise<boolean> {
-    const api = getBrowserTranslator();
-    if (!api) return false;
-    try {
-      const status = await api.availability({
-        sourceLanguage: srcLang,
-        targetLanguage: tgtLang,
-      });
-      return status !== "unavailable";
-    } catch {
-      return false;
-    }
-  }
-
-  private async getChromeInstance(
+  private getChromeInstance(
     srcLang: Lang,
     tgtLang: Lang,
     onProgress?: (percent: number) => void,
   ): Promise<BrowserTranslatorInstance | null> {
     const key = `${srcLang}-${tgtLang}`;
-    const cached = this.chromeInstances.get(key);
-    if (cached) return cached;
+    const existing = this.chromeInstances.get(key);
+    if (existing) return existing;
 
     const api = getBrowserTranslator();
-    if (!api) return null;
-    try {
-      const status = await api.availability({
-        sourceLanguage: srcLang,
-        targetLanguage: tgtLang,
-      });
-      if (status === "unavailable") return null;
-      const instance = await api.create({
-        sourceLanguage: srcLang,
-        targetLanguage: tgtLang,
-        monitor(monitor) {
-          monitor.addEventListener("downloadprogress", (event) => {
-            onProgress?.(Math.round(event.loaded * 100));
-          });
-        },
-      });
-      this.chromeInstances.set(key, instance);
-      this.backend = "chrome-builtin";
-      return instance;
-    } catch {
-      return null;
-    }
+    if (!api) return Promise.resolve(null);
+
+    const pending = (async () => {
+      try {
+        const status = await api.availability({
+          sourceLanguage: srcLang,
+          targetLanguage: tgtLang,
+        });
+        if (status === "unavailable") return null;
+        const instance = await api.create({
+          sourceLanguage: srcLang,
+          targetLanguage: tgtLang,
+          monitor(monitor) {
+            monitor.addEventListener("downloadprogress", (event) => {
+              onProgress?.(Math.round(event.loaded * 100));
+            });
+          },
+        });
+        this.backend = "chrome-builtin";
+        return instance;
+      } catch {
+        this.chromeInstances.delete(key);
+        return null;
+      }
+    })();
+    this.chromeInstances.set(key, pending);
+    return pending;
   }
 
   async preload(
@@ -139,17 +126,6 @@ class TranslatorFacade {
     this.backend = "nllb-wasm";
     const result = await aiClient.translate(trimmed, srcLang, tgtLang);
     return { text: result.text, backend: "nllb-wasm" };
-  }
-
-  dispose(): void {
-    for (const instance of this.chromeInstances.values()) {
-      try {
-        instance.destroy();
-      } catch {
-        // Ignore cleanup errors.
-      }
-    }
-    this.chromeInstances.clear();
   }
 }
 

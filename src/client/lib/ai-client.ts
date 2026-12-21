@@ -6,7 +6,7 @@ import type {
   WhisperModelId,
 } from "../workers/ai.worker.ts";
 
-export type AiProgressEvent = Extract<AiResponse, { type: "progress" }>;
+type AiProgressEvent = Extract<AiResponse, { type: "progress" }>;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
@@ -46,11 +46,19 @@ class AiWorkerClient {
         entry.reject(new Error(msg.error));
       }
     });
-    worker.addEventListener("error", (event) => {
+    const failAll = (message: string) => {
       for (const entry of this.pending.values()) {
-        entry.reject(new Error(event.message || "AI worker crashed."));
+        entry.reject(new Error(message));
       }
       this.pending.clear();
+    };
+    worker.addEventListener("error", (event) => {
+      failAll(event.message || "AI worker crashed.");
+      worker.terminate();
+      if (this.worker === worker) this.worker = null;
+    });
+    worker.addEventListener("messageerror", () => {
+      failAll("AI worker sent an unreadable message.");
     });
     this.worker = worker;
     return worker;
