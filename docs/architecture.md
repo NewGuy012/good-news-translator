@@ -130,7 +130,7 @@ flowchart TD
 - **Retention:** Up to `200` recent segments per room; rooms auto-expire after `2 hours` of inactivity.
 - **Header controls:** **Join** / **Host** route navigation, persistent light/dark theme toggle (defaults to OS preference, pre-paint `data-theme` script prevents flash), an Info & Licenses modal (on-device processing note and attributions), and a Settings dropdown for UI language (`English` / `한국어`).
 - **Language registry:** `SUPPORTED_LANGUAGES` in `src/shared/protocol.ts` centralizes BCP-47, Whisper, and NLLB-200 codes (currently `ko` and `en`).
-- **Offline shell:** Service worker (`gnt-shell-v4`) caches the app shell, manifest, and icons.
+- **Offline shell:** Service worker (`gnt-shell-v5`) caches the app shell, manifest, and icons.
 
 ## 5. Project Structure
 
