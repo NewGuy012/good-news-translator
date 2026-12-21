@@ -65,7 +65,14 @@ export interface Strings {
   segmentsCount: (count: number) => string;
   roomHostedHint: (roomId: string, status: string, listeners: number) => string;
   roomUnlockedHint: (roomId: string) => string;
-  hostAudioAiTitle: string;
+  hostAudioTitle: string;
+  hostAiTitle: string;
+  hostGlossaryTitle: string;
+  hostAudioShort: string;
+  hostAiShort: string;
+  hostGlossaryShort: string;
+  glossarySummaryDefault: string;
+  glossaryEntryCount: (count: number) => string;
   configureAudioAi: string;
   audioInputSection: string;
   aiEngineSection: string;
@@ -112,7 +119,6 @@ export interface Strings {
   broadcastVoiceHint: string;
   testVoice: string;
   testingVoice: string;
-  sermonContextSection: string;
   sermonTopicLabel: string;
   sermonTopicPlaceholder: string;
   glossaryLabel: string;
@@ -228,7 +234,15 @@ const EN: Strings = {
   roomHostedHint: (roomId, status, listeners) =>
     `/${roomId} is already hosted (${status} · ${listeners} listening). Enter its passcode to rejoin or delete it.`,
   roomUnlockedHint: (roomId) => `/${roomId} is unlocked in this browser.`,
-  hostAudioAiTitle: "Audio & AI Setup",
+  hostAudioTitle: "Audio Setup",
+  hostAiTitle: "AI Setup",
+  hostGlossaryTitle: "Sermon Glossary Setup",
+  hostAudioShort: "Audio",
+  hostAiShort: "AI",
+  hostGlossaryShort: "Glossary",
+  glossarySummaryDefault: "66 Bible books & ~60 terms built in",
+  glossaryEntryCount: (count) =>
+    `${count} custom ${count === 1 ? "term" : "terms"}`,
   configureAudioAi: "Configure",
   audioInputSection: "Microphone",
   aiEngineSection: "AI Engine",
@@ -281,7 +295,6 @@ const EN: Strings = {
     "Synthesized once on this AV booth computer (~398 MB cached) and streamed as compact audio clips.",
   testVoice: "Test Voice",
   testingVoice: "Synthesizing…",
-  sermonContextSection: "Sermon Context & Glossary",
   sermonTopicLabel: "Sermon topic / Scripture (optional)",
   sermonTopicPlaceholder: "e.g. 에베소서 2장 — 구원은 하나님의 은혜",
   glossaryLabel: "Church glossary (names, Scripture, theology)",
@@ -397,7 +410,14 @@ const KO: Strings = {
     `/${roomId} 방이 이미 운영 중입니다 (${status} · ${listeners}명 청취 중). 다시 입장하거나 삭제하려면 암호를 입력하세요.`,
   roomUnlockedHint: (roomId) =>
     `/${roomId} 방이 이 브라우저에서 인증되어 있습니다.`,
-  hostAudioAiTitle: "오디오 및 AI 설정",
+  hostAudioTitle: "오디오 설정",
+  hostAiTitle: "AI 설정",
+  hostGlossaryTitle: "설교 용어집 설정",
+  hostAudioShort: "오디오",
+  hostAiShort: "AI",
+  hostGlossaryShort: "용어집",
+  glossarySummaryDefault: "성경 66권 및 ~60개 용어 기본 내장",
+  glossaryEntryCount: (count) => `사용자 용어 ${count}개`,
   configureAudioAi: "설정",
   audioInputSection: "마이크",
   aiEngineSection: "AI 엔진",
@@ -450,7 +470,6 @@ const KO: Strings = {
     "방송실 컴퓨터에서 한 번 합성(~398 MB 캐시)해 압축된 음성 클립으로 성도 스마트폰에 전송합니다.",
   testVoice: "음성 테스트",
   testingVoice: "합성 중…",
-  sermonContextSection: "설교 주제 및 용어집",
   sermonTopicLabel: "설교 주제 / 성경 본문 (선택)",
   sermonTopicPlaceholder: "예: 에베소서 2장 — 구원은 하나님의 은혜",
   glossaryLabel: "교회 용어집 (이름, 성경, 신학 용어)",

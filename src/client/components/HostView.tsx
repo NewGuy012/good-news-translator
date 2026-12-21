@@ -66,6 +66,8 @@ interface AuthSession {
   tokenHash: string;
 }
 
+type SettingsSection = "audio" | "ai" | "glossary";
+
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
 const DEFAULT_HOST_PASSCODE = "1234";
 
@@ -213,7 +215,9 @@ export function HostView({
   const [testingVoice, setTestingVoice] = useState(false);
 
   const [showQr, setShowQr] = useState(false);
-  const [showSettingsDrawer, setShowSettingsDrawer] = useState(false);
+  const [settingsDrawer, setSettingsDrawer] = useState<SettingsSection | null>(
+    null,
+  );
   const [copiedLink, setCopiedLink] = useState(false);
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
     {},
@@ -428,15 +432,15 @@ export function HostView({
   }, [initialRoomId]);
 
   useEffect(() => {
-    if (!showQr && !showSettingsDrawer) return;
+    if (!showQr && settingsDrawer === null) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setShowQr(false);
-      setShowSettingsDrawer(false);
+      setSettingsDrawer(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showQr, showSettingsDrawer]);
+  }, [showQr, settingsDrawer]);
 
   useEffect(() => {
     return () => {
@@ -947,9 +951,23 @@ export function HostView({
   const voiceSummaryLabel = aiSettings.voiceEnabled
     ? `Supertonic 3 (${aiSettings.voiceId})`
     : strings.voiceDisabledShort;
-  const audioAiSummary = [activeMicLabel, modeSummaryLabel, voiceSummaryLabel]
+  const audioSummary = [activeMicLabel, voiceSummaryLabel]
     .filter(Boolean)
     .join(" · ");
+  const aiSummary = modeSummaryLabel;
+  const sermonTopicTrimmed = aiSettings.sermonTopic.trim();
+  const glossaryEntryCount = aiSettings.glossary
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0).length;
+  const glossarySummary =
+    [
+      sermonTopicTrimmed,
+      glossaryEntryCount > 0
+        ? strings.glossaryEntryCount(glossaryEntryCount)
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || strings.glossarySummaryDefault;
 
   const { srcLang: dirSrc, tgtLang: dirTgt } = resolveDirection(direction);
   const directionControl =
@@ -1022,7 +1040,7 @@ export function HostView({
       </div>
     );
 
-  const audioAiFields = (
+  const audioFields = (
     <>
       <section className="sheet-group">
         <h3>{strings.audioInputSection}</h3>
@@ -1056,244 +1074,6 @@ export function HostView({
           />
         </label>
         <p className="hint-text">{strings.rawAudioHint}</p>
-      </section>
-
-      <section className="sheet-group">
-        <h3>{strings.aiEngineSection}</h3>
-        <div className="field-row">
-          <span className="field-label">{strings.aiModeLabel}</span>
-          <div className="segmented mode-switch">
-            {(
-              [
-                ["browser", strings.aiModeBrowser],
-                ["local", strings.aiModeLocal],
-              ] as Array<[AiMode, string]>
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                className={
-                  aiSettings.mode === mode ? "seg-btn seg-active" : "seg-btn"
-                }
-                aria-pressed={aiSettings.mode === mode}
-                onClick={() => {
-                  setFallbackNotice(null);
-                  updateAiSettings({ mode });
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {aiSettings.mode === "browser" ? (
-          <div className="mode-panel">
-            <div className="field-row">
-              <span className="field-label">{strings.browserPresetLabel}</span>
-              <div className="segmented mode-switch">
-                {(
-                  [
-                    ["balanced", strings.presetBalanced],
-                    ["accurate", strings.presetAccurate],
-                  ] as Array<[BrowserPreset, string]>
-                ).map(([preset, label]) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className={
-                      aiSettings.browserPreset === preset
-                        ? "seg-btn seg-active"
-                        : "seg-btn"
-                    }
-                    aria-pressed={aiSettings.browserPreset === preset}
-                    disabled={micActive}
-                    onClick={() => {
-                      updateAiSettings({ browserPreset: preset });
-                      setModelsReady(false);
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <p className="hint-text">
-              {aiSettings.browserPreset === "balanced"
-                ? strings.presetBalancedHint
-                : strings.presetAccurateHint}
-            </p>
-            {webgpuAvailable === false ? (
-              <p className="error-text">{strings.webGpuRequiredHint}</p>
-            ) : null}
-
-            <div className="preload-row">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => void handlePreloadModels()}
-                disabled={preloadStatus !== null || webgpuAvailable === false}
-              >
-                {preloadStatus ??
-                  (modelsReady
-                    ? `✓ ${strings.modelsReady}`
-                    : strings.preloadModels)}
-              </button>
-              {activeBackendLabel ? (
-                <span className="pill-meta">
-                  {strings.translatorEngine}: {activeBackendLabel}
-                </span>
-              ) : null}
-            </div>
-          </div>
-        ) : (
-          <div className="mode-panel">
-            <div className="field-row">
-              <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
-              <div className="input-with-btn">
-                <input
-                  id="local-stt-url"
-                  type="text"
-                  value={aiSettings.localSttUrl}
-                  onChange={(event) =>
-                    updateAiSettings({ localSttUrl: event.target.value })
-                  }
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                />
-                <button
-                  type="button"
-                  className="btn-chip"
-                  onClick={() => void handleTestLocal("stt")}
-                >
-                  {strings.testConnection}
-                </button>
-              </div>
-            </div>
-            <div className="field-row">
-              <label htmlFor="local-stt-model">{strings.localSttModel}</label>
-              <input
-                id="local-stt-model"
-                type="text"
-                value={aiSettings.localSttModel}
-                onChange={(event) =>
-                  updateAiSettings({ localSttModel: event.target.value })
-                }
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-            </div>
-            <div className="field-row">
-              <label htmlFor="local-translate-url">
-                {strings.localTranslateUrl}
-              </label>
-              <div className="input-with-btn">
-                <input
-                  id="local-translate-url"
-                  type="text"
-                  value={aiSettings.localTranslateUrl}
-                  onChange={(event) =>
-                    updateAiSettings({ localTranslateUrl: event.target.value })
-                  }
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                />
-                <button
-                  type="button"
-                  className="btn-chip"
-                  onClick={() => void handleTestLocal("translate")}
-                >
-                  {strings.testConnection}
-                </button>
-              </div>
-            </div>
-            <div className="field-row">
-              <label htmlFor="local-translate-model">
-                {strings.localTranslateModel}
-              </label>
-              <input
-                id="local-translate-model"
-                type="text"
-                value={aiSettings.localTranslateModel}
-                placeholder={strings.localTranslateModelPlaceholder}
-                onChange={(event) =>
-                  updateAiSettings({ localTranslateModel: event.target.value })
-                }
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-            </div>
-            <div className="field-row">
-              <label htmlFor="local-tts-url">{strings.localTtsUrl}</label>
-              <div className="input-with-btn">
-                <input
-                  id="local-tts-url"
-                  type="text"
-                  value={aiSettings.localTtsUrl}
-                  placeholder={strings.localTtsUrlPlaceholder}
-                  onChange={(event) =>
-                    updateAiSettings({ localTtsUrl: event.target.value })
-                  }
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                />
-                <button
-                  type="button"
-                  className="btn-chip"
-                  disabled={!aiSettings.localTtsUrl.trim()}
-                  onClick={() => void handleTestLocal("tts")}
-                >
-                  {strings.testConnection}
-                </button>
-              </div>
-            </div>
-            {aiSettings.localTtsUrl.trim() ? (
-              <>
-                <div className="field-row">
-                  <label htmlFor="local-tts-model">
-                    {strings.localTtsModel}
-                  </label>
-                  <input
-                    id="local-tts-model"
-                    type="text"
-                    value={aiSettings.localTtsModel}
-                    onChange={(event) =>
-                      updateAiSettings({ localTtsModel: event.target.value })
-                    }
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                  />
-                </div>
-                <div className="field-row">
-                  <label htmlFor="local-tts-voice">
-                    {strings.localTtsVoice}
-                  </label>
-                  <input
-                    id="local-tts-voice"
-                    type="text"
-                    value={aiSettings.localTtsVoice}
-                    onChange={(event) =>
-                      updateAiSettings({ localTtsVoice: event.target.value })
-                    }
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                  />
-                </div>
-              </>
-            ) : null}
-            {localTestStatus ? (
-              <p className={localTestStatus.ok ? "hint-text" : "error-text"}>
-                {localTestStatus.target === "stt"
-                  ? "STT: "
-                  : localTestStatus.target === "tts"
-                    ? "TTS: "
-                    : "LLM: "}
-                {localTestStatus.message}
-              </p>
-            ) : null}
-            <p className="hint-text">{strings.localSetupHint}</p>
-          </div>
-        )}
       </section>
 
       <section className="sheet-group">
@@ -1343,38 +1123,275 @@ export function HostView({
           </>
         ) : null}
       </section>
-
-      <section className="sheet-group">
-        <h3>{strings.sermonContextSection}</h3>
-        <div className="field-row">
-          <label htmlFor="sermon-topic">{strings.sermonTopicLabel}</label>
-          <input
-            id="sermon-topic"
-            type="text"
-            maxLength={MAX_TOPIC_LENGTH}
-            value={aiSettings.sermonTopic}
-            placeholder={strings.sermonTopicPlaceholder}
-            onChange={(event) =>
-              updateAiSettings({ sermonTopic: event.target.value })
-            }
-          />
-        </div>
-        <div className="field-row">
-          <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
-          <textarea
-            id="sermon-glossary"
-            rows={3}
-            maxLength={MAX_GLOSSARY_LENGTH}
-            value={aiSettings.glossary}
-            placeholder={strings.glossaryPlaceholder}
-            onChange={(event) =>
-              updateAiSettings({ glossary: event.target.value })
-            }
-          />
-        </div>
-        <p className="hint-text">{strings.glossaryStarterHint}</p>
-      </section>
     </>
+  );
+
+  const aiFields = (
+    <section className="sheet-group">
+      <h3>{strings.aiEngineSection}</h3>
+      <div className="field-row">
+        <span className="field-label">{strings.aiModeLabel}</span>
+        <div className="segmented mode-switch">
+          {(
+            [
+              ["browser", strings.aiModeBrowser],
+              ["local", strings.aiModeLocal],
+            ] as Array<[AiMode, string]>
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={
+                aiSettings.mode === mode ? "seg-btn seg-active" : "seg-btn"
+              }
+              aria-pressed={aiSettings.mode === mode}
+              onClick={() => {
+                setFallbackNotice(null);
+                updateAiSettings({ mode });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {aiSettings.mode === "browser" ? (
+        <div className="mode-panel">
+          <div className="field-row">
+            <span className="field-label">{strings.browserPresetLabel}</span>
+            <div className="segmented mode-switch">
+              {(
+                [
+                  ["balanced", strings.presetBalanced],
+                  ["accurate", strings.presetAccurate],
+                ] as Array<[BrowserPreset, string]>
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={
+                    aiSettings.browserPreset === preset
+                      ? "seg-btn seg-active"
+                      : "seg-btn"
+                  }
+                  aria-pressed={aiSettings.browserPreset === preset}
+                  disabled={micActive}
+                  onClick={() => {
+                    updateAiSettings({ browserPreset: preset });
+                    setModelsReady(false);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="hint-text">
+            {aiSettings.browserPreset === "balanced"
+              ? strings.presetBalancedHint
+              : strings.presetAccurateHint}
+          </p>
+          {webgpuAvailable === false ? (
+            <p className="error-text">{strings.webGpuRequiredHint}</p>
+          ) : null}
+
+          <div className="preload-row">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => void handlePreloadModels()}
+              disabled={preloadStatus !== null || webgpuAvailable === false}
+            >
+              {preloadStatus ??
+                (modelsReady
+                  ? `✓ ${strings.modelsReady}`
+                  : strings.preloadModels)}
+            </button>
+            {activeBackendLabel ? (
+              <span className="pill-meta">
+                {strings.translatorEngine}: {activeBackendLabel}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="mode-panel">
+          <div className="field-row">
+            <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
+            <div className="input-with-btn">
+              <input
+                id="local-stt-url"
+                type="text"
+                value={aiSettings.localSttUrl}
+                onChange={(event) =>
+                  updateAiSettings({ localSttUrl: event.target.value })
+                }
+                autoCapitalize="none"
+                autoCorrect="off"
+              />
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => void handleTestLocal("stt")}
+              >
+                {strings.testConnection}
+              </button>
+            </div>
+          </div>
+          <div className="field-row">
+            <label htmlFor="local-stt-model">{strings.localSttModel}</label>
+            <input
+              id="local-stt-model"
+              type="text"
+              value={aiSettings.localSttModel}
+              onChange={(event) =>
+                updateAiSettings({ localSttModel: event.target.value })
+              }
+              autoCapitalize="none"
+              autoCorrect="off"
+            />
+          </div>
+          <div className="field-row">
+            <label htmlFor="local-translate-url">
+              {strings.localTranslateUrl}
+            </label>
+            <div className="input-with-btn">
+              <input
+                id="local-translate-url"
+                type="text"
+                value={aiSettings.localTranslateUrl}
+                onChange={(event) =>
+                  updateAiSettings({ localTranslateUrl: event.target.value })
+                }
+                autoCapitalize="none"
+                autoCorrect="off"
+              />
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => void handleTestLocal("translate")}
+              >
+                {strings.testConnection}
+              </button>
+            </div>
+          </div>
+          <div className="field-row">
+            <label htmlFor="local-translate-model">
+              {strings.localTranslateModel}
+            </label>
+            <input
+              id="local-translate-model"
+              type="text"
+              value={aiSettings.localTranslateModel}
+              placeholder={strings.localTranslateModelPlaceholder}
+              onChange={(event) =>
+                updateAiSettings({ localTranslateModel: event.target.value })
+              }
+              autoCapitalize="none"
+              autoCorrect="off"
+            />
+          </div>
+          <div className="field-row">
+            <label htmlFor="local-tts-url">{strings.localTtsUrl}</label>
+            <div className="input-with-btn">
+              <input
+                id="local-tts-url"
+                type="text"
+                value={aiSettings.localTtsUrl}
+                placeholder={strings.localTtsUrlPlaceholder}
+                onChange={(event) =>
+                  updateAiSettings({ localTtsUrl: event.target.value })
+                }
+                autoCapitalize="none"
+                autoCorrect="off"
+              />
+              <button
+                type="button"
+                className="btn-chip"
+                disabled={!aiSettings.localTtsUrl.trim()}
+                onClick={() => void handleTestLocal("tts")}
+              >
+                {strings.testConnection}
+              </button>
+            </div>
+          </div>
+          {aiSettings.localTtsUrl.trim() ? (
+            <>
+              <div className="field-row">
+                <label htmlFor="local-tts-model">{strings.localTtsModel}</label>
+                <input
+                  id="local-tts-model"
+                  type="text"
+                  value={aiSettings.localTtsModel}
+                  onChange={(event) =>
+                    updateAiSettings({ localTtsModel: event.target.value })
+                  }
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                />
+              </div>
+              <div className="field-row">
+                <label htmlFor="local-tts-voice">{strings.localTtsVoice}</label>
+                <input
+                  id="local-tts-voice"
+                  type="text"
+                  value={aiSettings.localTtsVoice}
+                  onChange={(event) =>
+                    updateAiSettings({ localTtsVoice: event.target.value })
+                  }
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                />
+              </div>
+            </>
+          ) : null}
+          {localTestStatus ? (
+            <p className={localTestStatus.ok ? "hint-text" : "error-text"}>
+              {localTestStatus.target === "stt"
+                ? "STT: "
+                : localTestStatus.target === "tts"
+                  ? "TTS: "
+                  : "LLM: "}
+              {localTestStatus.message}
+            </p>
+          ) : null}
+          <p className="hint-text">{strings.localSetupHint}</p>
+        </div>
+      )}
+    </section>
+  );
+
+  const glossaryFields = (
+    <section className="sheet-group">
+      <div className="field-row">
+        <label htmlFor="sermon-topic">{strings.sermonTopicLabel}</label>
+        <input
+          id="sermon-topic"
+          type="text"
+          maxLength={MAX_TOPIC_LENGTH}
+          value={aiSettings.sermonTopic}
+          placeholder={strings.sermonTopicPlaceholder}
+          onChange={(event) =>
+            updateAiSettings({ sermonTopic: event.target.value })
+          }
+        />
+      </div>
+      <div className="field-row">
+        <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
+        <textarea
+          id="sermon-glossary"
+          rows={3}
+          maxLength={MAX_GLOSSARY_LENGTH}
+          value={aiSettings.glossary}
+          placeholder={strings.glossaryPlaceholder}
+          onChange={(event) =>
+            updateAiSettings({ glossary: event.target.value })
+          }
+        />
+      </div>
+      <p className="hint-text">{strings.glossaryStarterHint}</p>
+    </section>
   );
 
   const hostedRooms = Object.values(roomStatuses)
@@ -1671,9 +1688,29 @@ export function HostView({
             <section className="host-ai-strip">
               <div className="host-ai-strip-info">
                 <span className="host-ai-strip-title">
-                  {strings.hostAudioAiTitle}
+                  {strings.hostAudioTitle}
                 </span>
-                <span className="host-ai-strip-summary">{audioAiSummary}</span>
+                <span className="host-ai-strip-summary">{audioSummary}</span>
+              </div>
+              <div className="host-ai-strip-actions">
+                <button
+                  type="button"
+                  className="btn-chip"
+                  aria-haspopup="dialog"
+                  aria-expanded={settingsDrawer === "audio"}
+                  onClick={() => setSettingsDrawer("audio")}
+                >
+                  {strings.configureAudioAi}
+                </button>
+              </div>
+            </section>
+
+            <section className="host-ai-strip">
+              <div className="host-ai-strip-info">
+                <span className="host-ai-strip-title">
+                  {strings.hostAiTitle}
+                </span>
+                <span className="host-ai-strip-summary">{aiSummary}</span>
                 {aiSettings.mode === "browser" && webgpuAvailable === false ? (
                   <span className="error-text">
                     {strings.webGpuRequiredHint}
@@ -1700,8 +1737,28 @@ export function HostView({
                   type="button"
                   className="btn-chip"
                   aria-haspopup="dialog"
-                  aria-expanded={showSettingsDrawer}
-                  onClick={() => setShowSettingsDrawer(true)}
+                  aria-expanded={settingsDrawer === "ai"}
+                  onClick={() => setSettingsDrawer("ai")}
+                >
+                  {strings.configureAudioAi}
+                </button>
+              </div>
+            </section>
+
+            <section className="host-ai-strip">
+              <div className="host-ai-strip-info">
+                <span className="host-ai-strip-title">
+                  {strings.hostGlossaryTitle}
+                </span>
+                <span className="host-ai-strip-summary">{glossarySummary}</span>
+              </div>
+              <div className="host-ai-strip-actions">
+                <button
+                  type="button"
+                  className="btn-chip"
+                  aria-haspopup="dialog"
+                  aria-expanded={settingsDrawer === "glossary"}
+                  onClick={() => setSettingsDrawer("glossary")}
                 >
                   {strings.configureAudioAi}
                 </button>
@@ -1785,10 +1842,30 @@ export function HostView({
                 type="button"
                 className="btn-chip"
                 aria-haspopup="dialog"
-                aria-expanded={showSettingsDrawer}
-                onClick={() => setShowSettingsDrawer(true)}
+                aria-expanded={settingsDrawer === "audio"}
+                onClick={() => setSettingsDrawer("audio")}
               >
-                {strings.configureAudioAi}
+                {strings.hostAudioShort}
+              </button>
+
+              <button
+                type="button"
+                className="btn-chip"
+                aria-haspopup="dialog"
+                aria-expanded={settingsDrawer === "ai"}
+                onClick={() => setSettingsDrawer("ai")}
+              >
+                {strings.hostAiShort}
+              </button>
+
+              <button
+                type="button"
+                className="btn-chip"
+                aria-haspopup="dialog"
+                aria-expanded={settingsDrawer === "glossary"}
+                onClick={() => setSettingsDrawer("glossary")}
+              >
+                {strings.hostGlossaryShort}
               </button>
 
               <button
@@ -1838,10 +1915,10 @@ export function HostView({
         </main>
       )}
 
-      {showSettingsDrawer ? (
+      {settingsDrawer ? (
         <div
           className="drawer-backdrop no-print"
-          onClick={() => setShowSettingsDrawer(false)}
+          onClick={() => setSettingsDrawer(null)}
         >
           <div
             className="side-drawer"
@@ -1852,19 +1929,29 @@ export function HostView({
           >
             <div className="sheet-handle" aria-hidden="true" />
             <div className="modal-header">
-              <h2 id="host-settings-title">{strings.hostAudioAiTitle}</h2>
+              <h2 id="host-settings-title">
+                {settingsDrawer === "audio"
+                  ? strings.hostAudioTitle
+                  : settingsDrawer === "ai"
+                    ? strings.hostAiTitle
+                    : strings.hostGlossaryTitle}
+              </h2>
               <button
                 type="button"
                 className="icon-btn"
                 aria-label={strings.close}
-                onClick={() => setShowSettingsDrawer(false)}
+                onClick={() => setSettingsDrawer(null)}
               >
                 <CloseIcon />
               </button>
             </div>
             <div className="modal-body">
-              {audioAiFields}
-              {live && hostedRooms.length > 0 ? (
+              {settingsDrawer === "audio"
+                ? audioFields
+                : settingsDrawer === "ai"
+                  ? aiFields
+                  : glossaryFields}
+              {settingsDrawer === "ai" && live && hostedRooms.length > 0 ? (
                 <section className="sheet-group">
                   <div className="section-header-row">
                     <h3>{strings.hostedRoomsTitle}</h3>
