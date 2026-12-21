@@ -14,6 +14,7 @@ interface RoomClientOptions {
   hostTokenHash?: string;
   onMessage: (msg: ServerMessage) => void;
   onStateChange: (state: ConnectionState) => void;
+  onAuthFailure?: (reason: string) => void;
 }
 
 const PING_INTERVAL_MS = 25_000;
@@ -21,6 +22,7 @@ const PING_INTERVAL_MS = 25_000;
 export class RoomClient {
   private ws: WebSocket | null = null;
   private disposed = false;
+  private everOpened = false;
   private retryCount = 0;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
@@ -65,6 +67,7 @@ export class RoomClient {
 
     ws.addEventListener("open", () => {
       if (this.disposed) return;
+      this.everOpened = true;
       this.retryCount = 0;
       this.options.onStateChange("connected");
       this.pingTimer = window.setInterval(() => {
@@ -87,19 +90,48 @@ export class RoomClient {
     ws.addEventListener("close", (event) => {
       this.clearTimers();
       if (this.ws === ws) this.ws = null;
-      if (
-        this.disposed ||
-        event.code === 1000 ||
-        (event.code >= 4000 && event.code < 5000)
-      ) {
-        if (!this.disposed) this.options.onStateChange("closed");
+      if (this.disposed) return;
+      if (event.code >= 4000 && event.code < 5000) {
+        this.options.onStateChange("closed");
+        this.options.onAuthFailure?.(event.reason);
         return;
       }
-      const delay = Math.min(10_000, 800 * 2 ** this.retryCount);
-      this.retryCount += 1;
-      this.options.onStateChange("reconnecting");
-      this.reconnectTimer = window.setTimeout(() => this.connect(), delay);
+      if (event.code === 1000) {
+        this.options.onStateChange("closed");
+        return;
+      }
+      if (
+        this.options.role === "host" &&
+        !this.everOpened &&
+        this.retryCount >= 1
+      ) {
+        void this.probeAndReconnect();
+        return;
+      }
+      this.scheduleReconnect();
     });
+  }
+
+  private async probeAndReconnect(): Promise<void> {
+    try {
+      const res = await fetch("/api/health", { cache: "no-store" });
+      if (this.disposed) return;
+      if (res.ok) {
+        this.options.onStateChange("closed");
+        this.options.onAuthFailure?.("");
+        return;
+      }
+    } catch {
+      if (this.disposed) return;
+    }
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    const delay = Math.min(10_000, 800 * 2 ** this.retryCount);
+    this.retryCount += 1;
+    this.options.onStateChange("reconnecting");
+    this.reconnectTimer = window.setTimeout(() => this.connect(), delay);
   }
 
   private clearTimers(): void {

@@ -44,12 +44,11 @@ export interface HostAiSettings {
 
 export interface CloudServerConfig {
   serverCloudEnabled: boolean;
-  defaultBaseUrlOrigin: string | null;
   defaultSttModel: string;
   defaultTranslateModel: string;
 }
 
-export interface HostAuthHeaders {
+interface HostAuthHeaders {
   roomId: string;
   tokenHash: string;
 }
@@ -69,7 +68,7 @@ const LOCAL_TRANSLATE_TIMEOUT_MS = 15_000;
 export const WHISPER_LARGE_TURBO_MODEL: WhisperModelId =
   "onnx-community/whisper-large-v3-turbo";
 
-export const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
+const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
   sttOverride: "inherit",
   translateOverride: "inherit",
@@ -210,9 +209,11 @@ export function resolveEffectiveEngines(settings: HostAiSettings): {
 
 export function shouldEnableInterim(settings: HostAiSettings): boolean {
   const { stt } = resolveEffectiveEngines(settings);
-  if (stt !== "browser") return false;
-  if (settings.browserSttEngine === "webspeech") return true;
-  return settings.whisperModel !== WHISPER_LARGE_TURBO_MODEL;
+  return (
+    stt === "browser" &&
+    settings.browserSttEngine === "whisper" &&
+    settings.whisperModel !== WHISPER_LARGE_TURBO_MODEL
+  );
 }
 
 export async function fetchCloudConfig(): Promise<CloudServerConfig> {
@@ -222,10 +223,6 @@ export async function fetchCloudConfig(): Promise<CloudServerConfig> {
     const data = (await res.json()) as Partial<CloudServerConfig>;
     return {
       serverCloudEnabled: data.serverCloudEnabled === true,
-      defaultBaseUrlOrigin:
-        typeof data.defaultBaseUrlOrigin === "string"
-          ? data.defaultBaseUrlOrigin
-          : null,
       defaultSttModel:
         typeof data.defaultSttModel === "string"
           ? data.defaultSttModel
@@ -238,7 +235,6 @@ export async function fetchCloudConfig(): Promise<CloudServerConfig> {
   } catch {
     return {
       serverCloudEnabled: false,
-      defaultBaseUrlOrigin: null,
       defaultSttModel: CLOUD_PROVIDERS.openai.sttModel,
       defaultTranslateModel: CLOUD_PROVIDERS.openai.translateModel,
     };
@@ -416,7 +412,7 @@ async function translateRemote(params: {
   return typeof data.text === "string" ? data.text.trim() : "";
 }
 
-export interface PipelineSegmentResult {
+interface PipelineSegmentResult {
   srcLang: Lang;
   tgtLang: Lang;
   sourceText: string;
@@ -424,7 +420,7 @@ export interface PipelineSegmentResult {
   backendLabel: string;
 }
 
-export interface PipelineCallbacks {
+interface PipelineCallbacks {
   getSettings: () => HostAiSettings;
   getAuth: () => HostAuthHeaders | null;
   getByokKey: () => string;
@@ -445,10 +441,19 @@ export class HostSpeechPipeline {
   private context: TranslationContextItem[] = [];
   private lastSourceText = "";
   private lastDirection: Direction | null = null;
+  private fallbackStages = new Set<"stt" | "translate">();
   private readonly callbacks: PipelineCallbacks;
 
   constructor(callbacks: PipelineCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  clearFallback(stage?: "stt" | "translate"): void {
+    if (stage) {
+      this.fallbackStages.delete(stage);
+    } else {
+      this.fallbackStages.clear();
+    }
   }
 
   resetContext(): void {
@@ -487,8 +492,8 @@ export class HostSpeechPipeline {
     const prompt = buildSermonSttPrompt(settings.glossary, this.lastSourceText);
 
     if (
-      stt === "local" ||
-      (stt === "cloud" && this.hasCloudSttModel(settings))
+      !this.fallbackStages.has("stt") &&
+      (stt === "local" || (stt === "cloud" && this.hasCloudSttModel(settings)))
     ) {
       try {
         return await transcribeRemote({
@@ -501,6 +506,7 @@ export class HostSpeechPipeline {
           byokKey: this.callbacks.getByokKey(),
         });
       } catch (err) {
+        this.fallbackStages.add("stt");
         this.callbacks.onFallback({
           stage: "stt",
           from: stt,
@@ -527,7 +533,10 @@ export class HostSpeechPipeline {
       return { text, backendLabel: "Passthrough" };
     }
     const { translate } = resolveEffectiveEngines(settings);
-    if (translate === "local" || translate === "cloud") {
+    if (
+      !this.fallbackStages.has("translate") &&
+      (translate === "local" || translate === "cloud")
+    ) {
       try {
         const translated = await translateRemote({
           target: translate,
@@ -547,6 +556,7 @@ export class HostSpeechPipeline {
         }
         throw new Error("Empty translation response.");
       } catch (err) {
+        this.fallbackStages.add("translate");
         this.callbacks.onFallback({
           stage: "translate",
           from: translate,

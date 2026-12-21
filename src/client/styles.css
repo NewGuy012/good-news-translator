@@ -16,6 +16,7 @@
   --text-muted: #50607c;
   --danger: #b42318;
   --live: #15803d;
+  --accent: var(--gold-600);
   --shadow: 0 10px 30px rgba(11, 22, 44, 0.08);
   --radius: 16px;
 }
@@ -34,6 +35,7 @@
   --text-muted: #a6b4cc;
   --danger: #f97066;
   --live: #4ade80;
+  --accent: var(--gold-400);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
 }
 
@@ -47,6 +49,7 @@
     --text-muted: #a6b4cc;
     --danger: #f97066;
     --live: #4ade80;
+    --accent: var(--gold-400);
     --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
   }
 }
@@ -72,7 +75,8 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -236,21 +240,7 @@ select {
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--gold-600);
-}
-
-:root[data-theme="dark"] .eyebrow,
-:root[data-theme="dark"] .badge-warn,
-:root[data-theme="dark"] .qr-room-label {
-  color: var(--gold-400);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .eyebrow,
-  :root:not([data-theme="light"]) .badge-warn,
-  :root:not([data-theme="light"]) .qr-room-label {
-    color: var(--gold-400);
-  }
+  color: var(--accent);
 }
 
 .hero-title {
@@ -330,7 +320,8 @@ input[type="range"] {
 
 .btn-primary:disabled,
 .btn-secondary:disabled,
-.btn-chip:disabled {
+.btn-chip:disabled,
+.seg-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -626,7 +617,7 @@ input[type="range"] {
 
 .badge-warn {
   background: color-mix(in srgb, var(--gold-500) 22%, transparent);
-  color: var(--gold-600);
+  color: var(--accent);
 }
 
 .pill-meta {
@@ -953,7 +944,7 @@ input[type="range"] {
   margin: 0;
   font-weight: 800;
   font-size: 1.2rem;
-  color: var(--gold-600);
+  color: var(--accent);
 }
 
 .qr-frame {

@@ -99,10 +99,7 @@ class AiWorkerClient {
     const worker = this.getWorker();
     this.pending.set(job.id, { resolve: job.resolve, reject: job.reject });
     try {
-      worker.postMessage(
-        { ...job.payload, id: job.id } as AiRequest,
-        job.transfer,
-      );
+      worker.postMessage({ ...job.payload, id: job.id }, job.transfer);
     } catch (error) {
       this.pending.delete(job.id);
       this.activeId = null;

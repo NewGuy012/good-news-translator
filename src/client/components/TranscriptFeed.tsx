@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   type Lang,
   type TranscriptSegment,
+  formatDirectionLabel,
   formatTranscript,
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
@@ -172,9 +173,7 @@ export function TranscriptFeed({
         {segments.map((seg) => (
           <article key={seg.id} className="segment-item">
             <div className="segment-meta">
-              <span>
-                {seg.srcLang.toUpperCase()} → {seg.tgtLang.toUpperCase()}
-              </span>
+              <span>{formatDirectionLabel(seg.srcLang, seg.tgtLang)}</span>
               <span>{formatTime(seg.ts)}</span>
             </div>
             <p className="segment-translated" lang={seg.tgtLang}>
@@ -192,8 +191,7 @@ export function TranscriptFeed({
           <article className="segment-item segment-interim">
             <div className="segment-meta">
               <span>
-                {interim.srcLang.toUpperCase()} →{" "}
-                {interim.tgtLang.toUpperCase()}
+                {formatDirectionLabel(interim.srcLang, interim.tgtLang)}
               </span>
               <span>{strings.translatingStatus}</span>
             </div>

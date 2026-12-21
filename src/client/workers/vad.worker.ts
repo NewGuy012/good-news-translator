@@ -66,8 +66,12 @@ function ensureModel(): Promise<SileroModel> {
   return next;
 }
 
+let messageQueue: Promise<void> = Promise.resolve();
+
 workerScope.addEventListener("message", (event: MessageEvent<VadRequest>) => {
-  void handleMessage(event.data);
+  messageQueue = messageQueue
+    .then(() => handleMessage(event.data))
+    .catch(() => {});
 });
 
 async function handleMessage(req: VadRequest): Promise<void> {

@@ -185,7 +185,7 @@ export function ListenerView({ roomId, strings }: ListenerViewProps) {
           : strings.waitingBadge;
 
   const badgeClass =
-    connState !== "connected"
+    connState === "connecting" || connState === "reconnecting"
       ? "status-badge badge-warn"
       : live
         ? "status-badge badge-live"

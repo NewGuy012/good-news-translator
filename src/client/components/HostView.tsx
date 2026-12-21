@@ -87,6 +87,14 @@ function saveStoredToken(roomId: string, tokenHash: string): void {
   }
 }
 
+function clearStoredToken(roomId: string): void {
+  try {
+    sessionStorage.removeItem(tokenStorageKey(roomId));
+  } catch {
+    // Ignore sessionStorage restrictions.
+  }
+}
+
 function whisperShortLabel(modelId: WhisperModelId): string {
   if (modelId === WHISPER_LARGE_TURBO_MODEL) return "Whisper Turbo";
   return modelId.endsWith("tiny") ? "Whisper Tiny" : "Whisper Base";
@@ -214,6 +222,23 @@ export function HostView({
   }, [byokKey]);
 
   useEffect(() => {
+    pipelineRef.current?.clearFallback();
+    setFallbackNotice((prev) => (prev ? null : prev));
+  }, [
+    aiSettings.mode,
+    aiSettings.sttOverride,
+    aiSettings.translateOverride,
+    aiSettings.localSttUrl,
+    aiSettings.localSttModel,
+    aiSettings.localTranslateUrl,
+    aiSettings.localTranslateModel,
+    aiSettings.cloudProvider,
+    aiSettings.cloudSttModel,
+    aiSettings.cloudTranslateModel,
+    byokKey,
+  ]);
+
+  useEffect(() => {
     let cancelled = false;
     void aiClient
       .getCapabilities()
@@ -245,12 +270,20 @@ export function HostView({
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const refreshDevices = () => {
-      void listAudioInputs().then(setDevices);
+      void listAudioInputs()
+        .then((list) => {
+          if (!cancelled) setDevices(list);
+        })
+        .catch(() => {
+          // Ignore device enumeration errors in restricted contexts.
+        });
     };
     refreshDevices();
     navigator.mediaDevices?.addEventListener("devicechange", refreshDevices);
     return () => {
+      cancelled = true;
       navigator.mediaDevices?.removeEventListener(
         "devicechange",
         refreshDevices,
@@ -306,6 +339,13 @@ export function HostView({
           pendingStartRef.current = false;
           client.send({ type: "start" });
         }
+      },
+      onAuthFailure: (reason) => {
+        pendingStartRef.current = false;
+        stopMic();
+        clearStoredToken(authSession.roomId);
+        setAuthSession(null);
+        if (reason) setError(reason);
       },
       onMessage: (msg) => {
         switch (msg.type) {
@@ -445,6 +485,9 @@ export function HostView({
             );
           },
           onError: (message) => setError(`Speech: ${message}`),
+          onStop: () => {
+            if (gen === micGenRef.current) stopMic();
+          },
         });
         setMicActive(true);
       } catch (err) {
@@ -689,6 +732,10 @@ export function HostView({
     .filter(Boolean)
     .join(" · ");
 
+  const modeSwitchLocked =
+    micActive &&
+    aiSettings.browserSttEngine === "webspeech" &&
+    aiSettings.sttOverride === "inherit";
   const usesBrowserControls =
     effective.stt === "browser" || effective.translate === "browser";
   const usesLocalControls =
@@ -813,6 +860,7 @@ export function HostView({
                 aiSettings.mode === mode ? "seg-btn seg-active" : "seg-btn"
               }
               aria-pressed={aiSettings.mode === mode}
+              disabled={modeSwitchLocked}
               onClick={() => {
                 setFallbackNotice(null);
                 updateAiSettings({ mode });
@@ -1176,7 +1224,10 @@ export function HostView({
             <button
               type="button"
               className="btn-chip"
-              onClick={() => setFallbackNotice(null)}
+              onClick={() => {
+                pipelineRef.current?.clearFallback(fallbackNotice.stage);
+                setFallbackNotice(null);
+              }}
             >
               {strings.retry}
             </button>

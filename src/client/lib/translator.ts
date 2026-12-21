@@ -6,7 +6,7 @@ import {
 } from "../../shared/protocol.ts";
 import { aiClient } from "./ai-client.ts";
 
-export type TranslatorBackend = "chrome-builtin" | "nllb-wasm";
+type TranslatorBackend = "chrome-builtin" | "nllb-wasm";
 
 interface BrowserTranslatorInstance {
   translate(text: string): Promise<string>;

@@ -30,6 +30,7 @@ class VadWorkerClient {
   private nextId = 1;
   private ready = false;
   private failed = false;
+  private loadPromise: Promise<boolean> | null = null;
   private pending = new Map<
     number,
     {
@@ -42,6 +43,13 @@ class VadWorkerClient {
   onProgress(listener: (percent: number) => void): () => void {
     this.progressListeners.add(listener);
     return () => this.progressListeners.delete(listener);
+  }
+
+  private failAll(message: string): void {
+    for (const entry of this.pending.values()) {
+      entry.reject(new Error(message));
+    }
+    this.pending.clear();
   }
 
   private getWorker(): Worker | null {
@@ -69,12 +77,12 @@ class VadWorkerClient {
       worker.addEventListener("error", (event) => {
         this.ready = false;
         this.failed = true;
-        for (const entry of this.pending.values()) {
-          entry.reject(new Error(event.message || "VAD worker crashed."));
-        }
-        this.pending.clear();
+        this.failAll(event.message || "VAD worker crashed.");
         worker.terminate();
         if (this.worker === worker) this.worker = null;
+      });
+      worker.addEventListener("messageerror", () => {
+        this.failAll("VAD worker sent an unreadable message.");
       });
       this.worker = worker;
       return worker;
@@ -84,25 +92,30 @@ class VadWorkerClient {
     }
   }
 
-  async preload(): Promise<boolean> {
+  preload(): Promise<boolean> {
+    if (this.ready && !this.failed) return Promise.resolve(true);
+    if (this.loadPromise) return this.loadPromise;
+    this.failed = false;
     const worker = this.getWorker();
-    if (!worker) return false;
-    if (this.ready) return true;
+    if (!worker) return Promise.resolve(false);
     const id = this.nextId++;
-    try {
-      await new Promise<void>((resolve, reject) => {
-        this.pending.set(id, {
-          resolve: () => resolve(),
-          reject,
-        });
-        worker.postMessage({ id, type: "load" } satisfies VadRequest);
+    const next = new Promise<void>((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: () => resolve(),
+        reject,
       });
-      this.ready = true;
-      return true;
-    } catch {
-      this.failed = true;
-      return false;
-    }
+      worker.postMessage({ id, type: "load" } satisfies VadRequest);
+    })
+      .then(() => {
+        this.ready = true;
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => {
+        this.loadPromise = null;
+      });
+    this.loadPromise = next;
+    return next;
   }
 
   get isReady(): boolean {
@@ -240,10 +253,12 @@ export class VadAudioCapture {
         const useNeural =
           vadClient.isReady && this.pendingScores < MAX_PENDING_VAD_FRAMES;
         if (!useNeural) {
-          this.vadChain = this.vadChain.then(() => {
-            if (gen !== this.startGen) return;
-            emitEvents(this.chunker.push(samples, rms, null));
-          });
+          this.vadChain = this.vadChain
+            .then(() => {
+              if (gen !== this.startGen) return;
+              emitEvents(this.chunker.push(samples, rms, null));
+            })
+            .catch(() => {});
           return;
         }
 
@@ -255,6 +270,7 @@ export class VadAudioCapture {
             if (gen !== this.startGen) return;
             emitEvents(this.chunker.push(samples, rms, prob));
           })
+          .catch(() => {})
           .finally(() => {
             this.pendingScores = Math.max(0, this.pendingScores - 1);
           });
@@ -275,6 +291,7 @@ export class VadAudioCapture {
   stop(): void {
     this.startGen += 1;
     this.pendingScores = 0;
+    this.vadChain = Promise.resolve();
     this.chunker.reset();
     vadClient.reset();
     if (this.worklet) {
@@ -333,6 +350,12 @@ export function isWebSpeechSupported(): boolean {
   return getSpeechRecognitionCtor() !== null;
 }
 
+const FATAL_SPEECH_ERRORS = new Set([
+  "not-allowed",
+  "service-not-allowed",
+  "audio-capture",
+]);
+
 export class WebSpeechCapture {
   private recognition: SpeechRecognitionLike | null = null;
   private active = false;
@@ -343,6 +366,7 @@ export class WebSpeechCapture {
     onInterim: (text: string) => void;
     onFinal: (text: string) => void;
     onError: (message: string) => void;
+    onStop?: () => void;
   }): boolean {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) return false;
@@ -375,6 +399,10 @@ export class WebSpeechCapture {
     recognition.onerror = (event) => {
       if (event.error === "no-speech" || event.error === "aborted") return;
       options.onError(event.error);
+      if (FATAL_SPEECH_ERRORS.has(event.error)) {
+        this.stop();
+        options.onStop?.();
+      }
     };
 
     recognition.onend = () => {
@@ -386,8 +414,13 @@ export class WebSpeechCapture {
       }
     };
 
-    recognition.start();
     this.recognition = recognition;
+    try {
+      recognition.start();
+    } catch (err) {
+      this.stop();
+      throw err;
+    }
     return true;
   }
 

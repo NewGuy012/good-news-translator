@@ -60,7 +60,6 @@ export type AiResponse =
   | {
       type: "progress";
       task: "stt" | "translator" | "tts";
-      file: string;
       progress: number;
       status: string;
     }
@@ -93,7 +92,7 @@ async function hasWebGpu(): Promise<boolean> {
 }
 
 function makeProgressReporter(task: "stt" | "translator" | "tts") {
-  return (info: { status?: string; file?: string; progress?: number }) => {
+  return (info: { status?: string; progress?: number }) => {
     if (!info.status) return;
     const isProgress =
       (info.status === "progress_total" || info.status === "progress") &&
@@ -102,7 +101,6 @@ function makeProgressReporter(task: "stt" | "translator" | "tts") {
     workerScope.postMessage({
       type: "progress",
       task,
-      file: info.file ?? "",
       progress: isProgress ? (info.progress ?? 0) : 100,
       status: info.status,
     } satisfies AiResponse);
@@ -239,6 +237,60 @@ function normalizeSpeakerUrl(voice: NeuralVoiceId): string {
   return `https://huggingface.co/${SUPERTONIC_MODEL_ID}/resolve/main/voices/${voice}.bin`;
 }
 
+function extractAsrText(output: unknown): string {
+  if (Array.isArray(output)) {
+    return output
+      .map((item: unknown) =>
+        typeof item === "object" &&
+        item !== null &&
+        "text" in item &&
+        typeof item.text === "string"
+          ? item.text
+          : "",
+      )
+      .join(" ")
+      .trim();
+  }
+  if (
+    typeof output === "object" &&
+    output !== null &&
+    "text" in output &&
+    typeof output.text === "string"
+  ) {
+    return output.text.trim();
+  }
+  return "";
+}
+
+function extractTtsAudio(result: unknown): {
+  samples: Float32Array;
+  sampleRate: number;
+} {
+  const rawAudio: unknown = Array.isArray(result) ? result[0] : result;
+  if (
+    typeof rawAudio !== "object" ||
+    rawAudio === null ||
+    !("audio" in rawAudio) ||
+    !("sampling_rate" in rawAudio) ||
+    typeof rawAudio.sampling_rate !== "number"
+  ) {
+    throw new Error("TTS returned no audio.");
+  }
+  const { audio, sampling_rate: sampleRate } = rawAudio;
+  let samples: Float32Array;
+  if (audio instanceof Float32Array) {
+    samples = audio.slice();
+  } else if (Array.isArray(audio)) {
+    const flat = (audio as unknown[]).flat();
+    samples = Float32Array.from(
+      flat.filter((v): v is number => typeof v === "number"),
+    );
+  } else {
+    throw new Error("TTS returned invalid audio format.");
+  }
+  return { samples, sampleRate };
+}
+
 workerScope.addEventListener("message", (event: MessageEvent<AiRequest>) => {
   void handleMessage(event.data);
 });
@@ -273,13 +325,10 @@ async function handleMessage(req: AiRequest): Promise<void> {
           repetition_penalty: 1.05,
         };
         const output = await asr(req.audio, options);
-        const text = Array.isArray(output)
-          ? output.map((item) => item.text).join(" ")
-          : output.text;
         workerScope.postMessage({
           id: req.id,
           ok: true,
-          data: { text: text.trim() },
+          data: { text: extractAsrText(output) },
         });
         return;
       }
@@ -298,7 +347,7 @@ async function handleMessage(req: AiRequest): Promise<void> {
         const output = await translator(req.text, {
           src_lang: SUPPORTED_LANGUAGES[req.srcLang].nllbCode,
           tgt_lang: SUPPORTED_LANGUAGES[req.tgtLang].nllbCode,
-        } as Record<string, unknown>);
+        });
         const first = Array.isArray(output) ? output[0] : output;
         const text =
           typeof first === "object" &&
@@ -333,22 +382,12 @@ async function handleMessage(req: AiRequest): Promise<void> {
           num_inference_steps: 5,
           speed: req.speed,
         });
-        const rawAudio = Array.isArray(result) ? result[0] : result;
-        if (!rawAudio) {
-          throw new Error("TTS returned no audio.");
-        }
-        const samples =
-          rawAudio.audio instanceof Float32Array
-            ? rawAudio.audio.slice()
-            : Float32Array.from(rawAudio.audio.flat());
+        const { samples, sampleRate } = extractTtsAudio(result);
         workerScope.postMessage(
           {
             id: req.id,
             ok: true,
-            data: {
-              audio: samples,
-              sampleRate: rawAudio.sampling_rate,
-            },
+            data: { audio: samples, sampleRate },
           },
           [samples.buffer],
         );
