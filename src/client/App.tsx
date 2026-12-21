@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   DEFAULT_ROOM_ID,
   PRESET_ROOMS,
+  type RoomStatus,
   normalizeRoomId,
 } from "../shared/protocol.ts";
 import { HostView } from "./components/HostView.tsx";
@@ -72,11 +73,10 @@ export function App() {
 
   const [joinInput, setJoinInput] = useState("");
   const [joinError, setJoinError] = useState<string | null>(null);
-  const [showManualJoin, setShowManualJoin] = useState(false);
-
-  const [showSettings, setShowSettings] = useState(false);
+  const [presetStatuses, setPresetStatuses] = useState<
+    Record<string, RoomStatus>
+  >({});
   const [showInfo, setShowInfo] = useState(false);
-  const settingsMenuRef = useRef<HTMLDivElement | null>(null);
 
   const strings = getStrings(uiLang);
 
@@ -88,7 +88,7 @@ export function App() {
     document.documentElement.dataset.theme = theme;
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#081224" : "#f6f4ef");
+      ?.setAttribute("content", theme === "dark" ? "#0d1117" : "#ffffff");
   }, [theme]);
 
   useEffect(() => {
@@ -106,26 +106,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!showSettings && !showInfo) return;
+    if (!showInfo) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setShowSettings(false);
-      setShowInfo(false);
+      if (event.key === "Escape") setShowInfo(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showSettings, showInfo]);
-
-  useEffect(() => {
-    if (!showSettings) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!settingsMenuRef.current?.contains(event.target as Node)) {
-        setShowSettings(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [showSettings]);
+  }, [showInfo]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -135,6 +122,34 @@ export function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
+  useEffect(() => {
+    if (route.kind !== "home") return;
+    let cancelled = false;
+    void Promise.all(
+      PRESET_ROOMS.map(async (roomId) => {
+        try {
+          const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
+            cache: "no-store",
+          });
+          if (!res.ok) return null;
+          return (await res.json()) as RoomStatus;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      const next: Record<string, RoomStatus> = {};
+      for (const status of results) {
+        if (status) next[status.roomId] = status;
+      }
+      setPresetStatuses(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [route.kind]);
+
   function navigate(path: string): void {
     if (location.pathname !== path) {
       history.pushState(null, "", path);
@@ -143,7 +158,8 @@ export function App() {
     window.scrollTo(0, 0);
   }
 
-  function selectUiLang(next: UiLang): void {
+  function toggleUiLang(): void {
+    const next: UiLang = uiLang === "en" ? "ko" : "en";
     setUiLang(next);
     saveUiLang(next);
   }
@@ -169,185 +185,138 @@ export function App() {
     navigate(`/r/${normalized}`);
   }
 
+  const utilityActions = (
+    <>
+      <button
+        type="button"
+        className="icon-btn lang-btn"
+        aria-label={strings.switchUiLang}
+        title={strings.switchUiLang}
+        onClick={toggleUiLang}
+      >
+        {strings.switchUiLangShort}
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={
+          theme === "dark" ? strings.switchToLight : strings.switchToDark
+        }
+        onClick={toggleTheme}
+      >
+        {theme === "dark" ? (
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+        ) : (
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+          </svg>
+        )}
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={strings.infoButton}
+        aria-haspopup="dialog"
+        aria-expanded={showInfo}
+        onClick={() => setShowInfo(true)}
+      >
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 16v-4M12 8h.01" />
+        </svg>
+      </button>
+    </>
+  );
+
   return (
     <div className="app-root">
-      <header className="top-bar no-print">
-        <button
-          type="button"
-          className="brand-link"
-          onClick={() => navigate("/")}
-        >
-          <img
-            src="/icon.svg"
-            alt=""
-            width={28}
-            height={28}
-            className="brand-icon"
-          />
-          <span className="brand-name">{strings.appName}</span>
-        </button>
-        <nav className="header-nav" aria-label="Primary">
+      {route.kind !== "listener" ? (
+        <header className="top-bar no-print">
           <button
             type="button"
-            className={
-              route.kind === "home" || route.kind === "listener"
-                ? "btn-primary"
-                : "btn-secondary"
-            }
-            aria-current={
-              route.kind === "home" || route.kind === "listener"
-                ? "page"
-                : undefined
-            }
+            className="brand-link"
             onClick={() => navigate("/")}
           >
-            {strings.navJoin}
+            <img
+              src="/icon.svg"
+              alt=""
+              width={28}
+              height={28}
+              className="brand-icon"
+            />
+            <span className="brand-name">{strings.appName}</span>
           </button>
-          <button
-            type="button"
-            className={route.kind === "host" ? "btn-primary" : "btn-secondary"}
-            aria-current={route.kind === "host" ? "page" : undefined}
-            onClick={() => {
-              if (route.kind === "host") return;
-              navigate("/host");
-            }}
-          >
-            {strings.navHost}
-          </button>
-        </nav>
 
-        <div className="header-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={
-              theme === "dark" ? strings.switchToLight : strings.switchToDark
-            }
-            onClick={toggleTheme}
-          >
-            {theme === "dark" ? (
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            ) : (
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
-              </svg>
-            )}
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={strings.infoButton}
-            aria-haspopup="dialog"
-            aria-expanded={showInfo}
-            onClick={() => {
-              setShowSettings(false);
-              setShowInfo(true);
-            }}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 16v-4M12 8h.01" />
-            </svg>
-          </button>
-          <div className="settings-menu" ref={settingsMenuRef}>
+          <nav className="segmented header-nav" aria-label="Primary">
             <button
               type="button"
-              className="icon-btn"
-              aria-label={strings.settings}
-              aria-haspopup="dialog"
-              aria-expanded={showSettings}
-              onClick={() => setShowSettings((open) => !open)}
+              className={
+                route.kind === "home" ? "seg-btn seg-active" : "seg-btn"
+              }
+              aria-current={route.kind === "home" ? "page" : undefined}
+              onClick={() => navigate("/")}
             >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-              </svg>
+              {strings.navJoin}
             </button>
+            <button
+              type="button"
+              className={
+                route.kind === "host" ? "seg-btn seg-active" : "seg-btn"
+              }
+              aria-current={route.kind === "host" ? "page" : undefined}
+              onClick={() => {
+                if (route.kind === "host") return;
+                navigate("/host");
+              }}
+            >
+              {strings.navHost}
+            </button>
+          </nav>
 
-            {showSettings ? (
-              <div
-                className="settings-dropdown"
-                role="dialog"
-                aria-label={strings.settings}
-              >
-                <div className="settings-dropdown-section">
-                  <span className="settings-dropdown-label">
-                    {strings.uiLanguage}
-                  </span>
-                  <div className="segmented settings-lang-switch">
-                    <button
-                      type="button"
-                      className={
-                        uiLang === "en" ? "seg-btn seg-active" : "seg-btn"
-                      }
-                      aria-pressed={uiLang === "en"}
-                      onClick={() => selectUiLang("en")}
-                    >
-                      English
-                    </button>
-                    <button
-                      type="button"
-                      className={
-                        uiLang === "ko" ? "seg-btn seg-active" : "seg-btn"
-                      }
-                      aria-pressed={uiLang === "ko"}
-                      onClick={() => selectUiLang("ko")}
-                    >
-                      한국어
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </div>
-      </header>
+          <div className="header-actions">{utilityActions}</div>
+        </header>
+      ) : null}
 
       {route.kind === "listener" ? (
-        <ListenerView roomId={route.roomId} strings={strings} />
+        <ListenerView
+          roomId={route.roomId}
+          strings={strings}
+          onGoHome={() => navigate("/")}
+          headerActions={utilityActions}
+        />
       ) : route.kind === "host" ? (
         <HostView
           initialRoomId={route.roomId}
@@ -359,79 +328,105 @@ export function App() {
         />
       ) : (
         <main className="page-shell home-shell">
-          <section className="hero-section">
+          <section className="home-brand">
             <img
               src="/icon.svg"
               alt=""
-              width={84}
-              height={84}
-              className="hero-icon"
+              width={64}
+              height={64}
+              className="home-icon"
             />
-            <p className="eyebrow">{strings.tagline}</p>
-            <h1 className="hero-title">{strings.homeHeroTitle}</h1>
-            <p className="hero-body">{strings.homeHeroBody}</p>
+            <h1 className="home-title">{strings.appName}</h1>
+            <p className="home-subtitle">{strings.homeSubtitle}</p>
           </section>
 
-          <section className="card-surface join-card">
-            <h2 className="join-card-title">{strings.joinRoomTitle}</h2>
-            <div className="preset-list">
-              {PRESET_ROOMS.map((roomId, index) => (
-                <button
-                  key={roomId}
-                  type="button"
-                  className={
-                    index === 0
-                      ? "btn-primary preset-btn preset-btn-primary"
-                      : "btn-secondary preset-btn"
-                  }
-                  onClick={() => navigate(`/r/${roomId}`)}
-                >
-                  <span className="preset-btn-label">
-                    {strings.presetRoomLabels[roomId]}
-                  </span>
-                  <span className="preset-btn-code">/r/{roomId} →</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="manual-join">
-              <button
-                type="button"
-                className="manual-join-toggle"
-                aria-expanded={showManualJoin}
-                onClick={() => {
-                  setShowManualJoin((open) => !open);
-                  setJoinError(null);
-                }}
-              >
-                <span>{strings.manualJoinToggle}</span>
-                <span aria-hidden="true">{showManualJoin ? "▴" : "▾"}</span>
-              </button>
-
-              {showManualJoin ? (
-                <form className="join-form" onSubmit={handleJoin}>
-                  <label htmlFor="join-room" className="sr-only">
-                    {strings.roomCodeLabel}
-                  </label>
-                  <input
-                    id="join-room"
-                    type="text"
-                    value={joinInput}
-                    onChange={(event) => setJoinInput(event.target.value)}
-                    placeholder={strings.roomCodePlaceholder}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    autoFocus
-                  />
-                  <button type="submit" className="btn-primary">
-                    {strings.joinButton}
+          <section className="home-section">
+            <h2 className="section-eyebrow">{strings.servicesHeading}</h2>
+            <div className="service-list">
+              {PRESET_ROOMS.map((roomId) => {
+                const status = presetStatuses[roomId];
+                const isLive = status?.live === true;
+                const listeners = status?.listenerCount ?? 0;
+                return (
+                  <button
+                    key={roomId}
+                    type="button"
+                    className={
+                      isLive ? "service-row service-row-live" : "service-row"
+                    }
+                    onClick={() => navigate(`/r/${roomId}`)}
+                  >
+                    <span className="service-row-main">
+                      <span className="service-row-title">
+                        {strings.presetRoomLabels[roomId]}
+                      </span>
+                      <span className="service-row-meta">
+                        <span
+                          className={
+                            isLive
+                              ? "status-dot status-dot-live"
+                              : "status-dot status-dot-idle"
+                          }
+                          aria-hidden="true"
+                        />
+                        {isLive ? (
+                          <span className="service-live-text">
+                            {strings.liveBadge}
+                            {listeners > 0
+                              ? ` · ${strings.listenersCount(listeners)}`
+                              : ""}
+                          </span>
+                        ) : (
+                          <span>{strings.roomStandby}</span>
+                        )}
+                      </span>
+                    </span>
+                    <svg
+                      className="service-chevron"
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m9 18 6-6-6-6" />
+                    </svg>
                   </button>
-                </form>
-              ) : null}
-              {showManualJoin && joinError ? (
-                <p className="error-text">{joinError}</p>
-              ) : null}
+                );
+              })}
             </div>
+          </section>
+
+          <section className="home-section">
+            <label htmlFor="join-room" className="section-eyebrow">
+              {strings.codeJoinLabel}
+            </label>
+            <form className="code-join-form" onSubmit={handleJoin}>
+              <input
+                id="join-room"
+                type="text"
+                value={joinInput}
+                onChange={(event) => {
+                  setJoinInput(event.target.value);
+                  if (joinError) setJoinError(null);
+                }}
+                placeholder={strings.roomCodePlaceholder}
+                autoCapitalize="none"
+                autoCorrect="off"
+              />
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={!joinInput.trim()}
+              >
+                {strings.joinButton}
+              </button>
+            </form>
+            {joinError ? <p className="error-text">{joinError}</p> : null}
           </section>
         </main>
       )}
@@ -462,7 +457,7 @@ export function App() {
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.8"
+                  strokeWidth="1.9"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"

@@ -5,6 +5,10 @@ export type UiLang = "en" | "ko";
 export interface Strings {
   appName: string;
   tagline: string;
+  homeSubtitle: string;
+  servicesHeading: string;
+  roomStandby: string;
+  codeJoinLabel: string;
   homeHeroTitle: string;
   homeHeroBody: string;
   joinRoomTitle: string;
@@ -50,6 +54,8 @@ export interface Strings {
   copied: string;
   downloadTxt: string;
   downloadMd: string;
+  exportTranscript: string;
+  jumpToLive: string;
   noTranscriptYet: string;
   transcriptTitle: string;
   hostConsoleTitle: string;
@@ -68,6 +74,10 @@ export interface Strings {
   roomHostedHint: (roomId: string, status: string, listeners: number) => string;
   roomUnlockedHint: (roomId: string) => string;
   hostAudioAiTitle: string;
+  configureAudioAi: string;
+  audioInputSection: string;
+  aiEngineSection: string;
+  voiceDisabledShort: string;
   hostBroadcastTitle: string;
   hostComposerTitle: string;
   confirmEndService: string;
@@ -77,6 +87,8 @@ export interface Strings {
   voiceSectionTitle: string;
   readingModeLabel: string;
   textSizeLabel: string;
+  decreaseTextSize: string;
+  increaseTextSize: string;
   audioOffHint: string;
   shareRoom: string;
   copyLink: string;
@@ -138,6 +150,9 @@ export interface Strings {
   passcodeUnlockedPlaceholder: string;
   settings: string;
   uiLanguage: string;
+  switchUiLang: string;
+  switchUiLangShort: string;
+  homeBackLabel: string;
   switchToLight: string;
   switchToDark: string;
   translatingStatus: string;
@@ -156,13 +171,17 @@ export interface Strings {
 const EN: Strings = {
   appName: "Good News Translator",
   tagline: "Live Sermon Translation",
+  homeSubtitle: "Korean ↔ English live sermon audio & captions",
+  servicesHeading: "Services",
+  roomStandby: "Ready to join",
+  codeJoinLabel: "Or join with a room code",
   homeHeroTitle: "Hear every sermon in your heart language.",
   homeHeroBody:
     "Live sermon translation, natural voice audio, and transcripts on your phone.",
   joinRoomTitle: "Join a Service",
   roomCodeLabel: "Room code",
-  roomCodePlaceholder: "sunday",
-  joinButton: "Listen Live",
+  roomCodePlaceholder: "Enter room code",
+  joinButton: "Join",
   navJoin: "Join",
   navHost: "Host",
   manualJoinToggle: "Enter room code",
@@ -179,9 +198,9 @@ const EN: Strings = {
   onDeviceNote:
     "Speech recognition, translation, and Supertonic 3 voice synthesis run locally on the AV booth computer with no cloud AI keys required. Congregation phones load instantly with zero model downloads.",
   liveBadge: "LIVE",
-  waitingBadge: "WAITING",
-  connectingBadge: "CONNECTING",
-  reconnectingBadge: "RECONNECTING",
+  waitingBadge: "Waiting",
+  connectingBadge: "Connecting",
+  reconnectingBadge: "Reconnecting",
   offlineError: "Connection lost. Retrying automatically…",
   waitingTitle: "Waiting for service to begin…",
   waitingSubtitle:
@@ -194,8 +213,8 @@ const EN: Strings = {
   viewBilingual: "Bilingual",
   audioSettings: "Voice & Display",
   ttsEngine: "Voice source",
-  ttsBroadcast: "Natural Booth Voice (Recommended)",
-  ttsDevice: "Device Voice (Fallback)",
+  ttsBroadcast: "Natural Booth Voice",
+  ttsDevice: "Device Voice",
   ttsBroadcastShort: "Natural Voice",
   ttsDeviceShort: "Device Voice",
   ttsBroadcastHint:
@@ -206,13 +225,15 @@ const EN: Strings = {
   catchUpSkipped: (n) => `Caught up (skipped ${n})`,
   copyTranscript: "Copy",
   copied: "Copied",
-  downloadTxt: ".txt",
-  downloadMd: ".md",
+  downloadTxt: "Download .txt",
+  downloadMd: "Download .md",
+  exportTranscript: "Export transcript",
+  jumpToLive: "Jump to live",
   noTranscriptYet: "Translated lines will appear here as they are spoken.",
   transcriptTitle: "Transcript",
-  hostConsoleTitle: "AV Booth Console",
+  hostConsoleTitle: "AV Booth",
   hostSessionTitle: "Service Session",
-  hostedRoomsTitle: "Hosted Rooms",
+  hostedRoomsTitle: "Active Rooms",
   refreshRooms: "Refresh",
   rejoinRoom: "Rejoin",
   rejoinRoomButton: "Rejoin Room",
@@ -228,6 +249,10 @@ const EN: Strings = {
     `/${roomId} is already hosted (${status} · ${listeners} listening). Enter its passcode to rejoin or delete it.`,
   roomUnlockedHint: (roomId) => `/${roomId} is unlocked in this browser.`,
   hostAudioAiTitle: "Audio & AI Setup",
+  configureAudioAi: "Configure",
+  audioInputSection: "Microphone",
+  aiEngineSection: "AI Engine",
+  voiceDisabledShort: "Voice off",
   hostBroadcastTitle: "Live Broadcast",
   hostComposerTitle: "Manual Text Broadcast",
   confirmEndService: "End the live service and turn off the microphone?",
@@ -237,10 +262,12 @@ const EN: Strings = {
   voiceSectionTitle: "Voice",
   readingModeLabel: "Reading mode",
   textSizeLabel: "Text size",
+  decreaseTextSize: "Decrease text size",
+  increaseTextSize: "Increase text size",
   audioOffHint: "Tap to hear live translated audio",
-  shareRoom: "Share QR / Link",
+  shareRoom: "Share QR",
   copyLink: "Copy Link",
-  micLabel: "Microphone",
+  micLabel: "Input device",
   defaultMic: "Default Microphone",
   rawAudioLabel: "Direct Soundboard (Raw Audio)",
   rawAudioHint:
@@ -293,8 +320,8 @@ const EN: Strings = {
   targetLangLabel: "Target language",
   swapDirection: "Swap languages",
   textInputPlaceholder: "Type a verse or announcement to translate & send…",
-  sendText: "Translate & Send",
-  preloadModels: "Preload Offline Models",
+  sendText: "Send",
+  preloadModels: "Preload Models",
   modelsReady: "Models Ready",
   translatorEngine: "Translator",
   clearTranscript: "Clear",
@@ -303,6 +330,9 @@ const EN: Strings = {
   passcodeUnlockedPlaceholder: "Unlocked in this browser",
   settings: "Settings",
   uiLanguage: "Language",
+  switchUiLang: "한국어로 전환",
+  switchUiLangShort: "한",
+  homeBackLabel: "Back to home",
   switchToLight: "Switch to light theme",
   switchToDark: "Switch to dark theme",
   translatingStatus: "Translating…",
@@ -322,13 +352,17 @@ const EN: Strings = {
 const KO: Strings = {
   appName: "Good News Translator",
   tagline: "실시간 설교 통역",
+  homeSubtitle: "한국어 ↔ 영어 실시간 설교 음성·자막 통역",
+  servicesHeading: "예배실",
+  roomStandby: "입장 가능",
+  codeJoinLabel: "또는 방 코드로 참여",
   homeHeroTitle: "모든 설교를 가장 편한 언어로 들으세요.",
   homeHeroBody:
     "스마트폰에서 실시간 설교 자연스러운 음성 통역과 자막을 바로 만나보세요.",
   joinRoomTitle: "예배 참여하기",
   roomCodeLabel: "예배방 코드",
-  roomCodePlaceholder: "sunday",
-  joinButton: "실시간 듣기",
+  roomCodePlaceholder: "방 코드 입력",
+  joinButton: "참여",
   navJoin: "참여",
   navHost: "송출",
   manualJoinToggle: "코드 직접 입력",
@@ -360,8 +394,8 @@ const KO: Strings = {
   viewBilingual: "원문 함께 보기",
   audioSettings: "음성 및 화면 설정",
   ttsEngine: "음성 방식",
-  ttsBroadcast: "자연스러운 방송실 음성 (권장)",
-  ttsDevice: "기기 기본 음성 (대체)",
+  ttsBroadcast: "자연스러운 방송실 음성",
+  ttsDevice: "기기 기본 음성",
   ttsBroadcastShort: "자연스러운 음성",
   ttsDeviceShort: "기기 음성",
   ttsBroadcastHint:
@@ -372,11 +406,13 @@ const KO: Strings = {
   catchUpSkipped: (n) => `실시간 동기화됨 (${n}문장 건너뜀)`,
   copyTranscript: "복사",
   copied: "복사됨",
-  downloadTxt: ".txt",
-  downloadMd: ".md",
+  downloadTxt: ".txt 저장",
+  downloadMd: ".md 저장",
+  exportTranscript: "자막 내보내기",
+  jumpToLive: "최신 자막으로",
   noTranscriptYet: "설교가 시작되면 번역된 자막이 여기에 표시됩니다.",
   transcriptTitle: "자막 기록",
-  hostConsoleTitle: "방송실 송출 콘솔",
+  hostConsoleTitle: "방송실 콘솔",
   hostSessionTitle: "예배 세션",
   hostedRoomsTitle: "운영 중인 방",
   refreshRooms: "새로고침",
@@ -395,6 +431,10 @@ const KO: Strings = {
   roomUnlockedHint: (roomId) =>
     `/${roomId} 방이 이 브라우저에서 인증되어 있습니다.`,
   hostAudioAiTitle: "오디오 및 AI 설정",
+  configureAudioAi: "설정",
+  audioInputSection: "마이크",
+  aiEngineSection: "AI 엔진",
+  voiceDisabledShort: "음성 꺼짐",
   hostBroadcastTitle: "실시간 송출",
   hostComposerTitle: "텍스트 직접 전송",
   confirmEndService: "실시간 예배 송출을 종료하고 마이크를 끄시겠습니까?",
@@ -404,8 +444,10 @@ const KO: Strings = {
   voiceSectionTitle: "음성",
   readingModeLabel: "자막 표시",
   textSizeLabel: "글자 크기",
+  decreaseTextSize: "글자 크기 줄이기",
+  increaseTextSize: "글자 크기 키우기",
   audioOffHint: "눌러서 실시간 번역 음성 듣기",
-  shareRoom: "QR / 링크 공유",
+  shareRoom: "QR 공유",
   copyLink: "링크 복사",
   micLabel: "마이크 입력",
   defaultMic: "기본 마이크",
@@ -461,16 +503,19 @@ const KO: Strings = {
   targetLangLabel: "번역 언어",
   swapDirection: "언어 맞바꾸기",
   textInputPlaceholder: "성경 구절이나 광고를 입력해 번역 및 전송…",
-  sendText: "번역 전송",
+  sendText: "전송",
   preloadModels: "모델 미리 받기",
   modelsReady: "모델 준비 완료",
   translatorEngine: "번역 엔진",
-  clearTranscript: "자막 지우기",
+  clearTranscript: "지우기",
   startService: "예배 시작",
   endService: "예배 종료",
   passcodeUnlockedPlaceholder: "이 브라우저에서 인증됨",
   settings: "설정",
   uiLanguage: "표시 언어",
+  switchUiLang: "Switch to English",
+  switchUiLangShort: "EN",
+  homeBackLabel: "홈으로 돌아가기",
   switchToLight: "라이트 테마로 전환",
   switchToDark: "다크 테마로 전환",
   translatingStatus: "번역 중…",
