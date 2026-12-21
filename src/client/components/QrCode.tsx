@@ -31,7 +31,7 @@ export function QrCode({ value, size = 220, label }: QrCodeProps) {
               y={y + quietZone}
               width={1}
               height={1}
-              fill="#0B162C"
+              fill="#0f172a"
             />
           ) : null,
         ),

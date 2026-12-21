@@ -5,8 +5,8 @@
   "start_url": "/r/sunday",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0B162C",
-  "theme_color": "#0B162C",
+  "background_color": "#0d1117",
+  "theme_color": "#0284c7",
   "icons": [
     {
       "src": "/icon.svg",

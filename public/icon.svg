@@ -1,140 +1,45 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Good News Translator">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#071122"/>
-      <stop offset="52%" stop-color="#0F203D"/>
-      <stop offset="100%" stop-color="#19325A"/>
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="55%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#0369a1"/>
     </linearGradient>
-    <radialGradient id="haloGlow" cx="50%" cy="31%" r="52%">
-      <stop offset="0%" stop-color="#FFE7A6" stop-opacity="0.42"/>
-      <stop offset="38%" stop-color="#F2C05A" stop-opacity="0.17"/>
-      <stop offset="72%" stop-color="#D49530" stop-opacity="0.03"/>
-      <stop offset="100%" stop-color="#D49530" stop-opacity="0"/>
+    <radialGradient id="sheen" cx="24%" cy="16%" r="68%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="rayGrad" cx="256" cy="154" r="160" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFEBA8" stop-opacity="0.26"/>
-      <stop offset="52%" stop-color="#F2C464" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#F2C464" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="goldBase" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FCE194"/>
-      <stop offset="50%" stop-color="#E4A93F"/>
-      <stop offset="100%" stop-color="#B7781E"/>
-    </linearGradient>
-    <linearGradient id="goldLight" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFF5CC"/>
-      <stop offset="100%" stop-color="#F1C361"/>
-    </linearGradient>
-    <linearGradient id="goldShade" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#D49630"/>
-      <stop offset="100%" stop-color="#9A6114"/>
-    </linearGradient>
-    <linearGradient id="waveGold" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FFF0BC"/>
-      <stop offset="50%" stop-color="#F0BC58"/>
-      <stop offset="100%" stop-color="#C88725"/>
-    </linearGradient>
-    <linearGradient id="ivoryLeft" x1="100%" y1="0%" x2="0%" y2="15%">
-      <stop offset="0%" stop-color="#DFCFAF"/>
-      <stop offset="22%" stop-color="#F6EFE2"/>
-      <stop offset="68%" stop-color="#FFFDF8"/>
-      <stop offset="100%" stop-color="#EFE4CE"/>
-    </linearGradient>
-    <linearGradient id="ivoryRight" x1="0%" y1="0%" x2="100%" y2="15%">
-      <stop offset="0%" stop-color="#DAC9A9"/>
-      <stop offset="22%" stop-color="#F4ECDE"/>
-      <stop offset="68%" stop-color="#FFFDF8"/>
-      <stop offset="100%" stop-color="#EDE0C7"/>
-    </linearGradient>
-    <linearGradient id="pageEdge" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#EED9AD"/>
-      <stop offset="100%" stop-color="#C89D4C"/>
-    </linearGradient>
-    <linearGradient id="ribbon" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#8B2222"/>
-      <stop offset="45%" stop-color="#C23A3A"/>
-      <stop offset="100%" stop-color="#791C1C"/>
-    </linearGradient>
-    <clipPath id="badgeClip">
-      <rect x="0" y="0" width="512" height="512" rx="112"/>
-    </clipPath>
+    <filter id="bubbleShadow" x="-15%" y="-15%" width="135%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#082f49" flood-opacity="0.24"/>
+    </filter>
   </defs>
 
-  <g clip-path="url(#badgeClip)">
-    <!-- Deep sanctuary navy rounded badge -->
-    <rect x="0" y="0" width="512" height="512" fill="url(#bg)"/>
-    <rect x="0" y="0" width="512" height="512" fill="url(#haloGlow)"/>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="116" fill="url(#sheen)"/>
 
-    <!-- Soft radiant rays above the cross -->
-    <g fill="url(#rayGrad)">
-      <polygon points="256,154 242,-4 270,-4"/>
-      <polygon points="256,154 156,4 190,-8"/>
-      <polygon points="256,154 322,-8 356,4"/>
-      <polygon points="256,154 68,54 96,26"/>
-      <polygon points="256,154 416,26 444,54"/>
-    </g>
+  <!-- Back-left speech bubble: live spoken audio (soundwave bars) -->
+  <path
+    d="M 116 80 H 248 A 48 48 0 0 1 296 128 V 236 A 48 48 0 0 1 248 284 H 130 C 108 284 92 300 78 308 C 72 311 67 306 69 300 C 74 284 68 264 68 240 V 128 A 48 48 0 0 1 116 80 Z"
+    fill="#e0f2fe"
+    fill-opacity="0.33"
+    stroke="#ffffff"
+    stroke-opacity="0.36"
+    stroke-width="3"
+  />
+  <g fill="#ffffff">
+    <rect x="114" y="146" width="22" height="56" rx="11"/>
+    <rect x="150" y="120" width="22" height="108" rx="11"/>
+    <rect x="186" y="138" width="22" height="72" rx="11"/>
+  </g>
 
-    <!-- Fine gold inner border -->
-    <rect x="18" y="18" width="476" height="476" rx="95" fill="none" stroke="url(#goldBase)" stroke-opacity="0.28" stroke-width="3"/>
-
-    <!-- Symmetrical audio sound waves radiating from the cross -->
-    <g fill="none" stroke="url(#waveGold)" stroke-linecap="round">
-      <path d="M 164 82 A 118 118 0 0 0 164 230" stroke-width="20" stroke-opacity="0.96"/>
-      <path d="M 348 82 A 118 118 0 0 1 348 230" stroke-width="20" stroke-opacity="0.96"/>
-      <path d="M 124 52 A 168 168 0 0 0 124 260" stroke-width="18" stroke-opacity="0.68"/>
-      <path d="M 388 52 A 168 168 0 0 1 388 260" stroke-width="18" stroke-opacity="0.68"/>
-    </g>
-
-    <!-- Sculpted flared Latin Cross rising from the open Bible -->
-    <g>
-      <path d="M 235 66 H 277 Q 272 100 272 136 Q 301 136 330 131 V 179 Q 301 174 272 174 Q 272 240 278 308 H 234 Q 240 240 240 174 Q 211 174 182 179 V 131 Q 211 136 240 136 Q 240 100 235 66 Z"
-            fill="url(#goldBase)"/>
-      <path d="M 235 66 H 256 V 155 L 240 136 Q 240 100 235 66 Z" fill="url(#goldLight)" opacity="0.82"/>
-      <path d="M 182 131 Q 211 136 240 136 L 256 155 H 182 Z" fill="url(#goldLight)" opacity="0.72"/>
-      <path d="M 240 174 L 256 155 V 308 H 234 Q 240 240 240 174 Z" fill="url(#goldLight)" opacity="0.48"/>
-      <path d="M 256 155 L 272 136 Q 301 136 330 131 V 155 Z" fill="url(#goldLight)" opacity="0.32"/>
-      <path d="M 277 66 H 256 V 155 L 272 136 Q 272 100 277 66 Z" fill="url(#goldShade)" opacity="0.38"/>
-      <path d="M 256 155 H 330 V 179 Q 301 174 272 174 Z" fill="url(#goldShade)" opacity="0.62"/>
-      <path d="M 256 155 L 272 174 Q 272 240 278 308 H 256 Z" fill="url(#goldShade)" opacity="0.72"/>
-      <path d="M 182 155 H 256 L 240 174 Q 211 174 182 179 Z" fill="url(#goldShade)" opacity="0.35"/>
-      <path d="M 235 66 H 277 Q 272 100 272 136 Q 301 136 330 131 V 179 Q 301 174 272 174 Q 272 240 278 308 H 234 Q 240 240 240 174 Q 211 174 182 179 V 131 Q 211 136 240 136 Q 240 100 235 66 Z"
-            fill="none" stroke="#FFF2C2" stroke-opacity="0.45" stroke-width="2" stroke-linejoin="round"/>
-    </g>
-
-    <!-- Open Holy Bible -->
-    <g>
-      <path d="M 74 294 C 74 288, 79 283, 86 283 H 426 C 433 283, 438 288, 438 294 V 402 C 438 410, 432 415, 424 413 C 356 393, 298 398, 267 424 Q 256 433 245 424 C 214 398, 156 393, 88 413 C 80 415, 74 410, 74 402 Z"
-            fill="#0F203D" stroke="url(#goldBase)" stroke-width="7" stroke-linejoin="round"/>
-
-      <!-- Gold-gilded stacked page block -->
-      <path d="M 90 377 V 395 C 90 398, 93 400, 98 398 C 162 377, 226 383, 256 414 C 286 383, 350 377, 414 398 C 419 400, 422 398, 422 395 V 377 C 354 359, 288 365, 256 398 C 224 365, 158 359, 90 377 Z"
-            fill="url(#pageEdge)"/>
-
-      <!-- Open ivory pages -->
-      <path d="M 256 300 C 226 260, 158 250, 96 277 C 92 279, 90 283, 90 288 V 378 C 90 383, 94 386, 100 384 C 162 362, 226 369, 256 400 Z"
-            fill="url(#ivoryLeft)"/>
-      <path d="M 256 300 C 286 260, 354 250, 416 277 C 420 279, 422 283, 422 288 V 378 C 422 383, 418 386, 412 384 C 350 362, 286 369, 256 400 Z"
-            fill="url(#ivoryRight)"/>
-
-      <!-- Subtle center gutter and top ivory edge highlight -->
-      <line x1="256" y1="300" x2="256" y2="400" stroke="#8C6423" stroke-opacity="0.48" stroke-width="2.5"/>
-      <path d="M 90 288 C 90 283, 92 279, 96 277 C 158 250, 226 260, 256 300 C 286 260, 354 250, 416 277 C 420 279, 422 283, 422 288"
-            fill="none" stroke="#FFF9E6" stroke-opacity="0.72" stroke-width="2"/>
-
-      <!-- Vector Hangul "가" and Latin "A" on opposite pages to signify KO/EN translation -->
-      <g fill="none" stroke="#13294D" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" transform="translate(173, 325) skewY(4.5) translate(-39, -35)">
-        <path d="M 4 11 H 40 C 40 31, 31 50, 7 63"/>
-        <path d="M 59 4 V 66"/>
-        <path d="M 59 33 H 77"/>
-      </g>
-      <g fill="none" stroke="#13294D" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" transform="translate(339, 325) skewY(-4.5) translate(-31, -35)">
-        <path d="M 4 65 L 31 6 L 58 65"/>
-        <path d="M 15 44 H 47"/>
-      </g>
-
-      <!-- Liturgical crimson bookmark ribbon -->
-      <path d="M 247 404 Q 256 411 265 404 V 460 L 256 449 L 247 460 Z" fill="url(#ribbon)"/>
-      <path d="M 247 404 Q 256 411 265 404 V 460 L 256 449 L 247 460 Z" fill="none" stroke="#F0C15F" stroke-opacity="0.38" stroke-width="1.4" stroke-linejoin="round"/>
-    </g>
+  <!-- Front-right speech bubble: translated text ("A") -->
+  <path
+    d="M 264 204 H 396 A 48 48 0 0 1 444 252 V 364 C 444 388 438 408 443 424 C 445 430 440 435 434 432 C 420 424 404 408 382 408 H 264 A 48 48 0 0 1 216 360 V 252 A 48 48 0 0 1 264 204 Z"
+    fill="#ffffff"
+    filter="url(#bubbleShadow)"
+  />
+  <g fill="none" stroke="#0284c7" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 284 358 L 330 252 L 376 358"/>
+    <path d="M 300 326 H 360"/>
   </g>
 </svg>
