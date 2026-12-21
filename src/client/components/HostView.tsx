@@ -50,7 +50,11 @@ import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
 import { clipToAudioBlob } from "../lib/tts.ts";
 import type { SupertonicVoiceId } from "../workers/tts.worker.ts";
 import { QrCode } from "./QrCode.tsx";
-import { type InterimCaption, TranscriptFeed } from "./TranscriptFeed.tsx";
+import {
+  CloseIcon,
+  type InterimCaption,
+  TranscriptFeed,
+} from "./TranscriptFeed.tsx";
 
 interface HostViewProps {
   initialRoomId: string;
@@ -1865,19 +1869,7 @@ export function HostView({
                 aria-label={strings.close}
                 onClick={() => setShowSettingsDrawer(false)}
               >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
+                <CloseIcon />
               </button>
             </div>
             <div className="modal-body">
@@ -1920,19 +1912,7 @@ export function HostView({
                 aria-label={strings.close}
                 onClick={() => setShowQr(false)}
               >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
+                <CloseIcon />
               </button>
             </div>
             <div className="modal-body modal-qr-body">

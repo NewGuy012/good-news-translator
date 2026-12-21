@@ -4,27 +4,20 @@ export type UiLang = "en" | "ko";
 
 export interface Strings {
   appName: string;
-  tagline: string;
   homeSubtitle: string;
   servicesHeading: string;
   roomStandby: string;
   codeJoinLabel: string;
-  homeHeroTitle: string;
-  homeHeroBody: string;
-  joinRoomTitle: string;
-  roomCodeLabel: string;
   roomCodePlaceholder: string;
   joinButton: string;
   navJoin: string;
   navHost: string;
-  manualJoinToggle: string;
   presetRoomLabels: Record<PresetRoomId, string>;
   hostRoomLabel: string;
   hostPasscodeLabel: string;
   hostPasscodePlaceholder: string;
   randomRoomButton: string;
   invalidRoomError: string;
-  passcodeRequiredError: string;
   onDeviceNote: string;
   liveBadge: string;
   waitingBadge: string;
@@ -43,8 +36,6 @@ export interface Strings {
   viewBilingual: string;
   audioSettings: string;
   ttsEngine: string;
-  ttsBroadcast: string;
-  ttsDevice: string;
   ttsBroadcastShort: string;
   ttsDeviceShort: string;
   ttsBroadcastHint: string;
@@ -80,18 +71,15 @@ export interface Strings {
   audioInputSection: string;
   aiEngineSection: string;
   voiceDisabledShort: string;
-  hostBroadcastTitle: string;
   hostComposerTitle: string;
   confirmEndService: string;
   confirmClearTranscript: string;
-  listenerEyebrow: string;
   displaySectionTitle: string;
   voiceSectionTitle: string;
   readingModeLabel: string;
   textSizeLabel: string;
   decreaseTextSize: string;
   increaseTextSize: string;
-  audioOffHint: string;
   shareRoom: string;
   copyLink: string;
   micLabel: string;
@@ -150,8 +138,6 @@ export interface Strings {
   startService: string;
   endService: string;
   passcodeUnlockedPlaceholder: string;
-  settings: string;
-  uiLanguage: string;
   switchUiLang: string;
   switchUiLangShort: string;
   homeBackLabel: string;
@@ -175,21 +161,14 @@ export interface Strings {
 
 const EN: Strings = {
   appName: "Good News Translator",
-  tagline: "Live Sermon Translation",
   homeSubtitle: "Korean ↔ English live sermon audio & captions",
   servicesHeading: "Services",
   roomStandby: "Ready to join",
   codeJoinLabel: "Or join with a room code",
-  homeHeroTitle: "Hear every sermon in your heart language.",
-  homeHeroBody:
-    "Live sermon translation, natural voice audio, and transcripts on your phone.",
-  joinRoomTitle: "Join a Service",
-  roomCodeLabel: "Room code",
   roomCodePlaceholder: "Enter room code",
   joinButton: "Join",
   navJoin: "Join",
   navHost: "Host",
-  manualJoinToggle: "Enter room code",
   presetRoomLabels: {
     sunday: "Sunday Service",
     main: "Main Sanctuary",
@@ -199,7 +178,6 @@ const EN: Strings = {
   hostPasscodePlaceholder: "Enter room or booth passcode",
   randomRoomButton: "Random",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
-  passcodeRequiredError: "Please enter a host passcode.",
   onDeviceNote:
     "STT, translation, and Supertonic 3 TTS run locally on the AV booth computer — no cloud API keys or phone downloads needed.",
   liveBadge: "LIVE",
@@ -220,8 +198,6 @@ const EN: Strings = {
   viewBilingual: "Bilingual",
   audioSettings: "Voice & Display",
   ttsEngine: "Voice source",
-  ttsBroadcast: "Natural Booth Voice",
-  ttsDevice: "Device Voice",
   ttsBroadcastShort: "Natural Voice",
   ttsDeviceShort: "Device Voice",
   ttsBroadcastHint:
@@ -260,18 +236,15 @@ const EN: Strings = {
   audioInputSection: "Microphone",
   aiEngineSection: "AI Engine",
   voiceDisabledShort: "Voice off",
-  hostBroadcastTitle: "Live Broadcast",
   hostComposerTitle: "Manual Text Broadcast",
   confirmEndService: "End the live service and turn off the microphone?",
   confirmClearTranscript: "Clear all transcript lines for this room?",
-  listenerEyebrow: "Live Service",
   displaySectionTitle: "Display",
   voiceSectionTitle: "Voice",
   readingModeLabel: "Reading mode",
   textSizeLabel: "Text size",
   decreaseTextSize: "Decrease text size",
   increaseTextSize: "Increase text size",
-  audioOffHint: "Tap to hear live translated audio",
   shareRoom: "Share QR",
   copyLink: "Copy Link",
   micLabel: "Input device",
@@ -335,8 +308,6 @@ const EN: Strings = {
   startService: "Start Service",
   endService: "End Service",
   passcodeUnlockedPlaceholder: "Unlocked in this browser",
-  settings: "Settings",
-  uiLanguage: "Language",
   switchUiLang: "한국어로 전환",
   switchUiLangShort: "한",
   homeBackLabel: "Back to home",
@@ -361,21 +332,14 @@ const EN: Strings = {
 
 const KO: Strings = {
   appName: "Good News Translator",
-  tagline: "실시간 설교 통역",
   homeSubtitle: "한국어 ↔ 영어 실시간 설교 음성·자막 통역",
   servicesHeading: "예배실",
   roomStandby: "입장 가능",
   codeJoinLabel: "또는 방 코드로 참여",
-  homeHeroTitle: "모든 설교를 가장 편한 언어로 들으세요.",
-  homeHeroBody:
-    "스마트폰에서 실시간 설교 자연스러운 음성 통역과 자막을 바로 만나보세요.",
-  joinRoomTitle: "예배 참여하기",
-  roomCodeLabel: "예배방 코드",
   roomCodePlaceholder: "방 코드 입력",
   joinButton: "참여",
   navJoin: "참여",
   navHost: "송출",
-  manualJoinToggle: "코드 직접 입력",
   presetRoomLabels: {
     sunday: "주일 예배",
     main: "본당 예배",
@@ -385,7 +349,6 @@ const KO: Strings = {
   hostPasscodePlaceholder: "방 또는 방송실 암호 입력",
   randomRoomButton: "무작위",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
-  passcodeRequiredError: "진행자 암호를 입력해 주세요.",
   onDeviceNote:
     "음성 인식·번역·Supertonic 3 음성은 방송실 컴퓨터에서 로컬로 실행됩니다. 클라우드 API 키나 성도 기기 다운로드가 필요 없습니다.",
   liveBadge: "LIVE",
@@ -406,8 +369,6 @@ const KO: Strings = {
   viewBilingual: "원문 함께 보기",
   audioSettings: "음성 및 화면 설정",
   ttsEngine: "음성 방식",
-  ttsBroadcast: "자연스러운 방송실 음성",
-  ttsDevice: "기기 기본 음성",
   ttsBroadcastShort: "자연스러운 음성",
   ttsDeviceShort: "기기 음성",
   ttsBroadcastHint:
@@ -447,18 +408,15 @@ const KO: Strings = {
   audioInputSection: "마이크",
   aiEngineSection: "AI 엔진",
   voiceDisabledShort: "음성 꺼짐",
-  hostBroadcastTitle: "실시간 송출",
   hostComposerTitle: "텍스트 직접 전송",
   confirmEndService: "실시간 예배 송출을 종료하고 마이크를 끄시겠습니까?",
   confirmClearTranscript: "이 방의 모든 자막 기록을 지우시겠습니까?",
-  listenerEyebrow: "실시간 예배",
   displaySectionTitle: "화면",
   voiceSectionTitle: "음성",
   readingModeLabel: "자막 표시",
   textSizeLabel: "글자 크기",
   decreaseTextSize: "글자 크기 줄이기",
   increaseTextSize: "글자 크기 키우기",
-  audioOffHint: "눌러서 실시간 번역 음성 듣기",
   shareRoom: "QR 공유",
   copyLink: "링크 복사",
   micLabel: "마이크 입력",
@@ -523,8 +481,6 @@ const KO: Strings = {
   startService: "예배 시작",
   endService: "예배 종료",
   passcodeUnlockedPlaceholder: "이 브라우저에서 인증됨",
-  settings: "설정",
-  uiLanguage: "표시 언어",
   switchUiLang: "Switch to English",
   switchUiLangShort: "EN",
   homeBackLabel: "홈으로 돌아가기",

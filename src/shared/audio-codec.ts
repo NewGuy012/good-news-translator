@@ -5,7 +5,7 @@ import {
   isLang,
 } from "./protocol.ts";
 
-export type BroadcastAudioCodec = "adpcm" | "mp3" | "mp4";
+type BroadcastAudioCodec = "adpcm" | "mp3" | "mp4";
 
 export interface AudioFrameHeader {
   segmentId: string;

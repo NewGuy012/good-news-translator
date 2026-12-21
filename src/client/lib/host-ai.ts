@@ -32,23 +32,22 @@ import { sttClient, translateClient, ttsClient } from "./ai-client.ts";
 export type AiMode = "browser" | "local";
 export type BrowserPreset = "balanced" | "accurate";
 
-export const DEFAULT_VOICE_ID: SupertonicVoiceId = "M3";
+const DEFAULT_VOICE_ID: SupertonicVoiceId = "M3";
 
 export const SUPERTONIC_VOICES: ReadonlyArray<{
   id: SupertonicVoiceId;
   label: string;
-  gender: "M" | "F";
 }> = [
-  { id: "M3", label: "M3 — Authoritative Male (Default)", gender: "M" },
-  { id: "M2", label: "M2 — Deep Calm Male", gender: "M" },
-  { id: "M5", label: "M5 — Warm Storytelling Male", gender: "M" },
-  { id: "M1", label: "M1 — Clear Upbeat Male", gender: "M" },
-  { id: "M4", label: "M4 — Gentle Soft Male", gender: "M" },
-  { id: "F1", label: "F1 — Calm Composed Female", gender: "F" },
-  { id: "F3", label: "F3 — Clear Announcer Female", gender: "F" },
-  { id: "F5", label: "F5 — Kind Gentle Female", gender: "F" },
-  { id: "F4", label: "F4 — Crisp Confident Female", gender: "F" },
-  { id: "F2", label: "F2 — Bright Cheerful Female", gender: "F" },
+  { id: "M3", label: "M3 — Authoritative Male (Default)" },
+  { id: "M2", label: "M2 — Deep Calm Male" },
+  { id: "M5", label: "M5 — Warm Storytelling Male" },
+  { id: "M1", label: "M1 — Clear Upbeat Male" },
+  { id: "M4", label: "M4 — Gentle Soft Male" },
+  { id: "F1", label: "F1 — Calm Composed Female" },
+  { id: "F3", label: "F3 — Clear Announcer Female" },
+  { id: "F5", label: "F5 — Kind Gentle Female" },
+  { id: "F4", label: "F4 — Crisp Confident Female" },
+  { id: "F2", label: "F2 — Bright Cheerful Female" },
 ];
 
 export interface HostAiSettings {
@@ -383,7 +382,7 @@ export async function synthesizeBrowserAudioFrame(
   return packAudioFrame(header, adpcm);
 }
 
-export interface PipelineSegmentResult {
+interface PipelineSegmentResult {
   id: string;
   srcLang: Lang;
   tgtLang: Lang;

@@ -8,9 +8,24 @@ interface QrCodeProps {
 }
 
 export function QrCode({ value, size = 220, label }: QrCodeProps) {
-  const matrix = useMemo(() => encode(value, { ecc: "M" }), [value]);
-  const quietZone = 2;
-  const viewSize = matrix.size + quietZone * 2;
+  const { viewSize, path } = useMemo(() => {
+    const matrix = encode(value, { ecc: "M" });
+    const q = 2;
+    const cmds: string[] = [];
+    for (let y = 0; y < matrix.size; y++) {
+      const row = matrix.data[y];
+      for (let x = 0; x < row.length;) {
+        if (!row[x]) {
+          x += 1;
+          continue;
+        }
+        const start = x;
+        while (x < row.length && row[x]) x += 1;
+        cmds.push(`M${start + q} ${y + q}h${x - start}v1h-${x - start}z`);
+      }
+    }
+    return { viewSize: matrix.size + q * 2, path: cmds.join("") };
+  }, [value]);
 
   return (
     <svg
@@ -22,20 +37,7 @@ export function QrCode({ value, size = 220, label }: QrCodeProps) {
       className="qr-svg"
     >
       <rect x={0} y={0} width={viewSize} height={viewSize} fill="#FFFFFF" />
-      {matrix.data.map((row, y) =>
-        row.map((cell, x) =>
-          cell ? (
-            <rect
-              key={`${x}-${y}`}
-              x={x + quietZone}
-              y={y + quietZone}
-              width={1}
-              height={1}
-              fill="#0f172a"
-            />
-          ) : null,
-        ),
-      )}
+      <path d={path} fill="#0f172a" />
     </svg>
   );
 }

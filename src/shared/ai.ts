@@ -60,7 +60,7 @@ export function validateLocalBaseUrl(rawUrl: string): string | null {
   return null;
 }
 
-export interface GlossaryEntry {
+interface GlossaryEntry {
   source: string;
   target: string;
   isCustom: boolean;

@@ -6,6 +6,7 @@ import {
   normalizeRoomId,
 } from "../shared/protocol.ts";
 import { ListenerView } from "./components/ListenerView.tsx";
+import { CloseIcon } from "./components/TranscriptFeed.tsx";
 
 const HostView = lazy(() =>
   import("./components/HostView.tsx").then((m) => ({ default: m.HostView })),
@@ -356,9 +357,7 @@ export function App() {
                   <button
                     key={roomId}
                     type="button"
-                    className={
-                      isLive ? "service-row service-row-live" : "service-row"
-                    }
+                    className="service-row"
                     onClick={() => navigate(`/r/${roomId}`)}
                   >
                     <span className="service-row-main">
@@ -458,19 +457,7 @@ export function App() {
                 aria-label={strings.close}
                 onClick={() => setShowInfo(false)}
               >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
+                <CloseIcon />
               </button>
             </div>
 
