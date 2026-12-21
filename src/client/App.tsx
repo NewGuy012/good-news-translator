@@ -42,6 +42,7 @@ export function App() {
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const [showHostForm, setShowHostForm] = useState(false);
+  const [showLicenses, setShowLicenses] = useState(false);
   const [hostRoomInput, setHostRoomInput] = useState(DEFAULT_ROOM_ID);
   const [passcode, setPasscode] = useState("");
   const [hostError, setHostError] = useState<string | null>(null);
@@ -299,6 +300,110 @@ export function App() {
           <p className="footnote">{strings.onDeviceNote}</p>
         </main>
       )}
+
+      <footer className="app-footer no-print">
+        <span>© 2026 {strings.appName}</span>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          className="footer-link"
+          onClick={() => setShowLicenses(true)}
+        >
+          {strings.licensesButton}
+        </button>
+      </footer>
+
+      {showLicenses ? (
+        <div
+          className="modal-backdrop no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="licenses-title"
+          onClick={() => setShowLicenses(false)}
+        >
+          <div
+            className="modal-card modal-licenses"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="licenses-title">{strings.licensesTitle}</h2>
+            <p className="hint-text">© 2026 {strings.appName}</p>
+
+            <div className="licenses-section">
+              <h3>{strings.licensesModelsHeading}</h3>
+              <ul className="licenses-list">
+                <li>
+                  <a
+                    href="https://huggingface.co/onnx-community/whisper-base"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Whisper (base / tiny)
+                  </a>
+                  <span>OpenAI · onnx-community — Apache-2.0</span>
+                </li>
+                <li>
+                  <a
+                    href="https://huggingface.co/Xenova/nllb-200-distilled-600M"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    NLLB-200 (distilled-600M)
+                  </a>
+                  <span>Meta AI · Xenova — CC-BY-NC-4.0</span>
+                </li>
+                <li>
+                  <a
+                    href="https://huggingface.co/onnx-community/Supertonic-TTS-2-ONNX"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Supertonic 2 TTS
+                  </a>
+                  <span>Supertone · onnx-community — OpenRAIL-M</span>
+                </li>
+              </ul>
+              <p className="hint-text">{strings.licensesNonCommercialNote}</p>
+            </div>
+
+            <div className="licenses-section">
+              <h3>{strings.licensesLibrariesHeading}</h3>
+              <ul className="licenses-list">
+                <li>
+                  <span>React &amp; React DOM</span>
+                  <span>Meta — MIT</span>
+                </li>
+                <li>
+                  <span>Transformers.js</span>
+                  <span>Hugging Face — Apache-2.0</span>
+                </li>
+                <li>
+                  <span>ONNX Runtime Web</span>
+                  <span>Microsoft — MIT</span>
+                </li>
+                <li>
+                  <span>uqr</span>
+                  <span>Anthony Fu — MIT</span>
+                </li>
+                <li>
+                  <span>Wrangler</span>
+                  <span>Cloudflare — MIT OR Apache-2.0</span>
+                </li>
+              </ul>
+              <p className="hint-text">{strings.licensesBrowserNote}</p>
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => setShowLicenses(false)}
+              >
+                {strings.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

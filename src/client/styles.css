@@ -705,6 +705,85 @@ input[type="range"] {
   margin-top: 6px;
 }
 
+.app-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 16px 24px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.footer-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.footer-link:hover {
+  color: var(--text);
+}
+
+.modal-licenses {
+  max-width: 480px;
+  max-height: 85dvh;
+  overflow-y: auto;
+  text-align: left;
+  align-items: stretch;
+}
+
+.modal-licenses h2 {
+  text-align: center;
+}
+
+.licenses-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.licenses-section h3 {
+  margin: 0;
+  font-size: 0.88rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.licenses-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.88rem;
+}
+
+.licenses-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.licenses-list a {
+  color: inherit;
+  font-weight: 600;
+}
+
+.licenses-list span:last-child {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
 @media print {
   .no-print,
   .host-panel,

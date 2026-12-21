@@ -84,3 +84,28 @@ This repository pins Bun v1.5 in `package.json`:
    bunx wrangler secret put HOST_PASSCODE
    ```
    When `HOST_PASSCODE` is set, only operators supplying that passcode can claim rooms.
+
+## Licensing, Copyright & Attributions
+
+© 2026 **Good News Translation**. All rights reserved for original project code unless a repository `LICENSE` file is added. Third-party models and open-source packages are governed by their respective licenses below.
+
+### On-Device AI Models
+
+| Model                                                                                                                                       | Creator / ONNX Port          | License                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | --------------------------------------------- |
+| [`whisper-base`](https://huggingface.co/onnx-community/whisper-base) / [`whisper-tiny`](https://huggingface.co/onnx-community/whisper-tiny) | OpenAI / `onnx-community`    | Apache-2.0 (original GitHub repo: MIT)        |
+| [`nllb-200-distilled-600M`](https://huggingface.co/Xenova/nllb-200-distilled-600M)                                                          | Meta AI / `Xenova`           | **CC-BY-NC-4.0** (non-commercial use only)    |
+| [`Supertonic-TTS-2-ONNX`](https://huggingface.co/onnx-community/Supertonic-TTS-2-ONNX)                                                      | Supertone / `onnx-community` | **OpenRAIL-M** (responsible-use restrictions) |
+
+> **Note:** Built-in browser capabilities (device `speechSynthesis` voices, Web Speech API, and Chrome Built-in `Translator` API) are provided by the user's browser or operating system under their own terms. Because `nllb-200-distilled-600M` is licensed under **CC-BY-NC-4.0**, the NLLB-200 fallback translation model may only be used for non-commercial purposes (such as churches, research, and personal use).
+
+### Open-Source Software & Tooling
+
+| Package / Tool                                                             | Author / Maintainer | License           |
+| -------------------------------------------------------------------------- | ------------------- | ----------------- |
+| [`react`](https://react.dev) & `react-dom`                                 | Meta                | MIT               |
+| [`@huggingface/transformers`](https://huggingface.co/docs/transformers.js) | Hugging Face        | Apache-2.0        |
+| [`onnxruntime-web`](https://onnxruntime.ai)                                | Microsoft           | MIT               |
+| [`uqr`](https://github.com/unjs/uqr)                                       | Anthony Fu          | MIT               |
+| [`wrangler`](https://developers.cloudflare.com/workers/wrangler/)          | Cloudflare          | MIT OR Apache-2.0 |
+| [`bun`](https://bun.com)                                                   | Oven / Bun          | MIT               |

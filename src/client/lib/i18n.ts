@@ -82,6 +82,12 @@ export interface Strings {
   hostErrorNoMic: string;
   hostErrorWebSpeech: string;
   passcodeMismatch: string;
+  licensesButton: string;
+  licensesTitle: string;
+  licensesModelsHeading: string;
+  licensesLibrariesHeading: string;
+  licensesNonCommercialNote: string;
+  licensesBrowserNote: string;
 }
 
 const EN: Strings = {
@@ -170,6 +176,14 @@ const EN: Strings = {
   hostErrorNoMic: "Microphone permission was denied or unavailable.",
   hostErrorWebSpeech: "Web Speech API is not supported in this browser.",
   passcodeMismatch: "Could not claim room. Check the passcode and try again.",
+  licensesButton: "Licenses & Attribution",
+  licensesTitle: "Licenses & Attribution",
+  licensesModelsHeading: "On-Device AI Models",
+  licensesLibrariesHeading: "Open-Source Software",
+  licensesNonCommercialNote:
+    "NLLB-200 fallback translation is licensed under CC-BY-NC-4.0 (non-commercial use only). Supertonic 2 uses OpenRAIL-M responsible-use terms.",
+  licensesBrowserNote:
+    "Device voices, Web Speech API, and Chrome Built-in Translator are provided by your browser or OS under their own terms.",
 };
 
 const KO: Strings = {
@@ -258,6 +272,14 @@ const KO: Strings = {
   hostErrorNoMic: "마이크 권한이 거부되었거나 장치를 사용할 수 없습니다.",
   hostErrorWebSpeech: "이 브라우저는 Web Speech API를 지원하지 않습니다.",
   passcodeMismatch: "방에 연결하지 못했습니다. 암호를 확인해 주세요.",
+  licensesButton: "라이선스 및 출처",
+  licensesTitle: "라이선스 및 출처",
+  licensesModelsHeading: "기기 내 AI 모델",
+  licensesLibrariesHeading: "오픈소스 소프트웨어",
+  licensesNonCommercialNote:
+    "NLLB-200 대체 번역 모델은 CC-BY-NC-4.0(비상업적 용도 전용)이며, Supertonic 2는 OpenRAIL-M 책임감 있는 사용 조건을 따릅니다.",
+  licensesBrowserNote:
+    "기기 기본 음성, Web Speech API, Chrome 내장 번역기는 각 브라우저 및 OS 제공업체의 약관을 따릅니다.",
 };
 
 const STORAGE_KEY = "gnt-ui-lang";
