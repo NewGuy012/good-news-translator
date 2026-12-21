@@ -18,13 +18,18 @@ env.allowLocalModels = false;
 env.useBrowserCache = true;
 
 export type WhisperModelId =
-  "onnx-community/whisper-base" | "onnx-community/whisper-tiny";
+  | "onnx-community/whisper-large-v3-turbo"
+  | "onnx-community/whisper-base"
+  | "onnx-community/whisper-tiny";
 export type NeuralVoiceId = "F1" | "M1";
 
+const WHISPER_LARGE_TURBO_ID: WhisperModelId =
+  "onnx-community/whisper-large-v3-turbo";
 const NLLB_MODEL_ID = "Xenova/nllb-200-distilled-600M";
 const SUPERTONIC_MODEL_ID = "onnx-community/Supertonic-TTS-2-ONNX";
 
 export type AiRequest =
+  | { id: number; type: "capabilities" }
   | { id: number; type: "load-stt"; modelId: WhisperModelId }
   | {
       id: number;
@@ -114,6 +119,24 @@ async function loadSttModel(
     await previous.dispose().catch(() => {});
   }
   const progress_callback = makeProgressReporter("stt");
+  if (modelId === WHISPER_LARGE_TURBO_ID) {
+    if (!(await hasWebGpu())) {
+      throw new Error(
+        "Whisper Large-v3 Turbo requires WebGPU. Switch to Whisper Base or Tiny on this device.",
+      );
+    }
+    const pipe = await pipeline("automatic-speech-recognition", modelId, {
+      device: "webgpu",
+      dtype: {
+        encoder_model: "fp16",
+        decoder_model_merged: "q4",
+      },
+      progress_callback,
+    });
+    sttPipe = pipe;
+    loadedSttModelId = modelId;
+    return pipe;
+  }
   if (await hasWebGpu()) {
     try {
       const pipe = await pipeline("automatic-speech-recognition", modelId, {
@@ -223,6 +246,14 @@ workerScope.addEventListener("message", (event: MessageEvent<AiRequest>) => {
 async function handleMessage(req: AiRequest): Promise<void> {
   try {
     switch (req.type) {
+      case "capabilities":
+        workerScope.postMessage({
+          id: req.id,
+          ok: true,
+          data: { webgpu: await hasWebGpu() },
+        });
+        return;
+
       case "load-stt":
         await ensureStt(req.modelId);
         workerScope.postMessage({
@@ -238,6 +269,8 @@ async function handleMessage(req: AiRequest): Promise<void> {
         const options = {
           task: "transcribe",
           language: SUPPORTED_LANGUAGES[srcLang].whisperName,
+          no_repeat_ngram_size: 4,
+          repetition_penalty: 1.05,
         };
         const output = await asr(req.audio, options);
         const text = Array.isArray(output)

@@ -1,4 +1,5 @@
 import {
+  PING_FRAME,
   WS_PROTOCOL,
   type ClientMessage,
   type ServerMessage,
@@ -67,7 +68,8 @@ export class RoomClient {
       this.retryCount = 0;
       this.options.onStateChange("connected");
       this.pingTimer = window.setInterval(() => {
-        this.send({ type: "ping" });
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+        this.ws.send(PING_FRAME);
       }, PING_INTERVAL_MS);
     });
 

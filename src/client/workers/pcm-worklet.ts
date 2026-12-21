@@ -13,36 +13,65 @@ declare function registerProcessor(
 declare const sampleRate: number;
 
 const TARGET_SAMPLE_RATE = 16_000;
-const CHUNK_SAMPLES = 1_600; // 100 ms at 16 kHz
+const CHUNK_SAMPLES = 512; // 32 ms at 16 kHz (native Silero VAD frame size)
 
 class PcmDownsampleProcessor extends AudioWorkletProcessor {
   private buffer = new Float32Array(CHUNK_SAMPLES);
   private offset = 0;
   private phase = 0;
   private sumSq = 0;
+  private lpState = 0;
+  private prevSample = 0;
+
+  private pushSample(sample: number): void {
+    this.buffer[this.offset++] = sample;
+    this.sumSq += sample * sample;
+    if (this.offset >= CHUNK_SAMPLES) {
+      const frame = this.buffer.slice();
+      const rms = Math.sqrt(this.sumSq / CHUNK_SAMPLES);
+      this.port.postMessage({ type: "pcm", samples: frame, rms }, [
+        frame.buffer,
+      ]);
+      this.offset = 0;
+      this.sumSq = 0;
+    }
+  }
 
   override process(inputs: Float32Array[][]): boolean {
     const channel = inputs[0]?.[0];
     if (!channel || channel.length === 0) return true;
 
-    const ratio = sampleRate / TARGET_SAMPLE_RATE;
-
-    while (this.phase < channel.length) {
-      const sample = channel[Math.floor(this.phase)];
-      this.buffer[this.offset++] = sample;
-      this.sumSq += sample * sample;
-      if (this.offset >= CHUNK_SAMPLES) {
-        const frame = this.buffer.slice();
-        const rms = Math.sqrt(this.sumSq / CHUNK_SAMPLES);
-        this.port.postMessage({ type: "pcm", samples: frame, rms }, [
-          frame.buffer,
-        ]);
-        this.offset = 0;
-        this.sumSq = 0;
+    // Fast path when AudioContext already resampled natively to 16 kHz.
+    if (sampleRate === TARGET_SAMPLE_RATE) {
+      for (let i = 0; i < channel.length; i++) {
+        this.pushSample(channel[i]);
       }
+      return true;
+    }
+
+    // Fallback: 1-pole low-pass pre-filter + linear interpolation before decimation.
+    const ratio = sampleRate / TARGET_SAMPLE_RATE;
+    const cutoffHz = TARGET_SAMPLE_RATE * 0.45;
+    const rc = 1 / (2 * Math.PI * cutoffHz);
+    const dt = 1 / sampleRate;
+    const alpha = dt / (rc + dt);
+
+    const filtered = new Float32Array(channel.length);
+    for (let i = 0; i < channel.length; i++) {
+      this.lpState += alpha * (channel[i] - this.lpState);
+      filtered[i] = this.lpState;
+    }
+
+    while (this.phase < filtered.length) {
+      const idx = Math.floor(this.phase);
+      const frac = this.phase - idx;
+      const s0 = idx === 0 ? this.prevSample : filtered[idx - 1];
+      const s1 = filtered[idx];
+      this.pushSample(s0 + (s1 - s0) * frac);
       this.phase += ratio;
     }
-    this.phase -= channel.length;
+    this.prevSample = filtered[filtered.length - 1];
+    this.phase -= filtered.length;
     return true;
   }
 }

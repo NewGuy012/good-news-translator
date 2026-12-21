@@ -127,7 +127,10 @@ export class TtsPlayer {
       const next = this.queue.shift();
       if (!next) break;
       try {
-        if (this.engine === "neural") {
+        const useNeural =
+          this.engine === "neural" &&
+          SUPPORTED_LANGUAGES[next.lang].supertonicSupported;
+        if (useNeural) {
           await this.playNeural(next, gen);
         } else {
           await this.playNative(next, gen);
@@ -135,6 +138,7 @@ export class TtsPlayer {
       } catch {
         if (
           this.engine === "neural" &&
+          SUPPORTED_LANGUAGES[next.lang].supertonicSupported &&
           this.enabled &&
           gen === this.playbackGen
         ) {

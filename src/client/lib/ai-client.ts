@@ -17,10 +17,21 @@ interface PendingCall {
   reject: (reason: Error) => void;
 }
 
+interface QueuedJob {
+  id: number;
+  payload: DistributiveOmit<AiRequest, "id">;
+  transfer: Transferable[];
+  resolve: (value: unknown) => void;
+  reject: (reason: Error) => void;
+}
+
 class AiWorkerClient {
   private worker: Worker | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingCall>();
+  private highQueue: QueuedJob[] = [];
+  private lowJob: QueuedJob | null = null;
+  private activeId: number | null = null;
   private listeners = new Set<(event: AiProgressEvent) => void>();
 
   onProgress(listener: (event: AiProgressEvent) => void): () => void {
@@ -30,7 +41,7 @@ class AiWorkerClient {
 
   private getWorker(): Worker {
     if (this.worker) return this.worker;
-    const worker = new Worker("/ai-worker.js", { type: "module" });
+    const worker = new Worker(__AI_WORKER_URL__, { type: "module" });
     worker.addEventListener("message", (event: MessageEvent<AiResponse>) => {
       const msg = event.data;
       if (!("id" in msg)) {
@@ -38,12 +49,17 @@ class AiWorkerClient {
         return;
       }
       const entry = this.pending.get(msg.id);
-      if (!entry) return;
-      this.pending.delete(msg.id);
-      if (msg.ok) {
-        entry.resolve(msg.data);
-      } else {
-        entry.reject(new Error(msg.error));
+      if (entry) {
+        this.pending.delete(msg.id);
+        if (msg.ok) {
+          entry.resolve(msg.data);
+        } else {
+          entry.reject(new Error(msg.error));
+        }
+      }
+      if (this.activeId === msg.id) {
+        this.activeId = null;
+        this.pump();
       }
     });
     const failAll = (message: string) => {
@@ -51,6 +67,15 @@ class AiWorkerClient {
         entry.reject(new Error(message));
       }
       this.pending.clear();
+      for (const job of this.highQueue) {
+        job.reject(new Error(message));
+      }
+      this.highQueue = [];
+      if (this.lowJob) {
+        this.lowJob.resolve({ text: "" });
+        this.lowJob = null;
+      }
+      this.activeId = null;
     };
     worker.addEventListener("error", (event) => {
       failAll(event.message || "AI worker crashed.");
@@ -64,23 +89,65 @@ class AiWorkerClient {
     return worker;
   }
 
-  private call<T>(
+  private pump(): void {
+    if (this.activeId !== null) return;
+    const job = this.highQueue.shift() ?? this.lowJob;
+    if (!job) return;
+    if (job === this.lowJob) this.lowJob = null;
+
+    this.activeId = job.id;
+    const worker = this.getWorker();
+    this.pending.set(job.id, { resolve: job.resolve, reject: job.reject });
+    try {
+      worker.postMessage(
+        { ...job.payload, id: job.id } as AiRequest,
+        job.transfer,
+      );
+    } catch (error) {
+      this.pending.delete(job.id);
+      this.activeId = null;
+      job.reject(error instanceof Error ? error : new Error(String(error)));
+      this.pump();
+    }
+  }
+
+  private enqueue<T>(
     payload: DistributiveOmit<AiRequest, "id">,
+    priority: "high" | "low",
     transfer: Transferable[] = [],
   ): Promise<T> {
     const id = this.nextId++;
-    const worker = this.getWorker();
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, {
+      const job: QueuedJob = {
+        id,
+        payload,
+        transfer,
         resolve: resolve as (value: unknown) => void,
         reject,
-      });
-      worker.postMessage({ ...payload, id } as AiRequest, transfer);
+      };
+      if (priority === "high") {
+        // Drop any stale queued interim preview whenever a final/load job arrives.
+        if (this.lowJob) {
+          this.lowJob.resolve({ text: "" });
+          this.lowJob = null;
+        }
+        this.highQueue.push(job);
+      } else {
+        if (this.lowJob) {
+          this.lowJob.resolve({ text: "" });
+        }
+        this.lowJob = job;
+      }
+      this.pump();
     });
   }
 
+  getCapabilities(): Promise<{ webgpu: boolean }> {
+    return this.enqueue({ type: "capabilities" }, "high");
+  }
+
   loadStt(modelId: WhisperModelId): Promise<{ ready: boolean }> {
-    return this.call({ type: "load-stt", modelId });
+    return this.enqueue({ type: "load-stt", modelId }, "high");
   }
 
   transcribe(
@@ -89,13 +156,28 @@ class AiWorkerClient {
     direction: Direction,
   ): Promise<{ text: string }> {
     const copy = audio.slice();
-    return this.call({ type: "transcribe", modelId, audio: copy, direction }, [
-      copy.buffer,
-    ]);
+    return this.enqueue(
+      { type: "transcribe", modelId, audio: copy, direction },
+      "high",
+      [copy.buffer],
+    );
+  }
+
+  transcribeInterim(
+    modelId: WhisperModelId,
+    audio: Float32Array,
+    direction: Direction,
+  ): Promise<{ text: string }> {
+    const copy = audio.slice();
+    return this.enqueue(
+      { type: "transcribe", modelId, audio: copy, direction },
+      "low",
+      [copy.buffer],
+    );
   }
 
   loadTranslator(): Promise<{ ready: boolean }> {
-    return this.call({ type: "load-translator" });
+    return this.enqueue({ type: "load-translator" }, "high");
   }
 
   translate(
@@ -103,11 +185,11 @@ class AiWorkerClient {
     srcLang: Lang,
     tgtLang: Lang,
   ): Promise<{ text: string }> {
-    return this.call({ type: "translate", text, srcLang, tgtLang });
+    return this.enqueue({ type: "translate", text, srcLang, tgtLang }, "high");
   }
 
   loadTts(): Promise<{ ready: boolean }> {
-    return this.call({ type: "load-tts" });
+    return this.enqueue({ type: "load-tts" }, "high");
   }
 
   speak(
@@ -116,7 +198,7 @@ class AiWorkerClient {
     voice: NeuralVoiceId,
     speed: number,
   ): Promise<{ audio: Float32Array; sampleRate: number }> {
-    return this.call({ type: "speak", text, lang, voice, speed });
+    return this.enqueue({ type: "speak", text, lang, voice, speed }, "high");
   }
 }
 
