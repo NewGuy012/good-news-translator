@@ -1,25 +1,73 @@
 interface LanguageMeta {
+  name: string;
+  nativeName: string;
+  shortLabel: string;
   bcp47: string;
   whisperName: string;
   nllbCode: string;
+  supertonicSupported: boolean;
+  hallucinations: readonly string[];
 }
 
 export const SUPPORTED_LANGUAGES = {
-  en: { bcp47: "en-US", whisperName: "english", nllbCode: "eng_Latn" },
-  ko: { bcp47: "ko-KR", whisperName: "korean", nllbCode: "kor_Hang" },
+  en: {
+    name: "English",
+    nativeName: "English",
+    shortLabel: "EN",
+    bcp47: "en-US",
+    whisperName: "english",
+    nllbCode: "eng_Latn",
+    supertonicSupported: true,
+    hallucinations: [
+      "thank you for watching",
+      "thanks for watching",
+      "please subscribe",
+      "subscribe to my channel",
+      "subtitles by",
+      "transcribed by",
+      "like and subscribe",
+    ],
+  },
+  ko: {
+    name: "Korean",
+    nativeName: "한국어",
+    shortLabel: "KO",
+    bcp47: "ko-KR",
+    whisperName: "korean",
+    nllbCode: "kor_Hang",
+    supertonicSupported: true,
+    hallucinations: [
+      "구독과 좋아요",
+      "시청해 주셔서 감사합니다",
+      "시청해주셔서 감사합니다",
+      "자막 제공",
+      "자막제작",
+      "mbc 뉴스",
+      "kbs 뉴스",
+      "sbs 뉴스",
+      "이 시각 세계였습니다",
+      "영상을 시청해 주셔서",
+      "한글자막",
+    ],
+  },
 } as const satisfies Record<string, LanguageMeta>;
 
 export type Lang = keyof typeof SUPPORTED_LANGUAGES;
+export const LANGUAGE_CODES = Object.keys(SUPPORTED_LANGUAGES) as Lang[];
 export type Direction = {
   [S in Lang]: `${S}-${Exclude<Lang, S>}`;
 }[Lang];
 export type Role = "host" | "listener";
 
 export const WS_PROTOCOL = "gnt-v1";
+export const PING_FRAME = '{"type":"ping"}';
+export const PONG_FRAME = '{"type":"pong"}';
 export const MAX_FRAME_BYTES = 16_384;
 export const MAX_TEXT_LENGTH = 2_000;
 export const MAX_ID_LENGTH = 64;
 export const MAX_PASSCODE_LENGTH = 128;
+export const MAX_GLOSSARY_LENGTH = 2_000;
+export const MAX_CONTEXT_SEGMENTS = 3;
 export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;
 const MAX_VALID_TS_MS = 8_640_000_000_000_000;
@@ -117,6 +165,10 @@ export function resolveDirection(direction: Direction): {
 } {
   const [srcLang, tgtLang] = direction.split("-") as [Lang, Lang];
   return { srcLang, tgtLang };
+}
+
+export function formatDirectionLabel(srcLang: Lang, tgtLang: Lang): string {
+  return `${SUPPORTED_LANGUAGES[srcLang].shortLabel} → ${SUPPORTED_LANGUAGES[tgtLang].shortLabel}`;
 }
 
 export async function hashHostToken(
