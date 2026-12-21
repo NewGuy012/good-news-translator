@@ -335,8 +335,11 @@ export function HostView({
     void refreshRoomStatusesRef.current();
   }, [initialRoomId]);
 
+  const hasSelectedStatus = Boolean(
+    normalizedRoomInput && roomStatuses[normalizedRoomInput],
+  );
   useEffect(() => {
-    if (!normalizedRoomInput || roomStatuses[normalizedRoomInput]) return;
+    if (!normalizedRoomInput || hasSelectedStatus) return;
     let cancelled = false;
     const target = normalizedRoomInput;
     const timer = window.setTimeout(() => {
@@ -350,7 +353,7 @@ export function HostView({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [normalizedRoomInput, roomStatuses]);
+  }, [normalizedRoomInput, hasSelectedStatus]);
 
   function updateAiSettings(patch: Partial<HostAiSettings>): void {
     setAiSettings((prev) => ({ ...prev, ...patch }));
@@ -694,9 +697,11 @@ export function HostView({
     setSendingText(true);
     setError(null);
     try {
+      const sessionGen = sessionGenRef.current;
       const sent = await pipelineRef.current.sendManualText(
         text,
         directionRef.current,
+        () => sessionGen === sessionGenRef.current,
       );
       if (sent) {
         setTextInput("");

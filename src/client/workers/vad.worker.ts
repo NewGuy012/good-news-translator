@@ -34,7 +34,12 @@ let loadPromise: Promise<SileroModel> | null = null;
 let state = new Tensor("float32", new Float32Array(STATE_SIZE), [2, 1, 128]);
 let context = new Float32Array(CONTEXT_SAMPLES);
 
+function disposeTensor(tensor: Tensor | undefined): void {
+  if (tensor && typeof tensor.dispose === "function") tensor.dispose();
+}
+
 function resetState(): void {
+  disposeTensor(state);
   state = new Tensor("float32", new Float32Array(STATE_SIZE), [2, 1, 128]);
   context = new Float32Array(CONTEXT_SAMPLES);
 }
@@ -109,16 +114,23 @@ async function handleMessage(req: VadRequest): Promise<void> {
       1,
       windowSamples.length,
     ]);
-    const outputs = (await vad({ input, state, sr: srTensor })) as {
-      output: Tensor;
-      stateN?: Tensor;
-      state?: Tensor;
-    };
-    const nextState = outputs.stateN ?? outputs.state;
-    if (nextState) {
-      state = nextState;
+    let probability = 0;
+    try {
+      const outputs = (await vad({ input, state, sr: srTensor })) as {
+        output: Tensor;
+        stateN?: Tensor;
+        state?: Tensor;
+      };
+      const nextState = outputs.stateN ?? outputs.state;
+      if (nextState && nextState !== state) {
+        disposeTensor(state);
+        state = nextState;
+      }
+      probability = Number(outputs.output.data[0] ?? 0);
+      disposeTensor(outputs.output);
+    } finally {
+      disposeTensor(input);
     }
-    const probability = Number(outputs.output.data[0] ?? 0);
     workerScope.postMessage({
       id: req.id,
       ok: true,

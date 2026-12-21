@@ -223,9 +223,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       return fresh;
     }
     if (!current.roomId && roomId) {
-      const initialized = { ...current, roomId };
-      this.writeMeta(initialized);
-      return initialized;
+      return { ...current, roomId };
     }
     return current;
   }
@@ -584,10 +582,15 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
   override async alarm(): Promise<void> {
     const now = Date.now();
     const meta = this.readMeta();
-    const activeSockets = this.ctx.getWebSockets().length;
-    if (activeSockets === 0 && isRoomExpired(meta, now)) {
+    const hostCount = this.ctx.getWebSockets("host").length;
+    if (hostCount === 0 && isRoomExpired(meta, now)) {
       this.ctx.storage.sql.exec("DELETE FROM segments");
       this.ctx.storage.sql.exec("DELETE FROM meta");
+      if (meta.live) {
+        this.broadcast({ type: "status", live: false });
+      }
+      this.broadcast({ type: "cleared" });
+      this.lastAlarmAt = 0;
       return;
     }
     if (meta.hostTokenHash !== null) {

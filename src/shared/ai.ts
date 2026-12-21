@@ -341,7 +341,8 @@ export function buildSermonTranslationMessages(params: {
     params.tgtLang,
   );
   const topicBooks = matchBibleBooks(topic, params.srcLang, params.tgtLang);
-  const systemGlossary = [...topicBooks, ...entries];
+  // Put parsed entries first so custom host overrides win over topic-matched Bible books.
+  const systemGlossary = [...entries, ...topicBooks];
   const seenSystem = new Set<string>();
   const dedupedSystem = systemGlossary.filter((entry) => {
     const key = entry.source.toLowerCase();

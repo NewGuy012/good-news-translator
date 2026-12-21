@@ -758,16 +758,24 @@ export class HostSpeechPipeline {
     });
   }
 
-  async sendManualText(text: string, direction: Direction): Promise<boolean> {
+  async sendManualText(
+    text: string,
+    direction: Direction,
+    isActive: () => boolean = () => true,
+  ): Promise<boolean> {
     const trimmed = text.trim();
-    if (!trimmed) return false;
+    if (!trimmed || !isActive()) return false;
     let sent = false;
     await new Promise<void>((resolve, reject) => {
       this.translateQueue.enqueue({
         onDrop: () => resolve(),
         run: async () => {
+          if (!isActive()) {
+            resolve();
+            return;
+          }
           try {
-            sent = await this.translateAndEmit(trimmed, direction, () => true);
+            sent = await this.translateAndEmit(trimmed, direction, isActive);
             resolve();
           } catch (err) {
             reject(err instanceof Error ? err : new Error(String(err)));

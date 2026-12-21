@@ -339,9 +339,13 @@ function chunkText(raw: string, maxLen: number): string[] {
   return chunks;
 }
 
+function disposeTensor(tensor: ort.Tensor | null | undefined): void {
+  if (tensor && typeof tensor.dispose === "function") tensor.dispose();
+}
+
 function disposeOutputTensors(outputs: Record<string, ort.Tensor>): void {
   for (const tensor of Object.values(outputs)) {
-    if (typeof tensor.dispose === "function") tensor.dispose();
+    disposeTensor(tensor);
   }
 }
 
@@ -370,76 +374,103 @@ async function synthesizeChunk(
     1,
     textLen,
   ]);
+  let encOut: Record<string, ort.Tensor> | null = null;
+  let latentMaskTensor: ort.Tensor | null = null;
+  let totalStepTensor: ort.Tensor | null = null;
 
-  const dpOut = await eng.dp.run({
-    text_ids: textIdsTensor,
-    style_dp: style.dp,
-    text_mask: textMaskTensor,
-  });
-  const rawDur = Number(dpOut.duration.data[0] ?? 0.5);
-  disposeOutputTensors(dpOut);
-  const duration = Math.max(0.1, rawDur / speed);
-
-  const encOut = await eng.textEnc.run({
-    text_ids: textIdsTensor,
-    style_ttl: style.ttl,
-    text_mask: textMaskTensor,
-  });
-  const textEmb = encOut.text_emb;
-
-  const { sample_rate: sampleRate, base_chunk_size: baseChunk } = eng.cfg.ae;
-  const { latent_dim: latentDim, chunk_compress_factor: compress } =
-    eng.cfg.ttl;
-  const chunkSize = baseChunk * compress;
-  const wavLen = Math.max(1, Math.floor(duration * sampleRate));
-  const latentLen = Math.max(
-    1,
-    Math.floor((wavLen + chunkSize - 1) / chunkSize),
-  );
-  const latentDimVal = latentDim * compress;
-  const xtShape: [number, number, number] = [1, latentDimVal, latentLen];
-  let xtData = new Float32Array(latentDimVal * latentLen);
-  for (let i = 0; i < xtData.length; i++) {
-    const u1 = Math.max(0.0001, Math.random());
-    const u2 = Math.random();
-    xtData[i] = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-  }
-
-  const latentMaskData = new Float32Array(latentLen).fill(1);
-  const latentMaskTensor = new ort.Tensor("float32", latentMaskData, [
-    1,
-    1,
-    latentLen,
-  ]);
-  const totalStepTensor = new ort.Tensor(
-    "float32",
-    new Float32Array([DEFAULT_STEPS]),
-    [1],
-  );
-
-  for (let step = 0; step < DEFAULT_STEPS; step++) {
-    const xtTensor = new ort.Tensor("float32", xtData, xtShape);
-    const stepTensor = new ort.Tensor("float32", new Float32Array([step]), [1]);
-    const vecOut = await eng.vectorEst.run({
-      noisy_latent: xtTensor,
-      text_emb: textEmb,
-      style_ttl: style.ttl,
-      latent_mask: latentMaskTensor,
+  try {
+    const dpOut = await eng.dp.run({
+      text_ids: textIdsTensor,
+      style_dp: style.dp,
       text_mask: textMaskTensor,
-      current_step: stepTensor,
-      total_step: totalStepTensor,
     });
-    xtData = (vecOut.denoised_latent.data as Float32Array).slice();
-    disposeOutputTensors(vecOut);
-  }
-  disposeOutputTensors(encOut);
+    const rawDur = Number(dpOut.duration.data[0] ?? 0.5);
+    disposeOutputTensors(dpOut);
+    const duration = Math.max(0.1, rawDur / speed);
 
-  const vocOut = await eng.vocoder.run({
-    latent: new ort.Tensor("float32", xtData, xtShape),
-  });
-  const wav = (vocOut.wav_tts.data as Float32Array).slice();
-  disposeOutputTensors(vocOut);
-  return wav;
+    encOut = await eng.textEnc.run({
+      text_ids: textIdsTensor,
+      style_ttl: style.ttl,
+      text_mask: textMaskTensor,
+    });
+    const textEmb = encOut.text_emb;
+
+    const { sample_rate: sampleRate, base_chunk_size: baseChunk } = eng.cfg.ae;
+    const { latent_dim: latentDim, chunk_compress_factor: compress } =
+      eng.cfg.ttl;
+    const chunkSize = baseChunk * compress;
+    const wavLen = Math.max(1, Math.floor(duration * sampleRate));
+    const latentLen = Math.max(
+      1,
+      Math.floor((wavLen + chunkSize - 1) / chunkSize),
+    );
+    const latentDimVal = latentDim * compress;
+    const xtShape: [number, number, number] = [1, latentDimVal, latentLen];
+    let xtData = new Float32Array(latentDimVal * latentLen);
+    for (let i = 0; i < xtData.length; i++) {
+      const u1 = Math.max(0.0001, Math.random());
+      const u2 = Math.random();
+      xtData[i] = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    }
+
+    const latentMaskData = new Float32Array(latentLen).fill(1);
+    latentMaskTensor = new ort.Tensor("float32", latentMaskData, [
+      1,
+      1,
+      latentLen,
+    ]);
+    totalStepTensor = new ort.Tensor(
+      "float32",
+      new Float32Array([DEFAULT_STEPS]),
+      [1],
+    );
+
+    for (let step = 0; step < DEFAULT_STEPS; step++) {
+      const xtTensor = new ort.Tensor("float32", xtData, xtShape);
+      const stepTensor = new ort.Tensor(
+        "float32",
+        new Float32Array([step]),
+        [1],
+      );
+      try {
+        const vecOut = await eng.vectorEst.run({
+          noisy_latent: xtTensor,
+          text_emb: textEmb,
+          style_ttl: style.ttl,
+          latent_mask: latentMaskTensor,
+          text_mask: textMaskTensor,
+          current_step: stepTensor,
+          total_step: totalStepTensor,
+        });
+        try {
+          xtData = (vecOut.denoised_latent.data as Float32Array).slice();
+        } finally {
+          disposeOutputTensors(vecOut);
+        }
+      } finally {
+        disposeTensor(xtTensor);
+        disposeTensor(stepTensor);
+      }
+    }
+
+    const vocInTensor = new ort.Tensor("float32", xtData, xtShape);
+    try {
+      const vocOut = await eng.vocoder.run({ latent: vocInTensor });
+      try {
+        return (vocOut.wav_tts.data as Float32Array).slice();
+      } finally {
+        disposeOutputTensors(vocOut);
+      }
+    } finally {
+      disposeTensor(vocInTensor);
+    }
+  } finally {
+    if (encOut) disposeOutputTensors(encOut);
+    disposeTensor(latentMaskTensor);
+    disposeTensor(totalStepTensor);
+    disposeTensor(textIdsTensor);
+    disposeTensor(textMaskTensor);
+  }
 }
 
 async function synthesize(
