@@ -22,9 +22,11 @@ export type VadResponse =
 type SileroModel = Awaited<ReturnType<typeof AutoModel.from_pretrained>>;
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
-const srTensor = new Tensor("int64", BigInt64Array.from([BigInt(SAMPLE_RATE)]), [
-  1,
-]);
+const srTensor = new Tensor(
+  "int64",
+  BigInt64Array.from([BigInt(SAMPLE_RATE)]),
+  [1],
+);
 
 let model: SileroModel | null = null;
 let loadPromise: Promise<SileroModel> | null = null;

@@ -216,7 +216,8 @@ const EN: Strings = {
   micLabel: "Microphone",
   defaultMic: "Default Microphone",
   rawAudioLabel: "Direct Soundboard (Raw Audio)",
-  rawAudioHint: "Turn on for USB mixer/line-in feeds to skip browser filtering.",
+  rawAudioHint:
+    "Turn on for USB mixer/line-in feeds to skip browser filtering.",
   startMic: "Start Mic",
   stopMic: "Stop Mic",
   aiModeLabel: "AI Mode",
@@ -392,7 +393,8 @@ const KO: Strings = {
   cloudStartHint: "클라우드 백업 인증을 위해 먼저 예배를 시작하세요.",
   glossaryAndOverrides: "설교 용어집 및 단계별 재정의",
   glossaryLabel: "교회 용어집 (이름, 성경, 신학 용어)",
-  glossaryPlaceholder: "은혜 = grace\n에베소서 = Ephesians\n김목사님 = Pastor Kim",
+  glossaryPlaceholder:
+    "은혜 = grace\n에베소서 = Ephesians\n김목사님 = Pastor Kim",
   sttOverride: "음성 인식 재정의",
   translateOverride: "번역 재정의",
   overrideInherit: "AI 모드 따르기",

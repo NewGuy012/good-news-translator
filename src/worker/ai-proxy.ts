@@ -144,7 +144,9 @@ function resolveDefaultModel(
 
 async function readUpstreamError(res: Response): Promise<string> {
   try {
-    const data = (await res.json()) as { error?: { message?: string } | string };
+    const data = (await res.json()) as {
+      error?: { message?: string } | string;
+    };
     if (typeof data.error === "string") return data.error.slice(0, 200);
     if (typeof data.error?.message === "string") {
       return data.error.message.slice(0, 200);

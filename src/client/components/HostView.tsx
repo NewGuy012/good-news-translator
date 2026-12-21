@@ -370,7 +370,9 @@ export function HostView({
     setError(null);
     setPreloadStatus(strings.downloading);
     try {
-      await preloadVad((percent) => setPreloadStatus(`Silero VAD: ${percent}%`));
+      await preloadVad((percent) =>
+        setPreloadStatus(`Silero VAD: ${percent}%`),
+      );
       if (aiSettings.browserSttEngine === "whisper") {
         const modelToLoad =
           aiSettings.whisperModel === WHISPER_LARGE_TURBO_MODEL &&
@@ -698,10 +700,12 @@ export function HostView({
   const directionControl =
     LANGUAGE_CODES.length === 2 ? (
       <div className="segmented dir-switch">
-        {([
-          [LANGUAGE_CODES[1], LANGUAGE_CODES[0]],
-          [LANGUAGE_CODES[0], LANGUAGE_CODES[1]],
-        ] as Array<[Lang, Lang]>).map(([src, tgt]) => {
+        {(
+          [
+            [LANGUAGE_CODES[1], LANGUAGE_CODES[0]],
+            [LANGUAGE_CODES[0], LANGUAGE_CODES[1]],
+          ] as Array<[Lang, Lang]>
+        ).map(([src, tgt]) => {
           const dir = `${src}-${tgt}` as Direction;
           return (
             <button
