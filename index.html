@@ -15,6 +15,21 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Good News Translation</title>
+    <script>
+      try {
+        const s = localStorage.getItem("gnt-theme");
+        const t =
+          s === "light" || s === "dark"
+            ? s
+            : matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+        document.documentElement.dataset.theme = t;
+        document
+          .querySelector('meta[name="theme-color"]')
+          ?.setAttribute("content", t === "dark" ? "#081224" : "#f6f4ef");
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

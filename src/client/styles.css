@@ -20,8 +20,25 @@
   --radius: 16px;
 }
 
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #081224;
+  --surface: #0f1f3a;
+  --surface-subtle: #162a4b;
+  --border: rgba(247, 213, 126, 0.16);
+  --text: #f8f5ee;
+  --text-muted: #a6b4cc;
+  --danger: #f97066;
+  --live: #4ade80;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #081224;
     --surface: #0f1f3a;
     --surface-subtle: #162a4b;
@@ -111,6 +128,31 @@ select {
   letter-spacing: -0.01em;
 }
 
+.header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.icon-btn:active {
+  transform: scale(0.96);
+}
+
 .page-shell {
   width: 100%;
   max-width: 960px;
@@ -150,8 +192,12 @@ select {
   color: var(--gold-600);
 }
 
+:root[data-theme="dark"] .eyebrow {
+  color: var(--gold-400);
+}
+
 @media (prefers-color-scheme: dark) {
-  .eyebrow {
+  :root:not([data-theme="light"]) .eyebrow {
     color: var(--gold-400);
   }
 }
@@ -715,18 +761,34 @@ input[type="range"] {
   color: var(--text-muted);
 }
 
-.footer-link {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--text-muted);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
+.modal-settings {
+  max-width: 360px;
+  text-align: left;
+  align-items: stretch;
 }
 
-.footer-link:hover {
-  color: var(--text);
+.modal-settings h2 {
+  text-align: center;
+}
+
+.settings-modal-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-modal-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.settings-modal-actions {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  justify-content: space-between;
 }
 
 .modal-licenses {

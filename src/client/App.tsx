@@ -28,12 +28,31 @@ function parseRoute(pathname: string): Route {
   return { kind: "home" };
 }
 
+type Theme = "light" | "dark";
+
+const THEME_STORAGE_KEY = "gnt-theme";
+
+function getInitialTheme(): Theme {
+  const preset = document.documentElement.dataset.theme;
+  if (preset === "light" || preset === "dark") return preset;
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Ignore storage restrictions.
+  }
+  return window.matchMedia("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}
+
 function tokenStorageKey(roomId: string): string {
   return `gnt-host-token:${roomId}`;
 }
 
 export function App() {
   const [uiLang, setUiLang] = useState<Lang>(getInitialUiLang);
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [route, setRoute] = useState<Route>(() =>
     parseRoute(location.pathname),
   );
@@ -42,6 +61,7 @@ export function App() {
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const [showHostForm, setShowHostForm] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [showLicenses, setShowLicenses] = useState(false);
   const [hostRoomInput, setHostRoomInput] = useState(DEFAULT_ROOM_ID);
   const [passcode, setPasscode] = useState("");
@@ -62,6 +82,38 @@ export function App() {
   useEffect(() => {
     document.documentElement.lang = uiLang;
   }, [uiLang]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", theme === "dark" ? "#081224" : "#f6f4ef");
+  }, [theme]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) => {
+      try {
+        if (localStorage.getItem(THEME_STORAGE_KEY)) return;
+      } catch {
+        // Ignore storage restrictions.
+      }
+      setTheme(event.matches ? "dark" : "light");
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!showSettings && !showLicenses) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setShowSettings(false);
+      setShowLicenses(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showSettings, showLicenses]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -93,10 +145,19 @@ export function App() {
     setRoute(next);
   }
 
-  function toggleUiLang(): void {
-    const next: Lang = uiLang === "ko" ? "en" : "ko";
+  function selectUiLang(next: Lang): void {
     setUiLang(next);
     saveUiLang(next);
+  }
+
+  function toggleTheme(): void {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage write errors.
+    }
   }
 
   function handleJoin(event: React.FormEvent): void {
@@ -168,9 +229,69 @@ export function App() {
           />
           <span className="brand-name">{strings.appName}</span>
         </button>
-        <button type="button" className="btn-chip" onClick={toggleUiLang}>
-          {strings.switchUiLang}
-        </button>
+        <div className="header-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={
+              theme === "dark" ? strings.switchToLight : strings.switchToDark
+            }
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? (
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+            ) : (
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+              </svg>
+            )}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={strings.settings}
+            aria-expanded={showSettings}
+            onClick={() => setShowSettings(true)}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+          </button>
+        </div>
       </header>
 
       {route.kind === "listener" ? (
@@ -303,15 +424,64 @@ export function App() {
 
       <footer className="app-footer no-print">
         <span>© 2026 {strings.appName}</span>
-        <span aria-hidden="true">·</span>
-        <button
-          type="button"
-          className="footer-link"
-          onClick={() => setShowLicenses(true)}
-        >
-          {strings.licensesButton}
-        </button>
       </footer>
+
+      {showSettings ? (
+        <div
+          className="modal-backdrop no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-title"
+          onClick={() => setShowSettings(false)}
+        >
+          <div
+            className="modal-card modal-settings"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="settings-title">{strings.settings}</h2>
+
+            <div className="settings-modal-row">
+              <span className="settings-modal-label">{strings.uiLanguage}</span>
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={uiLang === "en" ? "seg-btn seg-active" : "seg-btn"}
+                  onClick={() => selectUiLang("en")}
+                >
+                  English
+                </button>
+                <button
+                  type="button"
+                  className={uiLang === "ko" ? "seg-btn seg-active" : "seg-btn"}
+                  onClick={() => selectUiLang("ko")}
+                >
+                  한국어
+                </button>
+              </div>
+            </div>
+
+            <div className="modal-actions settings-modal-actions">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  setShowSettings(false);
+                  setShowLicenses(true);
+                }}
+              >
+                {strings.licensesButton}
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => setShowSettings(false)}
+              >
+                {strings.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {showLicenses ? (
         <div

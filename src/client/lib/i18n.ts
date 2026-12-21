@@ -72,7 +72,10 @@ export interface Strings {
   clearTranscript: string;
   endService: string;
   backHome: string;
-  switchUiLang: string;
+  settings: string;
+  uiLanguage: string;
+  switchToLight: string;
+  switchToDark: string;
   speakingStatus: string;
   translatingStatus: string;
   qrCaption: string;
@@ -165,7 +168,10 @@ const EN: Strings = {
   clearTranscript: "Clear",
   endService: "End Service",
   backHome: "Home",
-  switchUiLang: "한국어",
+  settings: "Settings",
+  uiLanguage: "Language",
+  switchToLight: "Switch to light theme",
+  switchToDark: "Switch to dark theme",
   speakingStatus: "Listening…",
   translatingStatus: "Translating…",
   qrCaption: "Scan to follow along live on your phone.",
@@ -260,7 +266,10 @@ const KO: Strings = {
   clearTranscript: "자막 지우기",
   endService: "예배 종료",
   backHome: "처음으로",
-  switchUiLang: "EN",
+  settings: "설정",
+  uiLanguage: "표시 언어",
+  switchToLight: "라이트 테마로 전환",
+  switchToDark: "다크 테마로 전환",
   speakingStatus: "듣는 중…",
   translatingStatus: "번역 중…",
   qrCaption: "스마트폰으로 스캔해 실시간 번역을 들으세요.",
