@@ -344,7 +344,6 @@ export function App() {
             history.replaceState(null, "", `/host/${roomId}`);
             setRoute({ kind: "host", roomId });
           }}
-          onBackHome={() => navigate("/")}
         />
       ) : (
         <main className="page-shell home-shell">

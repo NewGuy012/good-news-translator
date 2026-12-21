@@ -3,6 +3,7 @@ import {
   DEFAULT_DIRECTION,
   DEFAULT_ROOM_ID,
   type Direction,
+  PRESET_ROOMS,
   type TranscriptSegment,
   generateRoomId,
   normalizeRoomId,
@@ -29,7 +30,6 @@ interface HostViewProps {
   initialRoomId: string;
   strings: Strings;
   onRoomChange: (roomId: string) => void;
-  onBackHome: () => void;
 }
 
 interface AuthSession {
@@ -61,7 +61,6 @@ export function HostView({
   initialRoomId,
   strings,
   onRoomChange,
-  onBackHome,
 }: HostViewProps) {
   const [roomInput, setRoomInput] = useState(initialRoomId);
   const [passcode, setPasscode] = useState("");
@@ -359,10 +358,6 @@ export function HostView({
     setMicLevel(0);
   }
 
-  function flipDirection(): void {
-    setDirection((prev) => (prev === "ko-en" ? "en-ko" : "ko-en"));
-  }
-
   async function handleSendText(event: React.FormEvent): Promise<void> {
     event.preventDefault();
     const text = textInput.trim();
@@ -433,9 +428,15 @@ export function HostView({
   }
 
   function handleEndService(): void {
+    if (!window.confirm(strings.confirmEndService)) return;
     pendingStartRef.current = false;
     stopMic();
     roomClientRef.current?.send({ type: "end" });
+  }
+
+  function handleClearTranscript(): void {
+    if (!window.confirm(strings.confirmClearTranscript)) return;
+    roomClientRef.current?.send({ type: "clear" });
   }
 
   function handleRoomInputChange(value: string): void {
@@ -471,13 +472,108 @@ export function HostView({
       ? "status-badge badge-warn"
       : "status-badge badge-idle";
 
+  const activeMicLabel =
+    devices.find((device) => device.deviceId === selectedDeviceId)?.label ||
+    strings.defaultMic;
+  const sttShortLabel =
+    sttEngine === "whisper"
+      ? whisperModel.endsWith("tiny")
+        ? "Whisper Tiny"
+        : "Whisper Base"
+      : "Web Speech";
+  const backendLabel = translatorBackend
+    ? translatorBackend === "chrome-builtin"
+      ? "Chrome Built-in"
+      : "NLLB-200"
+    : modelsReady
+      ? strings.modelsReady
+      : null;
+  const audioAiSummary = [activeMicLabel, sttShortLabel, backendLabel]
+    .filter(Boolean)
+    .join(" · ");
+
+  const audioAiFields = (
+    <div className="audio-ai-fields">
+      <div className="field-row">
+        <label htmlFor="mic-select">{strings.micLabel}</label>
+        <select
+          id="mic-select"
+          value={selectedDeviceId}
+          onChange={(event) => setSelectedDeviceId(event.target.value)}
+        >
+          <option value="">{strings.defaultMic}</option>
+          {devices.map((device) => (
+            <option key={device.deviceId} value={device.deviceId}>
+              {device.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="field-row">
+        <label htmlFor="stt-select">{strings.sttEngine}</label>
+        <select
+          id="stt-select"
+          value={sttEngine}
+          disabled={micActive}
+          onChange={(event) => setSttEngine(event.target.value as SttEngine)}
+        >
+          <option value="whisper">{strings.sttWhisper}</option>
+          <option value="webspeech">{strings.sttWebSpeech}</option>
+        </select>
+      </div>
+
+      {sttEngine === "whisper" ? (
+        <div className="field-row">
+          <label htmlFor="model-select">{strings.whisperModel}</label>
+          <select
+            id="model-select"
+            value={whisperModel}
+            disabled={micActive}
+            onChange={(event) =>
+              setWhisperModel(event.target.value as WhisperModelId)
+            }
+          >
+            <option value="onnx-community/whisper-base">
+              Whisper Base (~150 MB)
+            </option>
+            <option value="onnx-community/whisper-tiny">
+              Whisper Tiny (~75 MB)
+            </option>
+          </select>
+        </div>
+      ) : null}
+
+      <div className="preload-row">
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => void handlePreloadModels()}
+          disabled={preloadStatus !== null}
+        >
+          {preloadStatus ??
+            (modelsReady ? `✓ ${strings.modelsReady}` : strings.preloadModels)}
+        </button>
+        {translatorBackend ? (
+          <span className="pill-meta">
+            {strings.translatorEngine}:{" "}
+            {translatorBackend === "chrome-builtin"
+              ? "Chrome Built-in"
+              : "NLLB-200"}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+
   return (
-    <main className="page-shell host-shell">
-      <div className="room-header">
+    <main
+      className={
+        live ? "page-shell host-shell-live" : "page-shell host-shell-setup"
+      }
+    >
+      <div className="room-header no-print">
         <div className="room-title-group">
-          <button type="button" className="btn-link" onClick={onBackHome}>
-            ← {strings.backHome}
-          </button>
           <div>
             <span className="eyebrow">{strings.hostConsoleTitle}</span>
             <h1 className="room-code-title">/{activeRoomId}</h1>
@@ -497,268 +593,254 @@ export function HostView({
           >
             {strings.shareRoom}
           </button>
+          {live ? (
+            <button
+              type="button"
+              className="btn-danger"
+              onClick={handleEndService}
+            >
+              {strings.endService}
+            </button>
+          ) : null}
         </div>
       </div>
 
-      {error ? <div className="banner-error">{error}</div> : null}
+      {error ? <div className="banner-error no-print">{error}</div> : null}
 
-      <section className="host-panel">
-        <form
-          className="host-session-form"
-          onSubmit={(event) => void handleStartService(event)}
-        >
-          <div className="field-row">
-            <label htmlFor="host-room">{strings.hostRoomLabel}</label>
-            <div className="input-with-btn">
-              <input
-                id="host-room"
-                type="text"
-                value={roomInput}
-                disabled={live}
-                onChange={(event) => handleRoomInputChange(event.target.value)}
-                placeholder={DEFAULT_ROOM_ID}
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
+      {!live ? (
+        <div className="host-setup-stack no-print">
+          <section className="card-surface section-card">
+            <h2>{strings.hostSessionTitle}</h2>
+            <form
+              className="host-session-form"
+              onSubmit={(event) => void handleStartService(event)}
+            >
+              <div className="preset-chips">
+                {PRESET_ROOMS.map((presetId) => (
+                  <button
+                    key={presetId}
+                    type="button"
+                    className={
+                      normalizedRoomInput === presetId
+                        ? "btn-chip preset-chip-active"
+                        : "btn-chip"
+                    }
+                    aria-pressed={normalizedRoomInput === presetId}
+                    onClick={() => handleRoomInputChange(presetId)}
+                  >
+                    {strings.presetRoomLabels[presetId]}
+                  </button>
+                ))}
+              </div>
+
+              <div className="field-row">
+                <label htmlFor="host-room">{strings.hostRoomLabel}</label>
+                <div className="input-with-btn">
+                  <input
+                    id="host-room"
+                    type="text"
+                    value={roomInput}
+                    onChange={(event) =>
+                      handleRoomInputChange(event.target.value)
+                    }
+                    placeholder={DEFAULT_ROOM_ID}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                  />
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    onClick={() => handleRoomInputChange(generateRoomId())}
+                  >
+                    {strings.randomRoomButton}
+                  </button>
+                </div>
+              </div>
+
+              <div className="field-row">
+                <label htmlFor="host-passcode">
+                  {strings.hostPasscodeLabel}
+                </label>
+                <input
+                  id="host-passcode"
+                  type="password"
+                  value={passcode}
+                  onChange={(event) => setPasscode(event.target.value)}
+                  placeholder={
+                    authSession && authSession.roomId === normalizedRoomInput
+                      ? strings.passcodeUnlockedPlaceholder
+                      : strings.hostPasscodePlaceholder
+                  }
+                  autoComplete="current-password"
+                />
+              </div>
+
               <button
-                type="button"
-                className="btn-chip"
-                disabled={live}
-                onClick={() => handleRoomInputChange(generateRoomId())}
+                type="submit"
+                className="btn-primary host-start-btn"
+                disabled={claiming}
               >
-                {strings.randomRoomButton}
-              </button>
-            </div>
-          </div>
-
-          <div className="field-row">
-            <label htmlFor="host-passcode">{strings.hostPasscodeLabel}</label>
-            <input
-              id="host-passcode"
-              type="password"
-              value={passcode}
-              disabled={live}
-              onChange={(event) => setPasscode(event.target.value)}
-              placeholder={
-                authSession && authSession.roomId === normalizedRoomInput
-                  ? strings.passcodeUnlockedPlaceholder
-                  : strings.hostPasscodePlaceholder
-              }
-              autoComplete="current-password"
-            />
-          </div>
-
-          <div className="host-session-action">
-            {live ? (
-              <button
-                type="button"
-                className="btn-danger"
-                onClick={handleEndService}
-              >
-                {strings.endService}
-              </button>
-            ) : (
-              <button type="submit" className="btn-primary" disabled={claiming}>
                 {strings.startService}
               </button>
-            )}
+            </form>
+          </section>
+
+          <section className="card-surface section-card">
+            <h2>{strings.hostAudioAiTitle}</h2>
+            {audioAiFields}
+          </section>
+        </div>
+      ) : (
+        <div className="host-live-grid no-print">
+          <div className="host-live-controls">
+            <section className="card-surface section-card">
+              <h2>{strings.hostBroadcastTitle}</h2>
+              <div className="mic-control-row">
+                <button
+                  type="button"
+                  className={micActive ? "btn-danger" : "btn-primary"}
+                  onClick={() => (micActive ? stopMic() : void startMic())}
+                >
+                  {micActive ? `⏹ ${strings.stopMic}` : `● ${strings.startMic}`}
+                </button>
+                <div className="meter-track" aria-label="Microphone level">
+                  <div
+                    className="meter-fill"
+                    style={{ width: `${Math.round(micLevel * 100)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="field-row">
+                <span className="field-label">{strings.direction}</span>
+                <div className="segmented dir-switch">
+                  <button
+                    type="button"
+                    className={
+                      direction === "ko-en" ? "seg-btn seg-active" : "seg-btn"
+                    }
+                    aria-pressed={direction === "ko-en"}
+                    onClick={() => setDirection("ko-en")}
+                  >
+                    {strings.dirKoEn}
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      direction === "en-ko" ? "seg-btn seg-active" : "seg-btn"
+                    }
+                    aria-pressed={direction === "en-ko"}
+                    onClick={() => setDirection("en-ko")}
+                  >
+                    {strings.dirEnKo}
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section className="card-surface section-card">
+              <h2>{strings.hostComposerTitle}</h2>
+              <form
+                className="text-composer-stack"
+                onSubmit={(e) => void handleSendText(e)}
+              >
+                <input
+                  type="text"
+                  value={textInput}
+                  onChange={(event) => setTextInput(event.target.value)}
+                  placeholder={strings.textInputPlaceholder}
+                  maxLength={2000}
+                />
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={!textInput.trim() || sendingText}
+                >
+                  {strings.sendText}
+                </button>
+              </form>
+            </section>
+
+            <details className="card-surface section-drawer">
+              <summary>
+                <span className="drawer-summary-title">
+                  {strings.hostAudioAiTitle}
+                </span>
+                <span className="drawer-summary-meta">{audioAiSummary}</span>
+              </summary>
+              <div className="drawer-body">{audioAiFields}</div>
+            </details>
           </div>
-        </form>
 
-        <div className="host-row">
-          <button
-            type="button"
-            className={micActive ? "btn-danger" : "btn-primary"}
-            disabled={!live}
-            onClick={() => (micActive ? stopMic() : void startMic())}
-          >
-            {micActive ? `⏹ ${strings.stopMic}` : `● ${strings.startMic}`}
-          </button>
-
-          <div className="meter-track" aria-label="Microphone level">
-            <div
-              className="meter-fill"
-              style={{ width: `${Math.round(micLevel * 100)}%` }}
+          <div className="host-live-feed">
+            <TranscriptFeed
+              roomId={activeRoomId}
+              segments={segments}
+              interim={interim}
+              bilingual
+              fontScale={1.05}
+              strings={strings}
+              onClear={handleClearTranscript}
             />
           </div>
-
-          <div className="segmented">
-            <button
-              type="button"
-              className={
-                direction === "ko-en" ? "seg-btn seg-active" : "seg-btn"
-              }
-              onClick={() => setDirection("ko-en")}
-            >
-              {strings.dirKoEn}
-            </button>
-            <button
-              type="button"
-              className={
-                direction === "en-ko" ? "seg-btn seg-active" : "seg-btn"
-              }
-              onClick={() => setDirection("en-ko")}
-            >
-              {strings.dirEnKo}
-            </button>
-          </div>
-
-          <button type="button" className="btn-chip" onClick={flipDirection}>
-            ⇄ {strings.flipDirection}
-          </button>
         </div>
-
-        <div className="host-grid">
-          <div className="field-row">
-            <label htmlFor="mic-select">{strings.micLabel}</label>
-            <select
-              id="mic-select"
-              value={selectedDeviceId}
-              onChange={(event) => setSelectedDeviceId(event.target.value)}
-            >
-              <option value="">{strings.defaultMic}</option>
-              {devices.map((device) => (
-                <option key={device.deviceId} value={device.deviceId}>
-                  {device.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field-row">
-            <label htmlFor="stt-select">{strings.sttEngine}</label>
-            <select
-              id="stt-select"
-              value={sttEngine}
-              disabled={micActive}
-              onChange={(event) =>
-                setSttEngine(event.target.value as SttEngine)
-              }
-            >
-              <option value="whisper">{strings.sttWhisper}</option>
-              <option value="webspeech">{strings.sttWebSpeech}</option>
-            </select>
-          </div>
-
-          {sttEngine === "whisper" ? (
-            <div className="field-row">
-              <label htmlFor="model-select">{strings.whisperModel}</label>
-              <select
-                id="model-select"
-                value={whisperModel}
-                disabled={micActive}
-                onChange={(event) =>
-                  setWhisperModel(event.target.value as WhisperModelId)
-                }
-              >
-                <option value="onnx-community/whisper-base">
-                  Whisper Base (~150 MB)
-                </option>
-                <option value="onnx-community/whisper-tiny">
-                  Whisper Tiny (~75 MB)
-                </option>
-              </select>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="host-row host-actions-bar">
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => void handlePreloadModels()}
-            disabled={preloadStatus !== null}
-          >
-            {preloadStatus ??
-              (modelsReady
-                ? `✓ ${strings.modelsReady}`
-                : strings.preloadModels)}
-          </button>
-          {translatorBackend ? (
-            <span className="pill-meta">
-              {strings.translatorEngine}:{" "}
-              {translatorBackend === "chrome-builtin"
-                ? "Chrome Built-in"
-                : "NLLB-200"}
-            </span>
-          ) : null}
-          <div className="spacer" />
-          <button
-            type="button"
-            className="btn-chip"
-            disabled={!authSession}
-            onClick={() => roomClientRef.current?.send({ type: "clear" })}
-          >
-            {strings.clearTranscript}
-          </button>
-        </div>
-
-        <form
-          className="text-composer"
-          onSubmit={(e) => void handleSendText(e)}
-        >
-          <input
-            type="text"
-            value={textInput}
-            disabled={!live}
-            onChange={(event) => setTextInput(event.target.value)}
-            placeholder={strings.textInputPlaceholder}
-            maxLength={2000}
-          />
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={!live || !textInput.trim() || sendingText}
-          >
-            {strings.sendText}
-          </button>
-        </form>
-      </section>
-
-      <TranscriptFeed
-        roomId={activeRoomId}
-        segments={segments}
-        interim={interim}
-        bilingual
-        fontScale={1.05}
-        strings={strings}
-      />
+      )}
 
       {showQr ? (
         <div className="modal-backdrop" onClick={() => setShowQr(false)}>
           <div
-            className="modal-card printable-qr"
+            className="modal-card modal-qr printable-qr"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="qr-title"
             onClick={(event) => event.stopPropagation()}
           >
-            <h2>{strings.appName}</h2>
-            <p className="qr-room-label">/{activeRoomId}</p>
-            <div className="qr-frame">
-              <QrCode value={listenerUrl} size={240} label={listenerUrl} />
-            </div>
-            <p className="qr-caption">{strings.qrCaption}</p>
-            <code className="qr-url">{listenerUrl}</code>
-            <div className="modal-actions no-print">
+            <div className="modal-header">
+              <h2 id="qr-title">{strings.appName}</h2>
               <button
                 type="button"
-                className="btn-primary"
-                onClick={() => void handleCopyLink()}
-              >
-                {copiedLink ? strings.copied : strings.copyLink}
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => window.print()}
-              >
-                {strings.printQr}
-              </button>
-              <button
-                type="button"
-                className="btn-chip"
+                className="icon-btn no-print"
+                aria-label={strings.close}
                 onClick={() => setShowQr(false)}
               >
-                {strings.close}
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
               </button>
+            </div>
+            <div className="modal-body modal-qr-body">
+              <p className="qr-room-label">/{activeRoomId}</p>
+              <div className="qr-frame">
+                <QrCode value={listenerUrl} size={240} label={listenerUrl} />
+              </div>
+              <p className="qr-caption">{strings.qrCaption}</p>
+              <code className="qr-url">{listenerUrl}</code>
+              <div className="modal-actions no-print">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => void handleCopyLink()}
+                >
+                  {copiedLink ? strings.copied : strings.copyLink}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => window.print()}
+                >
+                  {strings.printQr}
+                </button>
+              </div>
             </div>
           </div>
         </div>
