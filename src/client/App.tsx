@@ -331,11 +331,7 @@ export function App() {
       </header>
 
       {route.kind === "listener" ? (
-        <ListenerView
-          roomId={route.roomId}
-          strings={strings}
-          onBackHome={() => navigate("/")}
-        />
+        <ListenerView roomId={route.roomId} strings={strings} />
       ) : route.kind === "host" ? (
         <HostView
           initialRoomId={route.roomId}

@@ -269,7 +269,6 @@ select {
 }
 
 .card-surface,
-.settings-panel,
 .waiting-card,
 .transcript-card {
   background: var(--surface);
@@ -285,7 +284,6 @@ select {
 }
 
 .join-form,
-.text-composer,
 .input-with-btn {
   display: flex;
   gap: 10px;
@@ -365,20 +363,6 @@ input[type="range"] {
 .btn-chip-danger:hover:not(:disabled) {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-}
-
-.btn-link {
-  background: none;
-  border: none;
-  padding: 8px 0 0;
-  color: var(--text-muted);
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-}
-
-.btn-link:hover {
-  color: var(--text);
 }
 
 .join-card {
@@ -634,25 +618,64 @@ input[type="range"] {
   border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
 }
 
-.listener-controls {
+.listener-shell {
+  max-width: 820px;
+}
+
+.listener-audio-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 14px;
+  padding: 14px 18px;
 }
 
-.listener-quick-tools {
+.listener-audio-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.font-stepper {
+  display: inline-flex;
   align-items: center;
   gap: 10px;
 }
 
-.font-controls {
+.font-scale-value {
+  min-width: 44px;
+  text-align: center;
+  font-size: 0.88rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.drawer-group {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawer-group + .drawer-group {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.drawer-group h3 {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+@media (min-width: 861px) {
+  .listener-shell .transcript-card {
+    max-height: calc(100dvh - 240px);
+  }
 }
 
 .segmented {
@@ -676,19 +699,6 @@ input[type="range"] {
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
-}
-
-.status-strip {
-  display: flex;
-  gap: 14px;
-  font-size: 0.82rem;
-  color: var(--text-muted);
-}
-
-.settings-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
 }
 
 .field-row {

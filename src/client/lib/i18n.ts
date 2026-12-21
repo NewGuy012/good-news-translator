@@ -77,7 +77,6 @@ export interface Strings {
   direction: string;
   dirEnKo: string;
   dirKoEn: string;
-  flipDirection: string;
   textInputPlaceholder: string;
   sendText: string;
   preloadModels: string;
@@ -87,7 +86,6 @@ export interface Strings {
   startService: string;
   endService: string;
   passcodeUnlockedPlaceholder: string;
-  backHome: string;
   settings: string;
   uiLanguage: string;
   switchToLight: string;
@@ -191,7 +189,6 @@ const EN: Strings = {
   direction: "Direction",
   dirEnKo: "EN → KO",
   dirKoEn: "KO → EN",
-  flipDirection: "Flip",
   textInputPlaceholder: "Type a verse or announcement to translate & send…",
   sendText: "Translate & Send",
   preloadModels: "Preload Offline Models",
@@ -201,7 +198,6 @@ const EN: Strings = {
   startService: "Start Service",
   endService: "End Service",
   passcodeUnlockedPlaceholder: "Unlocked for this session",
-  backHome: "Home",
   settings: "Settings",
   uiLanguage: "Language",
   switchToLight: "Switch to light theme",
@@ -306,7 +302,6 @@ const KO: Strings = {
   direction: "번역 방향",
   dirEnKo: "EN → KO",
   dirKoEn: "KO → EN",
-  flipDirection: "전환",
   textInputPlaceholder: "성경 구절이나 광고를 입력해 번역 및 전송…",
   sendText: "번역 전송",
   preloadModels: "모델 미리 받기",
@@ -316,7 +311,6 @@ const KO: Strings = {
   startService: "예배 시작",
   endService: "예배 종료",
   passcodeUnlockedPlaceholder: "이 세션에서 인증됨",
-  backHome: "처음으로",
   settings: "설정",
   uiLanguage: "표시 언어",
   switchToLight: "라이트 테마로 전환",

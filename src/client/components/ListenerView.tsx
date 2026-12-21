@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { TranscriptSegment } from "../../shared/protocol.ts";
+import {
+  PRESET_ROOMS,
+  type PresetRoomId,
+  type TranscriptSegment,
+} from "../../shared/protocol.ts";
 import { aiClient } from "../lib/ai-client.ts";
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
@@ -11,14 +15,9 @@ import { type InterimCaption, TranscriptFeed } from "./TranscriptFeed.tsx";
 interface ListenerViewProps {
   roomId: string;
   strings: Strings;
-  onBackHome: () => void;
 }
 
-export function ListenerView({
-  roomId,
-  strings,
-  onBackHome,
-}: ListenerViewProps) {
+export function ListenerView({ roomId, strings }: ListenerViewProps) {
   const [connState, setConnState] = useState<ConnectionState>("connecting");
   const [live, setLive] = useState(false);
   const [listenerCount, setListenerCount] = useState(0);
@@ -29,7 +28,6 @@ export function ListenerView({
   const [wakeLocked, setWakeLocked] = useState(false);
   const [bilingual, setBilingual] = useState(true);
   const [fontScale, setFontScale] = useState(1.1);
-  const [showSettings, setShowSettings] = useState(false);
 
   const [ttsEngine, setTtsEngine] = useState<TtsEngine>("native");
   const [nativeVoices, setNativeVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -183,14 +181,25 @@ export function ListenerView({
         ? "status-badge badge-live"
         : "status-badge badge-idle";
 
+  const roomEyebrow = (PRESET_ROOMS as readonly string[]).includes(roomId)
+    ? strings.presetRoomLabels[roomId as PresetRoomId]
+    : strings.listenerEyebrow;
+  const settingsSummary = [
+    bilingual ? strings.viewBilingual : strings.viewTranslatedOnly,
+    `${Math.round(fontScale * 100)}%`,
+    ttsEngine === "neural"
+      ? strings.neuralVoiceShort
+      : strings.deviceVoiceShort,
+  ].join(" · ");
+
   return (
     <main className="page-shell listener-shell">
       <div className="room-header">
         <div className="room-title-group">
-          <button type="button" className="btn-link" onClick={onBackHome}>
-            ← {strings.backHome}
-          </button>
-          <h1 className="room-code-title">/{roomId}</h1>
+          <div>
+            <span className="eyebrow">{roomEyebrow}</span>
+            <h1 className="room-code-title">/{roomId}</h1>
+          </div>
         </div>
         <div className="room-badges">
           <span className={badgeClass}>{badgeText}</span>
@@ -206,7 +215,7 @@ export function ListenerView({
         <div className="banner-warn">{strings.offlineError}</div>
       ) : null}
 
-      <div className="listener-controls">
+      <section className="card-surface listener-audio-bar">
         <button
           type="button"
           className={audioEnabled ? "btn-primary btn-audio-on" : "btn-primary"}
@@ -217,152 +226,171 @@ export function ListenerView({
             : `▶ ${strings.startListening}`}
         </button>
 
-        <div className="listener-quick-tools">
-          <div className="segmented">
-            <button
-              type="button"
-              className={bilingual ? "seg-btn seg-active" : "seg-btn"}
-              onClick={() => setBilingual(true)}
-            >
-              {strings.viewBilingual}
-            </button>
-            <button
-              type="button"
-              className={!bilingual ? "seg-btn seg-active" : "seg-btn"}
-              onClick={() => setBilingual(false)}
-            >
-              {strings.viewTranslatedOnly}
-            </button>
-          </div>
-
-          <div className="font-controls">
-            <button
-              type="button"
-              className="btn-chip"
-              aria-label="Decrease font size"
-              onClick={() =>
-                setFontScale((s) => Math.max(0.9, +(s - 0.1).toFixed(1)))
-              }
-            >
-              A-
-            </button>
-            <button
-              type="button"
-              className="btn-chip"
-              aria-label="Increase font size"
-              onClick={() =>
-                setFontScale((s) => Math.min(2.0, +(s + 0.1).toFixed(1)))
-              }
-            >
-              A+
-            </button>
-            <button
-              type="button"
-              className="btn-chip"
-              onClick={() => setShowSettings((open) => !open)}
-            >
-              {strings.audioSettings}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {wakeLocked || skippedCount > 0 ? (
-        <div className="status-strip">
-          {wakeLocked ? <span>● {strings.wakeLockActive}</span> : null}
+        <div className="listener-audio-meta">
+          {!audioEnabled ? (
+            <span className="hint-text">{strings.audioOffHint}</span>
+          ) : null}
+          {wakeLocked ? (
+            <span className="pill-meta">● {strings.wakeLockActive}</span>
+          ) : null}
           {skippedCount > 0 ? (
-            <span>{strings.catchUpSkipped(skippedCount)}</span>
+            <span className="pill-meta">
+              {strings.catchUpSkipped(skippedCount)}
+            </span>
           ) : null}
         </div>
-      ) : null}
+      </section>
 
-      {showSettings ? (
-        <section className="settings-panel">
-          <div className="field-row">
-            <label htmlFor="tts-engine">{strings.ttsEngine}</label>
-            <select
-              id="tts-engine"
-              value={ttsEngine}
-              onChange={(event) => {
-                const value = event.target.value as TtsEngine;
-                if (value === "neural" && !neuralReady) {
-                  void handleDownloadNeural();
-                } else {
-                  setTtsEngine(value);
-                }
-              }}
-            >
-              <option value="native">{strings.ttsNative}</option>
-              <option value="neural">{strings.ttsNeural}</option>
-            </select>
+      <details className="card-surface section-drawer">
+        <summary>
+          <span className="drawer-summary-title">{strings.audioSettings}</span>
+          <span className="drawer-summary-meta">{settingsSummary}</span>
+        </summary>
+        <div className="drawer-body">
+          <div className="drawer-group">
+            <h3>{strings.displaySectionTitle}</h3>
+
+            <div className="field-row">
+              <span className="field-label">{strings.readingModeLabel}</span>
+              <div className="segmented dir-switch">
+                <button
+                  type="button"
+                  className={bilingual ? "seg-btn seg-active" : "seg-btn"}
+                  aria-pressed={bilingual}
+                  onClick={() => setBilingual(true)}
+                >
+                  {strings.viewBilingual}
+                </button>
+                <button
+                  type="button"
+                  className={!bilingual ? "seg-btn seg-active" : "seg-btn"}
+                  aria-pressed={!bilingual}
+                  onClick={() => setBilingual(false)}
+                >
+                  {strings.viewTranslatedOnly}
+                </button>
+              </div>
+            </div>
+
+            <div className="field-row">
+              <span className="field-label">{strings.textSizeLabel}</span>
+              <div className="font-stepper">
+                <button
+                  type="button"
+                  className="btn-chip"
+                  aria-label="Decrease font size"
+                  onClick={() =>
+                    setFontScale((s) => Math.max(0.9, +(s - 0.1).toFixed(1)))
+                  }
+                >
+                  A-
+                </button>
+                <span className="font-scale-value">
+                  {Math.round(fontScale * 100)}%
+                </span>
+                <button
+                  type="button"
+                  className="btn-chip"
+                  aria-label="Increase font size"
+                  onClick={() =>
+                    setFontScale((s) => Math.min(2.0, +(s + 0.1).toFixed(1)))
+                  }
+                >
+                  A+
+                </button>
+              </div>
+            </div>
           </div>
 
-          {ttsEngine === "native" ? (
-            <div className="field-row">
-              <label htmlFor="tts-voice">{strings.ttsVoice}</label>
-              <select
-                id="tts-voice"
-                value={nativeVoiceUri}
-                onChange={(event) => setNativeVoiceUri(event.target.value)}
-              >
-                <option value="">Auto</option>
-                {nativeVoices.map((voice) => (
-                  <option key={voice.voiceURI} value={voice.voiceURI}>
-                    {voice.name} ({voice.lang})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div className="field-row">
-              <label htmlFor="neural-voice">{strings.ttsVoice}</label>
-              <select
-                id="neural-voice"
-                value={neuralVoice}
-                onChange={(event) =>
-                  setNeuralVoice(event.target.value as NeuralVoiceId)
-                }
-              >
-                <option value="F1">Female (F1)</option>
-                <option value="M1">Male (M1)</option>
-              </select>
-            </div>
-          )}
+          <div className="drawer-group">
+            <h3>{strings.voiceSectionTitle}</h3>
 
-          <div className="field-row">
-            <label htmlFor="tts-speed">
-              {strings.ttsSpeed}: {speed.toFixed(2)}×
-            </label>
-            <input
-              id="tts-speed"
-              type="range"
-              min={0.75}
-              max={1.5}
-              step={0.05}
-              value={speed}
-              onChange={(event) => setSpeed(Number(event.target.value))}
-            />
+            <div className="field-row">
+              <label htmlFor="tts-engine">{strings.ttsEngine}</label>
+              <select
+                id="tts-engine"
+                value={ttsEngine}
+                onChange={(event) => {
+                  const value = event.target.value as TtsEngine;
+                  if (value === "neural" && !neuralReady) {
+                    void handleDownloadNeural();
+                  } else {
+                    setTtsEngine(value);
+                  }
+                }}
+              >
+                <option value="native">{strings.ttsNative}</option>
+                <option value="neural">{strings.ttsNeural}</option>
+              </select>
+            </div>
+
+            {ttsEngine === "native" ? (
+              <div className="field-row">
+                <label htmlFor="tts-voice">{strings.ttsVoice}</label>
+                <select
+                  id="tts-voice"
+                  value={nativeVoiceUri}
+                  onChange={(event) => setNativeVoiceUri(event.target.value)}
+                >
+                  <option value="">Auto</option>
+                  {nativeVoices.map((voice) => (
+                    <option key={voice.voiceURI} value={voice.voiceURI}>
+                      {voice.name} ({voice.lang})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="field-row">
+                <label htmlFor="neural-voice">{strings.ttsVoice}</label>
+                <select
+                  id="neural-voice"
+                  value={neuralVoice}
+                  onChange={(event) =>
+                    setNeuralVoice(event.target.value as NeuralVoiceId)
+                  }
+                >
+                  <option value="F1">Female (F1)</option>
+                  <option value="M1">Male (M1)</option>
+                </select>
+              </div>
+            )}
+
+            <div className="field-row">
+              <label htmlFor="tts-speed">
+                {strings.ttsSpeed}: {speed.toFixed(2)}×
+              </label>
+              <input
+                id="tts-speed"
+                type="range"
+                min={0.75}
+                max={1.5}
+                step={0.05}
+                value={speed}
+                onChange={(event) => setSpeed(Number(event.target.value))}
+              />
+            </div>
+
+            {!neuralReady ? (
+              <div className="preload-row">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => void handleDownloadNeural()}
+                  disabled={neuralProgress !== null}
+                >
+                  {neuralProgress !== null
+                    ? `${strings.downloading} ${neuralProgress}%`
+                    : strings.downloadNeural}
+                </button>
+                {neuralError ? (
+                  <span className="error-text">{neuralError}</span>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-
-          {!neuralReady ? (
-            <div className="preload-row">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => void handleDownloadNeural()}
-                disabled={neuralProgress !== null}
-              >
-                {neuralProgress !== null
-                  ? `${strings.downloading} ${neuralProgress}%`
-                  : strings.downloadNeural}
-              </button>
-              {neuralError ? (
-                <span className="error-text">{neuralError}</span>
-              ) : null}
-            </div>
-          ) : null}
-        </section>
-      ) : null}
+        </div>
+      </details>
 
       {!live && segments.length === 0 ? (
         <section className="waiting-card">
