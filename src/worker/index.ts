@@ -1,6 +1,106 @@
-import { Hono } from "hono";
-const app = new Hono<{ Bindings: Env }>();
+import {
+	MAX_PASSCODE_LENGTH,
+	generateRoomId,
+	hashHostToken,
+	normalizeRoomId,
+	timingSafeEqual,
+} from "../shared/protocol.ts";
+import { TranslationRoom, type WorkerEnv } from "./room.ts";
 
-app.get("/api/", (c) => c.json({ name: "Cloudflare" }));
+export { TranslationRoom };
 
-export default app;
+const MAX_CLAIM_BODY_BYTES = 4_096;
+const textEncoder = new TextEncoder();
+
+async function handleCreateRoom(
+	request: Request,
+	env: WorkerEnv,
+): Promise<Response> {
+	const rawBody = await request.text();
+	if (textEncoder.encode(rawBody).length > MAX_CLAIM_BODY_BYTES) {
+		return Response.json({ error: "Request body too large." }, { status: 413 });
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(rawBody);
+	} catch {
+		return Response.json({ error: "Invalid JSON body." }, { status: 400 });
+	}
+	if (typeof parsed !== "object" || parsed === null) {
+		return Response.json({ error: "Invalid request payload." }, { status: 400 });
+	}
+	const body = parsed as Record<string, unknown>;
+	const rawPasscode = typeof body.passcode === "string" ? body.passcode.trim() : "";
+	if (!rawPasscode || rawPasscode.length > MAX_PASSCODE_LENGTH) {
+		return Response.json(
+			{ error: `Passcode is required (max ${MAX_PASSCODE_LENGTH} characters).` },
+			{ status: 400 },
+		);
+	}
+	if (env.HOST_PASSCODE && !timingSafeEqual(rawPasscode, env.HOST_PASSCODE)) {
+		return Response.json({ error: "Invalid host passcode." }, { status: 403 });
+	}
+
+	let roomId: string | null;
+	if (typeof body.roomId === "string" && body.roomId.trim().length > 0) {
+		roomId = normalizeRoomId(body.roomId);
+		if (!roomId) {
+			return Response.json(
+				{
+					error:
+						"Room ID must be 2–32 lowercase letters, numbers, or hyphens.",
+				},
+				{ status: 400 },
+			);
+		}
+	} else {
+		roomId = generateRoomId();
+	}
+
+	const tokenHash = await hashHostToken(roomId, rawPasscode);
+	const stub = env.ROOM.get(env.ROOM.idFromName(roomId));
+	const claimRes = await stub.fetch("https://room.internal/claim", {
+		method: "POST",
+		headers: {
+			"content-type": "application/json",
+			"x-room-id": roomId,
+		},
+		body: JSON.stringify({ tokenHash }),
+	});
+	if (!claimRes.ok) {
+		return claimRes;
+	}
+	return Response.json({ ok: true, roomId, tokenHash });
+}
+
+export default {
+	async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+		const url = new URL(request.url);
+
+		if (url.pathname === "/api/health" && request.method === "GET") {
+			return Response.json({ ok: true });
+		}
+
+		if (url.pathname === "/api/rooms" && request.method === "POST") {
+			return handleCreateRoom(request, env);
+		}
+
+		if (url.pathname.startsWith("/ws/")) {
+			const rawRoomId = url.pathname.slice("/ws/".length);
+			const roomId = normalizeRoomId(rawRoomId);
+			if (!roomId) {
+				return Response.json({ error: "Invalid room ID." }, { status: 400 });
+			}
+			const headers = new Headers(request.headers);
+			headers.set("x-room-id", roomId);
+			const stub = env.ROOM.get(env.ROOM.idFromName(roomId));
+			return stub.fetch(new Request(request.url, { method: request.method, headers }));
+		}
+
+		if (url.pathname.startsWith("/api/")) {
+			return Response.json({ error: "Not found." }, { status: 404 });
+		}
+
+		return env.ASSETS.fetch(request);
+	},
+} satisfies ExportedHandler<WorkerEnv>;
