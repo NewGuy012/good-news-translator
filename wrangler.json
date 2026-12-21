@@ -1,31 +1,31 @@
 {
-	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "good-news-translation",
-	"main": "./dist/worker.js",
-	"compatibility_date": "2025-10-08",
-	"compatibility_flags": ["nodejs_compat"],
-	"observability": {
-		"enabled": true
-	},
-	"upload_source_maps": true,
-	"assets": {
-		"directory": "./dist/client",
-		"binding": "ASSETS",
-		"not_found_handling": "single-page-application",
-		"run_worker_first": ["/api/*", "/ws/*"]
-	},
-	"durable_objects": {
-		"bindings": [
-			{
-				"name": "ROOM",
-				"class_name": "TranslationRoom"
-			}
-		]
-	},
-	"migrations": [
-		{
-			"tag": "v1",
-			"new_sqlite_classes": ["TranslationRoom"]
-		}
-	]
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "good-news-translation",
+  "main": "./dist/worker.js",
+  "compatibility_date": "2025-10-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "upload_source_maps": true,
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/ws/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOM",
+        "class_name": "TranslationRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["TranslationRoom"]
+    }
+  ]
 }

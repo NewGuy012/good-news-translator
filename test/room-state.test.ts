@@ -1,0 +1,89 @@
+import { describe, expect, test } from "bun:test";
+import { ROOM_TTL_MS, hashHostToken } from "../src/shared/protocol.ts";
+import {
+  appendSegment,
+  claimRoom,
+  createRoomMeta,
+  isRoomExpired,
+  verifyHostToken,
+} from "../src/shared/room-state.ts";
+
+describe("room state", () => {
+  test("claims idle room, rejects wrong passcode, and allows reclaim after TTL", async () => {
+    const now = 1_000_000;
+    const tokenA = await hashHostToken("sunday", "booth-pass");
+    const tokenB = await hashHostToken("sunday", "intruder");
+
+    const initial = createRoomMeta("sunday", now);
+    const firstClaim = claimRoom(initial, tokenA, now);
+    expect(firstClaim.ok).toBe(true);
+    if (!firstClaim.ok) return;
+
+    expect(verifyHostToken(firstClaim.meta, tokenA)).toBe(true);
+    expect(verifyHostToken(firstClaim.meta, tokenB)).toBe(false);
+    expect(claimRoom(firstClaim.meta, tokenB, now + 1000).ok).toBe(false);
+
+    const sameHost = claimRoom(firstClaim.meta, tokenA, now + 1000);
+    expect(sameHost.ok).toBe(true);
+    if (sameHost.ok) expect(sameHost.reset).toBe(false);
+
+    const later = now + ROOM_TTL_MS + 1;
+    expect(isRoomExpired(firstClaim.meta, later)).toBe(true);
+    const nextWeekClaim = claimRoom(firstClaim.meta, tokenB, later);
+    expect(nextWeekClaim.ok).toBe(true);
+    if (nextWeekClaim.ok) expect(nextWeekClaim.reset).toBe(true);
+  });
+
+  test("appends segments monotonically, deduplicates IDs, and bounds buffer", () => {
+    let meta = createRoomMeta("sunday", 100);
+    let segments = appendSegment(
+      meta,
+      [],
+      {
+        id: "dup",
+        srcLang: "en",
+        tgtLang: "ko",
+        sourceText: "First",
+        translatedText: "첫째",
+      },
+      101,
+      3,
+    );
+    meta = segments.meta;
+    expect(segments.segment.seq).toBe(1);
+
+    const dup = appendSegment(
+      meta,
+      segments.segments,
+      {
+        id: "dup",
+        srcLang: "en",
+        tgtLang: "ko",
+        sourceText: "First",
+        translatedText: "첫째",
+      },
+      102,
+      3,
+    );
+    expect(dup.duplicate).toBe(true);
+    expect(dup.segments).toHaveLength(1);
+
+    for (let i = 2; i <= 5; i++) {
+      segments = appendSegment(
+        meta,
+        segments.segments,
+        {
+          id: `s-${i}`,
+          srcLang: "en",
+          tgtLang: "ko",
+          sourceText: `Line ${i}`,
+          translatedText: `줄 ${i}`,
+        },
+        100 + i,
+        3,
+      );
+      meta = segments.meta;
+    }
+    expect(segments.segments.map((seg) => seg.seq)).toEqual([3, 4, 5]);
+  });
+});

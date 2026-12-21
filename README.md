@@ -1,90 +1,86 @@
-# React + Vite + Hono + Cloudflare Workers
+<div align="center">
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cloudflare/templates/tree/main/vite-react-template)
+<img src="./public/icon.svg" alt="Good News Translation icon" width="108" height="108" />
 
-This template provides a minimal setup for building a React application with TypeScript and Vite, designed to run on Cloudflare Workers. It features hot module replacement, ESLint integration, and the flexibility of Workers deployments.
+# Good News Translation
 
-![React + TypeScript + Vite + Cloudflare Workers](https://imagedelivery.net/wSMYJvS3Xw-n339CbDyDIA/fc7b4b62-442b-4769-641b-ad4422d74300/public)
+**Live real-time English ↔ Korean sermon translation powered by on-device AI.**
 
-<!-- dash-content-start -->
+[![Bun 1.5](https://img.shields.io/badge/Bun-1.5.0-fbf0df?logo=bun&logoColor=000000)](https://bun.com)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-Free_Tier-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com)
+[![Durable Objects](https://img.shields.io/badge/Durable_Objects-SQLite_+_Hibernation-F38020)](https://developers.cloudflare.com/durable-objects/)
+[![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=000000)](https://react.dev)
+[![Transformers.js](https://img.shields.io/badge/Transformers.js-v4_WebGPU%2FWASM-FFD21E?logo=huggingface&logoColor=000000)](https://huggingface.co/docs/transformers.js)
+[![Languages](https://img.shields.io/badge/Languages-English_%E2%86%94_%ED%95%9C%EA%B5%AD%EC%96%B4-0B162C)](#how-it-works)
+[![PWA Ready](https://img.shields.io/badge/PWA-Installable-5A0FC8?logo=pwa&logoColor=white)](#)
 
-🚀 Supercharge your web development with this powerful stack:
+</div>
 
-- [**React**](https://react.dev/) - A modern UI library for building interactive interfaces
-- [**Vite**](https://vite.dev/) - Lightning-fast build tooling and development server
-- [**Hono**](https://hono.dev/) - Ultralight, modern backend framework
-- [**Cloudflare Workers**](https://developers.cloudflare.com/workers/) - Edge computing platform for global deployment
+---
 
-### ✨ Key Features
+**Good News Translation** lets a church AV booth or speaker broadcast live English ↔ Korean sermon translation to congregants' phones—with **\$0 per-minute AI fees** and **no cloud AI API keys**. Speech recognition, translation, and text-to-speech run **locally in the browser**, while Cloudflare Workers' free tier relays compact transcript JSON to listeners in real time.
 
-- 🔥 Hot Module Replacement (HMR) for rapid development
-- 📦 TypeScript support out of the box
-- 🛠️ ESLint configuration included
-- ⚡ Zero-config deployment to Cloudflare's global network
-- 🎯 API routes with Hono's elegant routing
-- 🔄 Full-stack development setup
-- 🔎 Built-in Observability to monitor your Worker
+## How It Works
 
-Get started in minutes with local development or deploy directly via the Cloudflare dashboard. Perfect for building modern, performant web applications at the edge.
-
-<!-- dash-content-end -->
-
-## Getting Started
-
-To start a new project with this template, run:
-
-```bash
-npm create cloudflare@latest -- --template=cloudflare/templates/vite-react-template
+```text
+AV Booth / Speaker (Browser)
+  Mic (USB Mixer / Mic) or Text ──▶ Whisper (WebGPU/WASM) / Web Speech
+                                ──▶ Chrome Built-in Translator / NLLB-200
+                                ──▶ WebSocket publish (compact JSON)
+                                              │
+                             Cloudflare Workers + SQLite Durable Object
+                                (WebSocket Hibernation, Free Tier)
+                                              │
+Congregation Phones (/r/sunday) ◀─────────────┘
+  Live Bilingual Transcript (A-/A+, Bilingual / Translated-only, .txt / .md)
+  + Screen Wake Lock + EN / 한국어 UI
+  + Device SpeechSynthesis (instant) or opt-in Supertonic 2 Neural TTS (WebGPU)
 ```
 
-A live deployment of this template is available at:
-[https://react-vite-template.templates.workers.dev](https://react-vite-template.templates.workers.dev)
+### Key Features
 
-## Development
+- **Reusable Sunday Bulletin QR Codes:** Host rooms such as `/r/sunday` or `/r/main` stay ready between services with a calm bilingual waiting screen (_"Waiting for service to begin… / 예배 시작을 기다리는 중…"_), transitioning live as soon as the booth starts broadcasting.
+- **100% On-Device AI (No Cloud API Keys):**
+  - **Speech-to-Text:** On-device Whisper (`whisper-base` or `whisper-tiny` via WebGPU/WASM) or optional browser Web Speech API.
+  - **Translation:** Chrome 138+ built-in `Translator` API with automatic fallback to on-device `NLLB-200` (`q8`).
+  - **Audio Output (TTS):** Instant native OS/browser voices by default, plus an opt-in **Supertonic 2 ONNX** neural voice download (~260 MB) for capable devices.
+- **Congregation-Friendly Mobile UX:** Auto-detected `EN / 한국어` UI toggle, Screen Wake Lock, `A- / A+` font sizing, Bilingual vs. Translated-only view, live backlog catch-up queue, and `.txt` / `.md` transcript export.
+- **AV Booth Controls:** External/USB microphone selector, live level meter, `EN → KO` / `KO → EN` / `Auto` toggle with one-click flip, text input for Scripture or announcements, printable QR modal, and one-click model preloading.
+- **Secure & Free-Tier Lean:** Static assets bypass Worker execution (`run_worker_first: ["/api/*", "/ws/*"]`). Host tokens are SHA-256 hashed and sent via `Sec-WebSocket-Protocol` (never in URLs). Rooms auto-expire after 2 hours of inactivity via Durable Object Alarms.
 
-Install dependencies:
-
-```bash
-npm install
-```
-
-Start the development server with:
-
-```bash
-npm run dev
-```
-
-Your application will be available at [http://localhost:5173](http://localhost:5173).
-
-## Production
-
-Build your project for production:
+## Quick Start (Bun 1.5)
 
 ```bash
-npm run build
+bun install --frozen-lockfile
+bun run dev
 ```
 
-Preview your build locally:
+Open `http://localhost:8787`, click **AV Booth / Host a Sermon**, enter a room ID (e.g., `sunday`) and passcode, and open `/r/sunday` in another tab or phone.
+
+> **Tip for Sunday Morning:** Click **Preload Offline Models** in the Host console once while connected so Whisper (and NLLB-200 if needed) are cached in the browser before service begins.
+
+## Verification & Tooling
+
+All tooling runs natively on **Bun 1.5**:
 
 ```bash
-npm run preview
+bun run build                  # Bundle client, workers, and Cloudflare Worker
+bun run verify                 # Check types, lint, format, and run tests
+bun audit                      # Dependency vulnerability check
 ```
 
-Deploy your project to Cloudflare Workers:
+## Deploying to Cloudflare Workers Builds
 
-```bash
-npm run build && npm run deploy
+This repository pins Bun v1.5 in `package.json`:
+
+```json
+"packageManager": "bun@1.5.0"
 ```
 
-Monitor your workers:
-
-```bash
-npx wrangler tail
-```
-
-## Additional Resources
-
-- [Cloudflare Workers Documentation](https://developers.cloudflare.com/workers/)
-- [Vite Documentation](https://vitejs.dev/guide/)
-- [React Documentation](https://reactjs.org/)
-- [Hono Documentation](https://hono.dev/)
+1. Connect the repo to **Cloudflare Workers Builds** (Bun `1.5.0` is selected automatically from `packageManager`).
+2. Set the build command to `bun run build` and deploy command to `bunx wrangler deploy`.
+3. _(Optional)_ Protect booth room creation globally with a secret:
+   ```bash
+   bunx wrangler secret put HOST_PASSCODE
+   ```
+   When `HOST_PASSCODE` is set, only operators supplying that passcode can claim rooms.

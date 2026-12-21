@@ -1,8 +1,8 @@
 {
-	"files": [],
-	"references": [
-		{ "path": "./tsconfig.client.json" },
-		{ "path": "./tsconfig.worker.json" },
-		{ "path": "./tsconfig.tools.json" }
-	]
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.client.json" },
+    { "path": "./tsconfig.worker.json" },
+    { "path": "./tsconfig.tools.json" }
+  ]
 }

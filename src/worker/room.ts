@@ -1,74 +1,74 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-	MAX_SEGMENTS,
-	ROOM_TTL_MS,
-	type Lang,
-	type Role,
-	type ServerMessage,
-	type TranscriptSegment,
-	isHexHash,
-	parseClientMessage,
+  MAX_SEGMENTS,
+  ROOM_TTL_MS,
+  type Lang,
+  type Role,
+  type ServerMessage,
+  type TranscriptSegment,
+  isHexHash,
+  parseClientMessage,
 } from "../shared/protocol.ts";
 import {
-	type RoomMeta,
-	appendSegment,
-	claimRoom,
-	createRoomMeta,
-	isRoomExpired,
-	verifyHostToken,
+  type RoomMeta,
+  appendSegment,
+  claimRoom,
+  createRoomMeta,
+  isRoomExpired,
+  verifyHostToken,
 } from "../shared/room-state.ts";
 
 export interface WorkerEnv extends Env {
-	HOST_PASSCODE?: string;
+  HOST_PASSCODE?: string;
 }
 
 const WS_PROTOCOL = "gnt-v1";
 const AUTH_PROTOCOL_PREFIX = "auth.";
 
 interface MetaRow {
-	[key: string]: SqlStorageValue;
-	room_id: string;
-	host_token_hash: string | null;
-	live: number;
-	next_seq: number;
-	last_activity_at: number;
+  [key: string]: SqlStorageValue;
+  room_id: string;
+  host_token_hash: string | null;
+  live: number;
+  next_seq: number;
+  last_activity_at: number;
 }
 
 interface SegmentRow {
-	[key: string]: SqlStorageValue;
-	seq: number;
-	id: string;
-	src_lang: string;
-	tgt_lang: string;
-	source_text: string;
-	translated_text: string;
-	ts: number;
+  [key: string]: SqlStorageValue;
+  seq: number;
+  id: string;
+  src_lang: string;
+  tgt_lang: string;
+  source_text: string;
+  translated_text: string;
+  ts: number;
 }
 
 function parseWsAuthToken(header: string | null): string | null {
-	if (!header) return null;
-	for (const part of header.split(",")) {
-		const item = part.trim();
-		if (item.startsWith(AUTH_PROTOCOL_PREFIX)) {
-			const token = item.slice(AUTH_PROTOCOL_PREFIX.length);
-			return isHexHash(token) ? token : null;
-		}
-	}
-	return null;
+  if (!header) return null;
+  for (const part of header.split(",")) {
+    const item = part.trim();
+    if (item.startsWith(AUTH_PROTOCOL_PREFIX)) {
+      const token = item.slice(AUTH_PROTOCOL_PREFIX.length);
+      return isHexHash(token) ? token : null;
+    }
+  }
+  return null;
 }
 
 function wantsProtocol(header: string | null): boolean {
-	if (!header) return false;
-	return header
-		.split(",")
-		.some((part) => part.trim().toLowerCase() === WS_PROTOCOL);
+  if (!header) return false;
+  return header
+    .split(",")
+    .some((part) => part.trim().toLowerCase() === WS_PROTOCOL);
 }
 
 export class TranslationRoom extends DurableObject<WorkerEnv> {
-	constructor(ctx: DurableObjectState, env: WorkerEnv) {
-		super(ctx, env);
-		this.ctx.blockConcurrencyWhile(async () => {
-			this.ctx.storage.sql.exec(`
+  constructor(ctx: DurableObjectState, env: WorkerEnv) {
+    super(ctx, env);
+    void this.ctx.blockConcurrencyWhile(() => {
+      this.ctx.storage.sql.exec(`
 				CREATE TABLE IF NOT EXISTS meta (
 					id INTEGER PRIMARY KEY CHECK (id = 1),
 					room_id TEXT NOT NULL,
@@ -87,30 +87,31 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 					ts INTEGER NOT NULL
 				);
 			`);
-		});
-	}
+      return Promise.resolve();
+    });
+  }
 
-	private readMeta(fallbackRoomId = ""): RoomMeta {
-		const row = this.ctx.storage.sql
-			.exec<MetaRow>(
-				"SELECT room_id, host_token_hash, live, next_seq, last_activity_at FROM meta WHERE id = 1",
-			)
-			.toArray()[0];
-		if (!row) {
-			return createRoomMeta(fallbackRoomId, Date.now());
-		}
-		return {
-			roomId: row.room_id,
-			hostTokenHash: row.host_token_hash,
-			live: row.live === 1,
-			nextSeq: row.next_seq,
-			lastActivityAt: row.last_activity_at,
-		};
-	}
+  private readMeta(fallbackRoomId = ""): RoomMeta {
+    const row = this.ctx.storage.sql
+      .exec<MetaRow>(
+        "SELECT room_id, host_token_hash, live, next_seq, last_activity_at FROM meta WHERE id = 1",
+      )
+      .toArray()[0];
+    if (!row) {
+      return createRoomMeta(fallbackRoomId, Date.now());
+    }
+    return {
+      roomId: row.room_id,
+      hostTokenHash: row.host_token_hash,
+      live: row.live === 1,
+      nextSeq: row.next_seq,
+      lastActivityAt: row.last_activity_at,
+    };
+  }
 
-	private writeMeta(meta: RoomMeta): void {
-		this.ctx.storage.sql.exec(
-			`INSERT INTO meta (id, room_id, host_token_hash, live, next_seq, last_activity_at)
+  private writeMeta(meta: RoomMeta): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO meta (id, room_id, host_token_hash, live, next_seq, last_activity_at)
 			 VALUES (1, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET
 			   room_id = excluded.room_id,
@@ -118,302 +119,302 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 			   live = excluded.live,
 			   next_seq = excluded.next_seq,
 			   last_activity_at = excluded.last_activity_at`,
-			meta.roomId,
-			meta.hostTokenHash,
-			meta.live ? 1 : 0,
-			meta.nextSeq,
-			meta.lastActivityAt,
-		);
-	}
+      meta.roomId,
+      meta.hostTokenHash,
+      meta.live ? 1 : 0,
+      meta.nextSeq,
+      meta.lastActivityAt,
+    );
+  }
 
-	private readSegments(): TranscriptSegment[] {
-		return this.ctx.storage.sql
-			.exec<SegmentRow>(
-				"SELECT seq, id, src_lang, tgt_lang, source_text, translated_text, ts FROM segments ORDER BY seq ASC",
-			)
-			.toArray()
-			.map((row) => ({
-				id: row.id,
-				seq: row.seq,
-				srcLang: row.src_lang as Lang,
-				tgtLang: row.tgt_lang as Lang,
-				sourceText: row.source_text,
-				translatedText: row.translated_text,
-				ts: row.ts,
-			}));
-	}
+  private readSegments(): TranscriptSegment[] {
+    return this.ctx.storage.sql
+      .exec<SegmentRow>(
+        "SELECT seq, id, src_lang, tgt_lang, source_text, translated_text, ts FROM segments ORDER BY seq ASC",
+      )
+      .toArray()
+      .map((row) => ({
+        id: row.id,
+        seq: row.seq,
+        srcLang: row.src_lang as Lang,
+        tgtLang: row.tgt_lang as Lang,
+        sourceText: row.source_text,
+        translatedText: row.translated_text,
+        ts: row.ts,
+      }));
+  }
 
-	private resetStorage(meta: RoomMeta): void {
-		this.ctx.storage.sql.exec("DELETE FROM segments");
-		this.writeMeta(meta);
-	}
+  private resetStorage(meta: RoomMeta): void {
+    this.ctx.storage.sql.exec("DELETE FROM segments");
+    this.writeMeta(meta);
+  }
 
-	private countListeners(): number {
-		return this.ctx.getWebSockets("listener").length;
-	}
+  private countListeners(): number {
+    return this.ctx.getWebSockets("listener").length;
+  }
 
-	private broadcast(msg: ServerMessage, exclude?: WebSocket): void {
-		const payload = JSON.stringify(msg);
-		for (const ws of this.ctx.getWebSockets()) {
-			if (ws === exclude) continue;
-			try {
-				ws.send(payload);
-			} catch {
-				// Socket may already be closing during hibernation wake-up.
-			}
-		}
-	}
+  private broadcast(msg: ServerMessage, exclude?: WebSocket): void {
+    const payload = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exclude) continue;
+      try {
+        ws.send(payload);
+      } catch {
+        // Socket may already be closing during hibernation wake-up.
+      }
+    }
+  }
 
-	private async scheduleCleanup(fromMs: number): Promise<void> {
-		await this.ctx.storage.setAlarm(fromMs + ROOM_TTL_MS);
-	}
+  private async scheduleCleanup(fromMs: number): Promise<void> {
+    await this.ctx.storage.setAlarm(fromMs + ROOM_TTL_MS);
+  }
 
-	private ensureFresh(roomId: string, now: number): RoomMeta {
-		const current = this.readMeta(roomId);
-		if (isRoomExpired(current, now)) {
-			const fresh = createRoomMeta(current.roomId || roomId, now);
-			this.resetStorage(fresh);
-			return fresh;
-		}
-		if (!current.roomId && roomId) {
-			const initialized = { ...current, roomId };
-			this.writeMeta(initialized);
-			return initialized;
-		}
-		return current;
-	}
+  private ensureFresh(roomId: string, now: number): RoomMeta {
+    const current = this.readMeta(roomId);
+    if (isRoomExpired(current, now)) {
+      const fresh = createRoomMeta(current.roomId || roomId, now);
+      this.resetStorage(fresh);
+      return fresh;
+    }
+    if (!current.roomId && roomId) {
+      const initialized = { ...current, roomId };
+      this.writeMeta(initialized);
+      return initialized;
+    }
+    return current;
+  }
 
-	override async fetch(request: Request): Promise<Response> {
-		const url = new URL(request.url);
-		const roomId = request.headers.get("x-room-id") ?? "";
-		const now = Date.now();
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const roomId = request.headers.get("x-room-id") ?? "";
+    const now = Date.now();
 
-		if (request.method === "POST" && url.pathname === "/claim") {
-			let body: unknown;
-			try {
-				body = await request.json();
-			} catch {
-				return Response.json({ error: "Invalid JSON body." }, { status: 400 });
-			}
-			const tokenHash =
-				typeof body === "object" && body !== null && "tokenHash" in body
-					? (body as Record<string, unknown>).tokenHash
-					: null;
-			if (!isHexHash(tokenHash)) {
-				return Response.json({ error: "Invalid host token." }, { status: 400 });
-			}
-			const current = this.readMeta(roomId);
-			const result = claimRoom(
-				current.roomId ? current : { ...current, roomId },
-				tokenHash,
-				now,
-			);
-			if (!result.ok) {
-				return Response.json({ error: result.error }, { status: 403 });
-			}
-			if (result.reset) {
-				this.resetStorage(result.meta);
-			} else {
-				this.writeMeta(result.meta);
-			}
-			await this.scheduleCleanup(now);
-			if (!current.live && result.meta.live) {
-				this.broadcast({ type: "status", live: true });
-			}
-			return Response.json({
-				ok: true,
-				roomId: result.meta.roomId,
-				live: result.meta.live,
-			});
-		}
+    if (request.method === "POST" && url.pathname === "/claim") {
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return Response.json({ error: "Invalid JSON body." }, { status: 400 });
+      }
+      const tokenHash =
+        typeof body === "object" && body !== null && "tokenHash" in body
+          ? (body as Record<string, unknown>).tokenHash
+          : null;
+      if (!isHexHash(tokenHash)) {
+        return Response.json({ error: "Invalid host token." }, { status: 400 });
+      }
+      const current = this.readMeta(roomId);
+      const result = claimRoom(
+        current.roomId ? current : { ...current, roomId },
+        tokenHash,
+        now,
+      );
+      if (!result.ok) {
+        return Response.json({ error: result.error }, { status: 403 });
+      }
+      if (result.reset) {
+        this.resetStorage(result.meta);
+      } else {
+        this.writeMeta(result.meta);
+      }
+      await this.scheduleCleanup(now);
+      if (!current.live && result.meta.live) {
+        this.broadcast({ type: "status", live: true });
+      }
+      return Response.json({
+        ok: true,
+        roomId: result.meta.roomId,
+        live: result.meta.live,
+      });
+    }
 
-		if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-			return new Response("Expected WebSocket upgrade", { status: 426 });
-		}
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return new Response("Expected WebSocket upgrade", { status: 426 });
+    }
 
-		const meta = this.ensureFresh(roomId, now);
-		const isHostRequested = url.searchParams.get("role") === "host";
-		const protocolHeader = request.headers.get("Sec-WebSocket-Protocol");
-		let role: Role = "listener";
+    const meta = this.ensureFresh(roomId, now);
+    const isHostRequested = url.searchParams.get("role") === "host";
+    const protocolHeader = request.headers.get("Sec-WebSocket-Protocol");
+    let role: Role = "listener";
 
-		if (isHostRequested) {
-			const tokenHash = parseWsAuthToken(protocolHeader);
-			if (!verifyHostToken(meta, tokenHash)) {
-				return Response.json(
-					{ error: "Invalid or expired host credentials." },
-					{ status: 403 },
-				);
-			}
-			role = "host";
-			if (!meta.live) {
-				meta.live = true;
-				meta.lastActivityAt = now;
-				this.writeMeta(meta);
-				this.broadcast({ type: "status", live: true });
-			}
-		}
+    if (isHostRequested) {
+      const tokenHash = parseWsAuthToken(protocolHeader);
+      if (!verifyHostToken(meta, tokenHash)) {
+        return Response.json(
+          { error: "Invalid or expired host credentials." },
+          { status: 403 },
+        );
+      }
+      role = "host";
+      if (!meta.live) {
+        meta.live = true;
+        meta.lastActivityAt = now;
+        this.writeMeta(meta);
+        this.broadcast({ type: "status", live: true });
+      }
+    }
 
-		const pair = new WebSocketPair();
-		const [client, server] = Object.values(pair);
-		this.ctx.acceptWebSocket(server, [role]);
-		server.serializeAttachment({ role });
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    this.ctx.acceptWebSocket(server, [role]);
+    server.serializeAttachment({ role });
 
-		const listenerCount = this.countListeners();
-		const snapshot: ServerMessage = {
-			type: "snapshot",
-			roomId: meta.roomId,
-			live: meta.live,
-			listenerCount,
-			segments: this.readSegments(),
-		};
-		server.send(JSON.stringify(snapshot));
+    const listenerCount = this.countListeners();
+    const snapshot: ServerMessage = {
+      type: "snapshot",
+      roomId: meta.roomId,
+      live: meta.live,
+      listenerCount,
+      segments: this.readSegments(),
+    };
+    server.send(JSON.stringify(snapshot));
 
-		if (role === "listener") {
-			this.broadcast({ type: "presence", listenerCount }, server);
-		}
-		if (role === "host") {
-			await this.scheduleCleanup(now);
-		}
+    if (role === "listener") {
+      this.broadcast({ type: "presence", listenerCount }, server);
+    }
+    if (role === "host") {
+      await this.scheduleCleanup(now);
+    }
 
-		const headers = wantsProtocol(protocolHeader)
-			? { "Sec-WebSocket-Protocol": WS_PROTOCOL }
-			: undefined;
-		return new Response(null, { status: 101, webSocket: client, headers });
-	}
+    const headers = wantsProtocol(protocolHeader)
+      ? { "Sec-WebSocket-Protocol": WS_PROTOCOL }
+      : undefined;
+    return new Response(null, { status: 101, webSocket: client, headers });
+  }
 
-	override async webSocketMessage(
-		ws: WebSocket,
-		message: string | ArrayBuffer,
-	): Promise<void> {
-		if (typeof message !== "string") {
-			ws.send(
-				JSON.stringify({
-					type: "error",
-					code: "unsupported_frame",
-					message: "Binary frames are not supported.",
-				} satisfies ServerMessage),
-			);
-			return;
-		}
-		const msg = parseClientMessage(message);
-		if (!msg) {
-			ws.send(
-				JSON.stringify({
-					type: "error",
-					code: "invalid_message",
-					message: "Malformed or oversized message.",
-				} satisfies ServerMessage),
-			);
-			return;
-		}
-		if (msg.type === "ping") {
-			ws.send(JSON.stringify({ type: "pong" } satisfies ServerMessage));
-			return;
-		}
+  override async webSocketMessage(
+    ws: WebSocket,
+    message: string | ArrayBuffer,
+  ): Promise<void> {
+    if (typeof message !== "string") {
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          code: "unsupported_frame",
+          message: "Binary frames are not supported.",
+        } satisfies ServerMessage),
+      );
+      return;
+    }
+    const msg = parseClientMessage(message);
+    if (!msg) {
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          code: "invalid_message",
+          message: "Malformed or oversized message.",
+        } satisfies ServerMessage),
+      );
+      return;
+    }
+    if (msg.type === "ping") {
+      ws.send(JSON.stringify({ type: "pong" } satisfies ServerMessage));
+      return;
+    }
 
-		const attachment = ws.deserializeAttachment() as { role?: Role } | null;
-		if (attachment?.role !== "host") {
-			ws.send(
-				JSON.stringify({
-					type: "error",
-					code: "read_only",
-					message: "Only the host may broadcast to this room.",
-				} satisfies ServerMessage),
-			);
-			return;
-		}
+    const attachment = ws.deserializeAttachment() as { role?: Role } | null;
+    if (attachment?.role !== "host") {
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          code: "read_only",
+          message: "Only the host may broadcast to this room.",
+        } satisfies ServerMessage),
+      );
+      return;
+    }
 
-		const now = Date.now();
-		const meta = this.readMeta();
+    const now = Date.now();
+    const meta = this.readMeta();
 
-		if (msg.type === "interim") {
-			this.broadcast({
-				type: "interim",
-				srcLang: msg.srcLang,
-				tgtLang: msg.tgtLang,
-				sourceText: msg.sourceText,
-				translatedText: msg.translatedText,
-			});
-			return;
-		}
+    if (msg.type === "interim") {
+      this.broadcast({
+        type: "interim",
+        srcLang: msg.srcLang,
+        tgtLang: msg.tgtLang,
+        sourceText: msg.sourceText,
+        translatedText: msg.translatedText,
+      });
+      return;
+    }
 
-		if (msg.type === "clear") {
-			const cleared: RoomMeta = { ...meta, nextSeq: 1, lastActivityAt: now };
-			this.resetStorage(cleared);
-			await this.scheduleCleanup(now);
-			this.broadcast({ type: "cleared" });
-			return;
-		}
+    if (msg.type === "clear") {
+      const cleared: RoomMeta = { ...meta, nextSeq: 1, lastActivityAt: now };
+      this.resetStorage(cleared);
+      await this.scheduleCleanup(now);
+      this.broadcast({ type: "cleared" });
+      return;
+    }
 
-		if (msg.type === "end") {
-			this.writeMeta({ ...meta, live: false, lastActivityAt: now });
-			await this.scheduleCleanup(now);
-			this.broadcast({ type: "status", live: false });
-			return;
-		}
+    if (msg.type === "end") {
+      this.writeMeta({ ...meta, live: false, lastActivityAt: now });
+      await this.scheduleCleanup(now);
+      this.broadcast({ type: "status", live: false });
+      return;
+    }
 
-		const existingSegments = this.readSegments();
-		const wasLive = meta.live;
-		const updated = appendSegment(meta, existingSegments, msg, now);
-		this.writeMeta(updated.meta);
+    const existingSegments = this.readSegments();
+    const wasLive = meta.live;
+    const updated = appendSegment(meta, existingSegments, msg, now);
+    this.writeMeta(updated.meta);
 
-		if (!updated.duplicate) {
-			this.ctx.storage.sql.exec(
-				`INSERT INTO segments (seq, id, src_lang, tgt_lang, source_text, translated_text, ts)
+    if (!updated.duplicate) {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO segments (seq, id, src_lang, tgt_lang, source_text, translated_text, ts)
 				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				updated.segment.seq,
-				updated.segment.id,
-				updated.segment.srcLang,
-				updated.segment.tgtLang,
-				updated.segment.sourceText,
-				updated.segment.translatedText,
-				updated.segment.ts,
-			);
-			this.ctx.storage.sql.exec(
-				`DELETE FROM segments WHERE seq NOT IN (
+        updated.segment.seq,
+        updated.segment.id,
+        updated.segment.srcLang,
+        updated.segment.tgtLang,
+        updated.segment.sourceText,
+        updated.segment.translatedText,
+        updated.segment.ts,
+      );
+      this.ctx.storage.sql.exec(
+        `DELETE FROM segments WHERE seq NOT IN (
 					SELECT seq FROM segments ORDER BY seq DESC LIMIT ?
 				)`,
-				MAX_SEGMENTS,
-			);
-		}
-		await this.scheduleCleanup(now);
-		if (!wasLive) {
-			this.broadcast({ type: "status", live: true });
-		}
-		this.broadcast({ type: "segment", segment: updated.segment });
-	}
+        MAX_SEGMENTS,
+      );
+    }
+    await this.scheduleCleanup(now);
+    if (!wasLive) {
+      this.broadcast({ type: "status", live: true });
+    }
+    this.broadcast({ type: "segment", segment: updated.segment });
+  }
 
-	override async webSocketClose(
-		ws: WebSocket,
-		code: number,
-		reason: string,
-	): Promise<void> {
-		try {
-			ws.close(code, reason);
-		} catch {
-			// Socket may already be closed.
-		}
-		const attachment = ws.deserializeAttachment() as { role?: Role } | null;
-		if (attachment?.role === "listener") {
-			// Workerd removes the closed socket from getWebSockets after this hook.
-			const remaining = this.ctx
-				.getWebSockets("listener")
-				.filter((socket) => socket !== ws).length;
-			this.broadcast({ type: "presence", listenerCount: remaining }, ws);
-		}
-	}
+  override async webSocketClose(
+    ws: WebSocket,
+    code: number,
+    reason: string,
+  ): Promise<void> {
+    try {
+      ws.close(code, reason);
+    } catch {
+      // Socket may already be closed.
+    }
+    const attachment = ws.deserializeAttachment() as { role?: Role } | null;
+    if (attachment?.role === "listener") {
+      // Workerd removes the closed socket from getWebSockets after this hook.
+      const remaining = this.ctx
+        .getWebSockets("listener")
+        .filter((socket) => socket !== ws).length;
+      this.broadcast({ type: "presence", listenerCount: remaining }, ws);
+    }
+  }
 
-	override async alarm(): Promise<void> {
-		const now = Date.now();
-		const meta = this.readMeta();
-		const activeSockets = this.ctx.getWebSockets().length;
-		if (activeSockets === 0 && isRoomExpired(meta, now)) {
-			this.ctx.storage.sql.exec("DELETE FROM segments");
-			this.ctx.storage.sql.exec("DELETE FROM meta");
-			return;
-		}
-		if (meta.hostTokenHash !== null) {
-			await this.scheduleCleanup(Math.max(meta.lastActivityAt, now));
-		}
-	}
+  override async alarm(): Promise<void> {
+    const now = Date.now();
+    const meta = this.readMeta();
+    const activeSockets = this.ctx.getWebSockets().length;
+    if (activeSockets === 0 && isRoomExpired(meta, now)) {
+      this.ctx.storage.sql.exec("DELETE FROM segments");
+      this.ctx.storage.sql.exec("DELETE FROM meta");
+      return;
+    }
+    if (meta.hostTokenHash !== null) {
+      await this.scheduleCleanup(Math.max(meta.lastActivityAt, now));
+    }
+  }
 }
