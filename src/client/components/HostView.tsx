@@ -1101,6 +1101,11 @@ export function HostView({
   const audioFields = (
     <>
       <section className="sheet-group">
+        <h3>{strings.direction}</h3>
+        {directionControl}
+      </section>
+
+      <section className="sheet-group">
         <h3>{strings.audioInputSection}</h3>
         <div className="field-row">
           <label htmlFor="mic-select">{strings.micLabel}</label>

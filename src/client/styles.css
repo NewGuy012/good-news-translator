@@ -2115,6 +2115,20 @@ input[type="range"] {
   font-size: 0.78rem;
 }
 
+/* Reuse the broadcast direction control full-width inside settings sheets. */
+.sheet-group .broadcast-dir {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  padding: 3px;
+}
+
+.sheet-group .broadcast-dir .seg-btn {
+  height: auto;
+  min-height: 34px;
+  font-size: 0.84rem;
+}
+
 .dir-select-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
