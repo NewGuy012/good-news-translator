@@ -48,7 +48,22 @@ export interface Strings {
   downloadTxt: string;
   downloadMd: string;
   noTranscriptYet: string;
+  transcriptTitle: string;
   hostConsoleTitle: string;
+  hostSessionTitle: string;
+  hostAudioAiTitle: string;
+  hostBroadcastTitle: string;
+  hostComposerTitle: string;
+  confirmEndService: string;
+  confirmClearTranscript: string;
+  listenerEyebrow: string;
+  displaySectionTitle: string;
+  voiceSectionTitle: string;
+  readingModeLabel: string;
+  textSizeLabel: string;
+  audioOffHint: string;
+  deviceVoiceShort: string;
+  neuralVoiceShort: string;
   shareRoom: string;
   copyLink: string;
   micLabel: string;
@@ -110,7 +125,7 @@ const EN: Strings = {
     sunday: "Sunday Service",
     main: "Main Sanctuary",
   },
-  hostRoomLabel: "Room ID (optional)",
+  hostRoomLabel: "Room ID",
   hostPasscodeLabel: "Host passcode",
   hostPasscodePlaceholder: "Enter room or booth passcode",
   randomRoomButton: "Random",
@@ -147,7 +162,22 @@ const EN: Strings = {
   downloadTxt: ".txt",
   downloadMd: ".md",
   noTranscriptYet: "Translated lines will appear here as they are spoken.",
+  transcriptTitle: "Transcript",
   hostConsoleTitle: "AV Booth Console",
+  hostSessionTitle: "Service Session",
+  hostAudioAiTitle: "Audio & AI Setup",
+  hostBroadcastTitle: "Live Broadcast",
+  hostComposerTitle: "Manual Text Broadcast",
+  confirmEndService: "End the live service and turn off the microphone?",
+  confirmClearTranscript: "Clear all transcript lines for this room?",
+  listenerEyebrow: "Live Service",
+  displaySectionTitle: "Display",
+  voiceSectionTitle: "Voice",
+  readingModeLabel: "Reading mode",
+  textSizeLabel: "Text size",
+  audioOffHint: "Tap to hear live translated audio",
+  deviceVoiceShort: "Device Voice",
+  neuralVoiceShort: "Neural Voice",
   shareRoom: "Share QR / Link",
   copyLink: "Copy Link",
   micLabel: "Microphone",
@@ -210,7 +240,7 @@ const KO: Strings = {
     sunday: "주일 예배",
     main: "본당 예배",
   },
-  hostRoomLabel: "방 코드 (선택)",
+  hostRoomLabel: "방 코드",
   hostPasscodeLabel: "진행자 암호",
   hostPasscodePlaceholder: "방 또는 방송실 암호 입력",
   randomRoomButton: "무작위",
@@ -247,7 +277,22 @@ const KO: Strings = {
   downloadTxt: ".txt",
   downloadMd: ".md",
   noTranscriptYet: "설교가 시작되면 번역된 자막이 여기에 표시됩니다.",
+  transcriptTitle: "자막 기록",
   hostConsoleTitle: "방송실 송출 콘솔",
+  hostSessionTitle: "예배 세션",
+  hostAudioAiTitle: "오디오 및 AI 설정",
+  hostBroadcastTitle: "실시간 송출",
+  hostComposerTitle: "텍스트 직접 전송",
+  confirmEndService: "실시간 예배 송출을 종료하고 마이크를 끄시겠습니까?",
+  confirmClearTranscript: "이 방의 모든 자막 기록을 지우시겠습니까?",
+  listenerEyebrow: "실시간 예배",
+  displaySectionTitle: "화면",
+  voiceSectionTitle: "음성",
+  readingModeLabel: "자막 표시",
+  textSizeLabel: "글자 크기",
+  audioOffHint: "눌러서 실시간 번역 음성 듣기",
+  deviceVoiceShort: "기기 음성",
+  neuralVoiceShort: "고음질 음성",
   shareRoom: "QR / 링크 공유",
   copyLink: "링크 복사",
   micLabel: "마이크 입력",

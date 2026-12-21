@@ -20,6 +20,7 @@ interface TranscriptFeedProps {
   bilingual: boolean;
   fontScale: number;
   strings: Strings;
+  onClear?: () => void;
 }
 
 function downloadFile(filename: string, content: string, mime: string): void {
@@ -46,6 +47,7 @@ export function TranscriptFeed({
   bilingual,
   fontScale,
   strings,
+  onClear,
 }: TranscriptFeedProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stickBottomRef = useRef(true);
@@ -98,7 +100,8 @@ export function TranscriptFeed({
     <section className="transcript-card">
       <div className="transcript-toolbar">
         <span className="muted-count">
-          {segments.length > 0 ? `${segments.length}` : ""}
+          {strings.transcriptTitle}
+          {segments.length > 0 ? ` (${segments.length})` : ""}
         </span>
         <div className="toolbar-actions">
           <button
@@ -125,6 +128,16 @@ export function TranscriptFeed({
           >
             {strings.downloadMd}
           </button>
+          {onClear ? (
+            <button
+              type="button"
+              className="btn-chip btn-chip-danger"
+              onClick={onClear}
+              disabled={segments.length === 0 && !interim}
+            >
+              {strings.clearTranscript}
+            </button>
+          ) : null}
         </div>
       </div>
 
