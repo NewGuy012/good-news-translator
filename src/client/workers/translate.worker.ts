@@ -7,8 +7,8 @@ import {
 } from "@huggingface/transformers";
 import {
   type TranslationContextItem,
-  buildHyMtPrompt,
   buildSermonTranslationMessages,
+  buildTranslateGemmaMessages,
   stripThinkingTags,
 } from "../../shared/ai.ts";
 import type { Lang } from "../../shared/protocol.ts";
@@ -21,7 +21,7 @@ import {
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-export type BrowserTranslatorEngine = "hymt" | "qwen3";
+export type BrowserTranslatorEngine = "translategemma" | "gemma3";
 
 export type TranslateRequest =
   | { id: number; type: "load"; engine: BrowserTranslatorEngine }
@@ -42,8 +42,9 @@ export type TranslateResponse =
   | { id: number; ok: true; data: unknown }
   | { id: number; ok: false; error: string };
 
-const HY_MT_MODEL_ID = "onnx-community/HY-MT1.5-1.8B-ONNX";
-const QWEN3_4B_MODEL_ID = "onnx-community/Qwen3-4B-Instruct-2507-ONNX";
+const TRANSLATE_GEMMA_MODEL_ID =
+  "onnx-community/translategemma-text-4b-it-ONNX";
+const GEMMA3_4B_MODEL_ID = "onnx-community/gemma-3-4b-it-ONNX";
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -67,8 +68,9 @@ async function loadModel(
       "Browser translation requires WebGPU. Use a WebGPU-capable browser or switch to Local Server.",
     );
   }
-  const modelId = engine === "qwen3" ? QWEN3_4B_MODEL_ID : HY_MT_MODEL_ID;
-  const label = engine === "qwen3" ? "Qwen3-4B" : "HY-MT1.5";
+  const modelId =
+    engine === "gemma3" ? GEMMA3_4B_MODEL_ID : TRANSLATE_GEMMA_MODEL_ID;
+  const label = engine === "gemma3" ? "Gemma 3 4B" : "TranslateGemma 4B";
   const pipe = await pipeline("text-generation", modelId, {
     device: "webgpu",
     dtype: caps.shaderF16 ? "q4f16" : "q4",
@@ -147,7 +149,7 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
       case "translate": {
         const pipe = await ensureModel(req.engine);
         const messages =
-          req.engine === "qwen3"
+          req.engine === "gemma3"
             ? buildSermonTranslationMessages({
                 text: req.text,
                 srcLang: req.srcLang,
@@ -156,19 +158,11 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
                 glossary: req.glossary,
                 topic: req.topic,
               })
-            : [
-                {
-                  role: "user" as const,
-                  content: buildHyMtPrompt({
-                    text: req.text,
-                    srcLang: req.srcLang,
-                    tgtLang: req.tgtLang,
-                    context: req.context,
-                    glossary: req.glossary,
-                    topic: req.topic,
-                  }),
-                },
-              ];
+            : buildTranslateGemmaMessages({
+                text: req.text,
+                srcLang: req.srcLang,
+                tgtLang: req.tgtLang,
+              });
         const output = await pipe(messages, {
           max_new_tokens: 384,
           do_sample: false,

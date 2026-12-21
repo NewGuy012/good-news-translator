@@ -13,6 +13,7 @@ import { WakeLockController } from "../lib/wake-lock.ts";
 import {
   CloseIcon,
   DownloadIcon,
+  DropdownArrowIcon,
   type InterimCaption,
   TranscriptFeed,
   copyTranscriptText,
@@ -570,7 +571,7 @@ export function ListenerView({
           <div className="popover-anchor" ref={exportMenuRef}>
             <button
               type="button"
-              className="dock-icon-btn"
+              className="dock-icon-btn export-menu-btn"
               aria-label={strings.exportTranscript}
               title={strings.exportTranscript}
               aria-haspopup="menu"
@@ -579,6 +580,7 @@ export function ListenerView({
               onClick={() => setShowExport((open) => !open)}
             >
               <DownloadIcon />
+              <DropdownArrowIcon />
             </button>
 
             {showExport ? (

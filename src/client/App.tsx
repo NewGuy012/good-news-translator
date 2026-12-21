@@ -50,6 +50,12 @@ function parseRoute(pathname: string): Route {
   return { kind: "home" };
 }
 
+function isReloadNavigation(): boolean {
+  const entry = performance.getEntriesByType("navigation")[0] as
+    PerformanceNavigationTiming | undefined;
+  return entry?.type === "reload";
+}
+
 type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "gnt-theme";
@@ -72,7 +78,7 @@ export function App() {
   const [uiLang, setUiLang] = useState<UiLang>(getInitialUiLang);
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [route, setRoute] = useState<Route>(() =>
-    parseRoute(location.pathname),
+    isReloadNavigation() ? { kind: "home" } : parseRoute(location.pathname),
   );
 
   const [joinInput, setJoinInput] = useState("");
@@ -129,6 +135,9 @@ export function App() {
   }, [showInfo]);
 
   useEffect(() => {
+    if (isReloadNavigation() && location.pathname !== "/") {
+      history.replaceState(null, "", "/");
+    }
     const onPopState = () => {
       setRoute(parseRoute(location.pathname));
     };
@@ -294,22 +303,39 @@ export function App() {
             <span className="brand-name">{strings.appName}</span>
           </button>
 
-          <nav className="segmented header-nav" aria-label="Primary">
+          <nav className="header-nav" aria-label="Primary">
             <button
               type="button"
               className={
-                route.kind === "home" ? "seg-btn seg-active" : "seg-btn"
+                route.kind === "home" ? "icon-btn icon-btn-active" : "icon-btn"
               }
+              aria-label={strings.navHome}
+              title={strings.navHome}
               aria-current={route.kind === "home" ? "page" : undefined}
               onClick={() => navigate("/")}
             >
-              {strings.navJoin}
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 10.5 12 3l9 7.5" />
+                <path d="M5 9.5V19a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
+              </svg>
             </button>
             <button
               type="button"
               className={
-                route.kind === "host" ? "seg-btn seg-active" : "seg-btn"
+                route.kind === "host" ? "icon-btn icon-btn-active" : "icon-btn"
               }
+              aria-label={strings.navHost}
+              title={strings.navHost}
               aria-current={route.kind === "host" ? "page" : undefined}
               onClick={() => {
                 if (route.kind === "host") {
@@ -319,7 +345,21 @@ export function App() {
                 navigate("/host");
               }}
             >
-              {strings.navHost}
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="22" />
+              </svg>
             </button>
           </nav>
 
@@ -539,28 +579,28 @@ export function App() {
                     <tr>
                       <td>
                         <a
-                          href="https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX"
+                          href="https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX"
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          HY-MT1.5-1.8B
+                          TranslateGemma 4B
                         </a>
                       </td>
-                      <td>Tencent</td>
-                      <td>Hunyuan Community</td>
+                      <td>Google</td>
+                      <td>Gemma Terms of Use</td>
                     </tr>
                     <tr>
                       <td>
                         <a
-                          href="https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX"
+                          href="https://huggingface.co/onnx-community/gemma-3-4b-it-ONNX"
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          Qwen3-4B-Instruct
+                          Gemma 3 4B IT
                         </a>
                       </td>
-                      <td>Alibaba</td>
-                      <td>Apache-2.0</td>
+                      <td>Google</td>
+                      <td>Gemma Terms of Use</td>
                     </tr>
                     <tr>
                       <td>

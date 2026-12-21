@@ -45,6 +45,24 @@ export function DownloadIcon() {
   );
 }
 
+export function DropdownArrowIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
 export interface InterimCaption {
   srcLang: Lang;
   tgtLang: Lang;
@@ -282,7 +300,7 @@ export function TranscriptFeed({
           <div className="popover-anchor" ref={exportMenuRef}>
             <button
               type="button"
-              className="icon-btn"
+              className="icon-btn export-menu-btn"
               aria-label={strings.exportTranscript}
               title={strings.exportTranscript}
               aria-haspopup="menu"
@@ -291,6 +309,7 @@ export function TranscriptFeed({
               onClick={() => setShowExport((open) => !open)}
             >
               <DownloadIcon />
+              <DropdownArrowIcon />
             </button>
             {showExport ? (
               <div

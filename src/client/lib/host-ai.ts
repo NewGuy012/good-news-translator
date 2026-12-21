@@ -93,15 +93,15 @@ export const BROWSER_PRESETS: Record<
 > = {
   balanced: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
-    translatorEngine: "hymt",
+    translatorEngine: "translategemma",
     sttLabel: "Whisper Turbo",
-    translatorLabel: "HY-MT1.5",
+    translatorLabel: "TranslateGemma 4B",
   },
   accurate: {
     whisperModel: "onnx-community/whisper-large-v3-ONNX",
-    translatorEngine: "qwen3",
+    translatorEngine: "gemma3",
     sttLabel: "Whisper Large-v3",
-    translatorLabel: "Qwen3-4B",
+    translatorLabel: "Gemma 3 4B",
   },
 };
 

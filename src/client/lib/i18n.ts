@@ -10,7 +10,7 @@ export interface Strings {
   codeJoinLabel: string;
   roomCodePlaceholder: string;
   joinButton: string;
-  navJoin: string;
+  navHome: string;
   navHost: string;
   presetRoomLabels: Record<PresetRoomId, string>;
   hostRoomLabel: string;
@@ -171,7 +171,7 @@ const EN: Strings = {
   codeJoinLabel: "Or enter Room ID manually",
   roomCodePlaceholder: "Enter Room ID",
   joinButton: "Join",
-  navJoin: "Join",
+  navHome: "Home",
   navHost: "Host",
   presetRoomLabels: {
     sunday: "Sunday Service",
@@ -267,9 +267,9 @@ const EN: Strings = {
   presetBalanced: "Balanced",
   presetAccurate: "High Accuracy",
   presetBalancedHint:
-    "Whisper Large-v3 Turbo (fp16) + HY-MT1.5-1.8B (~2.8 GB). Lowest latency with live interim previews.",
+    "Whisper Large-v3 Turbo (fp16) + TranslateGemma 4B (~4.3 GB). Fast dedicated translation with live interim previews.",
   presetAccurateHint:
-    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.8 GB). Best theological nuance and ASR typo recovery.",
+    "Whisper Large-v3 + Gemma 3 4B IT (~4.7 GB). Best theological nuance and ASR typo recovery.",
   webGpuRequiredHint:
     "Browser mode requires WebGPU (Chrome/Edge on Mac/PC). Switch to Local Server or use a WebGPU browser.",
   localSttUrl: "Local STT URL",
@@ -345,7 +345,7 @@ const KO: Strings = {
   codeJoinLabel: "또는 방 코드 직접 입력",
   roomCodePlaceholder: "방 코드 입력",
   joinButton: "참여",
-  navJoin: "참여",
+  navHome: "홈",
   navHost: "송출",
   presetRoomLabels: {
     sunday: "주일 예배",
@@ -442,9 +442,9 @@ const KO: Strings = {
   presetBalanced: "균형 (빠름)",
   presetAccurate: "고정밀 (최고 품질)",
   presetBalancedHint:
-    "Whisper Large-v3 Turbo (fp16) + HY-MT1.5-1.8B (~2.8 GB). 실시간 임시 자막 지원 및 최저 지연.",
+    "Whisper Large-v3 Turbo (fp16) + TranslateGemma 4B (~4.3 GB). 실시간 임시 자막 지원, 빠른 전용 번역 모델.",
   presetAccurateHint:
-    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.8 GB). 신학 용어·문맥·오인식 보정 최고 품질.",
+    "Whisper Large-v3 + Gemma 3 4B IT (~4.7 GB). 신학 용어·문맥·오인식 보정 최고 품질.",
   webGpuRequiredHint:
     "브라우저 모드는 WebGPU가 필요합니다 (Mac/PC Chrome·Edge). 로컬 서버로 전환하거나 WebGPU 브라우저를 사용하세요.",
   localSttUrl: "로컬 STT URL",
