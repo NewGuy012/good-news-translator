@@ -51,7 +51,7 @@ export interface Strings {
   noTranscriptYet: string;
   transcriptTitle: string;
   hostConsoleTitle: string;
-  hostSessionTitle: string;
+  hostRoomDetailsTitle: string;
   hostedRoomsTitle: string;
   refreshRooms: string;
   rejoinRoom: string;
@@ -212,7 +212,7 @@ const EN: Strings = {
   noTranscriptYet: "Translated lines will appear here as they are spoken.",
   transcriptTitle: "Transcript",
   hostConsoleTitle: "AV Booth",
-  hostSessionTitle: "Service Session",
+  hostRoomDetailsTitle: "Room Details",
   hostedRoomsTitle: "Active Rooms",
   refreshRooms: "Refresh",
   rejoinRoom: "Rejoin",
@@ -380,7 +380,7 @@ const KO: Strings = {
   noTranscriptYet: "설교가 시작되면 번역된 자막이 여기에 표시됩니다.",
   transcriptTitle: "자막 기록",
   hostConsoleTitle: "방송실 콘솔",
-  hostSessionTitle: "예배 세션",
+  hostRoomDetailsTitle: "방 정보",
   hostedRoomsTitle: "운영 중인 방",
   refreshRooms: "새로고침",
   rejoinRoom: "다시 입장",

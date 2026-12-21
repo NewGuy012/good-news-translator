@@ -1552,29 +1552,32 @@ export function HostView({
             ) : null}
 
             <section className="card-surface section-card">
-              <h2>{strings.hostSessionTitle}</h2>
+              <h2>{strings.servicesHeading}</h2>
+              <div className="preset-chips">
+                {PRESET_ROOMS.map((presetId) => (
+                  <button
+                    key={presetId}
+                    type="button"
+                    className={
+                      normalizedRoomInput === presetId
+                        ? "btn-chip preset-chip-active"
+                        : "btn-chip"
+                    }
+                    aria-pressed={normalizedRoomInput === presetId}
+                    onClick={() => handleRoomInputChange(presetId)}
+                  >
+                    {strings.presetRoomLabels[presetId]}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section className="card-surface section-card">
+              <h2>{strings.hostRoomDetailsTitle}</h2>
               <form
                 className="host-session-form"
                 onSubmit={(event) => void handleStartService(event)}
               >
-                <div className="preset-chips">
-                  {PRESET_ROOMS.map((presetId) => (
-                    <button
-                      key={presetId}
-                      type="button"
-                      className={
-                        normalizedRoomInput === presetId
-                          ? "btn-chip preset-chip-active"
-                          : "btn-chip"
-                      }
-                      aria-pressed={normalizedRoomInput === presetId}
-                      onClick={() => handleRoomInputChange(presetId)}
-                    >
-                      {strings.presetRoomLabels[presetId]}
-                    </button>
-                  ))}
-                </div>
-
                 <div className="field-grid-2">
                   <div className="field-row">
                     <label htmlFor="host-room">{strings.hostRoomLabel}</label>
