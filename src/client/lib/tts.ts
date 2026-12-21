@@ -1,3 +1,4 @@
+import { rankNativeVoices } from "../../shared/ai.ts";
 import {
   type AudioFrameHeader,
   decodeImaAdpcm,
@@ -21,67 +22,6 @@ const CATCH_UP_THRESHOLD = 2;
 const CATCH_UP_BOOST = 0.15;
 const SILENT_WAV_DATA_URI =
   "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
-
-const NOVELTY_VOICES = new Set([
-  "albert",
-  "bad news",
-  "bahh",
-  "bells",
-  "boing",
-  "bubbles",
-  "cellos",
-  "deranged",
-  "fred",
-  "good news",
-  "jester",
-  "junior",
-  "kathy",
-  "organ",
-  "pipe organ",
-  "ralph",
-  "superstar",
-  "trinoids",
-  "whisper",
-  "wobble",
-  "zarvox",
-]);
-
-function voiceQualityScore(voice: SpeechSynthesisVoice): number {
-  const lower = voice.name.toLowerCase();
-  let score = 0;
-  if (
-    lower.includes("premium") ||
-    lower.includes("enhanced") ||
-    lower.includes("neural")
-  ) {
-    score += 10;
-  } else if (
-    lower.includes("natural") ||
-    lower.includes("siri") ||
-    lower.includes("google")
-  ) {
-    score += 6;
-  }
-  if (voice.localService) score += 1;
-  return score;
-}
-
-export function rankNativeVoices(
-  voices: readonly SpeechSynthesisVoice[],
-  lang: Lang,
-): SpeechSynthesisVoice[] {
-  return voices
-    .filter(
-      (voice) =>
-        voice.lang.toLowerCase().startsWith(lang) &&
-        !NOVELTY_VOICES.has(voice.name.toLowerCase()),
-    )
-    .sort(
-      (a, b) =>
-        voiceQualityScore(b) - voiceQualityScore(a) ||
-        a.name.localeCompare(b.name),
-    );
-}
 
 export function listNativeVoices(): SpeechSynthesisVoice[] {
   if (!("speechSynthesis" in window)) return [];

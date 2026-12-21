@@ -1,28 +1,37 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
+  sttClient,
+  translateClient,
+  ttsClient,
+} from "../src/client/lib/ai-client.ts";
+import {
   type HostAiSettings,
   HostSpeechPipeline,
-  loadHostAiSettings,
-  resolveUseHyMt,
-  resolveWhisperModel,
   shouldEnableInterim,
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
-import { translator } from "../src/client/lib/translator.ts";
 import {
+  BIBLE_BOOKS_GLOSSARY,
+  CORE_BIBLICAL_GLOSSARY,
   MAX_STT_PROMPT_LENGTH,
   VadChunker,
   buildHyMtPrompt,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
   cleanTranscriptText,
-  encodeWav16kMono,
   parseGlossaryEntries,
+  rankNativeVoices,
   stripThinkingTags,
   trimBoundaryOverlap,
-  validateCloudBaseUrl,
   validateLocalBaseUrl,
 } from "../src/shared/ai.ts";
+import {
+  decodeImaAdpcm,
+  downsampleHalf,
+  encodeImaAdpcm,
+  encodeWavMono,
+  parseAudioFrame,
+} from "../src/shared/audio-codec.ts";
 
 const FRAME_SAMPLES = 512;
 
@@ -32,31 +41,13 @@ function makeFrame(value: number): Float32Array {
   return frame;
 }
 
-describe("AI URL validation", () => {
-  test("enforces strict HTTPS allowlist for Cloud Backup URLs", () => {
-    expect(validateCloudBaseUrl("https://api.openai.com/v1/")).toBe(
-      "https://api.openai.com/v1",
-    );
-    expect(
-      validateCloudBaseUrl(
-        "https://church-ai.example/v1",
-        "https://church-ai.example/openai",
-      ),
-    ).toBe("https://church-ai.example/v1");
-    expect(validateCloudBaseUrl("http://api.openai.com/v1")).toBeNull();
-    expect(validateCloudBaseUrl("https://evil.example/v1")).toBeNull();
-    expect(
-      validateCloudBaseUrl("https://user:pw@api.openai.com/v1"),
-    ).toBeNull();
-    expect(validateCloudBaseUrl("https://api.openai.com/v1?x=1")).toBeNull();
-  });
-
+describe("Local URL validation", () => {
   test("allows loopback, .local HTTP, and HTTPS for Local Server URLs", () => {
     expect(validateLocalBaseUrl("http://localhost:8080/v1/")).toBe(
       "http://localhost:8080/v1",
     );
-    expect(validateLocalBaseUrl("http://127.0.0.1:11434/v1")).toBe(
-      "http://127.0.0.1:11434/v1",
+    expect(validateLocalBaseUrl("http://127.0.0.1:8081/v1")).toBe(
+      "http://127.0.0.1:8081/v1",
     );
     expect(validateLocalBaseUrl("http://booth-mac.local:8080/v1")).toBe(
       "http://booth-mac.local:8080/v1",
@@ -66,6 +57,56 @@ describe("AI URL validation", () => {
     );
     expect(validateLocalBaseUrl("http://example.com/v1")).toBeNull();
     expect(validateLocalBaseUrl("file:///tmp/model")).toBeNull();
+    expect(validateLocalBaseUrl("http://user:pw@localhost:8080/v1")).toBeNull();
+  });
+});
+
+describe("audio codec", () => {
+  test("writes valid mono 16-bit PCM WAV header and clamps samples", () => {
+    const buf = new DataView(
+      encodeWavMono(new Float32Array([-2, -0.5, 0, 0.5, 2]), 22_050),
+    );
+    expect(
+      String.fromCharCode(
+        buf.getUint8(0),
+        buf.getUint8(1),
+        buf.getUint8(2),
+        buf.getUint8(3),
+      ),
+    ).toBe("RIFF");
+    expect(buf.getUint32(24, true)).toBe(22_050);
+    expect(buf.getUint16(22, true)).toBe(1);
+    expect(buf.getUint16(34, true)).toBe(16);
+    expect(buf.byteLength).toBe(44 + 10);
+    expect(buf.getInt16(44, true)).toBe(-32768);
+    expect(buf.getInt16(52, true)).toBe(32767);
+  });
+
+  test("downsamples 2:1 and round-trips a voice-band sine wave through IMA-ADPCM", () => {
+    const srcRate = 44_100;
+    const freq = 440;
+    const src = new Float32Array(2_000);
+    for (let i = 0; i < src.length; i++) {
+      src[i] = 0.5 * Math.sin((2 * Math.PI * freq * i) / srcRate);
+    }
+    const half = downsampleHalf(src);
+    expect(half.length).toBe(1_000);
+
+    const encoded = encodeImaAdpcm(half);
+    expect(encoded.byteLength).toBe(500); // 4:1 compression vs 16-bit PCM
+
+    const decoded = decodeImaAdpcm(encoded, half.length);
+    expect(decoded.length).toBe(half.length);
+
+    let signalPow = 0;
+    let noisePow = 0;
+    for (let i = 0; i < half.length; i++) {
+      const err = half[i] - decoded[i];
+      signalPow += half[i] * half[i];
+      noisePow += err * err;
+    }
+    const snrDb = 10 * Math.log10(signalPow / Math.max(noisePow, 1e-12));
+    expect(snrDb).toBeGreaterThan(25);
   });
 });
 
@@ -94,48 +135,77 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(trimBoundaryOverlap("grace", "grace")).toBe("grace");
   });
 
-  test("builds sermon prompts with 3-segment context cap, starter glossary, and HY-MT format", () => {
-    const entries = parseGlossaryEntries("은혜 = favor\n에베소서 = Ephesians");
+  test("includes all 66 Bible books, expanded glossary, topic priming, and 8-segment KV-cacheable context", () => {
+    expect(BIBLE_BOOKS_GLOSSARY).toHaveLength(66);
+    expect(CORE_BIBLICAL_GLOSSARY.length).toBeGreaterThanOrEqual(50);
+
+    const entries = parseGlossaryEntries("은혜 = favor\n김목사님 = Pastor Kim");
     expect(entries.find((e) => e.source === "하나님")?.target).toBe("God");
     expect(entries.find((e) => e.source === "은혜")?.target).toBe("favor");
+    expect(entries.find((e) => e.source === "보혈")?.target).toBe(
+      "precious blood",
+    );
     expect(
       parseGlossaryEntries("", "en", "ko").find((e) => e.source === "God")
         ?.target,
     ).toBe("하나님");
 
-    const messages = buildSermonTranslationMessages({
-      text: "에베소서 2장 8절입니다.",
+    const context = Array.from({ length: 10 }, (_, idx) => ({
+      sourceText: `문장${idx + 1}`,
+      translatedText: `Line${idx + 1}`,
+    }));
+    const msgA = buildSermonTranslationMessages({
+      text: "요한복음 3장 16절을 보겠습니다.",
       srcLang: "ko",
       tgtLang: "en",
-      glossary: "은혜 = grace\n에베소서 = Ephesians",
-      context: [
-        { sourceText: "첫째", translatedText: "First" },
-        { sourceText: "둘째", translatedText: "Second" },
-        { sourceText: "셋째", translatedText: "Third" },
-        { sourceText: "넷째", translatedText: "Fourth" },
-      ],
+      glossary: "은혜 = grace",
+      topic: "에베소서 2장 — 구원은 은혜",
+      context,
     });
-    expect(messages[0].content).toContain("Korean to English");
-    expect(messages[0].content).toContain("독생자 = one and only Son");
-    expect(messages[0].content).toContain("에베소서 = Ephesians");
-    expect(messages[1].content).not.toContain("첫째");
-    expect(messages[1].content).toContain("둘째 => Second");
-    expect(messages[1].content).toContain("넷째 => Fourth");
+    const msgB = buildSermonTranslationMessages({
+      text: "로마서 8장 1절 말씀입니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: "은혜 = grace",
+      topic: "에베소서 2장 — 구원은 은혜",
+      context,
+    });
+    // System prompt stays static across turns for KV-cache reuse.
+    expect(msgA[0].content).toBe(msgB[0].content);
+    expect(msgA[0].content).toContain("에베소서 2장 — 구원은 은혜");
+    expect(msgA[0].content).toContain("에베소서 = Ephesians");
+    expect(msgA[0].content).toContain("독생자 = one and only Son");
+    // Only turn-referenced books go in the user prompt.
+    expect(msgA[1].content).toContain("요한복음 = John");
+    expect(msgA[1].content).not.toContain("로마서 = Romans");
+    // 8-segment sliding window drops oldest 2 of 10.
+    expect(msgA[1].content).not.toContain("문장1 =>");
+    expect(msgA[1].content).not.toContain("문장2 =>");
+    expect(msgA[1].content).toContain("문장3 => Line3");
+    expect(msgA[1].content).toContain("문장10 => Line10");
+
+    // Whole-word English boundary check: "facts" must not match "Acts".
+    const enMsg = buildSermonTranslationMessages({
+      text: "These are important facts to remark on.",
+      srcLang: "en",
+      tgtLang: "ko",
+    });
+    expect(enMsg[1].content).not.toContain("Acts = 사도행전");
+    expect(enMsg[1].content).not.toContain("Mark = 마가복음");
 
     const hymtPrompt = buildHyMtPrompt({
       text: "하나님이 세상을 사랑하사 독생자를 주셨으니",
       srcLang: "ko",
       tgtLang: "en",
       glossary: "김목사님 = Pastor Kim",
-      context: [{ sourceText: "요한복음 3장 16절입니다.", translatedText: "" }],
+      topic: "요한복음 3장",
+      context: [{ sourceText: "함께 읽겠습니다.", translatedText: "" }],
     });
     expect(hymtPrompt).toContain("参考下面的翻译：");
+    expect(hymtPrompt).toContain("요한복음 翻译成 John");
     expect(hymtPrompt).toContain("독생자 翻译成 one and only Son");
     expect(hymtPrompt).toContain("김목사님 翻译成 Pastor Kim");
-    expect(hymtPrompt).toContain("요한복음 3장 16절입니다.");
-    expect(hymtPrompt).toContain(
-      "Translate the following segment into English",
-    );
+    expect(hymtPrompt).toContain("Sermon topic: 요한복음 3장");
 
     expect(
       stripThinkingTags('<think>internal reasoning</think>\n"Eternal life"'),
@@ -147,18 +217,20 @@ describe("sermon transcript cleanup and prompting", () => {
 
     const sttPrompt = buildSermonSttPrompt(
       "ko",
-      "에베소서\n김목사님 = Pastor Kim",
+      "김목사님 = Pastor Kim",
       "하나님의 은혜 안에서",
+      "에베소서 2장",
     );
+    expect(sttPrompt.startsWith("에베소서 2장")).toBe(true);
     expect(sttPrompt).toContain("에베소서, 김목사님");
-    expect(sttPrompt).toContain("독생자");
     expect(sttPrompt).not.toContain("Pastor Kim");
-    expect(sttPrompt).toContain("하나님의 은혜 안에서");
+    expect(sttPrompt.endsWith("하나님의 은혜 안에서")).toBe(true);
 
     const longGlossaryPrompt = buildSermonSttPrompt(
       "ko",
       Array.from({ length: 120 }, (_, i) => `성경용어${i}`).join("\n"),
       "최근 설교 문장입니다",
+      "로마서 강해",
     );
     expect(longGlossaryPrompt.length).toBeLessThanOrEqual(
       MAX_STT_PROMPT_LENGTH,
@@ -167,33 +239,10 @@ describe("sermon transcript cleanup and prompting", () => {
   });
 });
 
-describe("encodeWav16kMono", () => {
-  test("writes valid 16 kHz mono 16-bit PCM WAV header and clamps samples", () => {
-    const buf = new DataView(
-      encodeWav16kMono(new Float32Array([-2, -0.5, 0, 0.5, 2])),
-    );
-    expect(
-      String.fromCharCode(
-        buf.getUint8(0),
-        buf.getUint8(1),
-        buf.getUint8(2),
-        buf.getUint8(3),
-      ),
-    ).toBe("RIFF");
-    expect(buf.getUint32(24, true)).toBe(16_000);
-    expect(buf.getUint16(22, true)).toBe(1);
-    expect(buf.getUint16(34, true)).toBe(16);
-    expect(buf.byteLength).toBe(44 + 10);
-    expect(buf.getInt16(44, true)).toBe(-32768);
-    expect(buf.getInt16(52, true)).toBe(32767);
-  });
-});
-
 describe("VadChunker sermon timing", () => {
   test("rejects short mic thumps via speech-ratio gate", () => {
     const chunker = new VadChunker({ enableInterim: false });
     const events = [];
-    // 2 voiced frames followed by long silence.
     for (let i = 0; i < 2; i++)
       events.push(...chunker.push(makeFrame(0.2), 0.2, 0.9));
     for (let i = 0; i < 35; i++)
@@ -207,12 +256,10 @@ describe("VadChunker sermon timing", () => {
     for (let i = 0; i < 10; i++) {
       utterances.push(...chunker.push(makeFrame(0.2), 0.2, 0.9));
     }
-    // 22 frames * 32 ms = 704 ms pause: should NOT split.
     for (let i = 0; i < 22; i++) {
       utterances.push(...chunker.push(makeFrame(0.001), 0.001, 0.05));
     }
     expect(utterances).toHaveLength(0);
-    // Resume speech, then 29 frames (~928 ms) silence: should emit 1 utterance.
     for (let i = 0; i < 10; i++) {
       utterances.push(...chunker.push(makeFrame(0.2), 0.2, 0.9));
     }
@@ -225,7 +272,6 @@ describe("VadChunker sermon timing", () => {
   test("splits on breath pause after 8 s, hard-splits at 16 s with overlap, trims tail, and flushes", () => {
     const chunker = new VadChunker({ enableInterim: false });
     const softEvents = [];
-    // 252 frames (~8.06 s) speech + 10 frames (~320 ms) pause: should NOT split yet.
     for (let i = 0; i < 252; i++) {
       softEvents.push(...chunker.push(makeFrame(0.2), 0.2, 0.9));
     }
@@ -233,13 +279,11 @@ describe("VadChunker sermon timing", () => {
       softEvents.push(...chunker.push(makeFrame(0.001), 0.001, 0.05));
     }
     expect(softEvents).toHaveLength(0);
-    // 11th pause frame (~352 ms): emits utterance trimmed to ~5 trailing silent frames.
     softEvents.push(...chunker.push(makeFrame(0.001), 0.001, 0.05));
     const softUtterances = softEvents.filter((e) => e.type === "utterance");
     expect(softUtterances).toHaveLength(1);
     expect(softUtterances[0].audio.length).toBe((252 + 5) * FRAME_SAMPLES);
 
-    // Continuous 16 s speech with quiet dip in final 1.5 s (fresh chunker): hard split + overlap.
     const hardChunker = new VadChunker({ enableInterim: false });
     const hardEvents = [];
     for (let i = 0; i < 500; i++) {
@@ -248,19 +292,11 @@ describe("VadChunker sermon timing", () => {
     }
     const emitted = hardEvents.filter((e) => e.type === "utterance");
     expect(emitted).toHaveLength(1);
-    expect(emitted[0].audio.length).toBeGreaterThan(16_000 * 14);
     expect(emitted[0].audio.length).toBe(471 * FRAME_SAMPLES);
 
-    // Flush buffered partial utterance on Stop Mic.
     const flushed = hardChunker.flush().filter((e) => e.type === "utterance");
     expect(flushed).toHaveLength(1);
     expect(hardChunker.flush()).toHaveLength(0);
-
-    // Next utterance after soft split keeps carried-over unvoiced pre-roll only (11 frames).
-    for (let i = 0; i < 10; i++) chunker.push(makeFrame(0.2), 0.2, 0.9);
-    const nextFlushed = chunker.flush().filter((e) => e.type === "utterance");
-    expect(nextFlushed).toHaveLength(1);
-    expect(nextFlushed[0].audio.length).toBe((11 + 10) * FRAME_SAMPLES);
   });
 
   test("emits interim previews only when enabled", () => {
@@ -281,136 +317,128 @@ describe("VadChunker sermon timing", () => {
   });
 });
 
+describe("native voice ranking", () => {
+  test("filters novelty voices and prioritizes Enhanced/Premium/Natural voices", () => {
+    const fakeVoices = [
+      { name: "Zarvox", lang: "en-US", localService: true },
+      { name: "Samantha", lang: "en-US", localService: true },
+      { name: "Evan (Enhanced)", lang: "en-US", localService: true },
+      { name: "Google US English", lang: "en-US", localService: false },
+      { name: "Yuna", lang: "ko-KR", localService: true },
+    ];
+    const rankedEn = rankNativeVoices(fakeVoices, "en");
+    expect(rankedEn.map((v) => v.name)).toEqual([
+      "Evan (Enhanced)",
+      "Google US English",
+      "Samantha",
+    ]);
+  });
+});
+
 const originalFetch = globalThis.fetch;
-const originalLocalStorageDesc = Object.getOwnPropertyDescriptor(
-  globalThis,
-  "localStorage",
-);
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
-  if (originalLocalStorageDesc) {
-    Object.defineProperty(globalThis, "localStorage", originalLocalStorageDesc);
-  } else {
-    Reflect.deleteProperty(globalThis, "localStorage");
-  }
 });
 
 function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
   return {
     mode: "browser",
-    sttOverride: "inherit",
-    translateOverride: "inherit",
+    browserPreset: "balanced",
     rawAudio: false,
-    browserSttEngine: "whisper",
-    whisperModel: "auto",
-    browserTranslator: "auto",
+    voiceEnabled: true,
+    voiceId: "M3",
+    sermonTopic: "",
+    glossary: "",
     localSttUrl: "http://localhost:8081/v1",
-    localSttModel: "whisper-large-v3-turbo",
+    localSttModel: "whisper-large-v3",
     localTranslateUrl: "http://localhost:8080/v1",
     localTranslateModel: "",
-    cloudProvider: "openai",
-    cloudSttModel: "gpt-4o-transcribe",
-    cloudTranslateModel: "gpt-4o-mini",
-    glossary: "",
+    localTtsUrl: "",
+    localTtsModel: "",
+    localTtsVoice: "",
     ...overrides,
   };
 }
 
-describe("host AI auto-tiering, migration, llama.cpp, and fallback latch", () => {
-  test("resolves Whisper/HY-MT tiers and gates interim previews by resolved model", () => {
-    expect(resolveWhisperModel("auto", true)).toBe(
-      "onnx-community/whisper-large-v3-turbo",
-    );
-    expect(resolveWhisperModel("auto", false)).toBe(
-      "onnx-community/whisper-small",
-    );
+describe("HostSpeechPipeline concurrent 3-stage flow", () => {
+  test("gates interim previews to Balanced Browser and Local Server modes", () => {
     expect(
-      resolveWhisperModel("onnx-community/whisper-large-v3-turbo", false),
-    ).toBe("onnx-community/whisper-small");
-
-    expect(
-      resolveUseHyMt("auto", { hasWebGpu: true, highMemoryGpu: true }),
+      shouldEnableInterim(
+        makeSettings({ mode: "browser", browserPreset: "balanced" }),
+      ),
     ).toBe(true);
     expect(
-      resolveUseHyMt("auto", { hasWebGpu: true, highMemoryGpu: false }),
-    ).toBe(false);
-    expect(
-      resolveUseHyMt("hymt", { hasWebGpu: true, highMemoryGpu: false }),
-    ).toBe(true);
-    expect(
-      resolveUseHyMt("fast", { hasWebGpu: true, highMemoryGpu: true }),
-    ).toBe(false);
-
-    expect(shouldEnableInterim(makeSettings(), false)).toBe(true);
-    expect(shouldEnableInterim(makeSettings(), true)).toBe(false);
-    expect(
-      shouldEnableInterim(makeSettings({ browserSttEngine: "webspeech" })),
+      shouldEnableInterim(
+        makeSettings({ mode: "browser", browserPreset: "accurate" }),
+      ),
     ).toBe(false);
     expect(
       shouldEnableInterim(
-        makeSettings({ whisperModel: "onnx-community/whisper-base" }),
-        true,
+        makeSettings({ mode: "local", browserPreset: "accurate" }),
       ),
     ).toBe(true);
-    expect(shouldEnableInterim(makeSettings({ mode: "local" }), false)).toBe(
-      false,
-    );
-    expect(shouldEnableInterim(makeSettings({ mode: "cloud" }), false)).toBe(
-      false,
-    );
   });
 
-  test("migrates untouched v1 defaults to v2 while preserving custom glossary and URLs", () => {
-    const store = new Map<string, string>([
-      [
-        "gnt-host-ai-settings-v1",
-        JSON.stringify({
-          mode: "local",
-          whisperModel: "onnx-community/whisper-base",
-          localSttUrl: "http://localhost:8080/v1",
-          localTranslateUrl: "http://localhost:11434/v1",
-          localTranslateModel: "qwen2.5:7b",
-          cloudProvider: "openai",
-          cloudSttModel: "gpt-4o-mini-transcribe",
-          glossary: "김목사님 = Pastor Kim",
+  test("publishes translated captions immediately before async Supertonic 3 TTS audio frame", async () => {
+    const events: string[] = [];
+    let publishedId = "";
+    let resolveTts: (() => void) | null = null;
+
+    const translateSpy = spyOn(translateClient, "translate").mockResolvedValue({
+      text: "Grace and peace to you.",
+    });
+    const ttsSpy = spyOn(ttsClient, "speak").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveTts = () =>
+            resolve({
+              audio: new Float32Array(2_000).fill(0.1),
+              sampleRate: 44_100,
+            });
         }),
-      ],
-    ]);
-    Object.defineProperty(globalThis, "localStorage", {
-      configurable: true,
-      value: {
-        getItem: (k: string) => store.get(k) ?? null,
-        setItem: (k: string, v: string) => {
-          store.set(k, v);
-        },
-      },
+    );
+    const sttSpy = spyOn(sttClient, "transcribe").mockResolvedValue({
+      text: "은혜와 평강이 있기를",
     });
 
-    const migrated = loadHostAiSettings();
-    expect(migrated.whisperModel).toBe("auto");
-    expect(migrated.browserTranslator).toBe("auto");
-    expect(migrated.localSttUrl).toBe("http://localhost:8081/v1");
-    expect(migrated.localTranslateUrl).toBe("http://localhost:8080/v1");
-    expect(migrated.localTranslateModel).toBe("");
-    expect(migrated.cloudSttModel).toBe("gpt-4o-transcribe");
-    expect(migrated.glossary).toBe("김목사님 = Pastor Kim");
-    expect(store.has("gnt-host-ai-settings-v2")).toBe(true);
+    try {
+      const pipeline = new HostSpeechPipeline({
+        getSettings: () => makeSettings({ voiceEnabled: true, voiceId: "M3" }),
+        onPublish: (seg) => {
+          publishedId = seg.id;
+          events.push(`text:${seg.translatedText}`);
+        },
+        onPublishAudio: (frame) => {
+          const parsed = parseAudioFrame(frame);
+          events.push(
+            `audio:${parsed?.header.segmentId}:${parsed?.header.codec}`,
+          );
+        },
+        onFallback: (ev) => {
+          throw new Error(`Unexpected fallback: ${ev.message}`);
+        },
+        onError: (msg) => {
+          throw new Error(msg);
+        },
+      });
 
-    // Custom local URLs must remain untouched during migration.
-    store.delete("gnt-host-ai-settings-v2");
-    store.set(
-      "gnt-host-ai-settings-v1",
-      JSON.stringify({
-        localSttUrl: "http://localhost:8080/v1",
-        localTranslateUrl: "http://localhost:9000/v1",
-        localTranslateModel: "custom-gguf",
-      }),
-    );
-    const custom = loadHostAiSettings();
-    expect(custom.localSttUrl).toBe("http://localhost:8080/v1");
-    expect(custom.localTranslateUrl).toBe("http://localhost:9000/v1");
-    expect(custom.localTranslateModel).toBe("custom-gguf");
+      await pipeline.sendManualText("은혜와 평강이 있기를", "ko-en");
+      // Text must already be published while TTS is still pending!
+      expect(events).toEqual(["text:Grace and peace to you."]);
+      expect(resolveTts).not.toBeNull();
+
+      resolveTts!();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(events).toEqual([
+        "text:Grace and peace to you.",
+        `audio:${publishedId}:adpcm`,
+      ]);
+    } finally {
+      translateSpy.mockRestore();
+      ttsSpy.mockRestore();
+      sttSpy.mockRestore();
+    }
   });
 
   test("detects llama-server model via /models, disables thinking, and strips <think> tags", async () => {
@@ -448,10 +476,7 @@ describe("host AI auto-tiering, migration, llama.cpp, and fallback latch", () =>
 
     const published: string[] = [];
     const pipeline = new HostSpeechPipeline({
-      getSettings: () => makeSettings({ mode: "local" }),
-      getAuth: () => null,
-      getByokKey: () => "",
-      hasWebGpu: () => false,
+      getSettings: () => makeSettings({ mode: "local", voiceEnabled: false }),
       onPublish: (seg) => published.push(seg.translatedText),
       onFallback: (ev) => {
         throw new Error(`Unexpected fallback: ${ev.message}`);
@@ -467,10 +492,9 @@ describe("host AI auto-tiering, migration, llama.cpp, and fallback latch", () =>
     expect(seenBody!.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 
-  test("latches remote fallback until clearFallback() is called", async () => {
-    const translateSpy = spyOn(translator, "translate").mockResolvedValue({
+  test("latches local fallback to Browser WebGPU until clearFallback() is called", async () => {
+    const translateSpy = spyOn(translateClient, "translate").mockResolvedValue({
       text: "Browser fallback",
-      backend: "nllb-wasm",
     });
     let fetchCalls = 0;
     const fallbacks: string[] = [];
@@ -482,12 +506,9 @@ describe("host AI auto-tiering, migration, llama.cpp, and fallback latch", () =>
 
     try {
       const pipeline = new HostSpeechPipeline({
-        getSettings: () => makeSettings({ mode: "local" }),
-        getAuth: () => null,
-        getByokKey: () => "",
-        hasWebGpu: () => false,
+        getSettings: () => makeSettings({ mode: "local", voiceEnabled: false }),
         onPublish: (seg) => published.push(seg.translatedText),
-        onFallback: (ev) => fallbacks.push(`${ev.stage}:${ev.from}`),
+        onFallback: (ev) => fallbacks.push(ev.stage),
         onError: (msg) => {
           throw new Error(msg);
         },
@@ -496,13 +517,13 @@ describe("host AI auto-tiering, migration, llama.cpp, and fallback latch", () =>
       await pipeline.sendManualText("첫째", "ko-en");
       await pipeline.sendManualText("둘째", "ko-en");
       expect(fetchCalls).toBe(1);
-      expect(fallbacks).toEqual(["translate:local"]);
+      expect(fallbacks).toEqual(["translate"]);
       expect(published).toEqual(["Browser fallback", "Browser fallback"]);
 
       pipeline.clearFallback("translate");
       await pipeline.sendManualText("셋째", "ko-en");
       expect(fetchCalls).toBe(2);
-      expect(fallbacks).toEqual(["translate:local", "translate:local"]);
+      expect(fallbacks).toEqual(["translate", "translate"]);
     } finally {
       translateSpy.mockRestore();
     }

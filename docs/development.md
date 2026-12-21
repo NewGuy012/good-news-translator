@@ -1,6 +1,6 @@
 # Development & Self-Hosting
 
-Run **Good News Translator** locally or deploy your own instance on Cloudflare Workers (Free Tier).
+Run **Good News Translator** locally or deploy your own free-tier instance on Cloudflare Workers.
 
 > For system diagrams and technical internals, see [architecture.md](./architecture.md).
 
@@ -23,14 +23,47 @@ bun run verify                 # Type check, lint, format check, and tests
 bun audit                      # Check dependencies for vulnerabilities
 ```
 
-## Optional: Local Server Mode (AV Booth Mac/PC)
+## Optional: Apple Silicon Local Server Recipes (Maximum Accuracy)
 
-By default, Good News Translator runs 100% in the browser. For maximum \$0 sermon accuracy on dedicated AV booth hardware, run any OpenAI-compatible local server with CORS enabled and select **Local Server** in the Host console:
+By default, Good News Translator runs 100% in the AV booth browser via WebGPU (**Balanced** or **High Accuracy** presets + **Supertonic 3** neural TTS). For maximum accuracy on an Apple Silicon Mac (M-series Pro/Max/Studio with 24–64+ GB unified memory), run any OpenAI-compatible local server with CORS enabled and switch **AI Mode** to **Local Server** in `/host`:
 
-- **Local LLM (`llama.cpp`):** Run `llama-server -m <model.gguf> --port 8080 --jinja` (with CORS enabled for your app origin) on `http://localhost:8080/v1`. Leave the model field blank to auto-use the loaded GGUF model.
-- **Local STT (`whisper.cpp`):** Run `whisper-server --port 8081 --cors` on `http://localhost:8081/v1` (or `Speaches` / `mlx-audio`).
+### 1. Local STT — `whisper.cpp` (`:8081/v1`)
 
-If a local server goes offline mid-sermon, the Host console automatically falls back to on-device Browser AI and shows a warning banner with a **Retry** button.
+```bash
+brew install whisper-cpp
+# Download ggml-large-v3.bin (or ggml-large-v3-turbo.bin) first:
+whisper-server \
+  -m ~/models/ggml-large-v3.bin \
+  -l ko \
+  --port 8081 \
+  --host 127.0.0.1 \
+  --cors
+```
+
+### 2. Local LLM Translation — `llama.cpp` (`:8080/v1`)
+
+```bash
+brew install llama.cpp
+# Great Korean <-> English sermon models on 24-64 GB Apple Silicon:
+# - Qwen3-8B / Qwen3-14B / Qwen3-30B-A3B (thinking disabled automatically)
+# - HY-MT1.5-7B (dedicated translation model)
+# - EXAONE-3.5-7.8B-Instruct (strong Korean pastoral tone)
+llama-server \
+  -m ~/models/Qwen3-14B-Q4_K_M.gguf \
+  --port 8080 \
+  --host 127.0.0.1 \
+  --jinja \
+  --ctx-size 8192 \
+  -ngl 99
+```
+
+> Leave **Local LLM model** blank in `/host` to auto-use whichever model `llama-server` has loaded. If you access the app from a hosted HTTPS origin, ensure your local server allows CORS for that origin (Chrome allows `http://localhost` from HTTPS pages as a secure loopback exception).
+
+### 3. Optional Local TTS — OpenAI `/v1/audio/speech` (`:8082/v1`)
+
+Leave **Local TTS URL** blank to keep using **Browser Supertonic 3** (recommended — zero extra setup, default **M3** male voice). To run a native MLX/Python TTS server instead (e.g., `mlx-audio` with `Qwen3-TTS` or `Supertonic 3`), expose an OpenAI-compatible `POST http://127.0.0.1:8082/v1/audio/speech` endpoint returning `audio/mpeg` (MP3) with CORS enabled and fill in the **Local TTS URL** field.
+
+If any local endpoint goes offline mid-sermon, the Host console automatically falls back to Browser WebGPU / Supertonic 3 and displays a warning banner with a **Retry** button.
 
 ## Deploy to Cloudflare Workers
 
@@ -38,10 +71,7 @@ Connect this repository to **Cloudflare Workers Builds** (or deploy from the CLI
 
 - **Build command:** `bun run build`
 - **Deploy command:** `bunx wrangler deploy`
-- **Optional secrets:**
+- **Optional secret:**
   - `HOST_PASSCODE` — restricts room creation to booth operators who know that passcode. When unset, hosts can lock a room using any passcode they choose for the session.
-  - `CLOUD_AI_API_KEY` — enables **Church Cloud Default** in Cloud Backup mode without volunteers pasting keys. **Requires `HOST_PASSCODE` to be set** so paid API keys cannot be exposed publicly.
-  - `CLOUD_AI_BASE_URL` — optional custom HTTPS OpenAI-compatible base URL (defaults to `https://api.openai.com/v1`).
-  - `CLOUD_AI_STT_MODEL` / `CLOUD_AI_TRANSLATE_MODEL` — optional default model overrides for server Cloud Backup.
 
-Hosts can always enter their own session-only BYOK key (stored in `sessionStorage`, cleared when the tab closes) for OpenAI (`gpt-4o-transcribe` / `gpt-4o-mini`), Groq (`whisper-large-v3` / `llama-3.3-70b-versatile`), Google Gemini (`gemini-2.5-flash` audio STT via `input_audio` + translation), or OpenRouter. On Gemini's free tier, pairing Browser Whisper Turbo (STT override) with Cloud Gemini (Translation) uses half as many requests per sermon.
+No Cloud AI secrets are used or required.

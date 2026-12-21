@@ -1,165 +1,105 @@
 # Architecture Overview
 
-**Good News Translator** runs speech recognition, translation, and text-to-speech **directly in the browser by default**. Hosts may optionally connect to a local OpenAI-compatible server on the AV booth machine or a host-authenticated Cloudflare Worker proxy for Cloud Backup. Cloudflare Workers and SQLite Durable Objects serve static assets, relay compact JSON messages, and optionally proxy Cloud Backup AI requests.
+**Good News Translator** runs speech recognition, translation, and **Supertonic 3** neural voice synthesis **locally on the AV booth machine** (Browser WebGPU by default, or optional OpenAI-compatible local servers on Apple Silicon). **Cloudflare Workers + SQLite Durable Objects** serve the static PWA and relay lightweight JSON captions and transient compressed audio clips to zero-AI congregant phones. There are no third-party Cloud AI providers or API keys anywhere in the stack.
 
-> For local development and deployment, see [development.md](./development.md). For user instructions, see [README.md](../README.md).
+> For local development and Apple Silicon recipes, see [development.md](./development.md). For user instructions, see [README.md](../README.md).
 
 ## 1. System Overview
 
 ```mermaid
 flowchart LR
-  subgraph Host["AV Booth / Speaker Browser"]
-    Input["Mic / USB Soundboard (85 Hz HPF, 16 kHz)"]
+  subgraph Booth["AV Booth — Apple Silicon Mac"]
+    Mic["Mic / USB Soundboard (85 Hz HPF, 16 kHz)"]
     Vad["Silero VAD Worker + Sermon Chunker"]
-    Router["Host Speech Pipeline (Auto Browser Fallback)"]
-    AI["On-Device AI Worker (Whisper, HY-MT1.5, NLLB-200)"]
-    Input --> Vad --> Router --> AI
+    Pipeline["Concurrent 3-Stage Host Pipeline"]
+    STT["stt.worker (Whisper Turbo fp16 / Large-v3)"]
+    MT["translate.worker (HY-MT1.5-1.8B / Qwen3-4B)"]
+    TTS["tts.worker (Supertonic 3 · M3 male default)"]
+    Mic --> Vad --> Pipeline
+    Pipeline --> STT --> MT --> TTS
   end
 
   subgraph Local["Optional Local Server (localhost)"]
-    LocalAI["llama-server (:8080/v1) · whisper.cpp / mlx-audio (:8081/v1)"]
+    LocalAI["llama-server (:8080/v1) · whisper-server (:8081/v1) · optional TTS (:8082/v1)"]
   end
 
   subgraph Edge["Cloudflare Edge (Free Tier)"]
-    Assets["Static Assets (Hashed PWA + Bundles)"]
-    Worker["Worker Router (/api/*, /ws/*)"]
-    Proxy["Cloud AI Proxy (/api/ai/*)"]
-    DO["TranslationRoom (SQLite Durable Object)"]
+    Assets["Static Assets (Hashed PWA + Workers)"]
+    Worker["Worker Router (/api/rooms*, /ws/*)"]
+    DO["TranslationRoom (SQLite DO · transient audio relay)"]
     Worker --> DO
-    Worker --> Proxy
   end
 
-  subgraph Listeners["Congregation Phones (/r/room)"]
-    UI["Bilingual Transcript + Export (.txt / .md)"]
-    TTS["SpeechSynthesis or Supertonic 2 TTS"]
+  subgraph Phones["Congregation Phones (/r/room) — Zero AI"]
+    UI["Bilingual Captions + Export (.txt / .md)"]
+    Audio["Unlocked <audio> Player (IMA-ADPCM / MP3) + Device Voice Fallback"]
   end
 
-  HF["Hugging Face CDN (first load, cached)"] -.-> AI
-  HF -.-> Vad
+  HF["Hugging Face CDN (first load on booth, cached)"] -.-> STT
+  HF -.-> MT
   HF -.-> TTS
-  Cloud["Cloud AI Providers (OpenAI, Groq, Gemini, OpenRouter)"]
-  Router -. "Optional Local HTTP" .-> LocalAI
-  Router -. "Optional Cloud Backup" .-> Proxy --> Cloud
-  Host -- "POST /api/rooms + WSS publish" --> Worker
-  DO -- "WSS broadcast (Hibernation + Auto-Ping)" --> Listeners
-  Assets -. "Direct static delivery" .-> Host
-  Assets -. "Direct static delivery" .-> Listeners
+  HF -.-> Vad
+  Pipeline -. "Optional Local HTTP" .-> LocalAI
+  MT -- "1. Text JSON (immediate)" --> Worker
+  TTS -- "2. Binary GNTA clip (~55 KB, async)" --> Worker
+  DO -- "Text to all listeners" --> UI
+  DO -- "Binary audio only to audio_sub=true" --> Audio
+  Assets -. "Direct static delivery" .-> Booth
+  Assets -. "Direct static delivery" .-> Phones
 ```
 
-Static requests bypass the Worker (`run_worker_first: ["/api/*", "/ws/*"]`). Only API calls and WebSocket mutations wake the Worker and Durable Object.
+Static requests bypass the Worker (`run_worker_first: ["/api/*", "/ws/*"]`). Only room API calls and WebSocket messages wake the Worker and Durable Object.
 
-## 2. Live Room & Messaging Flow
+## 2. Live Room & Audio Relay Flow
 
 Each room ID (for example `sunday`) maps to one `TranslationRoom` SQLite Durable Object.
 
-```mermaid
-sequenceDiagram
-  participant H as Host (AV Booth)
-  participant W as Worker Router
-  participant R as TranslationRoom DO
-  participant L as Listener (/r/sunday)
-
-  H->>W: POST /api/rooms (roomId, passcode)
-  W->>R: Claim room (SHA-256 tokenHash, live=false)
-  R-->>H: 200 OK (roomId, tokenHash)
-
-  H->>R: WSS /ws/sunday?role=host (Sec-WebSocket-Protocol: auth.hash)
-  L->>R: WSS /ws/sunday (read-only listener)
-  R-->>L: snapshot (live, listenerCount, last 200 segments)
-
-  H->>R: start (explicit Start Service button)
-  R-->>L: status (live=true)
-
-  H->>R: interim (live preview, not persisted)
-  R-->>L: interim
-
-  H->>R: publish (final segment with ID)
-  R->>R: O(log N) dedup & trim in SQLite (max 200 rows)
-  R-->>L: segment
-
-  H->>R: end or clear
-  R-->>L: status (live=false) or cleared
-  Note over R: 2-hour inactivity alarm deletes room state when no sockets remain
-```
-
 - **Auth without URL secrets:** Host tokens are SHA-256 hashed (`gnt-v1:<roomId>:<passcode>`) and sent in `Sec-WebSocket-Protocol`, never query parameters.
 - **Zero-cost keepalive & reconnect:** Clients send exact `PING_FRAME` every 25 s; `setWebSocketAutoResponse` replies `PONG_FRAME` at the edge without waking the DO from hibernation.
-- **Idempotent publishing:** Segments are deduplicated via indexed `WHERE id = ?` lookup, trimmed with `DELETE FROM segments WHERE seq <= ?`, and alarm updates are throttled (5 min).
+- **Opt-in transient binary audio:** Listener sockets store `{ role: "listener", audioSub: boolean }` via `serializeAttachment`. When a phone taps **Start Listening** in Natural Booth Voice mode (and on every reconnect), it sends `{ type: "audio_sub", enabled: true }`. Authenticated host binary `GNTA` frames (max `512 KB`) are validated by header and magic bytes, never written to SQLite, and forwarded **only** to sockets with `audioSub === true`.
+- **Idempotent text persistence:** Published text segments are deduplicated via indexed `WHERE id = ?` lookup and trimmed to `MAX_SEGMENTS = 200`.
 
-## 3. Sermon Audio & AI Pipeline
+## 3. Concurrent 3-Stage Booth Pipeline
 
-All browser AI models download from Hugging Face once and stay cached in browser storage (`env.useBrowserCache = true`).
+Three dedicated Web Workers run concurrently so Whisper STT, LLM translation, and Supertonic 3 TTS never contend on the same queue or heap:
 
-```mermaid
-flowchart TD
-  subgraph Capture["1. Sanctuary Speech Capture (Host)"]
-    Mic["Mic / USB Soundboard (EC/NS off, Raw Audio disables AGC)"]
-    HPF["AudioContext 16 kHz + 85 Hz HPF (+ 7.2 kHz LPF when resampling)"]
-    Worklet["AudioWorklet (512-sample / 32 ms PCM frames)"]
-    Silero["Silero VAD Worker (64-sample context + 512 frame = 576 input, RMS fallback)"]
-    Chunker["Korean SOV Chunker: 900 ms hang · 8 s / 350 ms soft-pause · 16 s cap (450 ms overlap) · flush on Stop"]
-    Mic --> HPF --> Worklet --> Silero --> Chunker
-  end
+| Stage            | Browser WebGPU — Balanced                       | Browser WebGPU — High Accuracy                  | Local Server (Optional)                     |
+| ---------------- | ----------------------------------------------- | ----------------------------------------------- | ------------------------------------------- |
+| **STT**          | Whisper Large-v3 Turbo (`fp16`, ~1.6 GB)        | Whisper Large-v3 (`fp16`/`q4f16`, ~1.9 GB)      | `POST :8081/v1/audio/transcriptions`        |
+| **Translation**  | HY-MT1.5-1.8B (`q4f16`, ~1.2 GB)                | Qwen3-4B-Instruct-2507 (`q4f16`, ~2.9 GB)       | `POST :8080/v1/chat/completions`            |
+| **Neural TTS**   | Supertonic 3 (`onnxruntime-web`, ~398 MB, `M3`) | Supertonic 3 (`onnxruntime-web`, ~398 MB, `M3`) | Optional `POST :8082/v1/audio/speech` (MP3) |
+| **Interim text** | Enabled (low-priority preemptible queue)        | Disabled                                        | Enabled (single in-flight, non-latching)    |
 
-  subgraph STT["2. Speech Recognition & Cleanup"]
-    Whisper["Browser Whisper Auto (Turbo ~714 MB WebGPU / Small ~249 MB WASM) + startofprev glossary prompt"]
-    RemoteSTT["Optional Local (:8081/v1) or Cloud (OpenAI / Groq / Gemini input_audio)"]
-    Cleanup["cleanTranscriptText + trimBoundaryOverlap"]
-    Chunker --> Whisper --> Cleanup
-    Chunker -. "Optional + Auto Fallback" .-> RemoteSTT --> Cleanup
-  end
-
-  subgraph Translate["3. Sermon Translation"]
-    Chrome["Browser Auto: HY-MT1.5-1.8B (WebGPU q4f16, gated) → Chrome Built-in → NLLB-200 (WASM q8)"]
-    RemoteLLM["Optional Local (llama-server :8080/v1) / Cloud LLM (pastoral prompt, starter glossary, strip think)"]
-    Cleanup --> Chrome
-    Cleanup -. "Optional + Auto Fallback" .-> RemoteLLM
-  end
-
-  subgraph Playback["4. Audio Output (Listener, Optional)"]
-    Queue["Playback Queue (max 2 queued, drops oldest when behind)"]
-    Native["Device SpeechSynthesis (instant)"]
-    Neural["Opt-in: Supertonic 2 ONNX (where supported by registry)"]
-    Queue --> Native
-    Queue --> Neural
-  end
-
-  Chrome --> Relay["WebSocket JSON Relay"]
-  RemoteLLM --> Relay
-  Relay --> Queue
-```
+- **Zero TTS delay on captions:** `translateQueue` publishes the translated text JSON segment immediately with a generated `segmentId`, then enqueues synthesis on `ttsQueue` (cap 2, drops oldest when behind).
+- **Audio wire format (`GNTA`):** Browser Supertonic 3 outputs 44.1 kHz mono PCM, which is 2:1 anti-alias downsampled to 22.05 kHz and encoded with zero-dependency 4-bit IMA-ADPCM (~11 KB/s, ~55 KB per 5 s sentence). Phones decode in <1 ms into a standard WAV `Blob` played on a gesture-unlocked `<audio>` element with `preservesPitch = true` and gentle `+0.15×` catch-up when queued. Local Server TTS streams native MP3/MP4 directly inside the same `GNTA` envelope.
+- **Sermon context & KV-cache reuse:** All **66 Bible books** (KO ↔ EN) and **~60 core pastoral/theological terms** are built in. The `system` prompt stays static across turns (topic + topic-matched books + glossary) for LLM KV-cache reuse; turn-referenced Scripture books and up to **8 recent bilingual segments** ride in the `user` message. Whole-word matching prevents English false positives (e.g., `"facts"` vs `"Acts"`).
+- **Auto-fallback:** If a Local Server STT, LLM, or TTS endpoint fails, that stage latches to Browser WebGPU and displays a warning banner with a **Retry** button.
 
 ## 4. Routes & Key Constraints
 
-| Surface        | Route / Endpoint            | Purpose                                                                      |
-| -------------- | --------------------------- | ---------------------------------------------------------------------------- |
-| Landing & Join | `/`                         | Preset service buttons with collapsible manual room-code entry               |
-| Listener view  | `/r/:roomId`                | Live transcript, wake lock, export, optional TTS                             |
-| Host console   | `/host`, `/host/:roomId`    | Room/passcode, Start/End Service, mic/raw audio, AI mode, glossary, QR modal |
-| Health check   | `GET /api/health`           | Returns `{ ok: true }`                                                       |
-| Claim room     | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                              |
-| Room status    | `GET /api/rooms/:roomId`    | Returns hosted/live/listener/segment status (`x-host-token` sets `isHost`)   |
-| Delete room    | `DELETE /api/rooms/:roomId` | Host-authenticated room deletion (clears state, closes host sockets)         |
-| AI config      | `GET /api/ai/config`        | Non-secret Cloud Backup availability and default models                      |
-| Cloud STT      | `POST /api/ai/transcribe`   | Host-authenticated OpenAI-compatible STT proxy (4 MB limit, SSRF allowlist)  |
-| Cloud LLM      | `POST /api/ai/translate`    | Host-authenticated sermon translation proxy (16 KB limit, SSRF allowlist)    |
-| Live relay     | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                               |
+| Surface        | Route / Endpoint            | Purpose                                                               |
+| -------------- | --------------------------- | --------------------------------------------------------------------- |
+| Landing & Join | `/`                         | Preset service buttons with collapsible manual room-code entry        |
+| Listener view  | `/r/:roomId`                | Zero-AI live captions, wake lock, export, broadcast/device voice TTS  |
+| Host console   | `/host`, `/host/:roomId`    | Room/passcode, Start/End Service, 2 modes, 2 presets, voice, topic    |
+| Health check   | `GET /api/health`           | Returns `{ ok: true }`                                                |
+| Claim room     | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                       |
+| Room status    | `GET /api/rooms/:roomId`    | Returns hosted/live/listener/segment status (`x-host-token` optional) |
+| Delete room    | `DELETE /api/rooms/:roomId` | Host-authenticated room deletion                                      |
+| Live relay     | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                        |
 
-- **Room IDs:** 2–32 lowercase letters, numbers, or hyphens.
-- **Bounds:** `16 KB` max WebSocket frame, `2,000` chars max per text/glossary field, `4 KB` max claim body, `128` chars max passcode, `4 MB` max cloud STT upload.
-- **Cloud Backup security:** `CLOUD_AI_API_KEY` only activates when `HOST_PASSCODE` is also configured on the Worker, and is strictly bound to `provider: "server"` and `CLOUD_AI_BASE_URL` (default OpenAI) so it is never sent to third-party providers. Host-entered BYOK keys live only in `sessionStorage` and are never stored server-side. Upstream URLs are restricted to allowlisted hosts (`api.openai.com`, `api.groq.com`, `generativelanguage.googleapis.com`, `openrouter.ai`) or exact origin match with `CLOUD_AI_BASE_URL`.
-- **Multi-language scaling:** `SUPPORTED_LANGUAGES` in `src/shared/protocol.ts` is the single registry for language names, BCP-47, Whisper, NLLB-200, Supertonic 2 support, and hallucination filters. `UiLang` (`en` / `ko`) is decoupled from translation `Lang`; adding a 3rd language automatically switches Host direction controls to source/target dropdowns.
-- **Offline shell & WASM:** Build emits content-hashed worker/worklet/shared chunks (`ai.worker-[hash].js`, `vad.worker-[hash].js`, `pcm-worklet-[hash].js`, `chunk-[hash].js`) and auto-versions `gnt-shell-<hash>` in `sw.js`. `public/_headers` sends `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `COOP: same-origin` / `COEP: credentialless` for multi-threaded WASM.
+- **Bounds:** `16 KB` max text WS frame, `512 KB` max binary `GNTA` audio frame, `2,000` chars max per text/glossary field, `200` chars max sermon topic, `4 KB` max claim body, `128` chars max passcode.
+- **Offline shell & WASM:** Build emits content-hashed workers (`stt.worker-[hash].js`, `translate.worker-[hash].js`, `tts.worker-[hash].js`, `vad.worker-[hash].js`, `pcm-worklet-[hash].js`, `chunk-[hash].js`) and auto-versions `gnt-shell-<hash>` in `sw.js`. `public/_headers` sends `COOP: same-origin` / `COEP: credentialless`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`.
 
 ## 5. Project Structure
 
 | Path                  | Responsibility                                                                                             |
 | --------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `QrCode`, `TranscriptFeed`)                                |
-| `src/client/lib/`     | Audio/Silero capture, priority AI client, `host-ai.ts` (settings/remote/pipeline), TTS, WS, i18n           |
-| `src/client/workers/` | AI Web Worker (`ai.worker.ts`), Silero VAD worker (`vad.worker.ts`), PCM `AudioWorklet` (`pcm-worklet.ts`) |
-| `src/worker/`         | Worker router (`index.ts`), `TranslationRoom` DO (`room.ts`), Cloud AI proxy (`ai-proxy.ts`)               |
-| `src/shared/`         | Language registry/protocol (`protocol.ts`), `VadChunker`/WAV/prompts (`ai.ts`), `room-state.ts`            |
+| `src/client/lib/`     | Typed worker RPC clients (`ai-client.ts`), audio/Silero capture, `host-ai.ts`, zero-AI `tts.ts`, WS, i18n  |
+| `src/client/workers/` | `stt.worker.ts`, `translate.worker.ts`, `tts.worker.ts` (Supertonic 3), `vad.worker.ts`, `pcm-worklet.ts`  |
+| `src/worker/`         | Worker router (`index.ts`) and `TranslationRoom` SQLite DO (`room.ts`)                                     |
+| `src/shared/`         | Protocol (`protocol.ts`), `audio-codec.ts` (WAV/IMA-ADPCM/`GNTA`), `VadChunker`/glossary/prompts (`ai.ts`) |
 | `scripts/`            | Pure Bun build (`build.ts`) with hashed workers/SW cache and local watch server (`dev.ts`)                 |
-| `test/`               | Protocol, room state, AI pipeline, and Worker/DO/proxy tests run with `bun test`                           |
+| `test/`               | Protocol, audio codec, glossary/prompt, pipeline, room state, and Worker/DO tests run with `bun test`      |
 | `public/`             | SVG/PNG icons, PWA `manifest.webmanifest`, and `_headers` (`COOP`/`COEP`, `immutable`, `no-referrer`)      |

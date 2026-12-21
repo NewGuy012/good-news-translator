@@ -568,6 +568,69 @@ function hasRepetitionLoop(text: string): boolean {
   return false;
 }
 
+const NOVELTY_VOICES = new Set([
+  "albert",
+  "bad news",
+  "bahh",
+  "bells",
+  "boing",
+  "bubbles",
+  "cellos",
+  "deranged",
+  "fred",
+  "good news",
+  "jester",
+  "junior",
+  "kathy",
+  "organ",
+  "pipe organ",
+  "ralph",
+  "superstar",
+  "trinoids",
+  "whisper",
+  "wobble",
+  "zarvox",
+]);
+
+function voiceQualityScore(voice: {
+  name: string;
+  localService: boolean;
+}): number {
+  const lower = voice.name.toLowerCase();
+  let score = 0;
+  if (
+    lower.includes("premium") ||
+    lower.includes("enhanced") ||
+    lower.includes("neural")
+  ) {
+    score += 10;
+  } else if (
+    lower.includes("natural") ||
+    lower.includes("siri") ||
+    lower.includes("google")
+  ) {
+    score += 6;
+  }
+  if (voice.localService) score += 1;
+  return score;
+}
+
+export function rankNativeVoices<
+  T extends { name: string; lang: string; localService: boolean },
+>(voices: readonly T[], lang: Lang): T[] {
+  return voices
+    .filter(
+      (voice) =>
+        voice.lang.toLowerCase().startsWith(lang) &&
+        !NOVELTY_VOICES.has(voice.name.toLowerCase()),
+    )
+    .sort(
+      (a, b) =>
+        voiceQualityScore(b) - voiceQualityScore(a) ||
+        a.name.localeCompare(b.name),
+    );
+}
+
 export function cleanTranscriptText(text: string, lang: Lang): string {
   const stripped = text
     .replace(NON_SPEECH_TAG_PATTERN, " ")
