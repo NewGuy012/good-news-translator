@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-const CACHE_NAME = "gnt-shell-v1";
+const CACHE_NAME = "gnt-shell-v2";
 const SHELL_URLS = [
   "/",
   "/manifest.webmanifest",

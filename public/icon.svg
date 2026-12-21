@@ -1,61 +1,152 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Good News Translation">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0B162C"/>
-      <stop offset="55%" stop-color="#142747"/>
-      <stop offset="100%" stop-color="#1E3762"/>
+      <stop offset="0%" stop-color="#071122"/>
+      <stop offset="52%" stop-color="#0F203D"/>
+      <stop offset="100%" stop-color="#19325A"/>
     </linearGradient>
-    <radialGradient id="glow" cx="76%" cy="22%" r="55%">
-      <stop offset="0%" stop-color="#F2C464" stop-opacity="0.28"/>
-      <stop offset="65%" stop-color="#F2C464" stop-opacity="0.04"/>
+    <radialGradient id="haloGlow" cx="50%" cy="32%" r="50%">
+      <stop offset="0%" stop-color="#FFE7A6" stop-opacity="0.44"/>
+      <stop offset="38%" stop-color="#F2C05A" stop-opacity="0.18"/>
+      <stop offset="72%" stop-color="#D49530" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#D49530" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="rayGrad" cx="256" cy="164" r="168" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFEBA8" stop-opacity="0.34"/>
+      <stop offset="48%" stop-color="#F2C464" stop-opacity="0.14"/>
       <stop offset="100%" stop-color="#F2C464" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FAD986"/>
-      <stop offset="100%" stop-color="#D49530"/>
+    <linearGradient id="goldBase" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCE194"/>
+      <stop offset="50%" stop-color="#E4A93F"/>
+      <stop offset="100%" stop-color="#B7781E"/>
     </linearGradient>
-    <linearGradient id="goldSoft" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#E7B758"/>
-      <stop offset="100%" stop-color="#B97D22"/>
+    <linearGradient id="goldLight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF5CC"/>
+      <stop offset="100%" stop-color="#F1C361"/>
     </linearGradient>
-    <linearGradient id="ivory" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FFFDF8"/>
-      <stop offset="100%" stop-color="#F3EADB"/>
+    <linearGradient id="goldShade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D49630"/>
+      <stop offset="100%" stop-color="#9A6114"/>
     </linearGradient>
+    <linearGradient id="ivoryLeft" x1="100%" y1="0%" x2="0%" y2="15%">
+      <stop offset="0%" stop-color="#DFCFAF"/>
+      <stop offset="22%" stop-color="#F6EFE2"/>
+      <stop offset="68%" stop-color="#FFFDF8"/>
+      <stop offset="100%" stop-color="#EFE4CE"/>
+    </linearGradient>
+    <linearGradient id="ivoryRight" x1="0%" y1="0%" x2="100%" y2="15%">
+      <stop offset="0%" stop-color="#DAC9A9"/>
+      <stop offset="22%" stop-color="#F4ECDE"/>
+      <stop offset="68%" stop-color="#FFFDF8"/>
+      <stop offset="100%" stop-color="#EDE0C7"/>
+    </linearGradient>
+    <linearGradient id="pageEdge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#EED9AD"/>
+      <stop offset="100%" stop-color="#C89D4C"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8B2222"/>
+      <stop offset="45%" stop-color="#C23A3A"/>
+      <stop offset="100%" stop-color="#791C1C"/>
+    </linearGradient>
+    <clipPath id="badgeClip">
+      <rect x="0" y="0" width="512" height="512" rx="112"/>
+    </clipPath>
+    <clipPath id="pageLeftClip">
+      <path d="M 256 308 C 230 272, 168 264, 110 288 C 106 290, 104 294, 104 298 V 372 C 104 377, 108 380, 113 378 C 170 359, 228 365, 256 394 Z"/>
+    </clipPath>
+    <clipPath id="pageRightClip">
+      <path d="M 256 308 C 282 272, 344 264, 402 288 C 406 290, 408 294, 408 298 V 372 C 408 377, 404 380, 399 378 C 342 359, 284 365, 256 394 Z"/>
+    </clipPath>
   </defs>
 
-  <!-- Deep navy rounded badge -->
-  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bg)"/>
-  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#glow)"/>
-  <rect x="16" y="16" width="480" height="480" rx="97" fill="none" stroke="url(#gold)" stroke-opacity="0.22" stroke-width="3.5"/>
+  <g clip-path="url(#badgeClip)">
+    <!-- Deep sanctuary navy rounded badge -->
+    <rect x="0" y="0" width="512" height="512" fill="url(#bg)"/>
+    <rect x="0" y="0" width="512" height="512" fill="url(#haloGlow)"/>
 
-  <!-- Gentle golden sound waves radiating upper-right with clean breathing room -->
-  <g fill="none" stroke="url(#gold)" stroke-linecap="round">
-    <path d="M 342 98 A 88 88 0 0 1 416 172" stroke-width="18" stroke-opacity="0.96"/>
-    <path d="M 352 58 A 132 132 0 0 1 454 160" stroke-width="15" stroke-opacity="0.58"/>
-  </g>
+    <!-- Soft radiant rays behind the cross -->
+    <g fill="url(#rayGrad)">
+      <polygon points="256,164 242,-4 270,-4"/>
+      <polygon points="256,164 156,4 190,-8"/>
+      <polygon points="256,164 322,-8 356,4"/>
+      <polygon points="256,164 68,54 96,26"/>
+      <polygon points="256,164 416,26 444,54"/>
+      <polygon points="256,164 20,164 30,126"/>
+      <polygon points="256,164 482,126 492,164"/>
+      <polygon points="256,164 28,258 42,222"/>
+      <polygon points="256,164 470,222 484,258"/>
+    </g>
 
-  <!-- Rounded speech bubble -->
-  <path d="M 152 152 H 314 C 370 152 406 190 406 244 V 278 C 406 332 370 368 314 368 H 200 L 128 422 C 118 429 106 422 106 409 V 342 C 92 324 84 302 84 278 V 244 C 84 190 116 152 152 152 Z" fill="url(#ivory)"/>
+    <!-- Delicate halo ring behind the cross -->
+    <circle cx="256" cy="164" r="96" fill="none" stroke="url(#goldBase)" stroke-opacity="0.24" stroke-width="2.5"/>
 
-  <!-- Minimalist soaring dove centered inside the speech bubble -->
-  <g transform="translate(242, 260)">
-    <!-- Back wing for depth -->
-    <path d="M -22 -14 C -24 -44, -6 -66, 20 -72 C 14 -50, 14 -28, 22 -8 Z" fill="url(#goldSoft)" opacity="0.65"/>
-    <!-- Primary body, forward wing, tail, and beak -->
-    <path d="M -94 12
-             C -66 6, -42 -12, -20 -40
-             C -6 -58, 14 -72, 36 -72
-             C 18 -48, 18 -20, 32 -4
-             C 50 -10, 68 -8, 82 2
-             C 92 9, 102 10, 110 12
-             C 98 20, 86 26, 74 30
-             C 60 58, 30 76, -8 76
-             C -38 76, -66 62, -84 40
-             C -72 36, -64 30, -58 22
-             C -72 24, -84 20, -94 12 Z"
-          fill="url(#gold)"/>
-    <!-- Eye accent -->
-    <circle cx="72" cy="8" r="5.5" fill="#142747"/>
+    <!-- Fine gold inner border -->
+    <rect x="18" y="18" width="476" height="476" rx="95" fill="none" stroke="url(#goldBase)" stroke-opacity="0.28" stroke-width="3"/>
+
+    <!-- Sculpted flared Latin Cross rising from the open Bible -->
+    <g>
+      <!-- Full cross silhouette base -->
+      <path d="M 233 74 H 279 Q 274 108 274 144 Q 306 144 338 139 V 189 Q 306 184 274 184 Q 274 248 280 314 H 232 Q 238 248 238 184 Q 206 184 174 189 V 139 Q 206 144 238 144 Q 238 108 233 74 Z"
+            fill="url(#goldBase)"/>
+
+      <!-- Sunlit beveled facets (top-left light source) -->
+      <path d="M 233 74 H 256 V 164 L 238 144 Q 238 108 233 74 Z" fill="url(#goldLight)" opacity="0.82"/>
+      <path d="M 174 139 Q 206 144 238 144 L 256 164 H 174 Z" fill="url(#goldLight)" opacity="0.72"/>
+      <path d="M 238 184 L 256 164 V 314 H 232 Q 238 248 238 184 Z" fill="url(#goldLight)" opacity="0.48"/>
+      <path d="M 256 164 L 274 144 Q 306 144 338 139 V 164 Z" fill="url(#goldLight)" opacity="0.32"/>
+
+      <!-- Burnished shadow facets -->
+      <path d="M 279 74 H 256 V 164 L 274 144 Q 274 108 279 74 Z" fill="url(#goldShade)" opacity="0.38"/>
+      <path d="M 256 164 H 338 V 189 Q 306 184 274 184 Z" fill="url(#goldShade)" opacity="0.62"/>
+      <path d="M 256 164 L 274 184 Q 274 248 280 314 H 256 Z" fill="url(#goldShade)" opacity="0.72"/>
+      <path d="M 174 164 H 256 L 238 184 Q 206 184 174 189 Z" fill="url(#goldShade)" opacity="0.35"/>
+
+      <!-- Crisp gold hairline highlight -->
+      <path d="M 233 74 H 279 Q 274 108 274 144 Q 306 144 338 139 V 189 Q 306 184 274 184 Q 274 248 280 314 H 232 Q 238 248 238 184 Q 206 184 174 189 V 139 Q 206 144 238 144 Q 238 108 233 74 Z"
+            fill="none" stroke="#FFF2C2" stroke-opacity="0.45" stroke-width="2" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Open Holy Bible -->
+    <g>
+      <!-- Outer leather cover trimmed in gold, hugging the pages evenly -->
+      <path d="M 90 308 C 90 302, 94 298, 100 298 H 412 C 418 298, 422 302, 422 308 V 394 C 422 401, 417 406, 410 404 C 348 386, 294 391, 266 415 Q 256 423 246 415 C 218 391, 164 386, 102 404 C 95 406, 90 401, 90 394 Z"
+            fill="#0F203D" stroke="url(#goldBase)" stroke-width="6.5" stroke-linejoin="round"/>
+
+      <!-- Gold-gilded stacked page block tucked cleanly beneath the open pages -->
+      <path d="M 104 371 V 387 C 104 390, 107 392, 111 390 C 169 371, 228 377, 256 406 C 284 377, 343 371, 401 390 C 405 392, 408 390, 408 387 V 371 C 346 355, 286 361, 256 392 C 226 361, 166 355, 104 371 Z"
+            fill="url(#pageEdge)"/>
+
+      <!-- Open ivory pages -->
+      <path d="M 256 308 C 230 272, 168 264, 110 288 C 106 290, 104 294, 104 298 V 372 C 104 377, 108 380, 113 378 C 170 359, 228 365, 256 394 Z"
+            fill="url(#ivoryLeft)"/>
+      <path d="M 256 308 C 282 272, 344 264, 402 288 C 406 290, 408 294, 408 298 V 372 C 408 377, 404 380, 399 378 C 342 359, 284 365, 256 394 Z"
+            fill="url(#ivoryRight)"/>
+
+      <!-- Subtle curved Scripture lines on left page -->
+      <g clip-path="url(#pageLeftClip)" fill="none" stroke="#A67F34" stroke-opacity="0.32" stroke-width="5.5" stroke-linecap="round">
+        <path d="M 130 307 C 166 294, 206 298, 232 316"/>
+        <path d="M 130 328 C 166 315, 206 319, 232 337"/>
+        <path d="M 130 349 C 166 336, 206 340, 232 358"/>
+      </g>
+
+      <!-- Subtle curved Scripture lines on right page -->
+      <g clip-path="url(#pageRightClip)" fill="none" stroke="#A67F34" stroke-opacity="0.32" stroke-width="5.5" stroke-linecap="round">
+        <path d="M 280 316 C 306 298, 346 294, 382 307"/>
+        <path d="M 280 337 C 306 319, 346 315, 382 328"/>
+        <path d="M 280 358 C 306 340, 346 336, 382 349"/>
+      </g>
+
+      <!-- Subtle gilded center gutter crease -->
+      <line x1="256" y1="308" x2="256" y2="394" stroke="#8C6423" stroke-opacity="0.45" stroke-width="2.5"/>
+      <!-- Clean soft ivory highlight along top page edges -->
+      <path d="M 104 298 C 104 294, 106 290, 110 288 C 168 264, 230 272, 256 308 C 282 272, 344 264, 402 288 C 406 290, 408 294, 408 298"
+            fill="none" stroke="#FFF9E6" stroke-opacity="0.72" stroke-width="2"/>
+
+      <!-- Liturgical crimson bookmark ribbon emerging from the spine over the cover keel -->
+      <path d="M 247 398 Q 256 404 265 398 V 450 L 256 440 L 247 450 Z" fill="url(#ribbon)"/>
+      <path d="M 247 398 Q 256 404 265 398 V 450 L 256 440 L 247 450 Z" fill="none" stroke="#F0C15F" stroke-opacity="0.38" stroke-width="1.4" stroke-linejoin="round"/>
+    </g>
   </g>
 </svg>
