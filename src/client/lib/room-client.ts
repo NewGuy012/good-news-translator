@@ -19,6 +19,8 @@ interface RoomClientOptions {
 }
 
 const PING_INTERVAL_MS = 25_000;
+const PONG_TIMEOUT_MS = 8_000;
+const WAKE_PING_TIMEOUT_MS = 4_000;
 
 export class RoomClient {
   private ws: WebSocket | null = null;
@@ -27,10 +29,38 @@ export class RoomClient {
   private retryCount = 0;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
+  private pongTimer: number | null = null;
   private readonly options: RoomClientOptions;
+
+  private readonly handleWake = (): void => {
+    if (this.disposed) return;
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState === "hidden"
+    ) {
+      return;
+    }
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.sendPing(WAKE_PING_TIMEOUT_MS);
+      return;
+    }
+    if (this.ws?.readyState === WebSocket.CONNECTING) return;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.retryCount = 0;
+    this.connect();
+  };
 
   constructor(options: RoomClientOptions) {
     this.options = options;
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.handleWake);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", this.handleWake);
+    }
     this.connect();
   }
 
@@ -49,11 +79,48 @@ export class RoomClient {
   close(): void {
     this.disposed = true;
     this.clearTimers();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.handleWake);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", this.handleWake);
+    }
     if (this.ws) {
-      this.ws.close(1000, "Client closed");
+      const ws = this.ws;
       this.ws = null;
+      ws.close(1000, "Client closed");
     }
     this.options.onStateChange("closed");
+  }
+
+  private sendPing(timeoutMs: number): void {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(PING_FRAME);
+    } catch {
+      this.forceReconnect(ws);
+      return;
+    }
+    if (this.pongTimer !== null) clearTimeout(this.pongTimer);
+    this.pongTimer = window.setTimeout(() => {
+      this.pongTimer = null;
+      if (this.disposed || this.ws !== ws) return;
+      this.forceReconnect(ws);
+    }, timeoutMs);
+  }
+
+  private forceReconnect(ws: WebSocket): void {
+    this.clearTimers();
+    if (this.ws === ws) this.ws = null;
+    try {
+      ws.close();
+    } catch {
+      // Socket may already be dead.
+    }
+    if (!this.disposed) {
+      this.scheduleReconnect();
+    }
   }
 
   private connect(): void {
@@ -74,18 +141,21 @@ export class RoomClient {
     this.ws = ws;
 
     ws.addEventListener("open", () => {
-      if (this.disposed) return;
+      if (this.disposed || this.ws !== ws) return;
       this.everOpened = true;
       this.retryCount = 0;
       this.options.onStateChange("connected");
       this.pingTimer = window.setInterval(() => {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-        this.ws.send(PING_FRAME);
+        this.sendPing(PONG_TIMEOUT_MS);
       }, PING_INTERVAL_MS);
     });
 
     ws.addEventListener("message", (event) => {
-      if (this.disposed) return;
+      if (this.disposed || this.ws !== ws) return;
+      if (this.pongTimer !== null) {
+        clearTimeout(this.pongTimer);
+        this.pongTimer = null;
+      }
       if (event.data instanceof ArrayBuffer) {
         this.options.onBinary?.(event.data);
         return;
@@ -101,16 +171,13 @@ export class RoomClient {
     });
 
     ws.addEventListener("close", (event) => {
+      if (this.disposed || this.ws !== ws) return;
       this.clearTimers();
-      if (this.ws === ws) this.ws = null;
-      if (this.disposed) return;
+      this.ws = null;
       if (event.code >= 4000 && event.code < 5000) {
+        this.disposed = true;
         this.options.onStateChange("closed");
         this.options.onAuthFailure?.(event.reason);
-        return;
-      }
-      if (event.code === 1000) {
-        this.options.onStateChange("closed");
         return;
       }
       if (
@@ -130,6 +197,7 @@ export class RoomClient {
       const res = await fetch("/api/health", { cache: "no-store" });
       if (this.disposed) return;
       if (res.ok) {
+        this.disposed = true;
         this.options.onStateChange("closed");
         this.options.onAuthFailure?.("");
         return;
@@ -151,6 +219,10 @@ export class RoomClient {
     if (this.pingTimer !== null) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
+    }
+    if (this.pongTimer !== null) {
+      clearTimeout(this.pongTimer);
+      this.pongTimer = null;
     }
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);

@@ -334,14 +334,16 @@ export function ListenerView({
   const badgeText =
     connState === "connecting"
       ? strings.connectingBadge
-      : connState === "reconnecting"
+      : connState === "reconnecting" || connState === "closed"
         ? strings.reconnectingBadge
         : live
           ? strings.liveBadge
           : strings.waitingBadge;
 
   const statusTone =
-    connState === "connecting" || connState === "reconnecting"
+    connState === "connecting" ||
+    connState === "reconnecting" ||
+    connState === "closed"
       ? "warn"
       : live
         ? "live"
@@ -460,9 +462,11 @@ export function ListenerView({
         </div>
       </header>
 
-      {connState === "reconnecting" || audioBlocked ? (
+      {connState === "reconnecting" ||
+      connState === "closed" ||
+      audioBlocked ? (
         <div className="listener-banner-wrap">
-          {connState === "reconnecting" ? (
+          {connState === "reconnecting" || connState === "closed" ? (
             <div className="banner-warn">{strings.offlineError}</div>
           ) : null}
           {audioBlocked ? (
