@@ -30,7 +30,8 @@ export async function readBoundedBytes(
   }
   if (!request.body) return new Uint8Array(0);
 
-  const reader = request.body.getReader();
+  const reader =
+    request.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {

@@ -79,8 +79,9 @@ function createRoomHarness() {
           return { toArray: () => rows };
         },
       },
-      setAlarm: async (ts: number) => {
+      setAlarm: (ts: number) => {
         alarmAt = ts;
+        return Promise.resolve();
       },
     },
     acceptWebSocket: (ws: FakeSocket, tags: string[] = []) => {
@@ -195,12 +196,14 @@ function createMockEnv(
 ): WorkerEnv {
   const { verifyOk = true, ...envOverrides } = overrides;
   const stub = {
-    fetch: async (input: string | Request) => {
+    fetch: (input: string | Request) => {
       const url = typeof input === "string" ? input : input.url;
       if (url.endsWith("/verify-host") && !verifyOk) {
-        return Response.json({ error: "Forbidden" }, { status: 403 });
+        return Promise.resolve(
+          Response.json({ error: "Forbidden" }, { status: 403 }),
+        );
       }
-      return Response.json({ ok: true });
+      return Promise.resolve(Response.json({ ok: true }));
     },
   };
   return {
@@ -209,7 +212,7 @@ function createMockEnv(
       get: () => stub,
     },
     ASSETS: {
-      fetch: async () => new Response("asset-ok", { status: 200 }),
+      fetch: () => Promise.resolve(new Response("asset-ok", { status: 200 })),
     },
     ...envOverrides,
   } as unknown as WorkerEnv;
@@ -375,7 +378,7 @@ describe("TranslationRoom Durable Object", () => {
     await room.webSocketMessage(host.ws as unknown as WebSocket, publishFrame);
     expect(listener.ws.sent.length).toBe(afterFirst); // duplicate not rebroadcast
 
-    await room.webSocketError(listener.ws as unknown as WebSocket);
+    room.webSocketError(listener.ws as unknown as WebSocket);
     expect(JSON.parse(host.ws.sent.at(-1)!)).toEqual({
       type: "presence",
       listenerCount: 0,
@@ -530,7 +533,7 @@ describe("TranslationRoom Durable Object", () => {
 });
 
 describe("Cloud AI proxy", () => {
-  test("gates server Cloud key behind HOST_PASSCODE in /api/ai/config", async () => {
+  test("gates server Cloud key behind HOST_PASSCODE and omits private origin from /api/ai/config", async () => {
     const noPass = await worker.fetch(
       new Request("https://example.test/api/ai/config"),
       createMockEnv({ CLOUD_AI_API_KEY: "sk-secret" }),
@@ -547,13 +550,15 @@ describe("Cloud AI proxy", () => {
         CLOUD_AI_BASE_URL: "https://custom.church-ai.example/v1",
       }),
     );
-    expect(await withPass.json()).toMatchObject({
-      serverCloudEnabled: true,
-      defaultBaseUrlOrigin: "https://custom.church-ai.example",
-    });
+    const withPassJson = (await withPass.json()) as Record<string, unknown>;
+    expect(withPassJson).toMatchObject({ serverCloudEnabled: true });
+    expect("defaultBaseUrlOrigin" in withPassJson).toBe(false);
+    expect(JSON.stringify(withPassJson)).not.toContain(
+      "custom.church-ai.example",
+    );
   });
 
-  test("enforces auth, SSRF allowlist, body bounds, and BYOK precedence on /api/ai/translate", async () => {
+  test("enforces auth, server-key isolation, SSRF allowlist, body bounds, and same-language short-circuit on /api/ai/translate", async () => {
     const token = await hashHostToken("sunday", "pass");
     const env = createMockEnv({
       HOST_PASSCODE: "pass",
@@ -575,10 +580,45 @@ describe("Cloud AI proxy", () => {
     );
     expect(unauth.status).toBe(403);
 
-    const ssrf = await worker.fetch(
+    const thirdPartyWithoutByok = await worker.fetch(
       new Request("https://example.test/api/ai/translate", {
         method: "POST",
         headers: { "x-room-id": "sunday", "x-host-token": token },
+        body: JSON.stringify({
+          provider: "groq",
+          srcLang: "ko",
+          tgtLang: "en",
+          text: "아멘",
+        }),
+      }),
+      env,
+    );
+    expect(thirdPartyWithoutByok.status).toBe(403);
+
+    const mismatchedBaseUrl = await worker.fetch(
+      new Request("https://example.test/api/ai/translate", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "x-host-token": token },
+        body: JSON.stringify({
+          provider: "server",
+          baseUrl: "https://api.groq.com/openai/v1",
+          srcLang: "ko",
+          tgtLang: "en",
+          text: "아멘",
+        }),
+      }),
+      env,
+    );
+    expect(mismatchedBaseUrl.status).toBe(400);
+
+    const ssrf = await worker.fetch(
+      new Request("https://example.test/api/ai/translate", {
+        method: "POST",
+        headers: {
+          "x-room-id": "sunday",
+          "x-host-token": token,
+          "x-cloud-api-key": "sk-byok",
+        },
         body: JSON.stringify({
           provider: "openai",
           baseUrl: "http://127.0.0.1:11434/v1",
@@ -601,18 +641,58 @@ describe("Cloud AI proxy", () => {
     );
     expect(oversized.status).toBe(413);
 
+    let fetchCalls = 0;
     let seenAuth = "";
     let seenUrl = "";
-    globalThis.fetch = (async (input: string | Request, init?: RequestInit) => {
+    globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
+      fetchCalls += 1;
       seenUrl = typeof input === "string" ? input : input.url;
       seenAuth =
         new Headers(init?.headers as Record<string, string> | undefined).get(
           "authorization",
         ) ?? "";
-      return Response.json({
-        choices: [{ message: { content: "Grace and peace." } }],
-      });
+      return Promise.resolve(
+        Response.json({
+          choices: [{ message: { content: "Grace and peace." } }],
+        }),
+      );
     }) as unknown as typeof fetch;
+
+    const sameLang = await worker.fetch(
+      new Request("https://example.test/api/ai/translate", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "x-host-token": token },
+        body: JSON.stringify({
+          provider: "server",
+          srcLang: "ko",
+          tgtLang: "ko",
+          text: "아멘",
+        }),
+      }),
+      env,
+    );
+    expect(sameLang.status).toBe(200);
+    expect(await sameLang.json()).toEqual({ text: "아멘" });
+    expect(fetchCalls).toBe(0);
+
+    const okServer = await worker.fetch(
+      new Request("https://example.test/api/ai/translate", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "x-host-token": token },
+        body: JSON.stringify({
+          provider: "server",
+          srcLang: "ko",
+          tgtLang: "en",
+          text: "은혜와 평강",
+        }),
+      }),
+      env,
+    );
+    expect(okServer.status).toBe(200);
+    expect(seenUrl).toBe(
+      "https://custom.church-ai.example/v1/chat/completions",
+    );
+    expect(seenAuth).toBe("Bearer sk-server");
 
     const okByok = await worker.fetch(
       new Request("https://example.test/api/ai/translate", {
@@ -640,7 +720,7 @@ describe("Cloud AI proxy", () => {
     expect(seenAuth).toBe("Bearer sk-byok");
   });
 
-  test("forwards multipart audio to STT upstream and enforces 4 MB cap", async () => {
+  test("requires BYOK for third-party STT, forwards multipart audio, and enforces 4 MB cap", async () => {
     const token = await hashHostToken("sunday", "pass");
     const env = createMockEnv({
       HOST_PASSCODE: "pass",
@@ -661,13 +741,36 @@ describe("Cloud AI proxy", () => {
     );
     expect(tooBig.status).toBe(413);
 
+    const noByokForm = new FormData();
+    noByokForm.set(
+      "file",
+      new Blob([new Uint8Array(64)], { type: "audio/wav" }),
+      "a.wav",
+    );
+    noByokForm.set("provider", "groq");
+    const rejected = await worker.fetch(
+      new Request("https://example.test/api/ai/transcribe", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "x-host-token": token },
+        body: noByokForm,
+      }),
+      env,
+    );
+    expect(rejected.status).toBe(403);
+
     let seenUrl = "";
     let seenLang = "";
-    globalThis.fetch = (async (input: string | Request, init?: RequestInit) => {
+    let seenAuth = "";
+    globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
       seenUrl = typeof input === "string" ? input : input.url;
+      seenAuth =
+        new Headers(init?.headers as Record<string, string> | undefined).get(
+          "authorization",
+        ) ?? "";
       const body = init?.body as FormData;
-      seenLang = String(body.get("language") ?? "");
-      return Response.json({ text: "은혜와 평강" });
+      const lang = body.get("language");
+      seenLang = typeof lang === "string" ? lang : "";
+      return Promise.resolve(Response.json({ text: "은혜와 평강" }));
     }) as unknown as typeof fetch;
 
     const form = new FormData();
@@ -681,7 +784,11 @@ describe("Cloud AI proxy", () => {
     const ok = await worker.fetch(
       new Request("https://example.test/api/ai/transcribe", {
         method: "POST",
-        headers: { "x-room-id": "sunday", "x-host-token": token },
+        headers: {
+          "x-room-id": "sunday",
+          "x-host-token": token,
+          "x-cloud-api-key": "sk-byok",
+        },
         body: form,
       }),
       env,
@@ -690,5 +797,6 @@ describe("Cloud AI proxy", () => {
     expect(await ok.json()).toEqual({ text: "은혜와 평강" });
     expect(seenUrl).toBe("https://api.groq.com/openai/v1/audio/transcriptions");
     expect(seenLang).toBe("ko");
+    expect(seenAuth).toBe("Bearer sk-byok");
   });
 });

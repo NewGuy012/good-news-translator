@@ -31,13 +31,8 @@ function defaultBaseUrl(env: WorkerEnv): string {
 }
 
 export function handleAiConfig(env: WorkerEnv): Response {
-  const validated = validateCloudBaseUrl(
-    defaultBaseUrl(env),
-    env.CLOUD_AI_BASE_URL,
-  );
   return Response.json({
     serverCloudEnabled: isServerCloudEnabled(env),
-    defaultBaseUrlOrigin: validated ? new URL(validated).origin : null,
     defaultSttModel:
       env.CLOUD_AI_STT_MODEL?.trim() || CLOUD_PROVIDERS.openai.sttModel,
     defaultTranslateModel:
@@ -46,10 +41,18 @@ export function handleAiConfig(env: WorkerEnv): Response {
   });
 }
 
+function readFormField(
+  form: { get(name: string): unknown },
+  key: string,
+): string {
+  const value = form.get(key);
+  return typeof value === "string" ? value.trim() : "";
+}
+
 async function verifyHostRequest(
   request: Request,
   env: WorkerEnv,
-): Promise<{ ok: true; apiKey: string } | { ok: false; response: Response }> {
+): Promise<{ ok: true; byok: string } | { ok: false; response: Response }> {
   const roomId = normalizeRoomId(request.headers.get("x-room-id") ?? "");
   const tokenHash = request.headers.get("x-host-token")?.trim() ?? "";
   if (!roomId || !isHexHash(tokenHash)) {
@@ -88,21 +91,83 @@ async function verifyHostRequest(
       response: Response.json({ error: "API key too long." }, { status: 400 }),
     };
   }
-  if (byok) {
-    return { ok: true, apiKey: byok };
+  return { ok: true, byok };
+}
+
+function resolveCloudAuthAndUrl(params: {
+  provider: string;
+  requestedBaseUrl: string;
+  byok: string;
+  env: WorkerEnv;
+}):
+  | { ok: true; apiKey: string; baseUrl: string }
+  | { ok: false; response: Response } {
+  if (params.byok) {
+    const baseUrl = resolveUpstreamBaseUrl(
+      params.provider,
+      params.requestedBaseUrl,
+      params.env,
+    );
+    if (!baseUrl) {
+      return {
+        ok: false,
+        response: Response.json(
+          { error: "Disallowed or invalid cloud provider URL." },
+          { status: 400 },
+        ),
+      };
+    }
+    return { ok: true, apiKey: params.byok, baseUrl };
   }
-  if (isServerCloudEnabled(env) && env.CLOUD_AI_API_KEY) {
-    return { ok: true, apiKey: env.CLOUD_AI_API_KEY };
+
+  if (!isServerCloudEnabled(params.env) || !params.env.CLOUD_AI_API_KEY) {
+    return {
+      ok: false,
+      response: Response.json(
+        {
+          error:
+            "Provide a Cloud API key or configure HOST_PASSCODE and CLOUD_AI_API_KEY on the Worker.",
+        },
+        { status: 403 },
+      ),
+    };
+  }
+  if (params.provider !== "server") {
+    return {
+      ok: false,
+      response: Response.json(
+        {
+          error:
+            "Provide a Cloud API key for this provider, or select Church Cloud Default.",
+        },
+        { status: 403 },
+      ),
+    };
+  }
+  const serverBaseUrl = validateCloudBaseUrl(
+    defaultBaseUrl(params.env),
+    params.env.CLOUD_AI_BASE_URL,
+  );
+  if (
+    !serverBaseUrl ||
+    (params.requestedBaseUrl &&
+      validateCloudBaseUrl(
+        params.requestedBaseUrl,
+        params.env.CLOUD_AI_BASE_URL,
+      ) !== serverBaseUrl)
+  ) {
+    return {
+      ok: false,
+      response: Response.json(
+        { error: "Disallowed or invalid cloud provider URL." },
+        { status: 400 },
+      ),
+    };
   }
   return {
-    ok: false,
-    response: Response.json(
-      {
-        error:
-          "Provide a Cloud API key or configure HOST_PASSCODE and CLOUD_AI_API_KEY on the Worker.",
-      },
-      { status: 403 },
-    ),
+    ok: true,
+    apiKey: params.env.CLOUD_AI_API_KEY,
+    baseUrl: serverBaseUrl,
   };
 }
 
@@ -144,12 +209,18 @@ function resolveDefaultModel(
 
 async function readUpstreamError(res: Response): Promise<string> {
   try {
-    const data = (await res.json()) as {
-      error?: { message?: string } | string;
-    };
-    if (typeof data.error === "string") return data.error.slice(0, 200);
-    if (typeof data.error?.message === "string") {
-      return data.error.message.slice(0, 200);
+    const data: unknown = await res.json();
+    if (typeof data === "object" && data !== null && "error" in data) {
+      const { error } = data;
+      if (typeof error === "string") return error.slice(0, 200);
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "message" in error &&
+        typeof error.message === "string"
+      ) {
+        return error.message.slice(0, 200);
+      }
     }
   } catch {
     // Ignore non-JSON error bodies.
@@ -187,26 +258,17 @@ export async function handleAiTranscribe(
     return Response.json({ error: "Audio file is required." }, { status: 400 });
   }
 
-  const provider =
-    typeof form.get("provider") === "string"
-      ? String(form.get("provider")).trim()
-      : "server";
-  const requestedBaseUrl =
-    typeof form.get("baseUrl") === "string"
-      ? String(form.get("baseUrl")).trim()
-      : "";
-  const baseUrl = resolveUpstreamBaseUrl(provider, requestedBaseUrl, env);
-  if (!baseUrl) {
-    return Response.json(
-      { error: "Disallowed or invalid cloud provider URL." },
-      { status: 400 },
-    );
-  }
+  const provider = readFormField(form, "provider") || "server";
+  const requestedBaseUrl = readFormField(form, "baseUrl");
+  const cloud = resolveCloudAuthAndUrl({
+    provider,
+    requestedBaseUrl,
+    byok: auth.byok,
+    env,
+  });
+  if (!cloud.ok) return cloud.response;
 
-  const requestedModel =
-    typeof form.get("model") === "string"
-      ? String(form.get("model")).trim()
-      : "";
+  const requestedModel = readFormField(form, "model");
   const model = requestedModel || resolveDefaultModel(provider, "stt", env);
   if (!model || model.length > 128) {
     return Response.json(
@@ -221,26 +283,20 @@ export async function handleAiTranscribe(
   upstreamForm.set("model", model);
   upstreamForm.set("response_format", "json");
 
-  const language =
-    typeof form.get("language") === "string"
-      ? String(form.get("language")).trim()
-      : "";
+  const language = readFormField(form, "language");
   if (isLang(language)) {
     upstreamForm.set("language", language);
   }
-  const prompt =
-    typeof form.get("prompt") === "string"
-      ? String(form.get("prompt")).trim().slice(0, MAX_STT_PROMPT_LENGTH)
-      : "";
+  const prompt = readFormField(form, "prompt").slice(0, MAX_STT_PROMPT_LENGTH);
   if (prompt) {
     upstreamForm.set("prompt", prompt);
   }
 
   let upstreamRes: Response;
   try {
-    upstreamRes = await fetch(`${baseUrl}/audio/transcriptions`, {
+    upstreamRes = await fetch(`${cloud.baseUrl}/audio/transcriptions`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${auth.apiKey}` },
+      headers: { Authorization: `Bearer ${cloud.apiKey}` },
       body: upstreamForm,
       signal: AbortSignal.timeout(STT_TIMEOUT_MS),
     });
@@ -258,8 +314,14 @@ export async function handleAiTranscribe(
     );
   }
   try {
-    const data = (await upstreamRes.json()) as { text?: unknown };
-    const text = typeof data.text === "string" ? data.text.trim() : "";
+    const data: unknown = await upstreamRes.json();
+    const text =
+      typeof data === "object" &&
+      data !== null &&
+      "text" in data &&
+      typeof data.text === "string"
+        ? data.text.trim()
+        : "";
     return Response.json({ text });
   } catch {
     return Response.json(
@@ -304,18 +366,21 @@ export async function handleAiTranslate(
       { status: 400 },
     );
   }
+  if (body.srcLang === body.tgtLang) {
+    return Response.json({ text });
+  }
 
   const provider =
     typeof body.provider === "string" ? body.provider.trim() : "server";
   const requestedBaseUrl =
     typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
-  const baseUrl = resolveUpstreamBaseUrl(provider, requestedBaseUrl, env);
-  if (!baseUrl) {
-    return Response.json(
-      { error: "Disallowed or invalid cloud provider URL." },
-      { status: 400 },
-    );
-  }
+  const cloud = resolveCloudAuthAndUrl({
+    provider,
+    requestedBaseUrl,
+    byok: auth.byok,
+    env,
+  });
+  if (!cloud.ok) return cloud.response;
 
   const requestedModel =
     typeof body.model === "string" ? body.model.trim() : "";
@@ -353,10 +418,10 @@ export async function handleAiTranslate(
 
   let upstreamRes: Response;
   try {
-    upstreamRes = await fetch(`${baseUrl}/chat/completions`, {
+    upstreamRes = await fetch(`${cloud.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${auth.apiKey}`,
+        Authorization: `Bearer ${cloud.apiKey}`,
         "content-type": "application/json",
       },
       body: JSON.stringify({
@@ -387,11 +452,25 @@ export async function handleAiTranslate(
     );
   }
   try {
-    const data = (await upstreamRes.json()) as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-    };
-    const content = data.choices?.[0]?.message?.content;
-    const translated = typeof content === "string" ? content.trim() : "";
+    const data: unknown = await upstreamRes.json();
+    const first =
+      typeof data === "object" &&
+      data !== null &&
+      "choices" in data &&
+      Array.isArray(data.choices)
+        ? (data.choices[0] as unknown)
+        : null;
+    const message =
+      typeof first === "object" && first !== null && "message" in first
+        ? first.message
+        : null;
+    const translated =
+      typeof message === "object" &&
+      message !== null &&
+      "content" in message &&
+      typeof message.content === "string"
+        ? message.content.trim()
+        : "";
     return Response.json({ text: translated });
   } catch {
     return Response.json(

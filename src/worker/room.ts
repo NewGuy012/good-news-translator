@@ -472,11 +472,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
   }
 
-  override async webSocketClose(
-    ws: WebSocket,
-    code: number,
-    reason: string,
-  ): Promise<void> {
+  override webSocketClose(ws: WebSocket, code: number, reason: string): void {
     const safeCode =
       code === 1005 || code === 1006 || code === 1015 ? 1000 : code;
     try {
@@ -487,7 +483,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     this.notifyListenerGone(ws);
   }
 
-  override async webSocketError(ws: WebSocket): Promise<void> {
+  override webSocketError(ws: WebSocket): void {
     this.notifyListenerGone(ws);
   }
 
