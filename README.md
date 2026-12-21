@@ -17,7 +17,7 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 - 🌐 **Supported languages:** Korean ↔ English (built to add more languages easily)
 - 🎙️ **High-accuracy AV booth AI:** Browser WebGPU presets (**Balanced**: Whisper Large-v3 Turbo fp16 + HY-MT1.5-1.8B; **High Accuracy**: Whisper Large-v3 + Qwen3-4B-Instruct) plus optional local `whisper-server` / `llama-server` / `/v1/audio/speech` servers
 - 🗣️ **Natural voice on every phone:** Supertonic 3 neural TTS (default **M3** authoritative male, 10 voices `M1–M5` / `F1–F5`) synthesized once on the booth Mac and streamed as compact audio clips to phones (with pitch-preserved speed control and Device Voice fallback)
-- 📖 **Sermon-aware context:** Built-in 66-book Bible glossary, ~60 pastoral/theological terms, 8-segment sliding context, optional **Sermon topic / Scripture** priming, and custom church glossary
+- 📖 **Sermon-aware context:** Built-in 66-book Bible glossary, 65 pastoral/theological terms, 8-segment sliding context, optional **Sermon topic / Scripture** priming, and custom church glossary
 - 📱 **Instant room sharing:** Share a direct link or printable QR code from the Host console, and copy or download transcripts (`.txt` / `.md`)
 
 ![Good News Translator — Host console and Listener phone view](./docs/screenshot.png)
@@ -43,6 +43,4 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 
 ## More Details
 
-- **[Architecture](./docs/architecture.md)** — Concurrent 3-stage booth pipeline, GNTA audio streaming, and Cloudflare Worker relay
-- **[Development & Self-Hosting](./docs/development.md)** — Local dev, Apple Silicon Local Server recipes, and Cloudflare deployment
-- **[Licensing & Attributions](./docs/licenses.md)** — Project terms and third-party model and software licenses
+- **[Architecture & Licensing](./docs/architecture.md)** — Local booth pipeline, GNTA audio streaming, Cloudflare Worker relay, and third-party licenses

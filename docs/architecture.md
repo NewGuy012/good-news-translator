@@ -1,8 +1,8 @@
-# Architecture Overview
+# Architecture & Licensing
 
-**Good News Translator** runs speech recognition, translation, and **Supertonic 3** neural voice synthesis **locally on the AV booth machine** (Browser WebGPU by default, or optional OpenAI-compatible local servers on Apple Silicon). **Cloudflare Workers + SQLite Durable Objects** serve the static PWA and relay lightweight JSON captions and transient compressed audio clips to zero-AI congregant phones. There are no third-party Cloud AI providers or API keys anywhere in the stack.
+**Good News Translator** runs speech recognition, translation, and **Supertonic 3** neural voice synthesis locally on the AV booth machine (Browser WebGPU by default, or optional OpenAI-compatible local servers). **Cloudflare Workers + SQLite Durable Objects** serve the static PWA and relay lightweight captions and transient audio clips to zero-AI congregant phones. No cloud AI providers or API keys are used.
 
-> For local development and Apple Silicon recipes, see [development.md](./development.md). For user instructions, see [README.md](../README.md).
+> For user instructions, see [README.md](../README.md).
 
 ## 1. System Overview
 
@@ -14,13 +14,13 @@ flowchart LR
     Pipeline["Concurrent 3-Stage Host Pipeline"]
     STT["stt.worker (Whisper Turbo fp16 / Large-v3)"]
     MT["translate.worker (HY-MT1.5-1.8B / Qwen3-4B)"]
-    TTS["tts.worker (Supertonic 3 · M3 male default)"]
+    TTS["tts.worker (Supertonic 3 · M3 default)"]
     Mic --> Vad --> Pipeline
     Pipeline --> STT --> MT --> TTS
   end
 
   subgraph Local["Optional Local Server (localhost)"]
-    LocalAI["llama-server (:8080/v1) · whisper-server (:8081/v1) · optional TTS (:8082/v1)"]
+    LocalAI["llama-server (:8080/v1) · whisper-server (:8081/v1) · TTS (:8082/v1)"]
   end
 
   subgraph Edge["Cloudflare Edge (Free Tier)"]
@@ -48,58 +48,82 @@ flowchart LR
   Assets -. "Direct static delivery" .-> Phones
 ```
 
-Static requests bypass the Worker (`run_worker_first: ["/api/*", "/ws/*"]`). Only room API calls and WebSocket messages wake the Worker and Durable Object.
+Static requests bypass the Worker (`run_worker_first: ["/api/*", "/ws/*"]`); only API calls and WebSockets invoke the Worker and Durable Object.
 
-## 2. Live Room & Audio Relay Flow
+## 2. Live Room & Audio Relay
 
 Each room ID (for example `sunday`) maps to one `TranslationRoom` SQLite Durable Object.
 
-- **Auth without URL secrets:** Host tokens are SHA-256 hashed (`gnt-v1:<roomId>:<passcode>`) and sent in `Sec-WebSocket-Protocol`, never query parameters.
-- **Zero-cost keepalive & reconnect:** Clients send exact `PING_FRAME` every 25 s; `setWebSocketAutoResponse` replies `PONG_FRAME` at the edge without waking the DO from hibernation.
-- **Opt-in transient binary audio:** Listener sockets store `{ role: "listener", audioSub: boolean }` via `serializeAttachment`. When a phone taps **Start Listening** in Natural Booth Voice mode (and on every reconnect), it sends `{ type: "audio_sub", enabled: true }`. Authenticated host binary `GNTA` frames (max `512 KB`) are validated by header and magic bytes, never written to SQLite, and forwarded **only** to sockets with `audioSub === true`.
-- **Idempotent text persistence:** Published text segments are deduplicated via indexed `WHERE id = ?` lookup and trimmed to `MAX_SEGMENTS = 200`.
+- **Auth without URL secrets:** Host tokens are SHA-256 hashed (`gnt-v1:<roomId>:<passcode>`) and passed in `Sec-WebSocket-Protocol`, never query parameters.
+- **Hibernation keepalive:** Clients send `PING_FRAME` every 25 s; `setWebSocketAutoResponse` replies `PONG_FRAME` at the edge without waking the DO.
+- **Opt-in binary audio:** Listener sockets store `{ role: "listener", audioSub: boolean }` via `serializeAttachment`. Tapping **Start Listening** in Natural Booth Voice mode sends `{ type: "audio_sub", enabled: true }` (and again on reconnect). Host `GNTA` frames (max `512 KB`) are validated by header and magic bytes, never persisted, and forwarded only to subscribed listeners.
+- **Idempotent text storage:** Published text segments are deduplicated by `id` and trimmed to `MAX_SEGMENTS = 200`.
 
 ## 3. Concurrent 3-Stage Booth Pipeline
 
-Three dedicated Web Workers run concurrently so Whisper STT, LLM translation, and Supertonic 3 TTS never contend on the same queue or heap:
+Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blocks the others:
 
-| Stage            | Browser WebGPU — Balanced                       | Browser WebGPU — High Accuracy                  | Local Server (Optional)                     |
-| ---------------- | ----------------------------------------------- | ----------------------------------------------- | ------------------------------------------- |
-| **STT**          | Whisper Large-v3 Turbo (`fp16`, ~1.6 GB)        | Whisper Large-v3 (`fp16`/`q4f16`, ~1.9 GB)      | `POST :8081/v1/audio/transcriptions`        |
-| **Translation**  | HY-MT1.5-1.8B (`q4f16`, ~1.2 GB)                | Qwen3-4B-Instruct-2507 (`q4f16`, ~2.9 GB)       | `POST :8080/v1/chat/completions`            |
-| **Neural TTS**   | Supertonic 3 (`onnxruntime-web`, ~398 MB, `M3`) | Supertonic 3 (`onnxruntime-web`, ~398 MB, `M3`) | Optional `POST :8082/v1/audio/speech` (MP3) |
-| **Interim text** | Enabled (low-priority preemptible queue)        | Disabled                                        | Enabled (single in-flight, non-latching)    |
+| Stage            | Browser WebGPU — Balanced                 | Browser WebGPU — High Accuracy             | Local Server (Optional)                     |
+| ---------------- | ----------------------------------------- | ------------------------------------------ | ------------------------------------------- |
+| **STT**          | Whisper Large-v3 Turbo (`fp16`, ~1.6 GB)  | Whisper Large-v3 (`fp16`/`q4f16`, ~1.9 GB) | `POST :8081/v1/audio/transcriptions`        |
+| **Translation**  | HY-MT1.5-1.8B (`q4f16`, ~1.2 GB)          | Qwen3-4B-Instruct-2507 (`q4f16`, ~2.9 GB)  | `POST :8080/v1/chat/completions`            |
+| **Neural TTS**   | Supertonic 3 (`onnxruntime-web`, ~398 MB) | Supertonic 3 (`onnxruntime-web`, ~398 MB)  | Optional `POST :8082/v1/audio/speech` (MP3) |
+| **Interim text** | Enabled (low-priority, preemptible)       | Disabled                                   | Enabled (single in-flight, non-latching)    |
 
-- **Zero TTS delay on captions:** `translateQueue` publishes the translated text JSON segment immediately with a generated `segmentId`, then enqueues synthesis on `ttsQueue` (cap 2, drops oldest when behind).
-- **Audio wire format (`GNTA`):** Browser Supertonic 3 outputs 44.1 kHz mono PCM, which is 2:1 anti-alias downsampled to 22.05 kHz and encoded with zero-dependency 4-bit IMA-ADPCM (~11 KB/s, ~55 KB per 5 s sentence). Phones decode in <1 ms into a standard WAV `Blob` played on a gesture-unlocked `<audio>` element with `preservesPitch = true` and gentle `+0.15×` catch-up when queued. Local Server TTS streams native MP3/MP4 directly inside the same `GNTA` envelope.
-- **Sermon context & KV-cache reuse:** All **66 Bible books** (KO ↔ EN) and **~60 core pastoral/theological terms** are built in. The `system` prompt stays static across turns (topic + topic-matched books + glossary) for LLM KV-cache reuse; turn-referenced Scripture books and up to **8 recent bilingual segments** ride in the `user` message. Whole-word matching prevents English false positives (e.g., `"facts"` vs `"Acts"`).
-- **Auto-fallback:** If a Local Server STT, LLM, or TTS endpoint fails, that stage latches to Browser WebGPU and displays a warning banner with a **Retry** button.
+- **Captions before audio:** Translation publishes text JSON immediately with a generated `segmentId`, then enqueues synthesis on `ttsQueue` (cap 2, drops oldest if behind).
+- **Audio format (`GNTA`):** Browser Supertonic 3 (default **M3** male) outputs 44.1 kHz mono PCM, downsampled 2:1 to 22.05 kHz and encoded as 4-bit IMA-ADPCM (~11 KB/s, ~55 KB per 5 s sentence). Phones decode in <1 ms to a WAV `Blob` with `preservesPitch = true` and `+0.15×` catch-up when queued. Local Server TTS wraps MP3/MP4 in the same `GNTA` envelope.
+- **Sermon context:** All **66 Bible books** (KO ↔ EN) and **65 pastoral/theological terms** are built in. The `system` prompt stays static across turns (topic + topic-matched books + glossary) for KV-cache reuse; referenced Scripture and up to **8 recent bilingual segments** ride in the `user` message. Whole-word matching avoids false positives (e.g., `"facts"` vs `"Acts"`).
+- **Auto-fallback:** If any Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU / Supertonic 3 with a banner and **Retry** button.
 
-## 4. Routes & Key Constraints
+## 4. Routes & Limits
 
-| Surface        | Route / Endpoint            | Purpose                                                               |
-| -------------- | --------------------------- | --------------------------------------------------------------------- |
-| Landing & Join | `/`                         | Preset service buttons with collapsible manual room-code entry        |
-| Listener view  | `/r/:roomId`                | Zero-AI live captions, wake lock, export, broadcast/device voice TTS  |
-| Host console   | `/host`, `/host/:roomId`    | Room/passcode, Start/End Service, 2 modes, 2 presets, voice, topic    |
-| Health check   | `GET /api/health`           | Returns `{ ok: true }`                                                |
-| Claim room     | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                       |
-| Room status    | `GET /api/rooms/:roomId`    | Returns hosted/live/listener/segment status (`x-host-token` optional) |
-| Delete room    | `DELETE /api/rooms/:roomId` | Host-authenticated room deletion                                      |
-| Live relay     | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                        |
+| Surface        | Route / Endpoint            | Purpose                                                              |
+| -------------- | --------------------------- | -------------------------------------------------------------------- |
+| Landing & Join | `/`                         | Preset service buttons and manual room-code entry                    |
+| Listener view  | `/r/:roomId`                | Zero-AI captions, wake lock, export, broadcast or device voice TTS   |
+| Host console   | `/host`, `/host/:roomId`    | Room/passcode, booth studio, QR sharing, and Audio & AI drawer       |
+| Health check   | `GET /api/health`           | Returns `{ ok: true }`                                               |
+| Claim room     | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                      |
+| Room status    | `GET /api/rooms/:roomId`    | Hosted, live, listener, and segment status (`x-host-token` optional) |
+| Delete room    | `DELETE /api/rooms/:roomId` | Host-authenticated room deletion                                     |
+| Live relay     | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                       |
 
-- **Bounds:** `16 KB` max text WS frame, `512 KB` max binary `GNTA` audio frame, `2,000` chars max per text/glossary field, `200` chars max sermon topic, `4 KB` max claim body, `128` chars max passcode.
-- **Offline shell & WASM:** Build emits content-hashed workers (`stt.worker-[hash].js`, `translate.worker-[hash].js`, `tts.worker-[hash].js`, `vad.worker-[hash].js`, `pcm-worklet-[hash].js`, `chunk-[hash].js`) and auto-versions `gnt-shell-<hash>` in `sw.js`. `public/_headers` sends `COOP: same-origin` / `COEP: credentialless`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`.
+- **Payload limits:** `16 KB` text WS frame, `512 KB` binary `GNTA` frame, `2,000` chars text/glossary, `200` chars sermon topic, `4 KB` claim body, `128` chars passcode.
+- **Caching & headers:** Build emits content-hashed workers/chunks and versions `gnt-shell-<hash>` in `sw.js`. `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`.
 
 ## 5. Project Structure
 
 | Path                  | Responsibility                                                                                             |
 | --------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `QrCode`, `TranscriptFeed`)                                |
-| `src/client/lib/`     | Typed worker RPC clients (`ai-client.ts`), audio/Silero capture, `host-ai.ts`, zero-AI `tts.ts`, WS, i18n  |
+| `src/client/lib/`     | Worker RPC clients (`ai-client.ts`), audio/Silero capture, `host-ai.ts`, zero-AI `tts.ts`, WS, i18n        |
 | `src/client/workers/` | `stt.worker.ts`, `translate.worker.ts`, `tts.worker.ts` (Supertonic 3), `vad.worker.ts`, `pcm-worklet.ts`  |
 | `src/worker/`         | Worker router (`index.ts`) and `TranslationRoom` SQLite DO (`room.ts`)                                     |
 | `src/shared/`         | Protocol (`protocol.ts`), `audio-codec.ts` (WAV/IMA-ADPCM/`GNTA`), `VadChunker`/glossary/prompts (`ai.ts`) |
-| `scripts/`            | Pure Bun build (`build.ts`) with hashed workers/SW cache and local watch server (`dev.ts`)                 |
-| `test/`               | Protocol, audio codec, glossary/prompt, pipeline, room state, and Worker/DO tests run with `bun test`      |
-| `public/`             | SVG/PNG icons, PWA `manifest.webmanifest`, and `_headers` (`COOP`/`COEP`, `immutable`, `no-referrer`)      |
+| `scripts/`            | Pure Bun build (`build.ts`) and local watch server (`dev.ts`)                                              |
+| `test/`               | Protocol, codec, glossary, pipeline, room state, and Worker/DO tests (`bun test`)                          |
+| `public/`             | Icons, PWA `manifest.webmanifest`, and `_headers`                                                          |
+
+## 6. Licensing & Attributions
+
+© 2026 **Good News Translator**. All rights reserved for original project code unless a `LICENSE` file is added. Third-party models and software use their own licenses:
+
+### On-Device AI Models (AV Booth Host Only)
+
+| Model                                                                                                                                                                             | Creator / Port                 | License                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ------------------------------------- |
+| [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) / [`whisper-large-v3-ONNX`](https://huggingface.co/onnx-community/whisper-large-v3-ONNX) | OpenAI / `onnx-community`      | MIT / Apache-2.0                      |
+| [`HY-MT1.5-1.8B-ONNX`](https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX)                                                                                                  | Tencent / `onnx-community`     | **Tencent Hunyuan Community License** |
+| [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX)                                                                                | Alibaba / `onnx-community`     | Apache-2.0                            |
+| [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                                  | Silero Team / `onnx-community` | MIT                                   |
+| [`supertonic-3`](https://huggingface.co/Supertone/supertonic-3)                                                                                                                   | Supertone                      | **OpenRAIL-M**                        |
+
+> Optional phone **Device Voice** fallback (`speechSynthesis`) follows browser/OS terms. `HY-MT1.5-1.8B` is licensed under the Tencent Hunyuan Community License (free for churches, non-commercial use, and commercial deployments up to 100M MAU). `supertonic-3` is released under OpenRAIL-M responsible-use terms.
+
+### Open-Source Software
+
+| Software                                                                                                                                               | License           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
+| [`react`](https://react.dev), `react-dom`, [`onnxruntime-web`](https://onnxruntime.ai), [`uqr`](https://github.com/unjs/uqr), [`bun`](https://bun.com) | MIT               |
+| [`@huggingface/transformers`](https://huggingface.co/docs/transformers.js)                                                                             | Apache-2.0        |
+| [`wrangler`](https://developers.cloudflare.com/workers/wrangler/)                                                                                      | MIT OR Apache-2.0 |
