@@ -55,7 +55,7 @@ Static requests bypass the Worker (`run_worker_first: ["/api/*", "/ws/*"]`); onl
 Each room ID (for example `sunday`) maps to one `TranslationRoom` SQLite Durable Object.
 
 - **Auth without URL secrets:** Host tokens are SHA-256 hashed (`gnt-v1:<roomId>:<passcode>`) and passed in `Sec-WebSocket-Protocol`, never query parameters.
-- **Hibernation keepalive:** Clients send `PING_FRAME` every 25 s; `setWebSocketAutoResponse` replies `PONG_FRAME` at the edge without waking the DO.
+- **Hibernation keepalive & mobile reconnect:** Clients send `PING_FRAME` every 25 s; `setWebSocketAutoResponse` replies `PONG_FRAME` at the edge without waking the DO. `RoomClient` enforces an 8 s liveness timeout, reconnects on server-initiated `1000` closes (DO eviction/deploy), and probes or reconnects immediately on `visibilitychange` and `online`.
 - **Opt-in binary audio:** Listener sockets store `{ role: "listener", audioSub: boolean }` via `serializeAttachment`. Tapping **Start Listening** in Natural Booth Voice mode sends `{ type: "audio_sub", enabled: true }` (and again on reconnect). Host `GNTA` frames (max `512 KB`) are validated by header and magic bytes, never persisted, and forwarded only to subscribed listeners.
 - **Idempotent text storage:** Published text segments are deduplicated by `id` and trimmed to `MAX_SEGMENTS = 200`.
 
@@ -89,7 +89,7 @@ Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blo
 | Live relay     | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                       |
 
 - **Payload limits:** `16 KB` text WS frame, `512 KB` binary `GNTA` frame, `2,000` chars text/glossary, `200` chars sermon topic, `4 KB` claim body, `128` chars passcode.
-- **Caching & headers:** Build emits content-hashed workers/chunks and versions `gnt-shell-<hash>` in `sw.js`. `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`.
+- **Caching & headers:** Build code-splits `HostView` out of the listener bundle, emits content-hashed workers/chunks, and versions `gnt-shell-<hash>` in `sw.js` (precaching only `/`, `manifest.webmanifest`, and `icon.svg`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`.
 
 ## 5. Project Structure
 

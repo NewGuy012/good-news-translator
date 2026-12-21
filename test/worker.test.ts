@@ -755,4 +755,63 @@ describe("TranslationRoom Durable Object", () => {
     };
     expect(segCount.count).toBe(0);
   });
+
+  test("does not write empty meta rows for unhosted listeners and expires rooms with lingering listeners on alarm", async () => {
+    activeHarness = createRoomHarness();
+    const { room, db, connect, backdateActivity } = activeHarness;
+
+    const earlyListener = await connect("listener");
+    expect(earlyListener.ws).not.toBeNull();
+    const metaCount = db.query("SELECT COUNT(*) as count FROM meta").get() as {
+      count: number;
+    };
+    expect(metaCount.count).toBe(0);
+
+    const token = await hashHostToken("sunday", "pass-a");
+    await room.fetch(
+      new Request("https://room.internal/claim", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash: token }),
+      }),
+    );
+    const host = await connect("host", token);
+    if (!host.ws || !earlyListener.ws) return;
+    await room.webSocketMessage(
+      host.ws as unknown as WebSocket,
+      JSON.stringify({
+        type: "publish",
+        id: "seg-expire",
+        srcLang: "ko",
+        tgtLang: "en",
+        sourceText: "은혜",
+        translatedText: "Grace",
+      }),
+    );
+    host.ws.close(1000, "done");
+    backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
+
+    await room.alarm();
+    const afterMeta = db.query("SELECT COUNT(*) as count FROM meta").get() as {
+      count: number;
+    };
+    const afterSegs = db
+      .query("SELECT COUNT(*) as count FROM segments")
+      .get() as { count: number };
+    expect(afterMeta.count).toBe(0);
+    expect(afterSegs.count).toBe(0);
+    expect(
+      earlyListener.ws.sent.some(
+        (raw) =>
+          typeof raw === "string" &&
+          raw.includes('"type":"status"') &&
+          raw.includes('"live":false'),
+      ),
+    ).toBe(true);
+    expect(
+      earlyListener.ws.sent.some(
+        (raw) => typeof raw === "string" && raw.includes('"type":"cleared"'),
+      ),
+    ).toBe(true);
+  });
 });

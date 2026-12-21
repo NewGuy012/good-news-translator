@@ -175,6 +175,18 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(msgA[0].content).toContain("에베소서 2장 — 구원은 은혜");
     expect(msgA[0].content).toContain("에베소서 = Ephesians");
     expect(msgA[0].content).toContain("독생자 = one and only Son");
+    // Custom host glossary overrides a topic-matched built-in Bible book.
+    const overrideMsg = buildSermonTranslationMessages({
+      text: "오늘 말씀을 보겠습니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: "에베소서 = Letter to the Ephesians",
+      topic: "에베소서 2장",
+    });
+    expect(overrideMsg[0].content).toContain(
+      "에베소서 = Letter to the Ephesians",
+    );
+    expect(overrideMsg[0].content).not.toContain("에베소서 = Ephesians\n");
     // Only turn-referenced books go in the user prompt.
     expect(msgA[1].content).toContain("요한복음 = John");
     expect(msgA[1].content).not.toContain("로마서 = Romans");
@@ -524,6 +536,34 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       await pipeline.sendManualText("셋째", "ko-en");
       expect(fetchCalls).toBe(2);
       expect(fallbacks).toEqual(["translate", "translate"]);
+    } finally {
+      translateSpy.mockRestore();
+    }
+  });
+
+  test("drops in-flight manual text if session becomes inactive before publish", async () => {
+    let active = true;
+    const published: string[] = [];
+    const translateSpy = spyOn(translateClient, "translate").mockImplementation(
+      () => {
+        active = false;
+        return Promise.resolve({ text: "Stale manual line" });
+      },
+    );
+    try {
+      const pipeline = new HostSpeechPipeline({
+        getSettings: () => makeSettings({ voiceEnabled: false }),
+        onPublish: (seg) => published.push(seg.translatedText),
+        onFallback: (ev) => {
+          throw new Error(ev.message);
+        },
+        onError: (msg) => {
+          throw new Error(msg);
+        },
+      });
+      const sent = await pipeline.sendManualText("은혜", "ko-en", () => active);
+      expect(sent).toBe(false);
+      expect(published).toHaveLength(0);
     } finally {
       translateSpy.mockRestore();
     }
