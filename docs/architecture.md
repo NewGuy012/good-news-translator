@@ -12,12 +12,12 @@ flowchart LR
     Input["Mic / USB Soundboard (85 Hz HPF, 16 kHz)"]
     Vad["Silero VAD Worker + Sermon Chunker"]
     Router["Host Speech Pipeline (Auto Browser Fallback)"]
-    AI["On-Device AI Worker (Whisper, NLLB-200)"]
+    AI["On-Device AI Worker (Whisper, HY-MT1.5, NLLB-200)"]
     Input --> Vad --> Router --> AI
   end
 
   subgraph Local["Optional Local Server (localhost)"]
-    LocalAI["whisper.cpp / mlx-audio · Ollama / LM Studio"]
+    LocalAI["llama-server (:8080/v1) · whisper.cpp / mlx-audio (:8081/v1)"]
   end
 
   subgraph Edge["Cloudflare Edge (Free Tier)"]
@@ -93,25 +93,25 @@ All browser AI models download from Hugging Face once and stay cached in browser
 ```mermaid
 flowchart TD
   subgraph Capture["1. Sanctuary Speech Capture (Host)"]
-    Mic["Mic / USB Soundboard (optional Raw Audio mode)"]
-    HPF["AudioContext 16 kHz + 85 Hz High-Pass Filter"]
+    Mic["Mic / USB Soundboard (EC/NS off, Raw Audio disables AGC)"]
+    HPF["AudioContext 16 kHz + 85 Hz HPF (+ 7.2 kHz LPF when resampling)"]
     Worklet["AudioWorklet (512-sample / 32 ms PCM frames)"]
-    Silero["Silero VAD Worker (ONNX WASM, RMS fallback)"]
-    Chunker["Sermon Chunker: 900 ms hang · 6.5 s soft-pause · 14 s cap (350 ms overlap)"]
+    Silero["Silero VAD Worker (64-sample context + 512 frame = 576 input, RMS fallback)"]
+    Chunker["Korean SOV Chunker: 900 ms hang · 8 s / 350 ms soft-pause · 16 s cap (450 ms overlap) · flush on Stop"]
     Mic --> HPF --> Worklet --> Silero --> Chunker
   end
 
   subgraph STT["2. Speech Recognition & Cleanup"]
-    Whisper["Browser Whisper (large-v3-turbo WebGPU / base / tiny) + anti-loop"]
-    RemoteSTT["Optional Local (/v1/audio/transcriptions) or Cloud (/api/ai/transcribe)"]
+    Whisper["Browser Whisper Auto (Turbo ~714 MB WebGPU / Small ~249 MB WASM) + startofprev glossary prompt"]
+    RemoteSTT["Optional Local (:8081/v1) or Cloud (OpenAI / Groq / Gemini input_audio)"]
     Cleanup["cleanTranscriptText + trimBoundaryOverlap"]
     Chunker --> Whisper --> Cleanup
     Chunker -. "Optional + Auto Fallback" .-> RemoteSTT --> Cleanup
   end
 
   subgraph Translate["3. Sermon Translation"]
-    Chrome["Browser: Chrome Built-in Translator -> NLLB-200 (WASM q8)"]
-    RemoteLLM["Optional Local/Cloud LLM (pastoral prompt, 3-seg context, glossary)"]
+    Chrome["Browser Auto: HY-MT1.5-1.8B (WebGPU q4f16, gated) → Chrome Built-in → NLLB-200 (WASM q8)"]
+    RemoteLLM["Optional Local (llama-server :8080/v1) / Cloud LLM (pastoral prompt, starter glossary, strip think)"]
     Cleanup --> Chrome
     Cleanup -. "Optional + Auto Fallback" .-> RemoteLLM
   end
