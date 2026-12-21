@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import {
   DEFAULT_ROOM_ID,
   PRESET_ROOMS,
   type RoomStatus,
   normalizeRoomId,
 } from "../shared/protocol.ts";
-import { HostView } from "./components/HostView.tsx";
 import { ListenerView } from "./components/ListenerView.tsx";
+
+const HostView = lazy(() =>
+  import("./components/HostView.tsx").then((m) => ({ default: m.HostView })),
+);
 import {
   type UiLang,
   getInitialUiLang,
@@ -318,14 +321,16 @@ export function App() {
           headerActions={utilityActions}
         />
       ) : route.kind === "host" ? (
-        <HostView
-          initialRoomId={route.roomId}
-          strings={strings}
-          onRoomChange={(roomId) => {
-            history.replaceState(null, "", `/host/${roomId}`);
-            setRoute({ kind: "host", roomId });
-          }}
-        />
+        <Suspense fallback={<main className="page-shell" />}>
+          <HostView
+            initialRoomId={route.roomId}
+            strings={strings}
+            onRoomChange={(roomId) => {
+              history.replaceState(null, "", `/host/${roomId}`);
+              setRoute({ kind: "host", roomId });
+            }}
+          />
+        </Suspense>
       ) : (
         <main className="page-shell home-shell">
           <section className="home-brand">

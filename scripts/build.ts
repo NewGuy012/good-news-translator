@@ -91,7 +91,11 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
     outdir: DIST_CLIENT,
     target: "browser",
     format: "esm",
-    naming: dev ? "app.[ext]" : "app-[hash].[ext]",
+    splitting: true,
+    naming: {
+      entry: dev ? "app.[ext]" : "app-[hash].[ext]",
+      chunk: dev ? "app-chunk.[name].[ext]" : "app-chunk-[hash].[ext]",
+    },
     publicPath: "/",
     minify: !dev,
     sourcemap: dev ? "inline" : "none",

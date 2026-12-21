@@ -4,14 +4,7 @@ const CACHE_PREFIX = "gnt-shell-";
 const CACHE_NAME = __SW_CACHE_NAME__;
 const HASHED_ASSET_PATTERN =
   /^\/(?:app|stt\.worker|translate\.worker|tts\.worker|vad\.worker|pcm-worklet|chunk)-.+\.(?:js|css)$/;
-const SHELL_URLS = [
-  "/",
-  "/manifest.webmanifest",
-  "/icon.svg",
-  "/icon-192.png",
-  "/icon-512.png",
-  "/apple-touch-icon.png",
-];
+const SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
