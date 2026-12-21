@@ -36,6 +36,8 @@ export interface Strings {
   listenersCount: (count: number) => string;
   startListening: string;
   listeningActive: string;
+  audioBlockedBanner: string;
+  tapToResume: string;
   wakeLockActive: string;
   viewTranslatedOnly: string;
   viewBilingual: string;
@@ -211,6 +213,8 @@ const EN: Strings = {
   listenersCount: (n) => `${n} listening`,
   startListening: "Start Listening",
   listeningActive: "Audio On",
+  audioBlockedBanner: "Audio was paused by your device.",
+  tapToResume: "Resume",
   wakeLockActive: "Screen stays awake",
   viewTranslatedOnly: "Translated only",
   viewBilingual: "Bilingual",
@@ -395,6 +399,8 @@ const KO: Strings = {
   listenersCount: (n) => `${n}명 청취 중`,
   startListening: "듣기 시작",
   listeningActive: "음성 재생 중",
+  audioBlockedBanner: "기기에서 음성 재생이 일시 중지되었습니다.",
+  tapToResume: "다시 듣기",
   wakeLockActive: "화면 켜짐 유지 중",
   viewTranslatedOnly: "번역만 보기",
   viewBilingual: "원문 함께 보기",

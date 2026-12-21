@@ -8,9 +8,15 @@ import { type Lang, SUPPORTED_LANGUAGES } from "../../shared/protocol.ts";
 
 export type TtsMode = "broadcast" | "device";
 
-export interface BroadcastAudioClip {
+interface BroadcastAudioClip {
   header: AudioFrameHeader;
   payload: Uint8Array;
+}
+
+export interface TtsPlayerCallbacks {
+  onSkipChange?: (count: number) => void;
+  onPlaybackBlocked?: () => void;
+  onMediaAction?: (action: "play" | "pause" | "stop") => void;
 }
 
 type TtsQueueItem =
@@ -20,8 +26,9 @@ type TtsQueueItem =
 const MAX_BACKLOG = 3;
 const CATCH_UP_THRESHOLD = 2;
 const CATCH_UP_BOOST = 0.15;
+// 10 ms 8 kHz 16-bit mono silent PCM WAV so iOS Safari reliably activates the audio session.
 const SILENT_WAV_DATA_URI =
-  "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+  "data:audio/wav;base64,UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 export function listNativeVoices(): SpeechSynthesisVoice[] {
   if (!("speechSynthesis" in window)) return [];
@@ -49,18 +56,43 @@ export function clipToAudioBlob(clip: BroadcastAudioClip): Blob | null {
   });
 }
 
+function getMediaSession(): MediaSession | null {
+  return "mediaSession" in navigator ? navigator.mediaSession : null;
+}
+
 function setMediaSessionMetadata(lang: Lang): void {
-  if (!("mediaSession" in navigator) || typeof MediaMetadata !== "function") {
-    return;
-  }
+  const session = getMediaSession();
+  if (!session || typeof MediaMetadata !== "function") return;
   try {
-    navigator.mediaSession.metadata = new MediaMetadata({
+    session.metadata = new MediaMetadata({
       title: "Good News Translator",
       artist: SUPPORTED_LANGUAGES[lang].name,
     });
   } catch {
     // Ignore restricted MediaSession implementations.
   }
+}
+
+function setMediaSessionPlaybackState(state: MediaSessionPlaybackState): void {
+  const session = getMediaSession();
+  if (!session) return;
+  try {
+    session.playbackState = state;
+  } catch {
+    // Ignore restricted MediaSession implementations.
+  }
+}
+
+function estimateClipWatchdogMs(
+  header: AudioFrameHeader,
+  speed: number,
+): number {
+  const rate = Math.max(0.75, speed);
+  const estimatedMs =
+    header.codec === "adpcm" && header.sampleRate && header.sampleCount
+      ? ((header.sampleCount / header.sampleRate) * 1_000) / rate
+      : 15_000;
+  return Math.min(60_000, Math.max(15_000, estimatedMs + 10_000));
 }
 
 export class TtsPlayer {
@@ -76,10 +108,66 @@ export class TtsPlayer {
   private speechUnlocked = false;
   private playbackGen = 0;
   private skippedCount = 0;
-  private readonly onSkipChange?: (count: number) => void;
+  private readonly callbacks: TtsPlayerCallbacks;
 
-  constructor(onSkipChange?: (count: number) => void) {
-    this.onSkipChange = onSkipChange;
+  constructor(callbacks: TtsPlayerCallbacks = {}) {
+    this.callbacks = callbacks;
+  }
+
+  private bindMediaSessionHandlers(): void {
+    const session = getMediaSession();
+    if (!session || typeof session.setActionHandler !== "function") return;
+    const actions: Array<"play" | "pause" | "stop"> = ["play", "pause", "stop"];
+    for (const action of actions) {
+      try {
+        session.setActionHandler(action, () => {
+          this.callbacks.onMediaAction?.(action);
+        });
+      } catch {
+        // Older browsers throw on unsupported media session actions.
+      }
+    }
+  }
+
+  private clearMediaSession(): void {
+    const session = getMediaSession();
+    if (!session) return;
+    setMediaSessionPlaybackState("none");
+    if (typeof session.setActionHandler !== "function") return;
+    for (const action of ["play", "pause", "stop"] as const) {
+      try {
+        session.setActionHandler(action, null);
+      } catch {
+        // Ignore unsupported actions.
+      }
+    }
+  }
+
+  private resetSkipped(): void {
+    if (this.skippedCount === 0) return;
+    this.skippedCount = 0;
+    this.callbacks.onSkipChange?.(0);
+  }
+
+  private handlePlaybackBlocked(): void {
+    if (!this.enabled) return;
+    this.playbackGen += 1;
+    this.enabled = false;
+    this.queue = [];
+    this.playing = false;
+    this.cancelActive = null;
+    this.clearAudioListeners();
+    this.releaseCurrentUrl();
+    setMediaSessionPlaybackState("paused");
+    this.callbacks.onPlaybackBlocked?.();
+  }
+
+  private clearAudioListeners(): void {
+    if (!this.audioEl) return;
+    this.audioEl.onended = null;
+    this.audioEl.onerror = null;
+    this.audioEl.onabort = null;
+    this.audioEl.onpause = null;
   }
 
   configure(opts: {
@@ -108,13 +196,9 @@ export class TtsPlayer {
 
   private ensureAudioElement(): HTMLAudioElement {
     if (this.audioEl) return this.audioEl;
-    const el = new Audio() as HTMLAudioElement & {
-      preservesPitch?: boolean;
-      webkitPreservesPitch?: boolean;
-    };
+    const el = new Audio();
     el.preload = "auto";
-    if ("preservesPitch" in el) el.preservesPitch = true;
-    if ("webkitPreservesPitch" in el) el.webkitPreservesPitch = true;
+    this.applyPlaybackRate(el);
     this.audioEl = el;
     return el;
   }
@@ -128,6 +212,8 @@ export class TtsPlayer {
     };
     if ("preservesPitch" in pitchEl) pitchEl.preservesPitch = true;
     if ("webkitPreservesPitch" in pitchEl) pitchEl.webkitPreservesPitch = true;
+    // Safari resets playbackRate to defaultPlaybackRate whenever src changes.
+    el.defaultPlaybackRate = rate;
     el.playbackRate = rate;
   }
 
@@ -170,7 +256,7 @@ export class TtsPlayer {
       const dropped = this.queue.length - MAX_BACKLOG;
       this.queue.splice(0, dropped);
       this.skippedCount += dropped;
-      this.onSkipChange?.(this.skippedCount);
+      this.callbacks.onSkipChange?.(this.skippedCount);
     }
     if (!this.playing) {
       void this.drain();
@@ -188,18 +274,19 @@ export class TtsPlayer {
     this.playbackGen += 1;
     this.queue = [];
     this.playing = false;
+    this.resetSkipped();
     if (this.cancelActive) {
       const cancel = this.cancelActive;
       this.cancelActive = null;
       cancel();
     }
+    this.clearAudioListeners();
     if (this.audioEl) {
       this.audioEl.pause();
-      this.audioEl.onended = null;
-      this.audioEl.onerror = null;
       this.audioEl.removeAttribute("src");
     }
     this.releaseCurrentUrl();
+    this.clearMediaSession();
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
@@ -245,14 +332,20 @@ export class TtsPlayer {
     el.src = url;
     this.applyPlaybackRate(el);
     setMediaSessionMetadata(clip.header.lang);
+    this.bindMediaSessionHandlers();
+    setMediaSessionPlaybackState("playing");
 
     return new Promise<void>((resolve) => {
       let settled = false;
+      const watchdog = window.setTimeout(
+        () => finish(),
+        estimateClipWatchdogMs(clip.header, this.speed),
+      );
       const finish = () => {
         if (settled) return;
         settled = true;
-        el.onended = null;
-        el.onerror = null;
+        clearTimeout(watchdog);
+        this.clearAudioListeners();
         if (this.cancelActive === finish) this.cancelActive = null;
         if (this.currentObjectUrl === url) {
           this.releaseCurrentUrl();
@@ -262,7 +355,24 @@ export class TtsPlayer {
       this.cancelActive = finish;
       el.onended = finish;
       el.onerror = finish;
-      void el.play().catch(finish);
+      el.onabort = finish;
+      el.onpause = () => {
+        if (el.ended || !this.enabled || gen !== this.playbackGen) return;
+        finish();
+        this.handlePlaybackBlocked();
+      };
+      void el.play().catch((err: unknown) => {
+        if (settled) return;
+        const blocked =
+          typeof err === "object" &&
+          err !== null &&
+          "name" in err &&
+          err.name === "NotAllowedError";
+        finish();
+        if (blocked && gen === this.playbackGen) {
+          this.handlePlaybackBlocked();
+        }
+      });
     });
   }
 
@@ -308,6 +418,9 @@ export class TtsPlayer {
       this.cancelActive = finish;
       utterance.onend = finish;
       utterance.onerror = finish;
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
       window.speechSynthesis.speak(utterance);
     });
   }

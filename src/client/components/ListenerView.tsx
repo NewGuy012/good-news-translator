@@ -88,6 +88,7 @@ export function ListenerView({
 
   const [initialPrefs] = useState<ListenerPrefs>(loadListenerPrefs);
   const [audioEnabled, setAudioEnabled] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const [wakeLocked, setWakeLocked] = useState(false);
   const [bilingual, setBilingual] = useState(initialPrefs.bilingual);
   const [fontScale, setFontScale] = useState(initialPrefs.fontScale);
@@ -111,8 +112,12 @@ export function ListenerView({
   const copyTimerRef = useRef<number | null>(null);
   const audioEnabledRef = useRef(audioEnabled);
   const ttsModeRef = useRef(ttsMode);
+  const speedRef = useRef(speed);
+  const nativeVoiceUriRef = useRef(nativeVoiceUri);
   audioEnabledRef.current = audioEnabled;
   ttsModeRef.current = ttsMode;
+  speedRef.current = speed;
+  nativeVoiceUriRef.current = nativeVoiceUri;
 
   useEffect(() => {
     saveListenerPrefs({ bilingual, fontScale, speed, ttsMode, nativeVoiceUri });
@@ -162,7 +167,31 @@ export function ListenerView({
   }, []);
 
   useEffect(() => {
-    const tts = new TtsPlayer((count) => setSkippedCount(count));
+    const tts = new TtsPlayer({
+      onSkipChange: (count) => setSkippedCount(count),
+      onPlaybackBlocked: () => {
+        setAudioBlocked(true);
+        setAudioEnabled(false);
+        void wakeLockRef.current?.setActive(false);
+      },
+      onMediaAction: (action) => {
+        if (action === "play") {
+          setAudioBlocked(false);
+          tts.configure({
+            enabled: true,
+            mode: ttsModeRef.current,
+            speed: speedRef.current,
+            nativeVoiceUri: nativeVoiceUriRef.current || null,
+          });
+          setAudioEnabled(true);
+          void wakeLockRef.current?.setActive(true);
+          return;
+        }
+        setAudioBlocked(false);
+        setAudioEnabled(false);
+        void wakeLockRef.current?.setActive(false);
+      },
+    });
     const wakeLock = new WakeLockController(setWakeLocked);
     ttsRef.current = tts;
     wakeLockRef.current = wakeLock;
@@ -265,8 +294,8 @@ export function ListenerView({
     };
   }, [roomId]);
 
-  async function toggleAudio(): Promise<void> {
-    const next = !audioEnabled;
+  async function setAudioActive(next: boolean): Promise<void> {
+    setAudioBlocked(false);
     if (next) {
       ttsRef.current?.configure({
         enabled: true,
@@ -277,6 +306,18 @@ export function ListenerView({
     }
     setAudioEnabled(next);
     await wakeLockRef.current?.setActive(next);
+  }
+
+  function switchTtsMode(nextMode: TtsMode): void {
+    setTtsMode(nextMode);
+    if (!audioEnabled) return;
+    // Unlock synchronously within the click gesture for iOS Safari.
+    ttsRef.current?.configure({
+      enabled: true,
+      mode: nextMode,
+      speed,
+      nativeVoiceUri: nativeVoiceUri || null,
+    });
   }
 
   async function handleCopy(): Promise<void> {
@@ -419,9 +460,23 @@ export function ListenerView({
         </div>
       </header>
 
-      {connState === "reconnecting" ? (
+      {connState === "reconnecting" || audioBlocked ? (
         <div className="listener-banner-wrap">
-          <div className="banner-warn">{strings.offlineError}</div>
+          {connState === "reconnecting" ? (
+            <div className="banner-warn">{strings.offlineError}</div>
+          ) : null}
+          {audioBlocked ? (
+            <div className="banner-warn banner-with-actions">
+              <span>{strings.audioBlockedBanner}</span>
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => void setAudioActive(true)}
+              >
+                {strings.tapToResume}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -497,7 +552,7 @@ export function ListenerView({
                 : "btn-primary listener-play-btn"
             }
             aria-pressed={audioEnabled}
-            onClick={() => void toggleAudio()}
+            onClick={() => void setAudioActive(!audioEnabled)}
           >
             {audioEnabled ? (
               <svg
@@ -680,7 +735,7 @@ export function ListenerView({
                           : "seg-btn"
                       }
                       aria-pressed={ttsMode === "broadcast"}
-                      onClick={() => setTtsMode("broadcast")}
+                      onClick={() => switchTtsMode("broadcast")}
                     >
                       {strings.ttsBroadcastShort}
                     </button>
@@ -690,7 +745,7 @@ export function ListenerView({
                         ttsMode === "device" ? "seg-btn seg-active" : "seg-btn"
                       }
                       aria-pressed={ttsMode === "device"}
-                      onClick={() => setTtsMode("device")}
+                      onClick={() => switchTtsMode("device")}
                     >
                       {strings.ttsDeviceShort}
                     </button>
