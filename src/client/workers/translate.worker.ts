@@ -170,7 +170,7 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
                 },
               ];
         const output = await pipe(messages, {
-          max_new_tokens: req.engine === "qwen3" ? 384 : 256,
+          max_new_tokens: 384,
           do_sample: false,
           return_full_text: false,
         });
