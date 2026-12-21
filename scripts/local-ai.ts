@@ -3,7 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-const DEFAULT_LLM_REPO = "ggml-org/gemma-3-4b-it-GGUF:Q4_K_M";
+const DEFAULT_LLM_REPO = "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M";
 const DEFAULT_WHISPER_FILE = "ggml-large-v3-turbo-q5_0.bin";
 const DEFAULT_WHISPER_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${DEFAULT_WHISPER_FILE}`;
 const DEFAULT_CORS_ORIGINS =

@@ -8,6 +8,7 @@ import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
   type HostAiSettings,
   HostSpeechPipeline,
+  loadHostAiSettings,
   shouldEnableInterim,
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
@@ -16,7 +17,8 @@ import {
   CORE_BIBLICAL_GLOSSARY,
   MAX_STT_PROMPT_LENGTH,
   VadChunker,
-  buildTranslateGemmaMessages,
+  buildCompactSermonMessages,
+  buildHyMtPrompt,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
   cleanTranscriptText,
@@ -215,25 +217,98 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(enMsg[1].content).not.toContain("Acts = 사도행전");
     expect(enMsg[1].content).not.toContain("Mark = 마가복음");
 
-    expect(
-      buildTranslateGemmaMessages({
-        text: "  제가 죽은 자 가운데서 살아났으니  ",
-        srcLang: "ko",
-        tgtLang: "en",
-      }),
-    ).toEqual([
-      {
-        role: "user",
-        content: [
-          {
-            type: "text",
-            source_lang_code: "ko",
-            target_lang_code: "en",
-            text: "제가 죽은 자 가운데서 살아났으니",
-          },
-        ],
-      },
-    ]);
+    const hymtPrompt = buildHyMtPrompt({
+      text: "하나님이 세상을 사랑하사 독생자를 주셨으니",
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary:
+        "김목사님 = Pastor Kim\n집사님 = Deacon\n요한복음 = Gospel of John",
+      topic: "요한복음 3장",
+      context: [
+        { sourceText: "가장 오래된 문장", translatedText: "" },
+        { sourceText: "김목사님께서 오셨습니다.", translatedText: "" },
+        { sourceText: "셋째 문장입니다.", translatedText: "" },
+        { sourceText: "넷째 문장입니다.", translatedText: "" },
+        { sourceText: "다섯째 문장입니다.", translatedText: "" },
+        { sourceText: "여섯째 문장입니다.", translatedText: "" },
+        { sourceText: "함께 읽겠습니다.", translatedText: "" },
+      ],
+    });
+    expect(hymtPrompt).toContain("参考下面的翻译：");
+    expect(hymtPrompt).toContain("요한복음 翻译成 Gospel of John");
+    expect(hymtPrompt).not.toContain("요한복음 翻译成 John");
+    expect(hymtPrompt).toContain("독생자 翻译成 one and only Son");
+    expect(hymtPrompt).toContain("김목사님 翻译成 Pastor Kim");
+    expect(hymtPrompt).not.toContain("집사님 翻译成 Deacon");
+    expect(hymtPrompt).toContain("主题：요한복음 3장");
+    expect(hymtPrompt).not.toContain("가장 오래된 문장");
+    expect(hymtPrompt).toContain("김목사님께서 오셨습니다.");
+    expect(hymtPrompt).toContain(
+      "参考上面的信息，把下面的文本翻译成English，注意不需要翻译上文，也不要额外解释：\n하나님이 세상을 사랑하사 독생자를 주셨으니",
+    );
+
+    const hymtTermsOnly = buildHyMtPrompt({
+      text: "은혜와 평강",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(hymtTermsOnly).toContain("参考下面的翻译：");
+    expect(hymtTermsOnly).toContain("은혜 翻译成 grace");
+    expect(hymtTermsOnly).toContain(
+      "将以下文本翻译为English，注意只需要输出翻译后的结果，不要额外解释：\n은혜와 평강",
+    );
+
+    const hymtBare = buildHyMtPrompt({
+      text: "오늘 날씨 좋습니다",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(hymtBare).toBe(
+      "Translate the following segment into English, without additional explanation.\n\n오늘 날씨 좋습니다",
+    );
+
+    const priorCustom = Array.from(
+      { length: 16 },
+      (_, i) => `용어${i} = term${i}`,
+    ).join("\n");
+    const hymtCapped = buildHyMtPrompt({
+      text: "독생자",
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: priorCustom,
+      context: [
+        {
+          sourceText: Array.from({ length: 16 }, (_, i) => `용어${i}`).join(
+            " ",
+          ),
+          translatedText: "",
+        },
+      ],
+    });
+    const termLines = hymtCapped.split("\n\n")[0].split("\n").slice(1);
+    expect(termLines).toHaveLength(16);
+    expect(termLines[0]).toBe("독생자 翻译成 one and only Son");
+
+    const compact = buildCompactSermonMessages({
+      text: "은혜와 평강이 함께하시길",
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: "은혜 = unmerited favor\n집사님 = Deacon",
+      topic: "에베소서 2장",
+      context: [
+        { sourceText: "첫째", translatedText: "One" },
+        { sourceText: "둘째", translatedText: "Two" },
+        { sourceText: "셋째", translatedText: "Three" },
+        { sourceText: "넷째", translatedText: "Four" },
+        { sourceText: "다섯째", translatedText: "Five" },
+      ],
+    });
+    expect(compact[0].content).toContain("Topic: 에베소서 2장");
+    expect(compact[0].content).toContain("은혜 = unmerited favor");
+    expect(compact[0].content).not.toContain("집사님");
+    expect(compact[1].content).not.toContain("첫째 => One");
+    expect(compact[1].content).toContain("둘째 => Two");
+    expect(compact[1].content).toContain("다섯째 => Five");
 
     expect(
       stripThinkingTags('<think>internal reasoning</think>\n"Eternal life"'),
@@ -372,7 +447,7 @@ afterEach(() => {
 function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
   return {
     mode: "browser",
-    browserPreset: "balanced",
+    browserPreset: "moderate",
     rawAudio: false,
     voiceEnabled: true,
     voiceId: "M3",
@@ -390,22 +465,131 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
 }
 
 describe("HostSpeechPipeline concurrent 3-stage flow", () => {
-  test("gates interim previews to Balanced Browser and Local Server modes", () => {
+  test("gates interim previews to Whisper Turbo tiers and Local Server mode", () => {
     expect(
       shouldEnableInterim(
-        makeSettings({ mode: "browser", browserPreset: "balanced" }),
+        makeSettings({ mode: "browser", browserPreset: "light" }),
       ),
     ).toBe(true);
     expect(
       shouldEnableInterim(
-        makeSettings({ mode: "browser", browserPreset: "accurate" }),
+        makeSettings({ mode: "browser", browserPreset: "moderate" }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldEnableInterim(
+        makeSettings({ mode: "browser", browserPreset: "heavy" }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldEnableInterim(
+        makeSettings({ mode: "browser", browserPreset: "intensive" }),
       ),
     ).toBe(false);
     expect(
       shouldEnableInterim(
-        makeSettings({ mode: "local", browserPreset: "accurate" }),
+        makeSettings({ mode: "local", browserPreset: "intensive" }),
       ),
     ).toBe(true);
+  });
+
+  test("migrates legacy balanced/accurate browser presets from localStorage", () => {
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    const store = new Map<string, string>();
+    (globalThis as { localStorage?: Storage }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+      key: () => null,
+      length: 0,
+    };
+    try {
+      expect(loadHostAiSettings().browserPreset).toBe("moderate");
+      store.set(
+        "gnt-host-ai-settings-v3",
+        JSON.stringify({ browserPreset: "balanced" }),
+      );
+      expect(loadHostAiSettings().browserPreset).toBe("moderate");
+      store.set(
+        "gnt-host-ai-settings-v3",
+        JSON.stringify({ browserPreset: "accurate" }),
+      );
+      expect(loadHostAiSettings().browserPreset).toBe("heavy");
+      store.set(
+        "gnt-host-ai-settings-v3",
+        JSON.stringify({ browserPreset: "light" }),
+      );
+      expect(loadHostAiSettings().browserPreset).toBe("light");
+      store.set(
+        "gnt-host-ai-settings-v3",
+        JSON.stringify({ browserPreset: "intensive" }),
+      );
+      expect(loadHostAiSettings().browserPreset).toBe("intensive");
+    } finally {
+      (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+    }
+  });
+
+  test("uses Chrome Translator for Light tier, emits onTranslating, and falls back to Moderate (lfm2) on error", async () => {
+    const g = globalThis as { Translator?: unknown };
+    const prevTranslator = g.Translator;
+    let shouldFail = false;
+    g.Translator = {
+      availability: () => Promise.resolve("available"),
+      create: () =>
+        Promise.resolve({
+          translate: (input: string) =>
+            shouldFail
+              ? Promise.reject(new Error("Pack missing"))
+              : Promise.resolve(`Chrome: ${input}`),
+        }),
+    };
+    const translateSpy = spyOn(translateClient, "translate").mockResolvedValue({
+      text: "LFM fallback",
+    });
+    const events: string[] = [];
+    const fallbacks: string[] = [];
+
+    try {
+      const pipeline = new HostSpeechPipeline({
+        getSettings: () =>
+          makeSettings({ browserPreset: "light", voiceEnabled: false }),
+        onTranslating: ({ sourceText }) =>
+          events.push(`translating:${sourceText}`),
+        onPublish: (seg) =>
+          events.push(`publish:${seg.backendLabel}:${seg.translatedText}`),
+        onFallback: (ev) =>
+          fallbacks.push(`${ev.source ?? "local"}:${ev.stage}`),
+        onError: (msg) => {
+          throw new Error(msg);
+        },
+      });
+
+      await pipeline.sendManualText("은혜", "ko-en");
+      expect(events).toEqual([
+        "translating:은혜",
+        "publish:Chrome Translator:Chrome: 은혜",
+      ]);
+      expect(translateSpy).not.toHaveBeenCalled();
+
+      shouldFail = true;
+      await pipeline.sendManualText("평강", "ko-en");
+      expect(fallbacks).toEqual(["chrome:translate"]);
+      expect(events.slice(-2)).toEqual([
+        "translating:평강",
+        "publish:LFM2.5-1.2B:LFM fallback",
+      ]);
+      expect(translateSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      translateSpy.mockRestore();
+      if (prevTranslator === undefined) delete g.Translator;
+      else g.Translator = prevTranslator;
+    }
   });
 
   test("publishes translated captions immediately before async Supertonic 3 TTS audio frame", async () => {
@@ -520,7 +704,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     expect(seenBody!.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 
-  test("falls back to /health for whisper-server and switches prompt format for detected TranslateGemma", async () => {
+  test("falls back to /health for whisper-server and uses standard sermon chat messages", async () => {
     let seenBody: Record<string, unknown> | null = null;
     globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.url;
@@ -556,23 +740,13 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         throw new Error(msg);
       },
     });
-    pipeline.setDetectedTranslateModel("translategemma-4b-it.Q4_K_M.gguf");
     await pipeline.sendManualText("은혜와 평강", "ko-en");
     expect("model" in seenBody!).toBe(false);
-    expect("chat_template_kwargs" in seenBody!).toBe(false);
-    expect(seenBody!.messages).toEqual([
-      {
-        role: "user",
-        content: [
-          {
-            type: "text",
-            source_lang_code: "ko",
-            target_lang_code: "en",
-            text: "은혜와 평강",
-          },
-        ],
-      },
-    ]);
+    expect(seenBody!.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(Array.isArray(seenBody!.messages)).toBe(true);
+    const msgs = seenBody!.messages as Array<{ role: string; content: string }>;
+    expect(msgs[0].role).toBe("system");
+    expect(msgs[1].content).toBe("은혜와 평강");
   });
 
   test("latches local fallback to Browser WebGPU until clearFallback() is called", async () => {

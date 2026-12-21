@@ -12,8 +12,8 @@ flowchart LR
     Mic["Mic / USB Soundboard (85 Hz HPF, 16 kHz)"]
     Vad["Silero VAD Worker + Sermon Chunker"]
     Pipeline["Concurrent 3-Stage Host Pipeline"]
-    STT["stt.worker (Whisper Turbo fp16 / Large-v3)"]
-    MT["translate.worker (TranslateGemma 4B / Gemma 3 4B)"]
+    STT["stt.worker (Whisper Turbo fp16/q4f16 / Large-v3)"]
+    MT["Chrome Translator / translate.worker (LFM2.5 / HY-MT / Qwen3)"]
     TTS["tts.worker (Supertonic 3 · M3 default)"]
     Mic --> Vad --> Pipeline
     Pipeline --> STT --> MT --> TTS
@@ -63,12 +63,12 @@ Each room ID (for example `sunday`) maps to one `TranslationRoom` SQLite Durable
 
 Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blocks the others:
 
-| Stage            | Browser WebGPU — Balanced                 | Browser WebGPU — High Accuracy             | Local Server (Optional)                     |
-| ---------------- | ----------------------------------------- | ------------------------------------------ | ------------------------------------------- |
-| **STT**          | Whisper Large-v3 Turbo (`fp16`, ~1.6 GB)  | Whisper Large-v3 (`fp16`/`q4f16`, ~1.9 GB) | `POST :8081/v1/audio/transcriptions`        |
-| **Translation**  | TranslateGemma 4B (`q4f16`, ~2.7 GB)      | Gemma 3 4B IT (`q4f16`, ~2.8 GB text-only) | `POST :8080/v1/chat/completions`            |
-| **Neural TTS**   | Supertonic 3 (`onnxruntime-web`, ~398 MB) | Supertonic 3 (`onnxruntime-web`, ~398 MB)  | Optional `POST :8082/v1/audio/speech` (MP3) |
-| **Interim text** | Enabled (low-priority, preemptible)       | Disabled                                   | Enabled (single in-flight, non-latching)    |
+| Stage            | Light (Chrome)                         | Moderate — Default (Liquid AI)         | Heavy (HY-MT1.5)                       | Intensive (Qwen3-4B)                       | Local Server (Optional)                     |
+| ---------------- | -------------------------------------- | -------------------------------------- | -------------------------------------- | ------------------------------------------ | ------------------------------------------- |
+| **STT**          | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Large-v3 (`fp16`/`q4f16`, ~1.9 GB) | `POST :8081/v1/audio/transcriptions`        |
+| **Translation**  | Chrome Translator API (0 MB, desktop)  | LFM2.5-1.2B-Instruct (`q4f16`, ~760 MB) | HY-MT1.5-1.8B (`q4f16`, ~1.23 GB)      | Qwen3-4B-Instruct-2507 (`q4f16`, ~2.89 GB) | `POST :8080/v1/chat/completions`            |
+| **Neural TTS**   | Supertonic 3 (~398 MB)                 | Supertonic 3 (~398 MB)                 | Supertonic 3 (~398 MB)                 | Supertonic 3 (~398 MB)                     | Optional `POST :8082/v1/audio/speech` (MP3) |
+| **Interim text** | Enabled (preemptible)                  | Enabled (preemptible)                  | Enabled (preemptible)                  | Disabled                                   | Enabled (single in-flight, non-latching)    |
 
 - **Captions before audio:** Translation publishes text JSON immediately with a generated `segmentId`, then enqueues synthesis on `ttsQueue` (cap 2, drops oldest if behind).
 - **Audio format (`GNTA`):** Browser Supertonic 3 (default **M3** male) outputs 44.1 kHz mono PCM, downsampled 2:1 to 22.05 kHz and encoded as 4-bit IMA-ADPCM (~11 KB/s, ~55 KB per 5 s sentence). Phones decode in <1 ms to a WAV `Blob` with `preservesPitch = true` and `+0.15×` catch-up when queued. Local Server TTS wraps MP3/MP4 in the same `GNTA` envelope.
@@ -110,15 +110,17 @@ Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blo
 
 ### On-Device AI Models (AV Booth Host Only)
 
-| Model                                                                                                                                                                             | Creator / Port                 | License                |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ---------------------- |
-| [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) / [`whisper-large-v3-ONNX`](https://huggingface.co/onnx-community/whisper-large-v3-ONNX) | OpenAI / `onnx-community`      | MIT / Apache-2.0       |
-| [`translategemma-text-4b-it-ONNX`](https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX)                                                                          | Google / `onnx-community`      | **Gemma Terms of Use** |
-| [`gemma-3-4b-it-ONNX`](https://huggingface.co/onnx-community/gemma-3-4b-it-ONNX)                                                                                                  | Google / `onnx-community`      | **Gemma Terms of Use** |
-| [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                                  | Silero Team / `onnx-community` | MIT                    |
-| [`supertonic-3`](https://huggingface.co/Supertone/supertonic-3)                                                                                                                   | Supertone                      | **OpenRAIL-M**         |
+| Model                                                                                                                                                                             | Creator / Port                 | License                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ------------------------------------- |
+| [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) / [`whisper-large-v3-ONNX`](https://huggingface.co/onnx-community/whisper-large-v3-ONNX) | OpenAI / `onnx-community`      | MIT / Apache-2.0                      |
+| [Chrome Translator API](https://developer.chrome.com/docs/ai/translator-api)                                                                                                      | Google                         | Chrome Built-in AI                    |
+| [`LFM2.5-1.2B-Instruct-ONNX`](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-ONNX)                                                                                          | Liquid AI                      | **LFM Open License v1.0**             |
+| [`HY-MT1.5-1.8B-ONNX`](https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX)                                                                                                  | Tencent / `onnx-community`     | **Tencent Hunyuan Community License** |
+| [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX)                                                                                | Alibaba / `onnx-community`     | Apache-2.0                            |
+| [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                                  | Silero Team / `onnx-community` | MIT                                   |
+| [`supertonic-3`](https://huggingface.co/Supertone/supertonic-3)                                                                                                                   | Supertone                      | **OpenRAIL-M**                        |
 
-> Optional phone **Device Voice** fallback (`speechSynthesis`) follows browser/OS terms. `TranslateGemma 4B` and `Gemma 3 4B IT` are distributed under the Gemma Terms of Use. `supertonic-3` is released under OpenRAIL-M responsible-use terms.
+> Optional phone **Device Voice** fallback (`speechSynthesis`) follows browser/OS terms. `LFM2.5-1.2B-Instruct` uses LFM Open License v1.0 (free for non-profits and organizations under \$10M annual revenue). `HY-MT1.5-1.8B` is licensed under the Tencent Hunyuan Community License. `supertonic-3` is released under OpenRAIL-M responsible-use terms.
 
 ### Open-Source Software
 
