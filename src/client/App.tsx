@@ -124,6 +124,7 @@ export function App() {
   function navigate(path: string): void {
     history.pushState(null, "", path);
     setRoute(parseRoute(path));
+    window.scrollTo(0, 0);
   }
 
   function selectUiLang(next: Lang): void {
@@ -163,97 +164,116 @@ export function App() {
           <img
             src="/icon.svg"
             alt=""
-            width={32}
-            height={32}
+            width={28}
+            height={28}
             className="brand-icon"
           />
           <span className="brand-name">{strings.appName}</span>
         </button>
-        <div className="header-right">
-          <nav className="segmented header-nav" aria-label="Primary">
-            <button
-              type="button"
-              className={
-                route.kind === "home" || route.kind === "listener"
-                  ? "seg-btn nav-btn seg-active"
-                  : "seg-btn nav-btn"
-              }
-              aria-current={
-                route.kind === "home" || route.kind === "listener"
-                  ? "page"
-                  : undefined
-              }
-              onClick={() => navigate("/")}
-            >
-              {strings.navJoin}
-            </button>
-            <button
-              type="button"
-              className={
-                route.kind === "host"
-                  ? "seg-btn nav-btn seg-active"
-                  : "seg-btn nav-btn"
-              }
-              aria-current={route.kind === "host" ? "page" : undefined}
-              onClick={() => {
-                if (route.kind === "host") return;
-                navigate("/host");
-              }}
-            >
-              {strings.navHost}
-            </button>
-          </nav>
+        <nav className="header-nav" aria-label="Primary">
+          <button
+            type="button"
+            className={
+              route.kind === "home" || route.kind === "listener"
+                ? "btn-primary"
+                : "btn-secondary"
+            }
+            aria-current={
+              route.kind === "home" || route.kind === "listener"
+                ? "page"
+                : undefined
+            }
+            onClick={() => navigate("/")}
+          >
+            {strings.navJoin}
+          </button>
+          <button
+            type="button"
+            className={route.kind === "host" ? "btn-primary" : "btn-secondary"}
+            aria-current={route.kind === "host" ? "page" : undefined}
+            onClick={() => {
+              if (route.kind === "host") return;
+              navigate("/host");
+            }}
+          >
+            {strings.navHost}
+          </button>
+        </nav>
 
-          <div className="header-actions">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={
-                theme === "dark" ? strings.switchToLight : strings.switchToDark
-              }
-              onClick={toggleTheme}
+        <div className="header-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={
+              theme === "dark" ? strings.switchToLight : strings.switchToDark
+            }
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? (
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+            ) : (
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+              </svg>
+            )}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={strings.infoButton}
+            aria-haspopup="dialog"
+            aria-expanded={showInfo}
+            onClick={() => {
+              setShowSettings(false);
+              setShowInfo(true);
+            }}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
             >
-              {theme === "dark" ? (
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-                </svg>
-              ) : (
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
-                </svg>
-              )}
-            </button>
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 16v-4M12 8h.01" />
+            </svg>
+          </button>
+          <div className="settings-menu" ref={settingsMenuRef}>
             <button
               type="button"
               className="icon-btn"
-              aria-label={strings.infoButton}
+              aria-label={strings.settings}
               aria-haspopup="dialog"
-              aria-expanded={showInfo}
-              onClick={() => {
-                setShowSettings(false);
-                setShowInfo(true);
-              }}
+              aria-expanded={showSettings}
+              onClick={() => setShowSettings((open) => !open)}
             >
               <svg
                 width="20"
@@ -266,71 +286,46 @@ export function App() {
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 16v-4M12 8h.01" />
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
               </svg>
             </button>
-            <div className="settings-menu" ref={settingsMenuRef}>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={strings.settings}
-                aria-haspopup="dialog"
-                aria-expanded={showSettings}
-                onClick={() => setShowSettings((open) => !open)}
-              >
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="3" />
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-                </svg>
-              </button>
 
-              {showSettings ? (
-                <div
-                  className="settings-dropdown"
-                  role="dialog"
-                  aria-label={strings.settings}
-                >
-                  <div className="settings-dropdown-section">
-                    <span className="settings-dropdown-label">
-                      {strings.uiLanguage}
-                    </span>
-                    <div className="segmented settings-lang-switch">
-                      <button
-                        type="button"
-                        className={
-                          uiLang === "en" ? "seg-btn seg-active" : "seg-btn"
-                        }
-                        aria-pressed={uiLang === "en"}
-                        onClick={() => selectUiLang("en")}
-                      >
-                        English
-                      </button>
-                      <button
-                        type="button"
-                        className={
-                          uiLang === "ko" ? "seg-btn seg-active" : "seg-btn"
-                        }
-                        aria-pressed={uiLang === "ko"}
-                        onClick={() => selectUiLang("ko")}
-                      >
-                        한국어
-                      </button>
-                    </div>
+            {showSettings ? (
+              <div
+                className="settings-dropdown"
+                role="dialog"
+                aria-label={strings.settings}
+              >
+                <div className="settings-dropdown-section">
+                  <span className="settings-dropdown-label">
+                    {strings.uiLanguage}
+                  </span>
+                  <div className="segmented settings-lang-switch">
+                    <button
+                      type="button"
+                      className={
+                        uiLang === "en" ? "seg-btn seg-active" : "seg-btn"
+                      }
+                      aria-pressed={uiLang === "en"}
+                      onClick={() => selectUiLang("en")}
+                    >
+                      English
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        uiLang === "ko" ? "seg-btn seg-active" : "seg-btn"
+                      }
+                      aria-pressed={uiLang === "ko"}
+                      onClick={() => selectUiLang("ko")}
+                    >
+                      한국어
+                    </button>
                   </div>
                 </div>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
           </div>
         </div>
       </header>
@@ -430,10 +425,6 @@ export function App() {
         </main>
       )}
 
-      <footer className="app-footer no-print">
-        <span>© 2026 {strings.appName}</span>
-      </footer>
-
       {showInfo ? (
         <div
           className="modal-backdrop no-print"
@@ -446,82 +437,97 @@ export function App() {
             className="modal-card modal-licenses"
             onClick={(event) => event.stopPropagation()}
           >
-            <h2 id="info-title">{strings.infoTitle}</h2>
-            <p className="hint-text">© 2026 {strings.appName}</p>
-            <p className="hint-text">{strings.onDeviceNote}</p>
-
-            <div className="licenses-section">
-              <h3>{strings.licensesModelsHeading}</h3>
-              <ul className="licenses-list">
-                <li>
-                  <a
-                    href="https://huggingface.co/onnx-community/whisper-base"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Whisper (base / tiny)
-                  </a>
-                  <span>OpenAI · onnx-community — Apache-2.0</span>
-                </li>
-                <li>
-                  <a
-                    href="https://huggingface.co/Xenova/nllb-200-distilled-600M"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    NLLB-200 (distilled-600M)
-                  </a>
-                  <span>Meta AI · Xenova — CC-BY-NC-4.0</span>
-                </li>
-                <li>
-                  <a
-                    href="https://huggingface.co/onnx-community/Supertonic-TTS-2-ONNX"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Supertonic 2 TTS
-                  </a>
-                  <span>Supertone · onnx-community — OpenRAIL-M</span>
-                </li>
-              </ul>
-              <p className="hint-text">{strings.licensesNonCommercialNote}</p>
-            </div>
-
-            <div className="licenses-section">
-              <h3>{strings.licensesLibrariesHeading}</h3>
-              <ul className="licenses-list">
-                <li>
-                  <span>React &amp; React DOM</span>
-                  <span>Meta — MIT</span>
-                </li>
-                <li>
-                  <span>Transformers.js</span>
-                  <span>Hugging Face — Apache-2.0</span>
-                </li>
-                <li>
-                  <span>ONNX Runtime Web</span>
-                  <span>Microsoft — MIT</span>
-                </li>
-                <li>
-                  <span>uqr</span>
-                  <span>Anthony Fu — MIT</span>
-                </li>
-                <li>
-                  <span>Wrangler</span>
-                  <span>Cloudflare — MIT OR Apache-2.0</span>
-                </li>
-              </ul>
-              <p className="hint-text">{strings.licensesBrowserNote}</p>
-            </div>
-
-            <div className="modal-actions">
+            <div className="modal-header">
+              <h2 id="info-title">{strings.infoTitle}</h2>
               <button
                 type="button"
-                className="btn-primary"
+                className="icon-btn"
+                aria-label={strings.close}
                 onClick={() => setShowInfo(false)}
               >
-                {strings.close}
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
               </button>
+            </div>
+
+            <div className="modal-body">
+              <p className="hint-text">© 2026 {strings.appName}</p>
+              <p className="hint-text">{strings.onDeviceNote}</p>
+
+              <details className="licenses-section">
+                <summary>{strings.licensesModelsHeading}</summary>
+                <ul className="licenses-list">
+                  <li>
+                    <a
+                      href="https://huggingface.co/onnx-community/whisper-base"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Whisper (base / tiny)
+                    </a>
+                    <span>OpenAI · onnx-community — Apache-2.0</span>
+                  </li>
+                  <li>
+                    <a
+                      href="https://huggingface.co/Xenova/nllb-200-distilled-600M"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      NLLB-200 (distilled-600M)
+                    </a>
+                    <span>Meta AI · Xenova — CC-BY-NC-4.0</span>
+                  </li>
+                  <li>
+                    <a
+                      href="https://huggingface.co/onnx-community/Supertonic-TTS-2-ONNX"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Supertonic 2 TTS
+                    </a>
+                    <span>Supertone · onnx-community — OpenRAIL-M</span>
+                  </li>
+                </ul>
+                <p className="hint-text">{strings.licensesNonCommercialNote}</p>
+              </details>
+
+              <details className="licenses-section">
+                <summary>{strings.licensesLibrariesHeading}</summary>
+                <ul className="licenses-list">
+                  <li>
+                    <span>React &amp; React DOM</span>
+                    <span>Meta — MIT</span>
+                  </li>
+                  <li>
+                    <span>Transformers.js</span>
+                    <span>Hugging Face — Apache-2.0</span>
+                  </li>
+                  <li>
+                    <span>ONNX Runtime Web</span>
+                    <span>Microsoft — MIT</span>
+                  </li>
+                  <li>
+                    <span>uqr</span>
+                    <span>Anthony Fu — MIT</span>
+                  </li>
+                  <li>
+                    <span>Wrangler</span>
+                    <span>Cloudflare — MIT OR Apache-2.0</span>
+                  </li>
+                </ul>
+                <p className="hint-text">{strings.licensesBrowserNote}</p>
+              </details>
             </div>
           </div>
         </div>

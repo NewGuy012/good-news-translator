@@ -101,8 +101,8 @@ select {
   z-index: 20;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 12px 20px;
+  gap: 16px;
+  padding: 8px 20px;
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
@@ -128,36 +128,43 @@ select {
   letter-spacing: -0.01em;
 }
 
-.header-right {
+.header-nav {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
-.header-nav {
-  align-items: center;
-}
-
-.nav-btn {
+.header-nav button {
   min-height: 36px;
-  padding: 0 12px;
+  padding: 0 14px;
+  border-radius: 10px;
   font-size: 0.85rem;
+}
+
+.header-nav .btn-primary {
+  background: linear-gradient(135deg, var(--navy-700), var(--navy-800));
+  border-color: rgba(247, 213, 126, 0.45);
+}
+
+.header-nav .btn-secondary {
+  color: var(--text-muted);
 }
 
 .header-actions {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
 }
 
 .icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--text);
@@ -167,15 +174,21 @@ select {
 
 @media (max-width: 640px) {
   .top-bar {
-    padding: 10px 12px;
+    gap: 8px;
+    padding: 6px 12px;
   }
 
   .brand-name {
     display: none;
   }
 
-  .header-right {
-    gap: 8px;
+  .header-nav {
+    gap: 6px;
+  }
+
+  .header-nav button {
+    min-height: 34px;
+    padding: 0 12px;
   }
 
   .header-actions {
@@ -183,8 +196,8 @@ select {
   }
 
   .icon-btn {
-    width: 38px;
-    height: 38px;
+    width: 34px;
+    height: 34px;
   }
 }
 
@@ -856,16 +869,6 @@ input[type="range"] {
   margin-top: 6px;
 }
 
-.app-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 14px 16px 24px;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-
 .settings-menu {
   position: relative;
 }
@@ -912,39 +915,95 @@ input[type="range"] {
 .modal-licenses {
   max-width: 480px;
   max-height: 85dvh;
-  overflow-y: auto;
+  padding: 0;
+  overflow: hidden;
   text-align: left;
   align-items: stretch;
+  gap: 0;
 }
 
-.modal-licenses h2 {
-  text-align: center;
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-header h2 {
+  font-size: 1.15rem;
+}
+
+.modal-header .icon-btn {
+  flex-shrink: 0;
+}
+
+.modal-body {
+  overflow-y: auto;
+  padding: 16px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .licenses-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
 }
 
-.licenses-section h3 {
-  margin: 0;
+.licenses-section summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
   font-size: 0.88rem;
+  font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--text-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.licenses-section summary::-webkit-details-marker {
+  display: none;
+}
+
+.licenses-section summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-right: 1.8px solid currentColor;
+  border-bottom: 1.8px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 120ms ease;
+  flex-shrink: 0;
+}
+
+.licenses-section[open] summary::after {
+  transform: rotate(-135deg) translateY(-1px);
+}
+
+.licenses-section summary:hover {
+  color: var(--text);
 }
 
 .licenses-list {
   list-style: none;
-  margin: 0;
+  margin: 10px 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
   font-size: 0.88rem;
+}
+
+.licenses-section .hint-text {
+  margin-top: 10px;
 }
 
 .licenses-list li {

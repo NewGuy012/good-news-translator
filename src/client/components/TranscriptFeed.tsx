@@ -47,14 +47,22 @@ export function TranscriptFeed({
   fontScale,
   strings,
 }: TranscriptFeedProps) {
-  const endRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stickBottomRef = useRef(true);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!stickBottomRef.current) return;
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (
+      segments.length === 0 &&
+      !interim?.translatedText &&
+      !interim?.sourceText
+    ) {
+      return;
+    }
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [segments.length, interim?.translatedText, interim?.sourceText]);
 
   function handleScroll(): void {
@@ -168,7 +176,6 @@ export function TranscriptFeed({
             ) : null}
           </article>
         ) : null}
-        <div ref={endRef} />
       </div>
     </section>
   );
