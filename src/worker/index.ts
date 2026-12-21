@@ -5,6 +5,11 @@ import {
   normalizeRoomId,
   timingSafeEqual,
 } from "../shared/protocol.ts";
+import {
+  handleAiConfig,
+  handleAiTranscribe,
+  handleAiTranslate,
+} from "./ai-proxy.ts";
 import { TranslationRoom, type WorkerEnv } from "./room.ts";
 
 export { TranslationRoom };
@@ -12,10 +17,10 @@ export { TranslationRoom };
 const MAX_CLAIM_BODY_BYTES = 4_096;
 const textDecoder = new TextDecoder();
 
-async function readBoundedBody(
+export async function readBoundedBytes(
   request: Request,
   maxBytes: number,
-): Promise<string | null> {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     const declared = Number(contentLength);
@@ -23,7 +28,7 @@ async function readBoundedBody(
       return null;
     }
   }
-  if (!request.body) return "";
+  if (!request.body) return new Uint8Array(0);
 
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -49,7 +54,15 @@ async function readBoundedBody(
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return textDecoder.decode(merged);
+  return merged;
+}
+
+export async function readBoundedBody(
+  request: Request,
+  maxBytes: number,
+): Promise<string | null> {
+  const bytes = await readBoundedBytes(request, maxBytes);
+  return bytes === null ? null : textDecoder.decode(bytes);
 }
 
 async function handleCreateRoom(
@@ -128,6 +141,18 @@ export default {
 
     if (url.pathname === "/api/rooms" && request.method === "POST") {
       return handleCreateRoom(request, env);
+    }
+
+    if (url.pathname === "/api/ai/config" && request.method === "GET") {
+      return handleAiConfig(env);
+    }
+
+    if (url.pathname === "/api/ai/transcribe" && request.method === "POST") {
+      return handleAiTranscribe(request, env);
+    }
+
+    if (url.pathname === "/api/ai/translate" && request.method === "POST") {
+      return handleAiTranslate(request, env);
     }
 
     if (url.pathname.startsWith("/ws/")) {

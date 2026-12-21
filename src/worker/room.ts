@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   MAX_SEGMENTS,
+  PING_FRAME,
+  PONG_FRAME,
   ROOM_TTL_MS,
   WS_PROTOCOL,
   type Lang,
@@ -21,9 +23,14 @@ import {
 
 export interface WorkerEnv extends Env {
   HOST_PASSCODE?: string;
+  CLOUD_AI_API_KEY?: string;
+  CLOUD_AI_BASE_URL?: string;
+  CLOUD_AI_STT_MODEL?: string;
+  CLOUD_AI_TRANSLATE_MODEL?: string;
 }
 
 const AUTH_PROTOCOL_PREFIX = "auth.";
+const ALARM_THROTTLE_MS = 5 * 60 * 1_000;
 
 interface MetaRow {
   [key: string]: SqlStorageValue;
@@ -65,8 +72,14 @@ function wantsProtocol(header: string | null): boolean {
 }
 
 export class TranslationRoom extends DurableObject<WorkerEnv> {
+  private lastAlarmAt = 0;
+
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
+    // Reply to keepalive pings at the edge without waking the DO from hibernation.
+    this.ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair(PING_FRAME, PONG_FRAME),
+    );
     void this.ctx.blockConcurrencyWhile(() => {
       this.ctx.storage.sql.exec(`
 				CREATE TABLE IF NOT EXISTS meta (
@@ -127,21 +140,25 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     );
   }
 
+  private toSegment(row: SegmentRow): TranscriptSegment {
+    return {
+      id: row.id,
+      seq: row.seq,
+      srcLang: row.src_lang as Lang,
+      tgtLang: row.tgt_lang as Lang,
+      sourceText: row.source_text,
+      translatedText: row.translated_text,
+      ts: row.ts,
+    };
+  }
+
   private readSegments(): TranscriptSegment[] {
     return this.ctx.storage.sql
       .exec<SegmentRow>(
         "SELECT seq, id, src_lang, tgt_lang, source_text, translated_text, ts FROM segments ORDER BY seq ASC",
       )
       .toArray()
-      .map((row) => ({
-        id: row.id,
-        seq: row.seq,
-        srcLang: row.src_lang as Lang,
-        tgtLang: row.tgt_lang as Lang,
-        sourceText: row.source_text,
-        translatedText: row.translated_text,
-        ts: row.ts,
-      }));
+      .map((row) => this.toSegment(row));
   }
 
   private resetStorage(meta: RoomMeta): void {
@@ -165,7 +182,15 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
   }
 
-  private async scheduleCleanup(fromMs: number): Promise<void> {
+  private async scheduleCleanup(fromMs: number, force = false): Promise<void> {
+    if (
+      !force &&
+      this.lastAlarmAt > 0 &&
+      fromMs - this.lastAlarmAt < ALARM_THROTTLE_MS
+    ) {
+      return;
+    }
+    this.lastAlarmAt = fromMs;
     await this.ctx.storage.setAlarm(fromMs + ROOM_TTL_MS);
   }
 
@@ -246,12 +271,33 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       } else {
         this.writeMeta(result.meta);
       }
-      await this.scheduleCleanup(now);
+      await this.scheduleCleanup(now, true);
       return Response.json({
         ok: true,
         roomId: result.meta.roomId,
         live: result.meta.live,
       });
+    }
+
+    if (request.method === "POST" && url.pathname === "/verify-host") {
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return Response.json({ error: "Invalid JSON body." }, { status: 400 });
+      }
+      const tokenHash =
+        typeof body === "object" && body !== null && "tokenHash" in body
+          ? (body as Record<string, unknown>).tokenHash
+          : null;
+      const meta = this.ensureFresh(roomId, now);
+      if (!isHexHash(tokenHash) || !verifyHostToken(meta, tokenHash)) {
+        return Response.json(
+          { error: "Invalid or expired host credentials." },
+          { status: 403 },
+        );
+      }
+      return Response.json({ ok: true });
     }
 
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
@@ -380,14 +426,24 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 
     if (msg.type === "end") {
       this.writeMeta({ ...meta, live: false, lastActivityAt: now });
-      await this.scheduleCleanup(now);
+      await this.scheduleCleanup(now, true);
       this.broadcast({ type: "status", live: false });
       return;
     }
 
-    const existingSegments = this.readSegments();
+    const existingRow = this.ctx.storage.sql
+      .exec<SegmentRow>(
+        "SELECT seq, id, src_lang, tgt_lang, source_text, translated_text, ts FROM segments WHERE id = ?",
+        msg.id,
+      )
+      .toArray()[0];
     const wasLive = meta.live;
-    const updated = appendSegment(meta, existingSegments, msg, now);
+    const updated = appendSegment(
+      meta,
+      existingRow ? [this.toSegment(existingRow)] : [],
+      msg,
+      now,
+    );
     this.writeMeta(updated.meta);
 
     if (!updated.duplicate) {
@@ -403,10 +459,8 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         updated.segment.ts,
       );
       this.ctx.storage.sql.exec(
-        `DELETE FROM segments WHERE seq NOT IN (
-					SELECT seq FROM segments ORDER BY seq DESC LIMIT ?
-				)`,
-        MAX_SEGMENTS,
+        "DELETE FROM segments WHERE seq <= ?",
+        updated.segment.seq - MAX_SEGMENTS,
       );
     }
     await this.scheduleCleanup(now);
@@ -447,7 +501,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       return;
     }
     if (meta.hostTokenHash !== null) {
-      await this.scheduleCleanup(Math.max(meta.lastActivityAt, now));
+      await this.scheduleCleanup(Math.max(meta.lastActivityAt, now), true);
     }
   }
 }
