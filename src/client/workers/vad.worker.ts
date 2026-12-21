@@ -7,6 +7,7 @@ env.useBrowserCache = true;
 
 const SILERO_VAD_MODEL_ID = "onnx-community/silero-vad";
 const SAMPLE_RATE = 16_000;
+const CONTEXT_SAMPLES = 64;
 const STATE_SIZE = 2 * 1 * 128;
 
 export type VadRequest =
@@ -31,9 +32,11 @@ const srTensor = new Tensor(
 let model: SileroModel | null = null;
 let loadPromise: Promise<SileroModel> | null = null;
 let state = new Tensor("float32", new Float32Array(STATE_SIZE), [2, 1, 128]);
+let context = new Float32Array(CONTEXT_SAMPLES);
 
 function resetState(): void {
   state = new Tensor("float32", new Float32Array(STATE_SIZE), [2, 1, 128]);
+  context = new Float32Array(CONTEXT_SAMPLES);
 }
 
 function ensureModel(): Promise<SileroModel> {
@@ -90,7 +93,22 @@ async function handleMessage(req: VadRequest): Promise<void> {
       return;
     }
 
-    const input = new Tensor("float32", req.samples, [1, req.samples.length]);
+    // Silero VAD v5 expects 64 rolling left-context samples prepended to each 512-sample frame.
+    const frame = req.samples;
+    const windowSamples = new Float32Array(CONTEXT_SAMPLES + frame.length);
+    windowSamples.set(context, 0);
+    windowSamples.set(frame, CONTEXT_SAMPLES);
+    if (frame.length >= CONTEXT_SAMPLES) {
+      context.set(frame.subarray(frame.length - CONTEXT_SAMPLES));
+    } else {
+      context.copyWithin(0, frame.length);
+      context.set(frame, CONTEXT_SAMPLES - frame.length);
+    }
+
+    const input = new Tensor("float32", windowSamples, [
+      1,
+      windowSamples.length,
+    ]);
     const outputs = (await vad({ input, state, sr: srTensor })) as {
       output: Tensor;
       stateN?: Tensor;
