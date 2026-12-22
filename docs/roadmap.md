@@ -97,6 +97,14 @@ Browser mode is constrained by Chromium/WebGPU buffer limits and first-load down
 
 - **Not worth moving to Browser WebGPU:** `onnx-community/whisper-large-v3-ONNX` (~1.88 GB) uses a 32-layer decoder that is ~2× slower per token than Turbo's 4-layer decoder in WebGPU, hurting live caption responsiveness for a minor KO CER gain (`0.88%` vs `1.33%`).
 
+### Verified WebGPU Speed Signal: Cohere Transcribe (`cohere_asr` → `cohere_asr_v2`)
+
+Direct Microsoft Edge WebGPU benchmarking (`bun run eval-stt-webgpu`, Apple M5 Pro, `shader-f16=true`, 64-clip `fast` suite) confirmed that the Conformer-based Cohere ASR architecture runs **3.4× faster** than Whisper Large v3 Turbo in the browser:
+
+- **`onnx-community/cohere-transcribe-03-2026-ONNX` (`q4f16`, v1 weights, ~1.54 GB):** **209 ms mean** (`183 ms` p50, `354 ms` p95, `27.6×` RTF) vs. **686 ms mean** (`881 ms` p95, `8.4×` RTF) for tuned `whisper-large-v3-turbo` (`fp16`+`q4f16`) — plus **`0.00%`** noisy EN WER and **`3.08%`** real EN WER.
+- **Why v1 stayed out of production:** Its older Korean weights trailed Whisper Turbo (`5.56%` vs `2.78%` sermon KO, `7.84%/10.13%` vs `3.27%/8.86%` moderate/harsh KO, `1.84%` vs `0.00%` real KO).
+- **Migration trigger (`@huggingface/transformers@4.4.0` stable):** Once `4.4.0` graduates from `4.4.0-next.1` with `cohere_asr_v2` support, benchmark `onnx-community/cohere-transcribe-2.0-nano-ONNX` (~371 MB, 4× smaller download) and `onnx-community/cohere-transcribe-2.0-ONNX` (~1.61 GB, `0.00%` harsh/organ KO locally) with `bun run eval-stt-webgpu --profile full` (remembering to pass `max_new_tokens: 256` to avoid the short default generation cap) and switch the Browser WebGPU default if v2 matches its local Korean accuracy inside that ~100–250 ms latency envelope. Note that Cohere ignores Whisper-style `prompt` biasing, so keep Whisper available if custom-name prompting is needed.
+
 ## 6. Optional Future Work: Custom LoRA Fine-Tuning (`Qwen3-4B`)
 
 _Deferred for now — revisit only if 8–16 GB laptops or Browser WebGPU need closer-to-`Gemma 4` accuracy._
