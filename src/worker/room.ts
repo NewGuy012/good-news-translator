@@ -41,6 +41,7 @@ interface MetaRow {
   host_token_hash: string | null;
   live: number;
   next_seq: number;
+  created_at: number;
   last_activity_at: number;
 }
 
@@ -91,6 +92,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 					host_token_hash TEXT,
 					live INTEGER NOT NULL DEFAULT 0,
 					next_seq INTEGER NOT NULL DEFAULT 1,
+					created_at INTEGER NOT NULL DEFAULT 0,
 					last_activity_at INTEGER NOT NULL DEFAULT 0
 				);
 				CREATE TABLE IF NOT EXISTS segments (
@@ -103,6 +105,14 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 					ts INTEGER NOT NULL
 				);
 			`);
+      const metaCols = this.ctx.storage.sql
+        .exec<{ name: string }>("PRAGMA table_info(meta)")
+        .toArray();
+      if (!metaCols.some((col) => col.name === "created_at")) {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE meta ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
+        );
+      }
       return Promise.resolve();
     });
   }
@@ -110,7 +120,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
   private readMeta(fallbackRoomId = ""): RoomMeta {
     const row = this.ctx.storage.sql
       .exec<MetaRow>(
-        "SELECT room_id, host_token_hash, live, next_seq, last_activity_at FROM meta WHERE id = 1",
+        "SELECT room_id, host_token_hash, live, next_seq, created_at, last_activity_at FROM meta WHERE id = 1",
       )
       .toArray()[0];
     if (!row) {
@@ -121,24 +131,27 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       hostTokenHash: row.host_token_hash,
       live: row.live === 1,
       nextSeq: row.next_seq,
+      createdAt: row.created_at || row.last_activity_at,
       lastActivityAt: row.last_activity_at,
     };
   }
 
   private writeMeta(meta: RoomMeta): void {
     this.ctx.storage.sql.exec(
-      `INSERT INTO meta (id, room_id, host_token_hash, live, next_seq, last_activity_at)
-			 VALUES (1, ?, ?, ?, ?, ?)
+      `INSERT INTO meta (id, room_id, host_token_hash, live, next_seq, created_at, last_activity_at)
+			 VALUES (1, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET
 			   room_id = excluded.room_id,
 			   host_token_hash = excluded.host_token_hash,
 			   live = excluded.live,
 			   next_seq = excluded.next_seq,
+			   created_at = excluded.created_at,
 			   last_activity_at = excluded.last_activity_at`,
       meta.roomId,
       meta.hostTokenHash,
       meta.live ? 1 : 0,
       meta.nextSeq,
+      meta.createdAt,
       meta.lastActivityAt,
     );
   }
@@ -264,6 +277,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         live: hosted && meta.live,
         listenerCount: this.countListeners(),
         segmentCount,
+        createdAt: hosted ? meta.createdAt : 0,
         lastActivityAt: hosted ? meta.lastActivityAt : 0,
         isHost: verifyHostToken(meta, isHexHash(tokenHash) ? tokenHash : null),
       };

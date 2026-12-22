@@ -45,7 +45,7 @@ function DownloadIcon() {
   );
 }
 
-function DropdownArrowIcon() {
+function DropdownArrowIcon({ up }: { up?: boolean }) {
   return (
     <svg
       width="12"
@@ -58,7 +58,7 @@ function DropdownArrowIcon() {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="m6 9 6 6 6-6" />
+      <path d={up ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6"} />
     </svg>
   );
 }
@@ -194,7 +194,7 @@ export function TranscriptExportMenu({
         onClick={() => setOpen((prev) => !prev)}
       >
         <DownloadIcon />
-        <DropdownArrowIcon />
+        <DropdownArrowIcon up={menuClassName === "popover-menu-up"} />
       </button>
       {open ? (
         <div

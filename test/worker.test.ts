@@ -561,6 +561,7 @@ describe("TranslationRoom Durable Object", () => {
       live: false,
       listenerCount: 0,
       segmentCount: 0,
+      createdAt: 0,
       lastActivityAt: 0,
       isHost: false,
     });
@@ -607,6 +608,7 @@ describe("TranslationRoom Durable Object", () => {
       segmentCount: 1,
       isHost: true,
     });
+    expect((hostStatus as { createdAt: number }).createdAt).toBeGreaterThan(0);
 
     const otherStatus: unknown = await (
       await room.fetch(

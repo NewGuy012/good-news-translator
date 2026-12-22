@@ -82,6 +82,7 @@ export interface RoomStatus {
   live: boolean;
   listenerCount: number;
   segmentCount: number;
+  createdAt: number;
   lastActivityAt: number;
   isHost: boolean;
 }

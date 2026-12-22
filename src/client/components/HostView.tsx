@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { cleanTranscriptText, parseCustomGlossary } from "../../shared/ai.ts";
+import {
+  BIBLE_BOOKS_GLOSSARY,
+  cleanTranscriptText,
+  parseGlossaryEntries,
+} from "../../shared/ai.ts";
 import { parseAudioFrame } from "../../shared/audio-codec.ts";
 import {
   DEFAULT_DIRECTION,
@@ -246,13 +250,18 @@ export function HostView({
 
   const [showQr, setShowQr] = useState(false);
   const [activeNav, setActiveNav] = useState<HostNavSection>("rooms");
+  const [navExpanded, setNavExpanded] = useState(false);
+  const [activeRoomsOpen, setActiveRoomsOpen] = useState(true);
+  const [roomSort, setRoomSort] = useState<
+    "name" | "created-desc" | "created-asc"
+  >("name");
   const [editingGlossary, setEditingGlossary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
     {},
   );
   const [loadingRooms, setLoadingRooms] = useState(false);
-  const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
+  const [deletingRoomIds, setDeletingRoomIds] = useState<readonly string[]>([]);
 
   const roomClientRef = useRef<RoomClient | null>(null);
   const vadRef = useRef<VadAudioCapture | null>(null);
@@ -267,7 +276,7 @@ export function HostView({
   const micGenRef = useRef(0);
   const sessionGenRef = useRef(0);
   const roomRefreshGenRef = useRef(0);
-  const deletingRoomRef = useRef<string | null>(null);
+  const deletingRoomIdsRef = useRef<Set<string>>(new Set());
   const roomInputRef = useRef<HTMLInputElement | null>(null);
   const passcodeInputRef = useRef<HTMLInputElement | null>(null);
   const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -586,7 +595,7 @@ export function HostView({
         clearStoredToken(authSession.roomId);
         setAuthSession(null);
         onShowSetupChangeRef.current(true);
-        if (reason && deletingRoomRef.current !== authSession.roomId) {
+        if (reason && !deletingRoomIdsRef.current.has(authSession.roomId)) {
           setError(reason);
         }
         void refreshRoomStatusesRef.current([authSession.roomId]);
@@ -1105,6 +1114,7 @@ export function HostView({
       const { roomId: claimedRoomId, tokenHash } = data;
       saveStoredToken(claimedRoomId, tokenHash);
       enterSession(claimedRoomId, tokenHash);
+      const now = Date.now();
       setRoomStatuses((prev) => ({
         ...prev,
         [claimedRoomId]: {
@@ -1113,7 +1123,10 @@ export function HostView({
           live: prev[claimedRoomId]?.live ?? false,
           listenerCount: prev[claimedRoomId]?.listenerCount ?? 0,
           segmentCount: prev[claimedRoomId]?.segmentCount ?? 0,
-          lastActivityAt: Date.now(),
+          createdAt: prev[claimedRoomId]?.hosted
+            ? prev[claimedRoomId].createdAt
+            : now,
+          lastActivityAt: now,
           isHost: true,
         },
       }));
@@ -1144,8 +1157,9 @@ export function HostView({
     passcodeInputRef.current?.focus();
   }
 
-  async function handleDeleteRoom(targetRoomId: string): Promise<void> {
-    if (deletingRoomId) return;
+  async function deleteRoomRequest(
+    targetRoomId: string,
+  ): Promise<string | null> {
     const storedToken =
       authSession?.roomId === targetRoomId
         ? authSession.tokenHash
@@ -1156,10 +1170,6 @@ export function HostView({
         targetRoomId,
         passcode.trim() || DEFAULT_HOST_PASSCODE,
       ));
-    if (!window.confirm(strings.confirmDeleteRoom(targetRoomId))) return;
-    setError(null);
-    setDeletingRoomId(targetRoomId);
-    deletingRoomRef.current = targetRoomId;
     try {
       const res = await fetch(
         `/api/rooms/${encodeURIComponent(targetRoomId)}`,
@@ -1189,11 +1199,12 @@ export function HostView({
             live: false,
             listenerCount: 0,
             segmentCount: 0,
+            createdAt: 0,
             lastActivityAt: 0,
             isHost: false,
           },
         }));
-        return;
+        return null;
       }
       let message: string | undefined;
       try {
@@ -1202,13 +1213,49 @@ export function HostView({
       } catch {
         // Ignore non-JSON error bodies.
       }
-      setError(message ?? strings.passcodeMismatch);
       void refreshRoomStatuses([targetRoomId]);
+      return message ?? strings.passcodeMismatch;
     } catch {
-      setError(strings.passcodeMismatch);
+      return strings.passcodeMismatch;
+    }
+  }
+
+  async function handleDeleteRoom(targetRoomId: string): Promise<void> {
+    if (deletingRoomIdsRef.current.size > 0) return;
+    if (!window.confirm(strings.confirmDeleteRoom(targetRoomId))) return;
+    setError(null);
+    deletingRoomIdsRef.current = new Set([targetRoomId]);
+    setDeletingRoomIds([targetRoomId]);
+    try {
+      const err = await deleteRoomRequest(targetRoomId);
+      if (err) setError(err);
     } finally {
-      deletingRoomRef.current = null;
-      setDeletingRoomId(null);
+      deletingRoomIdsRef.current = new Set();
+      setDeletingRoomIds([]);
+    }
+  }
+
+  async function handleDeleteAllRooms(
+    targetRoomIds: readonly string[],
+  ): Promise<void> {
+    if (deletingRoomIdsRef.current.size > 0 || targetRoomIds.length === 0) {
+      return;
+    }
+    if (!window.confirm(strings.confirmDeleteAllRooms(targetRoomIds.length))) {
+      return;
+    }
+    setError(null);
+    deletingRoomIdsRef.current = new Set(targetRoomIds);
+    setDeletingRoomIds(targetRoomIds);
+    try {
+      const results = await Promise.all(
+        targetRoomIds.map((roomId) => deleteRoomRequest(roomId)),
+      );
+      const firstError = results.find((err) => err !== null);
+      if (firstError) setError(firstError);
+    } finally {
+      deletingRoomIdsRef.current = new Set();
+      setDeletingRoomIds([]);
     }
   }
 
@@ -1829,7 +1876,42 @@ export function HostView({
     </section>
   );
 
-  const glossaryEntries = parseCustomGlossary(aiSettings.glossary);
+  const mergedGlossary = parseGlossaryEntries(
+    aiSettings.glossary,
+    dirSrc,
+    dirTgt,
+  );
+  const swapBuiltIn = dirSrc === "en" && dirTgt === "ko";
+  const customWithTarget = new Set(
+    mergedGlossary
+      .filter((entry) => entry.isCustom && entry.target.length > 0)
+      .map((entry) => entry.source.toLowerCase()),
+  );
+  const bibleBookRows = BIBLE_BOOKS_GLOSSARY.map(([ko, en]) => ({
+    source: swapBuiltIn ? en : ko,
+    target: swapBuiltIn ? ko : en,
+    isCustom: false,
+  })).filter((entry) => !customWithTarget.has(entry.source.toLowerCase()));
+  const bibleBookKeys = new Set(
+    bibleBookRows.map((entry) => entry.source.toLowerCase()),
+  );
+  const coreKeys = new Set(
+    mergedGlossary
+      .filter((entry) => !entry.isCustom)
+      .map((entry) => entry.source.toLowerCase()),
+  );
+  const glossaryEntries = [
+    ...mergedGlossary.filter(
+      (entry) =>
+        entry.isCustom &&
+        (entry.target.length > 0 ||
+          !bibleBookKeys.has(entry.source.toLowerCase())),
+    ),
+    ...mergedGlossary.filter((entry) => !entry.isCustom),
+    ...bibleBookRows.filter(
+      (entry) => !coreKeys.has(entry.source.toLowerCase()),
+    ),
+  ];
   const glossaryFields = (
     <section className="sheet-group">
       <div className="field-row">
@@ -1890,20 +1972,17 @@ export function HostView({
                 </tr>
               </thead>
               <tbody>
-                {glossaryEntries.length > 0 ? (
-                  glossaryEntries.map((entry) => (
-                    <tr key={entry.source.toLowerCase()}>
-                      <td>{entry.source}</td>
-                      <td>{entry.target || "—"}</td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={2} className="glossary-table-empty">
-                      {strings.glossaryEmpty}
-                    </td>
+                {glossaryEntries.map((entry) => (
+                  <tr
+                    key={entry.source.toLowerCase()}
+                    className={
+                      entry.isCustom ? undefined : "glossary-row-builtin"
+                    }
+                  >
+                    <td>{entry.source}</td>
+                    <td>{entry.target || "—"}</td>
                   </tr>
-                )}
+                ))}
               </tbody>
             </table>
           </div>
@@ -1926,13 +2005,32 @@ export function HostView({
           }
         : room,
     )
-    .sort((a, b) => a.roomId.localeCompare(b.roomId));
+    .sort((a, b) => {
+      if (roomSort === "created-desc") {
+        return b.createdAt - a.createdAt || a.roomId.localeCompare(b.roomId);
+      }
+      if (roomSort === "created-asc") {
+        return a.createdAt - b.createdAt || a.roomId.localeCompare(b.roomId);
+      }
+      return a.roomId.localeCompare(b.roomId);
+    });
+
+  const deletableRoomIds = hostedRooms
+    .filter((room) => room.isHost)
+    .map((room) => room.roomId);
 
   const showingStudio = activeNav === "rooms" && live && !showSetup;
   const showingSetup = activeNav === "rooms" && !showingStudio;
 
   const navRail = (
-    <nav className="host-rail no-print" aria-label={strings.hostConsoleTitle}>
+    <nav
+      className={
+        navExpanded
+          ? "host-rail host-rail-expanded no-print"
+          : "host-rail no-print"
+      }
+      aria-label={strings.hostConsoleTitle}
+    >
       {HOST_NAV_SECTIONS.map((section) => {
         const active = activeNav === section;
         const label =
@@ -1952,7 +2050,7 @@ export function HostView({
             }
             aria-pressed={active}
             aria-label={label}
-            title={label}
+            title={navExpanded ? undefined : label}
             onClick={() => setActiveNav(section)}
           >
             {section === "rooms" ? (
@@ -2023,9 +2121,36 @@ export function HostView({
                 <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
               </svg>
             )}
+            {navExpanded ? (
+              <span className="host-rail-label">{label}</span>
+            ) : null}
           </button>
         );
       })}
+      <button
+        type="button"
+        className="host-rail-btn host-rail-toggle"
+        aria-expanded={navExpanded}
+        aria-label={navExpanded ? strings.collapseNav : strings.expandNav}
+        title={navExpanded ? strings.collapseNav : strings.expandNav}
+        onClick={() => setNavExpanded((prev) => !prev)}
+      >
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <path d="M9 3v18" />
+          <path d={navExpanded ? "m16 15-3-3 3-3" : "m14 9 3 3-3 3"} />
+        </svg>
+      </button>
     </nav>
   );
 
@@ -2069,7 +2194,7 @@ export function HostView({
             <button
               type="button"
               className="sidebar-room-trigger"
-              disabled={deletingRoomId === room.roomId}
+              disabled={deletingRoomIds.includes(room.roomId)}
               aria-current={isSelected ? "true" : undefined}
               onClick={() => handleRejoinRoom(room)}
             >
@@ -2130,7 +2255,7 @@ export function HostView({
                 className="icon-btn sidebar-room-delete"
                 aria-label={`${strings.deleteShort} /${room.roomId}`}
                 title={strings.deleteShort}
-                disabled={deletingRoomId === room.roomId}
+                disabled={deletingRoomIds.includes(room.roomId)}
                 onClick={(event) => {
                   event.stopPropagation();
                   void handleDeleteRoom(room.roomId);
@@ -2266,37 +2391,102 @@ export function HostView({
           </div>
         </details>
 
-        <details open className="sidebar-section">
-          <summary className="sidebar-section-summary">
-            <svg
-              className="sidebar-section-chevron"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+        <div className="sidebar-section">
+          <div className="sidebar-section-header">
+            <button
+              type="button"
+              className="sidebar-section-summary"
+              aria-expanded={activeRoomsOpen}
+              aria-controls="sidebar-active-rooms-body"
+              onClick={() => setActiveRoomsOpen((open) => !open)}
             >
-              <path d="m9 18 6-6-6-6" />
-            </svg>
-            <span>{strings.hostedRoomsTitle}</span>
-            {hostedRooms.length > 0 ? (
-              <span className="sidebar-count">{hostedRooms.length}</span>
+              <svg
+                className="sidebar-section-chevron"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+              <span>{strings.hostedRoomsTitle}</span>
+              {hostedRooms.length > 0 ? (
+                <span className="sidebar-count">{hostedRooms.length}</span>
+              ) : null}
+            </button>
+            {deletableRoomIds.length > 0 ? (
+              <button
+                type="button"
+                className="icon-btn sidebar-delete-all"
+                aria-label={strings.deleteAllRooms}
+                title={strings.deleteAllRooms}
+                disabled={deletingRoomIds.length > 0}
+                onClick={() => void handleDeleteAllRooms(deletableRoomIds)}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 6h18" />
+                  <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                </svg>
+              </button>
             ) : null}
-          </summary>
-          <div className="sidebar-section-body">
-            {hostedRooms.length > 0 ? (
-              hostedRoomsList
-            ) : (
-              <p className="hint-text lobby-empty-state">
-                {strings.noActiveRooms}
-              </p>
-            )}
           </div>
-        </details>
+          {activeRoomsOpen ? (
+            <div
+              id="sidebar-active-rooms-body"
+              className="sidebar-section-body"
+            >
+              {hostedRooms.length > 1 ? (
+                <div className="sidebar-sort-row">
+                  <label htmlFor="sidebar-room-sort">
+                    {strings.sortRoomsLabel}
+                  </label>
+                  <select
+                    id="sidebar-room-sort"
+                    className="sidebar-sort-select"
+                    value={roomSort}
+                    onChange={(event) =>
+                      setRoomSort(
+                        event.target.value as
+                          "name" | "created-desc" | "created-asc",
+                      )
+                    }
+                  >
+                    <option value="name">{strings.sortRoomsName}</option>
+                    <option value="created-desc">
+                      {strings.sortRoomsNewest}
+                    </option>
+                    <option value="created-asc">
+                      {strings.sortRoomsOldest}
+                    </option>
+                  </select>
+                </div>
+              ) : null}
+              {hostedRooms.length > 0 ? (
+                hostedRoomsList
+              ) : (
+                <p className="hint-text lobby-empty-state">
+                  {strings.noActiveRooms}
+                </p>
+              )}
+            </div>
+          ) : null}
+        </div>
       </div>
     </aside>
   );
@@ -2625,7 +2815,9 @@ export function HostView({
                     type="submit"
                     className="btn-primary host-start-btn"
                     disabled={
-                      claiming || deletingRoomId === normalizedRoomInput
+                      claiming ||
+                      (normalizedRoomInput !== null &&
+                        deletingRoomIds.includes(normalizedRoomInput))
                     }
                   >
                     {isSelectedHostedOther ||

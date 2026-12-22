@@ -38,6 +38,8 @@ export interface Strings {
   ttsBroadcastShort: string;
   ttsDeviceShort: string;
   ttsBroadcastHint: string;
+  ttsDeviceHint: string;
+  ttsPlaybackHint: string;
   ttsVoice: string;
   ttsSpeed: string;
   preparingModels: string;
@@ -59,16 +61,24 @@ export interface Strings {
   hostConsoleTitle: string;
   hostSetupBackLabel: string;
   navRooms: string;
+  expandNav: string;
+  collapseNav: string;
   hostPresetsTitle: string;
   newRoom: string;
   hostRoomDetailsTitle: string;
   hostedRoomsTitle: string;
+  sortRoomsLabel: string;
+  sortRoomsName: string;
+  sortRoomsNewest: string;
+  sortRoomsOldest: string;
   noActiveRooms: string;
   refreshRooms: string;
   rejoinRoom: string;
   rejoinRoomButton: string;
   deleteShort: string;
+  deleteAllRooms: string;
   confirmDeleteRoom: (roomId: string) => string;
+  confirmDeleteAllRooms: (count: number) => string;
   roomPasscodeRequired: string;
   roomUnlocked: string;
   roomCurrent: string;
@@ -85,7 +95,8 @@ export interface Strings {
   confirmEndService: string;
   confirmClearTranscript: string;
   displaySectionTitle: string;
-  voiceSectionTitle: string;
+  liveVoiceSectionTitle: string;
+  playbackVoiceSectionTitle: string;
   readingModeLabel: string;
   textSizeLabel: string;
   decreaseTextSize: string;
@@ -145,7 +156,6 @@ export interface Strings {
   glossaryColTranslation: string;
   glossaryEditText: string;
   glossaryViewTable: string;
-  glossaryEmpty: string;
   fallbackNotice: (
     stage: "stt" | "translate" | "tts",
     reason: string,
@@ -227,6 +237,10 @@ const EN: Strings = {
   ttsDeviceShort: "Device Voice",
   ttsBroadcastHint:
     "Natural neural voice streamed from the AV booth — no download needed on your phone.",
+  ttsDeviceHint:
+    "Uses your phone's built-in voice selected below — no audio streamed from the AV booth.",
+  ttsPlaybackHint:
+    "Used when replaying past lines on your phone. Also used for live audio when Device Voice is selected.",
   ttsVoice: "Voice",
   ttsSpeed: "Speed",
   preparingModels: "Preparing models…",
@@ -246,20 +260,29 @@ const EN: Strings = {
   stopReplaySegment: "Stop replay",
   noTranscriptYet: "Translated lines will appear here as they are spoken.",
   transcriptTitle: "Transcript",
-  hostConsoleTitle: "AV Booth",
+  hostConsoleTitle: "Host",
   hostSetupBackLabel: "Back to rooms",
   navRooms: "Rooms",
+  expandNav: "Expand navigation",
+  collapseNav: "Collapse navigation",
   hostPresetsTitle: "Presets",
   newRoom: "New room",
   hostRoomDetailsTitle: "Room Details",
   hostedRoomsTitle: "Active Rooms",
+  sortRoomsLabel: "Sort",
+  sortRoomsName: "Name",
+  sortRoomsNewest: "Newest created",
+  sortRoomsOldest: "Oldest created",
   noActiveRooms: "No active rooms.",
   refreshRooms: "Refresh",
   rejoinRoom: "Rejoin",
   rejoinRoomButton: "Rejoin Room",
   deleteShort: "Delete",
+  deleteAllRooms: "Delete all rooms",
   confirmDeleteRoom: (roomId) =>
     `Delete room /${roomId}? Listeners will be cleared and this room ID will be freed.`,
+  confirmDeleteAllRooms: (count) =>
+    `Delete all ${count} unlocked room${count === 1 ? "" : "s"}? Listeners will be cleared and their room IDs will be freed.`,
   roomPasscodeRequired: "Passcode required",
   roomUnlocked: "Unlocked",
   roomCurrent: "Current",
@@ -277,7 +300,8 @@ const EN: Strings = {
   confirmEndService: "End the live service and turn off the microphone?",
   confirmClearTranscript: "Clear all transcript lines for this room?",
   displaySectionTitle: "Display",
-  voiceSectionTitle: "Voice",
+  liveVoiceSectionTitle: "Live Voice",
+  playbackVoiceSectionTitle: "Playback Voice",
   readingModeLabel: "Reading mode",
   textSizeLabel: "Text size",
   decreaseTextSize: "Decrease text size",
@@ -349,7 +373,6 @@ const EN: Strings = {
   glossaryColTranslation: "Translation",
   glossaryEditText: "Edit text",
   glossaryViewTable: "Table",
-  glossaryEmpty: "No custom terms yet. Use Edit text to paste entries.",
   fallbackNotice: (stage, reason, source) =>
     source === "chrome"
       ? `Chrome Translator fell back to LFM2.5-1.2B: ${reason}`
@@ -430,6 +453,10 @@ const KO: Strings = {
   ttsDeviceShort: "기기 음성",
   ttsBroadcastHint:
     "방송실에서 생성된 자연스러운 신경망 음성을 스트리밍합니다. 스마트폰 다운로드가 필요 없습니다.",
+  ttsDeviceHint:
+    "방송실 음성을 스트리밍하지 않고 아래에서 선택한 기기 음성을 사용합니다.",
+  ttsPlaybackHint:
+    "이전 자막을 다시 들을 때 사용됩니다. 실시간 음성에서 기기 음성을 선택해도 이 목소리가 사용됩니다.",
   ttsVoice: "목소리",
   ttsSpeed: "속도",
   preparingModels: "모델 준비 중…",
@@ -449,20 +476,29 @@ const KO: Strings = {
   stopReplaySegment: "다시 듣기 중지",
   noTranscriptYet: "설교가 시작되면 번역된 자막이 여기에 표시됩니다.",
   transcriptTitle: "자막 기록",
-  hostConsoleTitle: "방송실 콘솔",
+  hostConsoleTitle: "송출",
   hostSetupBackLabel: "방 목록으로 돌아가기",
   navRooms: "방",
+  expandNav: "탐색 메뉴 펼치기",
+  collapseNav: "탐색 메뉴 접기",
   hostPresetsTitle: "프리셋",
   newRoom: "새 방",
   hostRoomDetailsTitle: "방 정보",
   hostedRoomsTitle: "운영 중인 방",
+  sortRoomsLabel: "정렬",
+  sortRoomsName: "이름순",
+  sortRoomsNewest: "최신 생성순",
+  sortRoomsOldest: "오래된 순",
   noActiveRooms: "운영 중인 방이 없습니다.",
   refreshRooms: "새로고침",
   rejoinRoom: "다시 입장",
   rejoinRoomButton: "방 다시 입장",
   deleteShort: "삭제",
+  deleteAllRooms: "모든 방 삭제",
   confirmDeleteRoom: (roomId) =>
     `/${roomId} 방을 삭제하시겠습니까? 청취자 자막이 지워지고 이 방 코드가 해제됩니다.`,
+  confirmDeleteAllRooms: (count) =>
+    `인증된 방 ${count}개를 모두 삭제하시겠습니까? 청취자 자막이 지워지고 방 코드가 해제됩니다.`,
   roomPasscodeRequired: "암호 필요",
   roomUnlocked: "인증됨",
   roomCurrent: "현재 방",
@@ -481,7 +517,8 @@ const KO: Strings = {
   confirmEndService: "실시간 예배 송출을 종료하고 마이크를 끄시겠습니까?",
   confirmClearTranscript: "이 방의 모든 자막 기록을 지우시겠습니까?",
   displaySectionTitle: "화면",
-  voiceSectionTitle: "음성",
+  liveVoiceSectionTitle: "실시간 음성",
+  playbackVoiceSectionTitle: "다시 듣기 음성",
   readingModeLabel: "자막 표시",
   textSizeLabel: "글자 크기",
   decreaseTextSize: "글자 크기 줄이기",
@@ -554,7 +591,6 @@ const KO: Strings = {
   glossaryColTranslation: "번역",
   glossaryEditText: "텍스트 편집",
   glossaryViewTable: "표로 보기",
-  glossaryEmpty: "등록된 용어가 없습니다. 텍스트 편집을 눌러 붙여넣으세요.",
   fallbackNotice: (stage, reason, source) =>
     source === "chrome"
       ? `Chrome 번역기 실패로 LFM2.5-1.2B로 자동 전환됨: ${reason}`

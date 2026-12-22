@@ -634,7 +634,7 @@ export function ListenerView({
               </div>
 
               <div className="sheet-group">
-                <h3>{strings.voiceSectionTitle}</h3>
+                <h3>{strings.liveVoiceSectionTitle}</h3>
 
                 <div className="field-row">
                   <span className="field-label">{strings.ttsEngine}</span>
@@ -664,28 +664,36 @@ export function ListenerView({
                   </div>
                 </div>
 
-                {ttsMode === "broadcast" ? (
-                  <p className="hint-text">{strings.ttsBroadcastHint}</p>
-                ) : (
-                  <div className="field-row">
-                    <label htmlFor="tts-voice">{strings.ttsVoice}</label>
-                    <select
-                      id="tts-voice"
-                      value={nativeVoiceUri}
-                      onChange={(event) =>
-                        setNativeVoiceUri(event.target.value)
-                      }
-                    >
-                      <option value="">Auto</option>
-                      {nativeVoices.map((voice) => (
-                        <option key={voice.voiceURI} value={voice.voiceURI}>
-                          {voice.name} ({voice.lang})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                <p className="hint-text">
+                  {ttsMode === "broadcast"
+                    ? strings.ttsBroadcastHint
+                    : strings.ttsDeviceHint}
+                </p>
+              </div>
 
+              <div className="sheet-group">
+                <h3>{strings.playbackVoiceSectionTitle}</h3>
+
+                <div className="field-row">
+                  <label htmlFor="tts-voice">{strings.ttsVoice}</label>
+                  <select
+                    id="tts-voice"
+                    value={nativeVoiceUri}
+                    onChange={(event) => setNativeVoiceUri(event.target.value)}
+                  >
+                    <option value="">Auto</option>
+                    {nativeVoices.map((voice) => (
+                      <option key={voice.voiceURI} value={voice.voiceURI}>
+                        {voice.name} ({voice.lang})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <p className="hint-text">{strings.ttsPlaybackHint}</p>
+              </div>
+
+              <div className="sheet-group">
                 <div className="field-row">
                   <div className="field-inline">
                     <label htmlFor="tts-speed">{strings.ttsSpeed}</label>

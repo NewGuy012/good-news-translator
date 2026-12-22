@@ -26,13 +26,19 @@ describe("room state", () => {
 
     const sameHost = claimRoom(firstClaim.meta, tokenA, now + 1000);
     expect(sameHost.ok).toBe(true);
-    if (sameHost.ok) expect(sameHost.reset).toBe(false);
+    if (sameHost.ok) {
+      expect(sameHost.reset).toBe(false);
+      expect(sameHost.meta.createdAt).toBe(now);
+    }
 
     const later = now + ROOM_TTL_MS + 1;
     expect(isRoomExpired(firstClaim.meta, later)).toBe(true);
     const nextWeekClaim = claimRoom(firstClaim.meta, tokenB, later);
     expect(nextWeekClaim.ok).toBe(true);
-    if (nextWeekClaim.ok) expect(nextWeekClaim.reset).toBe(true);
+    if (nextWeekClaim.ok) {
+      expect(nextWeekClaim.reset).toBe(true);
+      expect(nextWeekClaim.meta.createdAt).toBe(later);
+    }
   });
 
   test("appends segments monotonically, deduplicates IDs, and bounds buffer", () => {
