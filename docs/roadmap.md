@@ -97,6 +97,19 @@ Browser mode is constrained by Chromium/WebGPU buffer limits and first-load down
 
 - **Not worth moving to Browser WebGPU:** `onnx-community/whisper-large-v3-ONNX` (~1.88 GB) uses a 32-layer decoder that is ~2× slower per token than Turbo's 4-layer decoder in WebGPU, hurting live caption responsiveness for a minor KO CER gain (`0.88%` vs `1.33%`).
 
+## 6. Optional Future Work: Custom LoRA Fine-Tuning (`Qwen3-4B`)
+
+_Deferred for now — revisit only if 8–16 GB laptops or Browser WebGPU need closer-to-`Gemma 4` accuracy._
+
+In the 96-item benchmark ([benchmark.md](./benchmark.md)), **`Qwen3-4B`** (`Q4_K_M`, ~0.35 s cool / ~0.41 s sustained) reached **100% on EN→KO** but trailed **`Gemma 4 26B-A4B`** on unseen KO→EN Holdout (**56.2 vs. 73.2 `chrF++`**, **91.0% vs. 100.0% pass**, **4.39/4.49 vs. 4.93/4.96 judge avg**), with `Q6_K`/`Q8_0` hitting the same `church-title` (`0%`), `pro-drop` (`83%`), and `stt-noise` (`86%`) errors. Because those are 4B capacity limits rather than quantization loss, a tiny **LoRA adapter** (~20–100 MB) could close much of the gap without replacing base weights:
+
+1. **Dataset (most of the effort):** Collect **500–2,000+ KO→EN (plus light EN→KO) sermon pairs** formatted to match live prompts (system rules, 1-line context, matched glossary), targeting church titles (`Elder`, `Deacon`, `Deaconess`, `Evangelist`), omitted subjects, STT typos, and pastoral phrasing — kept strictly disjoint from the 96-item eval suite. Sources: church transcripts, public-domain parallel texts, or `Gemma 4` / frontier-distilled synthetic pairs spot-checked by a human.
+2. **Training & serving:** Train locally on Apple Silicon (M5 Pro 24 GB) via `uv` + `mlx-lm` (~10–30 min, no cloud GPU), convert to GGUF LoRA, and pass `llama-server --lora adapter.gguf` in [local-ai.ts](../scripts/local-ai.ts) (~1–3% latency overhead, easy to revert).
+3. **Browser WebGPU caveat:** `--lora` only works directly in Local Server mode; using it in Browser mode requires merging weights, re-exporting/re-quantizing to ONNX (`q4f16`), and hosting a ~2.9 GB model on Hugging Face.
+4. **Validation gate:** Benchmark against base `Qwen3-4B` on the locked 96-item suite (`bun run eval-translation --suite all --runs 3`) plus blind cross-judging to confirm KO→EN gains without regressing EN→KO (`100%`) or introducing hallucinations.
+
+- **When to pursue vs. skip:** Worth doing if 8–16 GB Local Server laptops or custom-hosted WebGPU quality become a priority; unnecessary while the primary booth is a 24 GB+ Mac where `Gemma 4 26B-A4B` already scores **100% on unseen Holdout at ~0.50 s/line** out of the box.
+
 ## Summary Recommendations
 
 - **Mac Studio Max (36–128 GB):** Keep **`cohere-transcribe-2.0` (`Q8_0`)** for STT (or use **`whisper-large-v3`** if prompt-steered custom names are needed), and upgrade **`Gemma 4 26B-A4B`** from `UD-IQ4_XS` → **`Q8_0`** for an immediate quality and speed gain.
