@@ -106,11 +106,9 @@ export interface Strings {
   presetLight: string;
   presetModerate: string;
   presetHeavy: string;
-  presetIntensive: string;
   presetLightHint: string;
   presetModerateHint: string;
   presetHeavyHint: string;
-  presetIntensiveHint: string;
   chromeTranslatorUnavailableHint: string;
   webGpuRequiredHint: string;
   localSttUrl: string;
@@ -291,16 +289,13 @@ const EN: Strings = {
   aiModeLocal: "Local Server",
   browserPresetLabel: "Quality preset",
   presetLight: "Light",
-  presetModerate: "Moderate (Default)",
-  presetHeavy: "Heavy",
-  presetIntensive: "Intensive",
+  presetModerate: "Moderate",
+  presetHeavy: "Heavy (Default)",
   presetLightHint:
     "Whisper Turbo (fp16/q4f16) + Chrome Translator (~1.47 GB). Fastest zero-download translation with live interim previews (no glossary/context).",
   presetModerateHint:
     "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). Fast dedicated translation model with matched glossary & live previews.",
   presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + TranslateGemma 3 4B (q4, ~4.56 GB). Fast dedicated translation model with live previews (no glossary/context injection).",
-  presetIntensiveHint:
     "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). Best browser KO→EN accuracy with sermon topic, custom/matched glossary, typo recovery & 2-line continuity.",
   chromeTranslatorUnavailableHint:
     "Chrome Translator API requires Chrome 138+ on desktop with Korean/English support. Using Moderate (HY-MT1.5-1.8B) instead.",
@@ -498,16 +493,13 @@ const KO: Strings = {
   aiModeLocal: "로컬 서버",
   browserPresetLabel: "품질 프리셋",
   presetLight: "경량",
-  presetModerate: "보통 (기본)",
-  presetHeavy: "정밀",
-  presetIntensive: "최고",
+  presetModerate: "보통",
+  presetHeavy: "정밀 (기본)",
   presetLightHint:
     "Whisper Turbo (fp16/q4f16) + Chrome 번역기 (~1.47 GB). 추가 다운로드 없이 가장 빠름, 임시 자막 지원 (용어집/문맥 미적용).",
   presetModerateHint:
     "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). 빠른 전용 번역 모델, 맞춤 용어집·실시간 임시 자막 지원.",
   presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + TranslateGemma 3 4B (q4, ~4.56 GB). 빠른 전용 번역 모델, 실시간 임시 자막 지원 (용어집/문맥 미적용).",
-  presetIntensiveHint:
     "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). 브라우저 최고 한영 품질 — 설교 주제·맞춤 용어집·오인식 보정·2문장 문맥 지원.",
   chromeTranslatorUnavailableHint:
     "Chrome 번역기 API는 한국어/영어를 지원하는 데스크톱 Chrome 138+가 필요합니다. 보통(HY-MT1.5-1.8B) 모델을 대신 사용합니다.",

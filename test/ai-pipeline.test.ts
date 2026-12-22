@@ -629,13 +629,13 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       length: 0,
     };
     try {
-      expect(loadHostAiSettings().browserPreset).toBe("moderate");
+      expect(loadHostAiSettings().browserPreset).toBe("heavy");
       expect(loadHostAiSettings().localLlmPreset).toBe("gemma4-26b-a4b");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
           mode: "local",
-          browserPreset: "heavy",
+          browserPreset: "moderate",
           localLlmPreset: "translategemma-4b",
           sermonTopic: "Romans 10",
         }),
@@ -643,12 +643,12 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       const loaded = loadHostAiSettings();
       expect(loaded.mode).toBe("local");
       expect(loaded.sermonTopic).toBe("Romans 10");
-      expect(loaded.browserPreset).toBe("moderate");
+      expect(loaded.browserPreset).toBe("heavy");
       expect(loaded.localLlmPreset).toBe("gemma4-26b-a4b");
 
       saveHostAiSettings({
         ...loaded,
-        browserPreset: "intensive",
+        browserPreset: "light",
         localLlmPreset: "qwen3-4b",
       });
       const saved = JSON.parse(store.get("gnt-host-ai-settings-v3")!) as Record<
@@ -659,7 +659,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       expect("browserPreset" in saved).toBe(false);
       expect("localLlmPreset" in saved).toBe(false);
       const reloaded = loadHostAiSettings();
-      expect(reloaded.browserPreset).toBe("moderate");
+      expect(reloaded.browserPreset).toBe("heavy");
       expect(reloaded.localLlmPreset).toBe("gemma4-26b-a4b");
     } finally {
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;

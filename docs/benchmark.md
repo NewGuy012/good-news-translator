@@ -2,18 +2,17 @@
 
 Live benchmarks run on an **Apple M5 Pro (24 GB unified memory)** with `llama-server 1.2.0` (`b13368`, Metal Flash Attention `-fa on`, `-np 1`, `--cache-reuse 256`, `q8_0` KV cache, `--no-mmproj`) using the 23-item sermon evaluation suite (`bun run eval-translation`).
 
-> Browser (WebGPU) model quality follows the same underlying weights/prompts (except `TranslateGemma 3 4B`, which uses the strict structured template in browser mode without glossary/context injection). WebGPU token-per-second timings were not measured separately here.
+> Browser (WebGPU) model quality follows the same underlying weights and prompts as Local Server. WebGPU token-per-second timings were not measured separately here. TranslateGemma 3 was removed from Browser WebGPU presets (superseded by `Heavy` / `Qwen3-4B`); its Local Server numbers remain below for reference only.
 
 ## Quick Comparison Matrix
 
-| Setup                                 | Best Preset                   | Speed                         | Quality         | RAM / Download | Best For                                                           |
-| ------------------------------------- | ----------------------------- | ----------------------------- | --------------- | -------------- | ------------------------------------------------------------------ |
-| **Local Server (Best)**               | `gemma4-26b-a4b` _(Default)_  | **~0.58 s/line** _(measured)_ | Best            | ~15 GB RAM     | 24 GB Apple Silicon Mac — sermon-grade KO→EN & EN→KO               |
-| **Local Server (Fast / 8–16 GB)**     | `qwen3-4b`                    | **~0.36 s/line** _(measured)_ | Very good       | ~3.5 GB RAM    | 8–16 GB laptops or lowest possible latency                         |
-| **Browser WebGPU (Best)**             | `Intensive` (`Qwen3-4B`)      | Slower than Local Server      | Best in browser | ~4.36 GB total | Zero local server setup with topic, glossary & 2-line context      |
-| **Browser WebGPU (Heavy)**            | `Heavy` (`TranslateGemma 4B`) | Moderate                      | Good            | ~4.56 GB total | Dedicated MT (`q4`, no glossary/context injection in browser mode) |
-| **Browser WebGPU (Fast / Default)**   | `Moderate` (`HY-MT1.5-1.8B`)  | Fastest local ONNX            | Good            | ~2.70 GB total | Lower-memory laptops; fast dedicated MT with matched glossary      |
-| **Browser WebGPU (Zero-Download MT)** | `Light` (`Chrome Translator`) | Fastest                       | Basic           | ~1.47 GB total | Desktop Chrome 138+ with built-in AI (STT only downloaded)         |
+| Setup                                 | Best Preset                   | Speed                         | Quality         | RAM / Download | Best For                                                      |
+| ------------------------------------- | ----------------------------- | ----------------------------- | --------------- | -------------- | ------------------------------------------------------------- |
+| **Local Server (Best)**               | `gemma4-26b-a4b` _(Default)_  | **~0.58 s/line** _(measured)_ | Best            | ~15 GB RAM     | 24 GB Apple Silicon Mac — sermon-grade KO→EN & EN→KO          |
+| **Local Server (Fast / 8–16 GB)**     | `qwen3-4b`                    | **~0.36 s/line** _(measured)_ | Very good       | ~3.5 GB RAM    | 8–16 GB laptops or lowest possible latency                    |
+| **Browser WebGPU (Best / Default)**   | `Heavy` (`Qwen3-4B`)          | Slower than Local Server      | Best in browser | ~4.36 GB total | Zero local server setup with topic, glossary & 2-line context |
+| **Browser WebGPU (Fast)**             | `Moderate` (`HY-MT1.5-1.8B`)  | Fastest local ONNX            | Good            | ~2.70 GB total | Lower-memory laptops; fast dedicated MT with matched glossary |
+| **Browser WebGPU (Zero-Download MT)** | `Light` (`Chrome Translator`) | Fastest                       | Basic           | ~1.47 GB total | Desktop Chrome 138+ with built-in AI (STT only downloaded)    |
 
 _Browser download totals include `whisper-large-v3-turbo` (~1.47 GB)._
 
@@ -21,17 +20,17 @@ _Browser download totals include `whisper-large-v3-turbo` (~1.47 GB)._
 
 Suite: **20 consecutive KO→EN sermon lines** (shared topic `에베소서 2장 — 구원은 하나님의 은혜`, custom glossary `김목사님 = Pastor Kim`, `은혜교회 = Grace Church`, Scripture quotes, church idioms, omitted-subject lines, and Whisper typos `보열`/`회계`) + **3 EN→KO lines**. All models scored **8/8** on the Korean SOV clause-completion check, **23/23** script clean, and **23/23** format clean after the fixes below.
 
-| Model                         | Prompt   | Mean (v1 → v2)              | p50        | p95        | max     | tok/s     | Glossary          | License       | Notes                                                                                     |
-| ----------------------------- | -------- | --------------------------- | ---------- | ---------- | ------- | --------- | ----------------- | ------------- | ----------------------------------------------------------------------------------------- |
-| **`Gemma 4 26B-A4B MoE`**     | `sermon` | 743 ms → **575 ms** (-23%)  | **527 ms** | **832 ms** | 1006 ms | 58.5      | **65/65 (100%)**  | Apache-2.0    | NIV/ESV cadence, zero hallucinations, exact surnames, fixes `보열`/`회계`, natural EN→KO. |
-| **`Qwen3-4B`**                | `sermon` | 522 ms → **362 ms** (-31%)  | **340 ms** | **572 ms** | 657 ms  | **81.6**  | **65/65 (100%)**  | Apache-2.0    | Fastest full-context model (2.5 GB); occasional pronoun slip (`you Himself` on `ko-07`).  |
-| **`TranslateGemma 3 4B`**     | `tg`     | 476 ms → **444 ms** (-7%)   | **429 ms** | **611 ms** | 644 ms  | 78.8      | **64/65 (98.5%)** | Gemma Terms   | Clean and fast once Jinja template bug is bypassed; fixes `보열`/`회계`.                  |
-| `EXAONE 3.5 7.8B` _(removed)_ | `sermon` | 784 ms → **561 ms** (-28%)  | 518 ms     | 872 ms     | 1020 ms | 52.3      | 63/65 (96.9%)     | EXAONE 1.1-NC | Strong KO↔EN phrasing for 16 GB Macs; slower than Qwen3-4B, NC license.                   |
-| `Kanana 1.5 8B` _(removed)_   | `sermon` | 859 ms → **619 ms** (-28%)  | 594 ms     | 900 ms     | 1077 ms | 51.3      | 61/65 (93.8%)     | Apache-2.0    | Strong natural EN→KO; leaked `<\|eot_id\|>` (now stripped); rare typo (`refraings`).      |
-| `TranslateGemma 3 12B`        | `tg`     | 1287 ms → **1173 ms** (-9%) | 1155 ms    | 1703 ms    | 1888 ms | 32.2      | **64/65 (98.5%)** | Gemma Terms   | v2 eliminated all 3 hallucinations (`(Ephesians 2:8)`, Ps 23:4b, `[Name]`), ~2× slower.   |
-| `Qwen 3.5 9B`                 | `sermon` | 981 ms _(v1 only)_          | 893 ms     | 1581 ms    | 2471 ms | 45.4      | 63/65 (97%)       | Apache-2.0    | Hallucinated Ps 23:2-3 and `[Name]` under v1; slower than Gemma 4 26B-A4B.                |
-| `Gemma 4 E4B` _(excluded)_    | `sermon` | 475 ms _(v2 sweep)_         | —          | —          | —       | —         | 63/66 (95.5%)     | Apache-2.0    | Still hallucinated Ps 23:2-3 under v2; excluded from presets.                             |
-| **`HY-MT1.5-1.8B`**           | `hymt`   | **205 ms** _(v1 best)_      | **185 ms** | **320 ms** | 326 ms  | **145.3** | 56/65 (86%)       | Hunyuan Comm. | Exact Tencent `XX<=>XX` (v1) beat v2 (86.4% vs 81.8%); kept untouched.                    |
+| Model                                     | Prompt   | Mean (v1 → v2)              | p50        | p95        | max     | tok/s     | Glossary          | License       | Notes                                                                                     |
+| ----------------------------------------- | -------- | --------------------------- | ---------- | ---------- | ------- | --------- | ----------------- | ------------- | ----------------------------------------------------------------------------------------- |
+| **`Gemma 4 26B-A4B MoE`**                 | `sermon` | 743 ms → **575 ms** (-23%)  | **527 ms** | **832 ms** | 1006 ms | 58.5      | **65/65 (100%)**  | Apache-2.0    | NIV/ESV cadence, zero hallucinations, exact surnames, fixes `보열`/`회계`, natural EN→KO. |
+| **`Qwen3-4B`**                            | `sermon` | 522 ms → **362 ms** (-31%)  | **340 ms** | **572 ms** | 657 ms  | **81.6**  | **65/65 (100%)**  | Apache-2.0    | Fastest full-context model (2.5 GB); occasional pronoun slip (`you Himself` on `ko-07`).  |
+| `TranslateGemma 3 4B` _(reference only)_  | `tg`     | 476 ms → **444 ms** (-7%)   | **429 ms** | **611 ms** | 644 ms  | 78.8      | **64/65 (98.5%)** | Gemma Terms   | Removed from browser; legacy local preset. Clean once Jinja template bug is bypassed.     |
+| `EXAONE 3.5 7.8B` _(removed)_             | `sermon` | 784 ms → **561 ms** (-28%)  | 518 ms     | 872 ms     | 1020 ms | 52.3      | 63/65 (96.9%)     | EXAONE 1.1-NC | Strong KO↔EN phrasing for 16 GB Macs; slower than Qwen3-4B, NC license.                   |
+| `Kanana 1.5 8B` _(removed)_               | `sermon` | 859 ms → **619 ms** (-28%)  | 594 ms     | 900 ms     | 1077 ms | 51.3      | 61/65 (93.8%)     | Apache-2.0    | Strong natural EN→KO; leaked `<\|eot_id\|>` (now stripped); rare typo (`refraings`).      |
+| `TranslateGemma 3 12B` _(reference only)_ | `tg`     | 1287 ms → **1173 ms** (-9%) | 1155 ms    | 1703 ms    | 1888 ms | 32.2      | **64/65 (98.5%)** | Gemma Terms   | Legacy local preset; v2 eliminated all 3 hallucinations, ~2× slower.                      |
+| `Qwen 3.5 9B`                             | `sermon` | 981 ms _(v1 only)_          | 893 ms     | 1581 ms    | 2471 ms | 45.4      | 63/65 (97%)       | Apache-2.0    | Hallucinated Ps 23:2-3 and `[Name]` under v1; slower than Gemma 4 26B-A4B.                |
+| `Gemma 4 E4B` _(excluded)_                | `sermon` | 475 ms _(v2 sweep)_         | —          | —          | —       | —         | 63/66 (95.5%)     | Apache-2.0    | Still hallucinated Ps 23:2-3 under v2; excluded from presets.                             |
+| **`HY-MT1.5-1.8B`**                       | `hymt`   | **205 ms** _(v1 best)_      | **185 ms** | **320 ms** | 326 ms  | **145.3** | 56/65 (86%)       | Hunyuan Comm. | Exact Tencent `XX<=>XX` (v1) beat v2 (86.4% vs 81.8%); kept untouched.                    |
 
 ## Prompt Tuning Takeaways
 

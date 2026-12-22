@@ -16,7 +16,7 @@
 ## Features
 
 - 🌐 **Languages:** Korean ↔ English, built to add more languages easily.
-- 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, **Heavy**, or **Intensive** in **Browser (WebGPU)** mode, or connect your own **Local Server**.
+- 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, or **Heavy** in **Browser (WebGPU)** mode, or connect your own **Local Server**.
 - 🗣️ **Device voice playback:** Uses each listener's built-in system voice with selectable voice and speed controls (`0.75×–1.5×`) plus one-tap replay on every line.
 - 📖 **Made for church services:** Built-in glossary of all 66 Bible books and ~100 common church terms, Korean clause-completion buffering, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
 - 📱 **Easy sharing & transcripts:** Share a link or printable QR code from either the Broadcast or Listener screen, and copy or download the transcript anytime.
@@ -38,9 +38,9 @@
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome or Edge on your AV booth computer (Apple Silicon Mac recommended) and switch to **Broadcast**.
 2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Broadcast passcode**, and click **Start Broadcast**.
 3. Click the **Share QR** icon to copy the room link or display/print the QR code for your congregation.
-4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
+4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone, pick **Light** / **Moderate** / **Heavy** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 
-> **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (or pass `LLM_PRESET=qwen3-4b`, `qwen35-9b`, `translategemma-12b`, or `translategemma-4b`).
+> **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (or pass `LLM_PRESET=qwen3-4b` or `qwen35-9b`).
 
 ## More Details
 

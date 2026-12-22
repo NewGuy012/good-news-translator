@@ -90,7 +90,7 @@ const MODEL_CREDITS: readonly CreditEntry[] = [
     name: "TranslateGemma 3 4B / 12B",
     creator: "Google",
     license: "Gemma Terms of Use",
-    href: "https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX",
+    href: "https://huggingface.co/mradermacher/translategemma-12b-it-i1-GGUF",
   },
   {
     name: "Gemma 4 26B-A4B",

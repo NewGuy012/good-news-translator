@@ -26,7 +26,7 @@ import { sttClient, translateClient } from "./ai-client.ts";
 import { translateWithChrome } from "./chrome-translator.ts";
 
 export type AiMode = "browser" | "local";
-export type BrowserPreset = "light" | "moderate" | "heavy" | "intensive";
+export type BrowserPreset = "light" | "moderate" | "heavy";
 export type LocalLlmPreset =
   | "translategemma-12b"
   | "gemma4-26b-a4b"
@@ -105,11 +105,6 @@ export const BROWSER_PRESETS: Record<
   },
   heavy: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
-    translatorEngine: "translategemma",
-    translatorLabel: "TranslateGemma 3 4B",
-  },
-  intensive: {
-    whisperModel: "onnx-community/whisper-large-v3-turbo",
     translatorEngine: "qwen3",
     translatorLabel: "Qwen3-4B",
   },
@@ -117,7 +112,7 @@ export const BROWSER_PRESETS: Record<
 
 const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
-  browserPreset: "moderate",
+  browserPreset: "heavy",
   rawAudio: false,
   sermonTopic: "",
   glossary: "",

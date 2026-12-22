@@ -9,7 +9,6 @@ import {
   type TranslationContextItem,
   buildHyMtPrompt,
   buildSermonTranslationMessages,
-  buildTranslateGemmaStructuredMessages,
   stripThinkingTags,
 } from "../../shared/ai.ts";
 import type { Lang } from "../../shared/protocol.ts";
@@ -23,7 +22,7 @@ import {
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-export type WorkerTranslatorEngine = "hymt" | "qwen3" | "translategemma";
+export type WorkerTranslatorEngine = "hymt" | "qwen3";
 export type BrowserTranslatorEngine = "chrome" | WorkerTranslatorEngine;
 
 export type TranslateRequest =
@@ -48,7 +47,7 @@ export type TranslateResponse =
 
 const ENGINE_CONFIG: Record<
   WorkerTranslatorEngine,
-  { modelId: string; label: string; forceQ4?: boolean }
+  { modelId: string; label: string }
 > = {
   hymt: {
     modelId: "onnx-community/HY-MT1.5-1.8B-ONNX",
@@ -57,12 +56,6 @@ const ENGINE_CONFIG: Record<
   qwen3: {
     modelId: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
     label: "Qwen3-4B",
-  },
-  translategemma: {
-    modelId: "onnx-community/translategemma-text-4b-it-ONNX",
-    label: "TranslateGemma 3 4B",
-    // Avoids Gemma 3 WebGPU fp16 activation overflow (matches official WebML Space).
-    forceQ4: true,
   },
 };
 
@@ -93,11 +86,11 @@ async function loadModel(
       "Browser translation requires WebGPU. Use a WebGPU-capable browser or switch to Local Server.",
     );
   }
-  const { modelId, label, forceQ4 } = ENGINE_CONFIG[engine];
+  const { modelId, label } = ENGINE_CONFIG[engine];
   const cached = await isHfModelCached(modelId);
   const pipe = await pipeline("text-generation", modelId, {
     device: "webgpu",
-    dtype: forceQ4 ? "q4" : caps.shaderF16 ? "q4f16" : "q4",
+    dtype: caps.shaderF16 ? "q4f16" : "q4",
     progress_callback: makeProgressReporter(
       workerScope,
       "translator",
@@ -113,11 +106,7 @@ async function loadModel(
     status: "initializing",
   } satisfies WorkerProgressMessage);
   // Warm up shaders during preload so the first live utterance doesn't stall.
-  const warmupMessages =
-    engine === "translategemma"
-      ? buildTranslateGemmaStructuredMessages("안녕", "ko", "en")
-      : [{ role: "user" as const, content: "Hi" }];
-  await pipe(warmupMessages, {
+  await pipe([{ role: "user" as const, content: "Hi" }], {
     max_new_tokens: 1,
     do_sample: false,
     return_full_text: false,
@@ -212,32 +201,26 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
       case "translate": {
         const pipe = await ensureModel(req.engine);
         const messages =
-          req.engine === "translategemma"
-            ? buildTranslateGemmaStructuredMessages(
-                req.text,
-                req.srcLang,
-                req.tgtLang,
-              )
-            : req.engine === "qwen3"
-              ? buildSermonTranslationMessages({
-                  text: req.text,
-                  srcLang: req.srcLang,
-                  tgtLang: req.tgtLang,
-                  context: req.context,
-                  glossary: req.glossary,
-                  topic: req.topic,
-                })
-              : [
-                  {
-                    role: "user" as const,
-                    content: buildHyMtPrompt({
-                      text: req.text,
-                      srcLang: req.srcLang,
-                      tgtLang: req.tgtLang,
-                      glossary: req.glossary,
-                    }),
-                  },
-                ];
+          req.engine === "qwen3"
+            ? buildSermonTranslationMessages({
+                text: req.text,
+                srcLang: req.srcLang,
+                tgtLang: req.tgtLang,
+                context: req.context,
+                glossary: req.glossary,
+                topic: req.topic,
+              })
+            : [
+                {
+                  role: "user" as const,
+                  content: buildHyMtPrompt({
+                    text: req.text,
+                    srcLang: req.srcLang,
+                    tgtLang: req.tgtLang,
+                    glossary: req.glossary,
+                  }),
+                },
+              ];
         const output = await pipe(messages, {
           max_new_tokens: 384,
           do_sample: false,

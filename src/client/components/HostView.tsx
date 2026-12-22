@@ -1576,7 +1576,6 @@ export function HostView({
                   ["light", strings.presetLight],
                   ["moderate", strings.presetModerate],
                   ["heavy", strings.presetHeavy],
-                  ["intensive", strings.presetIntensive],
                 ] as Array<[BrowserPreset, string]>
               ).map(([preset, label]) => (
                 <button
@@ -1615,9 +1614,7 @@ export function HostView({
               ? strings.presetLightHint
               : aiSettings.browserPreset === "moderate"
                 ? strings.presetModerateHint
-                : aiSettings.browserPreset === "heavy"
-                  ? strings.presetHeavyHint
-                  : strings.presetIntensiveHint}
+                : strings.presetHeavyHint}
           </p>
           {chromeTranslatorAvailable === false ? (
             <p className="hint-text">
