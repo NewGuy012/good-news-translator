@@ -47,23 +47,24 @@ Speech capture applies an 85 Hz high-pass filter (plus a 7.2 kHz anti-aliasing l
 
 Dedicated Web Workers run STT and translation concurrently:
 
-| Stage            | Light (Chrome)               | Moderate — Default             | Heavy                    | Intensive                         | Local Server (Optional)              |
-| ---------------- | ---------------------------- | ------------------------------ | ------------------------ | --------------------------------- | ------------------------------------ |
-| **STT**          | Whisper Turbo (~1.5 GB)      | Whisper Turbo (~1.5 GB)        | Whisper Turbo (~1.5 GB)  | Whisper Large-v3 (~1.9 GB)        | `POST :8081/v1/audio/transcriptions` |
-| **Translation**  | Chrome Translator API (0 MB) | LFM2.5-1.2B-Instruct (~760 MB) | HY-MT1.5-1.8B (~1.23 GB) | Qwen3-4B-Instruct-2507 (~2.89 GB) | `POST :8080/v1/chat/completions`     |
-| **Interim text** | On (preemptible)             | On (preemptible)               | On (preemptible)         | Off                               | On (single in-flight)                |
+| Stage            | Light (Chrome)               | Moderate — Default       | Heavy                             | Intensive                         | Local Server (Optional)              |
+| ---------------- | ---------------------------- | ------------------------ | --------------------------------- | --------------------------------- | ------------------------------------ |
+| **STT**          | Whisper Turbo (~1.47 GB)     | Whisper Turbo (~1.47 GB) | Whisper Turbo (~1.47 GB)          | Whisper Turbo (~1.47 GB)          | `POST :8081/v1/audio/transcriptions` |
+| **Translation**  | Chrome Translator API (0 MB) | HY-MT1.5-1.8B (~1.23 GB) | Qwen3-4B-Instruct-2507 (~2.89 GB) | TranslateGemma 3 4B (~3.09 GB q4) | `POST :8080/v1/chat/completions`     |
+| **Interim text** | On (preemptible)             | On (preemptible)         | On (preemptible)                  | On (preemptible)                  | On (single in-flight)                |
 
-_WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f16` is available (else `q4`); LLMs use `q4f16` (else `q4`).
+_WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f16` is available (else `q4`); `HY-MT1.5` and `Qwen3-4B` use `q4f16` (else `q4`); `TranslateGemma 3 4B` uses `q4` to avoid Gemma 3 WebGPU FP16 overflow.
 
+- **Korean SOV clause-completion buffering:** Incomplete Korean fragments ending on particles, connectives, or modifiers are held briefly (up to `2` chunks / `160` chars, `1.8 s` safety timer) and shown in the live `Listening…` interim slot until the predicate arrives (or mic stops / direction switches), preventing choppy mid-sentence translations.
 - **Pipeline queuing:** Translations publish with a `segmentId` (`SerialQueue` caps: 4 STT, 4 translate; drops oldest when behind).
 - **Device voice playback:** Phones use native `speechSynthesis` (preferring Enhanced/Premium/Neural/Natural/Siri/Google voices) with sentence/clause chunking (≤160 chars), retained utterance references, cancel-to-speak settle delay, periodic `resume()` checks, a 6-line backlog cap, and `+0.15×` catch-up boost when 2+ lines are queued (max `1.5×`).
-- **Sermon context & glossary:** All **66 Bible books** (KO ↔ EN) and **65 church terms** are built in, plus custom terms and overrides.
+- **Sermon context & glossary:** All **66 Bible books** (KO ↔ EN) and **~100 church terms** are built in (with spacing-tolerant Korean matching), plus custom terms and overrides.
   - **Whisper STT** gets a 400-char prompt: sermon topic → topic-matched Bible books → custom terms → built-in terms + recent source tail (160 chars).
-  - **Qwen3-4B** keeps rules and sermon topic static in the `system` message for KV-cache reuse, passing matched current-line terms (up to 16, longest-first with whole-word English matching) and up to **8 recent bilingual segments** in the `user` turn.
-  - **LFM2.5-1.2B** and **HY-MT1.5-1.8B** stay stateless with up to 16 matched current-line terms to avoid drift.
-  - **TranslateGemma 3 4B** (local option) uses a single prompt with topic, matched terms, and up to **4 recent segments** (auto-switching to structured `source_lang_code`/`target_lang_code` messages if an external `llama-server --jinja` template requires it).
-- **Automatic fallback:** If Chrome Translator is unavailable or fails, Light falls back to **LFM2.5-1.2B**. If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
-- **Local Server helper:** `bun run local-ai` launches `whisper-server` (`ggml-large-v3-turbo-q5_0.bin`) on `:8081` and `llama-server` on `:8080` (`Qwen3-4B-Instruct-2507-GGUF` by default, or `LLM_PRESET=translategemma-4b` for **TranslateGemma 3 4B**).
+  - **Context-aware LLMs** (`Qwen3-4B`, `Gemma 4 26B-A4B`, `Qwen 3.5 9B`, `EXAONE 3.5 7.8B`, `Kanana 1.5 8B`) keep rules, topic, and 2 style exemplars static in the `system` message for KV-cache reuse, passing matched current-line terms (up to 16, longest-first with whole-word English matching) and up to **8 recent bilingual segments** in the `user` turn.
+  - **HY-MT1.5-1.8B** stays stateless with up to 16 matched current-line terms using Tencent's English-only `XX<=>XX` template.
+  - **TranslateGemma 3 4B / 12B** uses the official structured content array (`source_lang_code`/`target_lang_code`) in Browser WebGPU mode, and a lean single-turn contextual prompt in Local Server mode (auto-switching to structured arrays if an external `llama-server --jinja` template requires it).
+- **Automatic fallback:** If Chrome Translator is unavailable or fails, Light falls back to **HY-MT1.5-1.8B**. If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
+- **Local Server helper:** `bun run local-ai` launches `whisper-server` (`ggml-large-v3-turbo-q5_0.bin`) on `:8081` and `llama-server` (`-fa on`, `-np 1`, `--cache-reuse 256`, `q8_0` KV cache) on `:8080`. Supported `LLM_PRESET` values: `translategemma-12b` (default), `gemma4-26b-a4b`, `qwen35-9b`, `exaone35-7.8b`, `kanana15-8b`, `qwen3-4b`, `translategemma-4b`. Run `bun run eval-translation` to benchmark models and prompts side-by-side.
 
 ## Live Room & Relay
 
@@ -108,17 +109,20 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 
 ### AI Models (Booth Host Only)
 
-| Model                                                                                                                                                                             | Creator / Port                         | License                               |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------- |
-| [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) / [`whisper-large-v3-ONNX`](https://huggingface.co/onnx-community/whisper-large-v3-ONNX) | OpenAI / `onnx-community`              | MIT / Apache-2.0                      |
-| [Chrome Translator API](https://developer.chrome.com/docs/ai/translator-api)                                                                                                      | Google                                 | Chrome Built-in AI                    |
-| [`LFM2.5-1.2B-Instruct-ONNX`](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-ONNX)                                                                                          | Liquid AI                              | **LFM Open License v1.0**             |
-| [`HY-MT1.5-1.8B-ONNX`](https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX)                                                                                                  | Tencent / `onnx-community`             | **Tencent Hunyuan Community License** |
-| [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX) / [`GGUF`](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF)         | Alibaba / `onnx-community` / `unsloth` | Apache-2.0                            |
-| [`TranslateGemma 3 4B (GGUF)`](https://huggingface.co/mradermacher/translategemma-4b-it-GGUF) _(Local Server option)_                                                             | Google / `mradermacher`                | **Gemma Terms of Use**                |
-| [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                                  | Silero Team / `onnx-community`         | MIT                                   |
+| Model                                                                                                                                                                                    | Creator / Port                             | License                               |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------- |
+| [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo)                                                                                                 | OpenAI / `onnx-community`                  | MIT / Apache-2.0                      |
+| [Chrome Translator API](https://developer.chrome.com/docs/ai/translator-api)                                                                                                             | Google                                     | Chrome Built-in AI                    |
+| [`HY-MT1.5-1.8B-ONNX`](https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX)                                                                                                         | Tencent / `onnx-community`                 | **Tencent Hunyuan Community License** |
+| [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX) / [`GGUF`](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF)                | Alibaba / `onnx-community` / `unsloth`     | Apache-2.0                            |
+| [`TranslateGemma 3 4B (ONNX)`](https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX) / [`12B (GGUF)`](https://huggingface.co/mradermacher/translategemma-12b-it-i1-GGUF) | Google / `onnx-community` / `mradermacher` | **Gemma Terms of Use**                |
+| [`Gemma 4 26B-A4B (GGUF)`](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) _(Local Server)_                                                                                      | Google / `unsloth`                         | Apache-2.0                            |
+| [`Qwen 3.5 9B (GGUF)`](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) _(Local Server)_                                                                                                  | Alibaba / `unsloth`                        | Apache-2.0                            |
+| [`EXAONE 3.5 7.8B (GGUF)`](https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct-GGUF) _(Local Server)_                                                                            | LG AI Research                             | **EXAONE 1.1 - NC**                   |
+| [`Kanana 1.5 8B (GGUF)`](https://huggingface.co/mradermacher/kanana-1.5-8b-instruct-2505-i1-GGUF) _(Local Server)_                                                                       | Kakao / `mradermacher`                     | Apache-2.0                            |
+| [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                                         | Silero Team / `onnx-community`             | MIT                                   |
 
-> Phone **Device Voice** (`speechSynthesis`) follows browser/OS terms. `LFM2.5-1.2B-Instruct` uses LFM Open License v1.0 (free for non-profits and organizations under \$10M annual revenue). `HY-MT1.5-1.8B` uses the Tencent Hunyuan Community License, and `TranslateGemma 3 4B` uses the Gemma Terms of Use.
+> Phone **Device Voice** (`speechSynthesis`) follows browser/OS terms. `HY-MT1.5-1.8B` uses the Tencent Hunyuan Community License, `TranslateGemma 3 4B / 12B` use the Gemma Terms of Use, and `EXAONE 3.5 7.8B` uses EXAONE AI Model License Agreement 1.1 - NC (non-commercial / research use).
 
 ### Open-Source Software
 

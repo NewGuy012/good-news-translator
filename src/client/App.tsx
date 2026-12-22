@@ -616,7 +616,7 @@ export function App() {
                             target="_blank"
                             rel="noopener noreferrer"
                           >
-                            Whisper large-v3 / turbo
+                            Whisper large-v3-turbo
                           </a>
                         </td>
                         <td>OpenAI</td>
@@ -634,19 +634,6 @@ export function App() {
                         </td>
                         <td>Google</td>
                         <td>Chrome Built-in AI</td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-ONNX"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            LFM2.5-1.2B-Instruct
-                          </a>
-                        </td>
-                        <td>Liquid AI</td>
-                        <td>LFM Open License v1.0</td>
                       </tr>
                       <tr>
                         <td>
@@ -672,6 +659,71 @@ export function App() {
                           </a>
                         </td>
                         <td>Alibaba</td>
+                        <td>Apache-2.0</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            TranslateGemma 3 4B / 12B
+                          </a>
+                        </td>
+                        <td>Google</td>
+                        <td>Gemma Terms of Use</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Gemma 4 26B-A4B
+                          </a>
+                        </td>
+                        <td>Google</td>
+                        <td>Apache-2.0</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/unsloth/Qwen3.5-9B-GGUF"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Qwen 3.5 9B
+                          </a>
+                        </td>
+                        <td>Alibaba</td>
+                        <td>Apache-2.0</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct-GGUF"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            EXAONE 3.5 7.8B
+                          </a>
+                        </td>
+                        <td>LG AI Research</td>
+                        <td>EXAONE 1.1 - NC</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/mradermacher/kanana-1.5-8b-instruct-2505-i1-GGUF"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Kanana 1.5 8B
+                          </a>
+                        </td>
+                        <td>Kakao</td>
                         <td>Apache-2.0</td>
                       </tr>
                       <tr>

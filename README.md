@@ -18,7 +18,7 @@
 - 🌐 **Languages:** Korean ↔ English, built to add more languages easily.
 - 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, **Heavy**, or **Intensive** in **Browser (WebGPU)** mode, or connect your own **Local Server**.
 - 🗣️ **Device voice playback:** Uses each listener's built-in system voice with selectable voice and speed controls (`0.75×–1.5×`) plus one-tap replay on every line.
-- 📖 **Made for church services:** Built-in glossary of all 66 Bible books and 65 common church terms, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
+- 📖 **Made for church services:** Built-in glossary of all 66 Bible books and ~100 common church terms, Korean clause-completion buffering, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
 - 📱 **Easy sharing & transcripts:** Share a link or printable QR code from the Broadcast screen, and copy or download the transcript anytime.
 
 ![Good News Translator — Broadcast console and Listener phone view](./docs/screenshot.png)
@@ -40,7 +40,7 @@
 3. Click **Share QR** to copy the room link or display/print the QR code for your congregation.
 4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 
-> **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (or `LLM_PRESET=translategemma-4b bun run local-ai`).
+> **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (or pass `LLM_PRESET=gemma4-26b-a4b`, `qwen35-9b`, `exaone35-7.8b`, `kanana15-8b`, `qwen3-4b`, or `translategemma-4b`).
 
 ## More Details
 

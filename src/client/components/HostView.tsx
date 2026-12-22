@@ -43,11 +43,12 @@ import {
   type FallbackEvent,
   type HostAiSettings,
   HostSpeechPipeline,
+  LOCAL_LLM_PRESETS,
+  LOCAL_LLM_PRESET_IDS,
   type LocalEndpointProbe,
   type LocalLlmPreset,
   loadHostAiSettings,
   saveHostAiSettings,
-  shouldEnableInterim,
   testLocalEndpoint,
 } from "../lib/host-ai.ts";
 import type { Strings } from "../lib/i18n.ts";
@@ -288,9 +289,33 @@ export function HostView({
   directionRef.current = direction;
   aiSettingsRef.current = aiSettings;
 
+  const emitListeningInterim = (
+    srcLang: Lang,
+    tgtLang: Lang,
+    sourceText: string,
+  ) => {
+    setInterim({
+      srcLang,
+      tgtLang,
+      sourceText,
+      translatedText: "",
+      stage: "listening",
+    });
+    roomClientRef.current?.send({
+      type: "interim",
+      srcLang,
+      tgtLang,
+      sourceText,
+      translatedText: "",
+    });
+  };
+
   if (!pipelineRef.current) {
     pipelineRef.current = new HostSpeechPipeline({
       getSettings: () => aiSettingsRef.current,
+      onClauseBuffered: ({ srcLang, tgtLang, sourceText }) => {
+        emitListeningInterim(srcLang, tgtLang, sourceText);
+      },
       onTranslating: ({ srcLang, tgtLang, sourceText }) => {
         setInterim({
           srcLang,
@@ -437,7 +462,6 @@ export function HostView({
 
   useEffect(() => {
     saveHostAiSettings(aiSettings);
-    vadRef.current?.setInterimEnabled(shouldEnableInterim(aiSettings));
   }, [aiSettings]);
 
   const probeLocalEndpoints = useCallback(async (): Promise<void> => {
@@ -820,7 +844,7 @@ export function HostView({
           });
         }
         if (!chromeReady) {
-          await translateClient.load("lfm2");
+          await translateClient.load("hymt");
           loadedLabel = BROWSER_PRESETS.moderate.translatorLabel;
         }
       } else {
@@ -889,7 +913,7 @@ export function HostView({
       await capture.start({
         deviceId: selectedDeviceId || undefined,
         rawAudio: aiSettingsRef.current.rawAudio,
-        enableInterim: shouldEnableInterim(aiSettingsRef.current),
+        enableInterim: true,
         onLevel: setMicLevel,
         onInterim: (audio) => {
           const activeDir = directionRef.current;
@@ -901,28 +925,19 @@ export function HostView({
             (text) => {
               const cleaned = cleanTranscriptText(text, srcLang);
               if (!cleaned) return;
-              setInterim({
-                srcLang,
-                tgtLang,
-                sourceText: cleaned,
-                translatedText: "",
-                stage: "listening",
-              });
-              roomClientRef.current?.send({
-                type: "interim",
-                srcLang,
-                tgtLang,
-                sourceText: cleaned,
-                translatedText: "",
-              });
+              emitListeningInterim(srcLang, tgtLang, cleaned);
             },
           );
         },
         onUtterance: (audio, flushed) => {
-          pipelineRef.current?.enqueueAudio(audio, directionRef.current, () =>
-            flushed
-              ? sessionGen === sessionGenRef.current
-              : gen === micGenRef.current,
+          pipelineRef.current?.enqueueAudio(
+            audio,
+            directionRef.current,
+            () =>
+              flushed
+                ? sessionGen === sessionGenRef.current
+                : gen === micGenRef.current,
+            flushed,
           );
         },
       });
@@ -942,6 +957,9 @@ export function HostView({
     micGenRef.current += 1;
     vadRef.current?.stop({ flush });
     vadRef.current = null;
+    if (flush) {
+      pipelineRef.current?.flushPendingClause();
+    }
     setMicActive(false);
     setMicLevel(0);
   }
@@ -1538,10 +1556,12 @@ export function HostView({
                 })
               }
             >
-              <option value="qwen3-4b">{strings.localLlmPresetQwen3}</option>
-              <option value="translategemma-4b">
-                {strings.localLlmPresetTranslateGemma}
-              </option>
+              {LOCAL_LLM_PRESET_IDS.map((presetId) => (
+                <option key={presetId} value={presetId}>
+                  {strings.localLlmPresetLabels[presetId] ??
+                    LOCAL_LLM_PRESETS[presetId].label}
+                </option>
+              ))}
             </select>
           </div>
           <div className="local-actions-row">

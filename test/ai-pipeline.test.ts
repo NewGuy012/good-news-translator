@@ -2,10 +2,10 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { sttClient, translateClient } from "../src/client/lib/ai-client.ts";
 import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
+  BROWSER_PRESETS,
   type HostAiSettings,
   HostSpeechPipeline,
   loadHostAiSettings,
-  shouldEnableInterim,
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
 import {
@@ -13,12 +13,12 @@ import {
   CORE_BIBLICAL_GLOSSARY,
   MAX_STT_PROMPT_LENGTH,
   VadChunker,
-  buildCompactSermonMessages,
   buildHyMtPrompt,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
   buildTranslateGemmaPrompt,
   cleanTranscriptText,
+  isIncompleteClause,
   parseCustomGlossary,
   parseGlossaryEntries,
   rankNativeVoices,
@@ -100,7 +100,36 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(
       trimBoundaryOverlap("오늘 에베소서 2장을 함께", "2장을 함께 읽겠습니다"),
     ).toBe("읽겠습니다");
+    expect(trimBoundaryOverlap("하나님 나라", "하나님나라의 은혜")).toBe(
+      "의 은혜",
+    );
     expect(trimBoundaryOverlap("grace", "grace")).toBe("grace");
+  });
+
+  test("classifies incomplete Korean SOV clauses and complete sentence endings", () => {
+    expect(
+      isIncompleteClause("오늘 우리가 하나님 앞에 나아갈 때에", "ko"),
+    ).toBe(true);
+    expect(isIncompleteClause("하나님이 세상을 이처럼 사랑하사", "ko")).toBe(
+      true,
+    );
+    expect(isIncompleteClause("사랑하는 성도 여러분,", "ko")).toBe(true);
+    expect(isIncompleteClause("주님께서 우리에게.", "ko")).toBe(true);
+    expect(isIncompleteClause("예수님께서 주신", "ko")).toBe(true);
+    expect(isIncompleteClause("그래서요", "ko")).toBe(true);
+
+    expect(isIncompleteClause("겸손한 마음으로 기도해야 합니다.", "ko")).toBe(
+      false,
+    );
+    expect(isIncompleteClause("영생을 얻게 하려 하심이라.", "ko")).toBe(false);
+    expect(isIncompleteClause("오늘 본문은 에베소서 2장 8절.", "ko")).toBe(
+      false,
+    );
+    expect(isIncompleteClause("주님의 십자가", "ko")).toBe(false);
+    expect(isIncompleteClause("아멘!", "ko")).toBe(false);
+    expect(isIncompleteClause("무엇인지 아시나요?", "ko")).toBe(false);
+    expect(isIncompleteClause("And we pray that", "en")).toBe(true);
+    expect(isIncompleteClause("We pray in Jesus' name.", "en")).toBe(false);
   });
 
   test("includes all 66 Bible books, expanded glossary, topic priming, and 8-segment KV-cacheable context", () => {
@@ -182,7 +211,7 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(enMsg[1].content).not.toContain("Acts = 사도행전");
     expect(enMsg[1].content).not.toContain("Mark = 마가복음");
 
-    // Short sermon intro verified across Moderate (LFM2.5), Heavy (HY-MT1.5), and Intensive/Local (Qwen3).
+    // Short sermon intro verified across Moderate (HY-MT1.5) and Heavy/Local (Qwen3/etc.).
     const sermonIntroKo = [
       "안녕하세요",
       "오늘 주일 예배에 오신 성도님들께 하나님 아버지와 주 예수 그리스도의 은혜와 평강이 함께하시기를 축복합니다.",
@@ -194,16 +223,6 @@ describe("sermon transcript cleanup and prompting", () => {
     const introTopic = "에베소서 2장 — 구원은 하나님의 은혜";
 
     // Turn 1 greeting must ALWAYS be explicitly framed (never bare "안녕하세요") to prevent chatbot replies.
-    const lfmGreeting = buildCompactSermonMessages({
-      text: sermonIntroKo[0],
-      srcLang: "ko",
-      tgtLang: "en",
-      glossary: introGlossary,
-    });
-    expect(lfmGreeting[0].content).toContain("Never converse");
-    expect(lfmGreeting[0].content).not.toContain("Glossary:");
-    expect(lfmGreeting[1].content).toBe("Translate to English:\n안녕하세요");
-
     const hymtGreeting = buildHyMtPrompt({
       text: sermonIntroKo[0],
       srcLang: "ko",
@@ -244,18 +263,15 @@ describe("sermon transcript cleanup and prompting", () => {
       `Translate the following segment into English, without additional explanation.\n\n${sermonIntroKo[3]}`,
     );
 
-    // Longest-first span matching prevents shorter built-in substrings ("목사님") from conflicting with "김목사님".
-    const lfmPastor = buildCompactSermonMessages({
-      text: sermonIntroKo[4],
+    // Spacing-tolerant matching catches "하나님나라" for built-in "하나님 나라 = Kingdom of God".
+    const spacedMsg = buildSermonTranslationMessages({
+      text: "하나님나라의 소망을 잃지 맙시다.",
       srcLang: "ko",
       tgtLang: "en",
-      glossary: introGlossary,
     });
-    expect(lfmPastor[0].content).toContain("김목사님 = Pastor Kim");
-    expect(lfmPastor[0].content).toContain("아멘 = Amen");
-    expect(lfmPastor[0].content).not.toContain("목사님 = Pastor;");
-    expect(lfmPastor[0].content).not.toContain("목사님 = Pastor\n");
+    expect(spacedMsg[1].content).toContain("하나님 나라 = Kingdom of God");
 
+    // Longest-first span matching prevents shorter built-in substrings ("목사님") from conflicting with "김목사님".
     const qwenPastor = buildSermonTranslationMessages({
       text: sermonIntroKo[4],
       srcLang: "ko",
@@ -285,22 +301,17 @@ describe("sermon transcript cleanup and prompting", () => {
     const termLines = hymtCapped.split("\n\n")[0].split("\n").slice(1);
     expect(termLines).toHaveLength(16);
 
-    // Custom override wins over built-in terms in Moderate mode, without leaking unmatched terms.
-    const compact = buildCompactSermonMessages({
-      text: "은혜와 평강이 함께하시길",
-      srcLang: "ko",
-      tgtLang: "en",
-      glossary: "은혜 = unmerited favor\n집사님 = Deacon",
-    });
-    expect(compact[0].content).toContain("은혜 = unmerited favor");
-    expect(compact[0].content).not.toContain("집사님");
-    expect(compact[1].content).toBe(
-      "Translate to English:\n은혜와 평강이 함께하시길",
-    );
-
     expect(
       stripThinkingTags('<think>internal reasoning</think>\n"Eternal life"'),
     ).toBe("Eternal life");
+    expect(
+      stripThinkingTags(
+        "<|channel>thought\nconsider tone<channel|>Grace and peace.",
+      ),
+    ).toBe("Grace and peace.");
+    expect(stripThinkingTags("Translation: Grace and peace.")).toBe(
+      "Grace and peace.",
+    );
     expect(stripThinkingTags("Grace<think>unclosed")).toBe("Grace");
     expect(stripThinkingTags('He said "Amen" today.')).toBe(
       'He said "Amen" today.',
@@ -329,7 +340,7 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(longGlossaryPrompt.endsWith("최근 설교 문장입니다")).toBe(true);
   });
 
-  test("builds TranslateGemma sermon prompt with topic, glossary, 4-segment context cap, and double blank line", () => {
+  test("builds TranslateGemma sermon prompt with topic, glossary, 3-segment context cap, and double blank line", () => {
     const context = Array.from({ length: 6 }, (_, idx) => ({
       sourceText: `문장${idx + 1}`,
       translatedText: `Line${idx + 1}`,
@@ -344,18 +355,15 @@ describe("sermon transcript cleanup and prompting", () => {
       context,
     });
     expect(prompt).toContain("Korean (ko) to English (en)");
-    expect(prompt).toContain("church sermon translator");
-    expect(prompt).toContain(
-      "Sermon topic / Scripture: 에베소서 2장 — 구원은 은혜",
-    );
-    expect(prompt).toContain("김목사님 = Pastor Kim");
-    expect(prompt).toContain("에베소서 = Ephesians");
-    expect(prompt).not.toContain("목사님 = Pastor\n");
+    expect(prompt).toContain("church sermon tone");
+    expect(prompt).toContain("Topic: 에베소서 2장 — 구원은 은혜.");
+    expect(prompt).toContain("김목사님=Pastor Kim");
+    expect(prompt).toContain("에베소서=Ephesians");
+    expect(prompt).not.toContain("목사님=Pastor;");
     expect(prompt).not.toContain("집사님");
-    // 4-segment sliding window drops oldest 2 of 6.
-    expect(prompt).not.toContain("문장1 =>");
-    expect(prompt).not.toContain("문장2 =>");
-    expect(prompt).toContain("문장3 => Line3");
+    // 3-segment sliding window drops oldest 3 of 6.
+    expect(prompt).not.toContain("문장3 =>");
+    expect(prompt).toContain("문장4 => Line4");
     expect(prompt).toContain("문장6 => Line6");
     expect(
       prompt.endsWith(
@@ -484,35 +492,98 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
 }
 
 describe("HostSpeechPipeline concurrent 3-stage flow", () => {
-  test("gates interim previews to Whisper Turbo tiers and Local Server mode", () => {
-    expect(
-      shouldEnableInterim(
-        makeSettings({ mode: "browser", browserPreset: "light" }),
-      ),
-    ).toBe(true);
-    expect(
-      shouldEnableInterim(
-        makeSettings({ mode: "browser", browserPreset: "moderate" }),
-      ),
-    ).toBe(true);
-    expect(
-      shouldEnableInterim(
-        makeSettings({ mode: "browser", browserPreset: "heavy" }),
-      ),
-    ).toBe(true);
-    expect(
-      shouldEnableInterim(
-        makeSettings({ mode: "browser", browserPreset: "intensive" }),
-      ),
-    ).toBe(false);
-    expect(
-      shouldEnableInterim(
-        makeSettings({ mode: "local", browserPreset: "intensive" }),
-      ),
-    ).toBe(true);
+  test("maps all 4 browser presets to Whisper Turbo with upgraded translators", () => {
+    expect(BROWSER_PRESETS.light.translatorEngine).toBe("chrome");
+    expect(BROWSER_PRESETS.moderate.translatorEngine).toBe("hymt");
+    expect(BROWSER_PRESETS.heavy.translatorEngine).toBe("qwen3");
+    expect(BROWSER_PRESETS.intensive.translatorEngine).toBe("translategemma");
+    for (const preset of Object.values(BROWSER_PRESETS)) {
+      expect(preset.whisperModel).toBe("onnx-community/whisper-large-v3-turbo");
+    }
   });
 
-  test("migrates legacy balanced/accurate browser presets from localStorage", () => {
+  test("buffers incomplete Korean SOV clauses, updates interim, stitches completion, and flushes on timeout", async () => {
+    let callIdx = 0;
+    const transcripts = [
+      "오늘 우리가 하나님 앞에 나아갈 때에",
+      "겸손한 마음으로 기도해야 합니다.",
+      "사랑하는 성도 여러분,",
+    ];
+    const sttSpy = spyOn(sttClient, "transcribe").mockImplementation(() =>
+      Promise.resolve({ text: transcripts[callIdx++] ?? "" }),
+    );
+    const interimSpy = spyOn(sttClient, "transcribeInterim").mockResolvedValue({
+      text: "겸손한",
+    });
+    const translatedInputs: string[] = [];
+    const translateSpy = spyOn(translateClient, "translate").mockImplementation(
+      (_engine, text) => {
+        translatedInputs.push(text);
+        return Promise.resolve({ text: `EN:${text}` });
+      },
+    );
+    const buffered: string[] = [];
+    const published: string[] = [];
+    const interimTexts: string[] = [];
+
+    try {
+      const pipeline = new HostSpeechPipeline(
+        {
+          getSettings: () => makeSettings(),
+          onClauseBuffered: ({ sourceText }) => buffered.push(sourceText),
+          onPublish: (seg) => published.push(seg.sourceText),
+          onFallback: (ev) => {
+            throw new Error(ev.message);
+          },
+          onError: (msg) => {
+            throw new Error(msg);
+          },
+        },
+        { clauseFlushTimeoutMs: 40, maxBufferedChunks: 2 },
+      );
+
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      await new Promise((r) => setTimeout(r, 15));
+      expect(buffered).toEqual(["오늘 우리가 하나님 앞에 나아갈 때에"]);
+      expect(published).toHaveLength(0);
+
+      await new Promise<void>((resolve) => {
+        pipeline.enqueueInterim(
+          makeFrame(0.1),
+          "ko-en",
+          () => true,
+          (text) => {
+            interimTexts.push(text);
+            resolve();
+          },
+        );
+      });
+      expect(interimTexts).toEqual([
+        "오늘 우리가 하나님 앞에 나아갈 때에 겸손한",
+      ]);
+
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(published).toEqual([
+        "오늘 우리가 하나님 앞에 나아갈 때에 겸손한 마음으로 기도해야 합니다.",
+      ]);
+
+      // Incomplete final clause flushes automatically after safety timeout.
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      await new Promise((r) => setTimeout(r, 80));
+      expect(published).toEqual([
+        "오늘 우리가 하나님 앞에 나아갈 때에 겸손한 마음으로 기도해야 합니다.",
+        "사랑하는 성도 여러분,",
+      ]);
+      expect(translatedInputs).toHaveLength(2);
+    } finally {
+      sttSpy.mockRestore();
+      interimSpy.mockRestore();
+      translateSpy.mockRestore();
+    }
+  });
+
+  test("migrates legacy balanced/accurate browser presets and defaults local preset to translategemma-12b", () => {
     const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
     const store = new Map<string, string>();
     (globalThis as { localStorage?: Storage }).localStorage = {
@@ -529,7 +600,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     };
     try {
       expect(loadHostAiSettings().browserPreset).toBe("moderate");
-      expect(loadHostAiSettings().localLlmPreset).toBe("qwen3-4b");
+      expect(loadHostAiSettings().localLlmPreset).toBe("translategemma-12b");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
@@ -541,25 +612,24 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       expect(loadHostAiSettings().localLlmPreset).toBe("translategemma-4b");
       store.set(
         "gnt-host-ai-settings-v3",
-        JSON.stringify({ browserPreset: "accurate" }),
+        JSON.stringify({
+          browserPreset: "accurate",
+          localLlmPreset: "gemma4-26b-a4b",
+        }),
       );
       expect(loadHostAiSettings().browserPreset).toBe("heavy");
+      expect(loadHostAiSettings().localLlmPreset).toBe("gemma4-26b-a4b");
       store.set(
         "gnt-host-ai-settings-v3",
-        JSON.stringify({ browserPreset: "light" }),
+        JSON.stringify({ localLlmPreset: "unknown-model" }),
       );
-      expect(loadHostAiSettings().browserPreset).toBe("light");
-      store.set(
-        "gnt-host-ai-settings-v3",
-        JSON.stringify({ browserPreset: "intensive" }),
-      );
-      expect(loadHostAiSettings().browserPreset).toBe("intensive");
+      expect(loadHostAiSettings().localLlmPreset).toBe("translategemma-12b");
     } finally {
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }
   });
 
-  test("uses Chrome Translator for Light tier, emits onTranslating, and falls back to Moderate (lfm2) on error", async () => {
+  test("uses Chrome Translator for Light tier, emits onTranslating, and falls back to Moderate (hymt) on error", async () => {
     const g = globalThis as { Translator?: unknown };
     const prevTranslator = g.Translator;
     let shouldFail = false;
@@ -574,7 +644,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         }),
     };
     const translateSpy = spyOn(translateClient, "translate").mockResolvedValue({
-      text: "LFM fallback",
+      text: "HY-MT fallback",
     });
     const events: string[] = [];
     const fallbacks: string[] = [];
@@ -605,9 +675,10 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       expect(fallbacks).toEqual(["chrome:translate"]);
       expect(events.slice(-2)).toEqual([
         "translating:평강",
-        "publish:LFM2.5-1.2B:LFM fallback",
+        "publish:HY-MT1.5:HY-MT fallback",
       ]);
       expect(translateSpy).toHaveBeenCalledTimes(1);
+      expect(translateSpy.mock.calls[0]?.[0]).toBe("hymt");
     } finally {
       translateSpy.mockRestore();
       if (prevTranslator === undefined) delete g.Translator;
