@@ -82,6 +82,13 @@ describe("audio codec", () => {
 describe("sermon transcript cleanup and prompting", () => {
   test("filters hallucinations and loops while preserving genuine sermon words", () => {
     expect(cleanTranscriptText("구독과 좋아요 부탁드립니다.", "ko")).toBe("");
+    expect(
+      cleanTranscriptText(
+        "자막 제공 및 자막 제공 및 광고를 포함하고 있습니다.",
+        "ko",
+      ),
+    ).toBe("");
+    expect(cleanTranscriptText("嗯。", "ko")).toBe("");
     expect(cleanTranscriptText("Thanks for watching!", "en")).toBe("");
     expect(cleanTranscriptText("[음악] (박수)", "ko")).toBe("");
     expect(cleanTranscriptText("은혜 은혜 은혜 은혜 은혜", "ko")).toBe("");
@@ -344,25 +351,40 @@ describe("sermon transcript cleanup and prompting", () => {
 
     const sttPrompt = buildSermonSttPrompt(
       "ko",
-      "김목사님 = Pastor Kim",
+      "김목사님 = Pastor Kim\n은혜교회 = Grace Church",
       "하나님의 은혜 안에서",
       "에베소서 2장",
     );
-    expect(sttPrompt.startsWith("에베소서 2장")).toBe(true);
-    expect(sttPrompt).toContain("에베소서, 김목사님");
+    expect(sttPrompt.length).toBeLessThanOrEqual(MAX_STT_PROMPT_LENGTH);
+    expect(sttPrompt.startsWith("하나님의 은혜 안에서.")).toBe(true);
+    expect(sttPrompt).toContain("에베소서 2장.");
+    expect(sttPrompt).toContain("김목사님, 은혜교회");
+    expect(sttPrompt).toContain("보혈, 회개");
     expect(sttPrompt).not.toContain("Pastor Kim");
-    expect(sttPrompt.endsWith("하나님의 은혜 안에서")).toBe(true);
+    expect(sttPrompt.endsWith(".")).toBe(true);
+
+    const enSttPrompt = buildSermonSttPrompt(
+      "en",
+      "김목사님 = Pastor Kim\n은혜교회 = Grace Church",
+      "Let us open our Bibles to Romans 8:28.",
+      "Ephesians 2",
+    );
+    expect(enSttPrompt).toContain("Pastor Kim, Grace Church");
+    expect(enSttPrompt).not.toContain("김목사님");
+    expect(enSttPrompt.endsWith(".")).toBe(true);
 
     const longGlossaryPrompt = buildSermonSttPrompt(
       "ko",
       Array.from({ length: 120 }, (_, i) => `성경용어${i}`).join("\n"),
-      "최근 설교 문장입니다",
+      "오늘 우리가 함께 나눌 본문은 에베소서 2장 8절에서 9절 말씀입니다. 너희는 그 은혜에 의하여 믿음으로 말미암아 구원을 받았으니 이것은 하나님의 선물이라.",
       "로마서 강해",
     );
     expect(longGlossaryPrompt.length).toBeLessThanOrEqual(
       MAX_STT_PROMPT_LENGTH,
     );
-    expect(longGlossaryPrompt.endsWith("최근 설교 문장입니다")).toBe(true);
+    expect(longGlossaryPrompt).toContain("로마서 강해.");
+    expect(longGlossaryPrompt).toContain("성경용어0");
+    expect(longGlossaryPrompt.endsWith(".")).toBe(true);
   });
 
   test("builds TranslateGemma sermon prompt with topic, glossary, 2-segment context cap, and double blank line", () => {

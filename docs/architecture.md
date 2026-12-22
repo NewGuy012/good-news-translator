@@ -59,12 +59,12 @@ _WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f
 - **Pipeline queuing:** Translations publish with a `segmentId` (`SerialQueue` caps: 4 STT, 4 translate; drops oldest when behind).
 - **Device voice playback:** Phones use native `speechSynthesis` (preferring Enhanced/Premium/Neural/Natural/Siri/Google voices) with sentence/clause chunking (≤160 chars), retained utterance references, cancel-to-speak settle delay, periodic `resume()` checks, a 6-line backlog cap, and `+0.15×` catch-up boost when 2+ lines are queued (max `1.5×`).
 - **Sermon context & glossary:** All **66 Bible books** (KO ↔ EN) and **~100 church terms** are built in (with spacing-tolerant Korean matching), plus custom terms and overrides.
-  - **Whisper STT** gets a 400-char prompt: sermon topic → topic-matched Bible books → custom terms → built-in terms + recent source tail (160 chars).
+  - **Whisper STT** gets a compact 180-char punctuated prompt (fits inside both WebGPU's 160-token cap and `whisper.cpp`'s 224-token cap with zero truncation): ~68-char word-boundary recent tail → sermon topic → language-matched custom terms → topic-matched Bible books → confusable biblical homophones (`보혈`, `회개`, `여호와`, etc.).
   - **Context-aware LLMs** (`Gemma 4 26B-A4B`, `Qwen3-4B`, `Qwen 3.5 9B`) keep concise rules and background sermon topic static in the `system` message for KV-cache reuse, passing up to **2 recent bilingual segments** followed by matched current-line terms (up to 16, longest-first with whole-word English matching) in the `user` turn for low prefill latency.
   - **HY-MT1.5-1.8B** stays stateless with up to 16 matched current-line terms using Tencent's English-only `XX<=>XX` template.
   - **TranslateGemma 3 4B / 12B** _(removed from browser mode; legacy Local Server preset, no longer recommended)_ uses a lean single-turn contextual prompt (up to **2 recent segments**) via a pass-through Gemma Jinja template (auto-switching to structured arrays + `chat_template_kwargs` if an external `llama-server --jinja` template requires it).
 - **Automatic fallback:** If Chrome Translator is unavailable or fails, Light falls back to **HY-MT1.5-1.8B**. If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
-- **Local Server helper:** `bun run local-ai` launches `whisper-server` (`ggml-large-v3-turbo-q5_0.bin`) and `llama-server` (`--no-mmproj`, `-fa on`, `-np 1`, `--cache-reuse 256`, `q8_0` KV cache) behind a loopback CORS/Private Network Access proxy (`CORS_ORIGINS`) on `:8081` and `:8080`. Supported `LLM_PRESET` values: `gemma4-26b-a4b` (default, best for 24 GB Macs), `qwen3-4b` (fastest, 8–16 GB), `qwen35-9b` (legacy: `translategemma-12b`, `translategemma-4b`). Run `bun run eval-translation` to benchmark models and prompts side-by-side.
+- **Local Server helper:** `bun run local-ai` launches local STT (`:8081`) and translation LLM (`:8080`) behind a loopback CORS/Private Network Access proxy (`CORS_ORIGINS`). Supported `STT_PRESET` values: `cohere-transcribe-2.0` (default, runs on `llama-server` with `--temp 0`, best noisy-sanctuary accuracy & zero silence hallucinations), `cohere-transcribe-2.0-nano` (fastest, 473 MB), `whisper-large-v3-turbo` (`ggml-large-v3-turbo-q8_0.bin` + Silero VAD v6.2 with `250 ms` padding via `whisper-server`), and `whisper-large-v3` (`ggml-large-v3-q5_0.bin` + Silero VAD). Supported `LLM_PRESET` values: `gemma4-26b-a4b` (default, best for 24 GB Macs), `qwen3-4b` (fastest, 8–16 GB), `qwen35-9b` (legacy: `translategemma-12b`, `translategemma-4b`). Run `bun run eval-stt` and `bun run eval-translation` to benchmark models and prompts side-by-side.
 
 ## Live Room & Relay
 
@@ -92,16 +92,16 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 
 ## Project Structure
 
-| Path                  | Responsibility                                                                                       |
-| --------------------- | ---------------------------------------------------------------------------------------------------- |
-| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `QrCode`, `TranscriptFeed`, `sw.ts`) |
-| `src/client/lib/`     | Worker RPC, audio/VAD capture, Chrome Translator, pipeline, WS client, TTS, wake lock, i18n          |
-| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                    |
-| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                           |
-| `src/shared/`         | Protocol, `audio-codec` (WAV), `ai` (VAD/glossary/prompts), `room-state`                             |
-| `scripts/`            | Bun build (`build.ts`), local dev (`dev.ts`), local AI (`local-ai.ts`), eval (`eval-translation.ts`) |
-| `test/`               | `bun test` suites (protocol, codec, glossary, pipeline, mobile client, room state, Worker/DO)        |
-| `public/`             | Icons, `manifest.webmanifest`, and `_headers`                                                        |
+| Path                  | Responsibility                                                                                                       |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `QrCode`, `TranscriptFeed`, `sw.ts`)                 |
+| `src/client/lib/`     | Worker RPC, audio/VAD capture, Chrome Translator, pipeline, WS client, TTS, wake lock, i18n                          |
+| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                                    |
+| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                                           |
+| `src/shared/`         | Protocol, `audio-codec` (WAV), `ai` (VAD/glossary/prompts), `room-state`                                             |
+| `scripts/`            | Bun build (`build.ts`), local dev (`dev.ts`), local AI (`local-ai.ts`), evals (`eval-stt.ts`, `eval-translation.ts`) |
+| `test/`               | `bun test` suites (protocol, codec, glossary, pipeline, mobile client, room state, Worker/DO)                        |
+| `public/`             | Icons, `manifest.webmanifest`, and `_headers`                                                                        |
 
 ## Licensing & Attributions
 
@@ -112,6 +112,7 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 | Model                                                                                                                                                                     | Creator / Port                         | License                               |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------- |
 | [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo)                                                                                  | OpenAI / `onnx-community`              | MIT / Apache-2.0                      |
+| [`Cohere Transcribe 2.0 / Nano (GGUF)`](https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF) _(Local Server)_                                                      | Cohere Labs / `ggml-org`               | Apache-2.0                            |
 | [Chrome Translator API](https://developer.chrome.com/docs/ai/translator-api)                                                                                              | Google                                 | Chrome Built-in AI                    |
 | [`HY-MT1.5-1.8B-ONNX`](https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX)                                                                                          | Tencent / `onnx-community`             | **Tencent Hunyuan Community License** |
 | [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX) / [`GGUF`](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) | Alibaba / `onnx-community` / `unsloth` | Apache-2.0                            |

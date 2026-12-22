@@ -41,33 +41,72 @@ const LLM_PRESETS = {
 } as const;
 type LlmPreset = keyof typeof LLM_PRESETS;
 
-const DEFAULT_WHISPER_FILE = "ggml-large-v3-turbo-q5_0.bin";
-const DEFAULT_WHISPER_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${DEFAULT_WHISPER_FILE}`;
+const STT_PRESETS = {
+  "cohere-transcribe-2.0": {
+    engine: "llama" as const,
+    repo: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
+    ctxSize: "2048",
+  },
+  "cohere-transcribe-2.0-nano": {
+    engine: "llama" as const,
+    repo: "ggml-org/cohere-transcribe-2.0-nano-GGUF:Q8_0",
+    ctxSize: "2048",
+  },
+  "whisper-large-v3-turbo": {
+    engine: "whisper" as const,
+    file: "ggml-large-v3-turbo-q8_0.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin",
+  },
+  "whisper-large-v3": {
+    engine: "whisper" as const,
+    file: "ggml-large-v3-q5_0.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin",
+  },
+} as const;
+type SttPreset = keyof typeof STT_PRESETS;
+
+const WHISPER_VAD_FILE = "ggml-silero-v6.2.0.bin";
+const WHISPER_VAD_URL = `https://huggingface.co/ggml-org/whisper-vad/resolve/main/${WHISPER_VAD_FILE}`;
+const CACHE_DIR = join(homedir(), ".cache", "good-news-translator");
 const DEFAULT_CORS_ORIGINS =
   "https://good-news-translator.juyoung-m-yoo.workers.dev,http://localhost:8787,http://127.0.0.1:8787";
 const PROXY_ALLOW_HEADERS = "content-type, authorization";
 const PROXY_ALLOW_METHODS = "GET, POST, OPTIONS";
 
-const rawPreset =
+const rawLlmPreset =
   process.env.LLM_PRESET?.trim().toLowerCase() || "gemma4-26b-a4b";
-if (!Object.hasOwn(LLM_PRESETS, rawPreset)) {
+if (!Object.hasOwn(LLM_PRESETS, rawLlmPreset)) {
   console.error(
-    `Unknown LLM_PRESET "${rawPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
+    `Unknown LLM_PRESET "${rawLlmPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
   );
   process.exit(1);
 }
-const llmPreset = rawPreset as LlmPreset;
-const selectedPreset = LLM_PRESETS[llmPreset];
+const llmPreset = rawLlmPreset as LlmPreset;
+const selectedLlm = LLM_PRESETS[llmPreset];
+
+// Respect explicit WHISPER_MODEL / WHISPER_MODEL_URL env overrides when STT_PRESET is unset.
+const hasWhisperOverride = Boolean(
+  process.env.WHISPER_MODEL?.trim() || process.env.WHISPER_MODEL_URL?.trim(),
+);
+const rawSttPreset =
+  process.env.STT_PRESET?.trim().toLowerCase() ||
+  (hasWhisperOverride ? "whisper-large-v3-turbo" : "cohere-transcribe-2.0");
+if (!Object.hasOwn(STT_PRESETS, rawSttPreset)) {
+  console.error(
+    `Unknown STT_PRESET "${rawSttPreset}". Valid presets: ${Object.keys(STT_PRESETS).join(", ")}.`,
+  );
+  process.exit(1);
+}
+const sttPreset = rawSttPreset as SttPreset;
+const selectedStt = STT_PRESETS[sttPreset];
 
 const llmPort = process.env.LLM_PORT?.trim() || "8080";
 const sttPort = process.env.STT_PORT?.trim() || "8081";
-const llmRepo = process.env.LLM_REPO?.trim() || selectedPreset.repo;
+const llmRepo = process.env.LLM_REPO?.trim() || selectedLlm.repo;
 const llmModelPath = process.env.LLM_MODEL?.trim() || "";
-const whisperModelPath =
-  process.env.WHISPER_MODEL?.trim() ||
-  join(homedir(), ".cache", "good-news-translator", DEFAULT_WHISPER_FILE);
-const whisperModelUrl =
-  process.env.WHISPER_MODEL_URL?.trim() || DEFAULT_WHISPER_URL;
+const sttRepo =
+  process.env.STT_REPO?.trim() ||
+  (selectedStt.engine === "llama" ? selectedStt.repo : "");
 const corsOrigins = process.env.CORS_ORIGINS?.trim() || DEFAULT_CORS_ORIGINS;
 
 function findBinary(name: string): string | null {
@@ -77,19 +116,23 @@ function findBinary(name: string): string | null {
   return existsSync(brewPath) ? brewPath : null;
 }
 
-async function ensureWhisperModel(destPath: string): Promise<void> {
+async function ensureDownloaded(
+  destPath: string,
+  url: string,
+  label: string,
+): Promise<void> {
   if (existsSync(destPath)) return;
   await mkdir(dirname(destPath), { recursive: true });
   const tmpPath = `${destPath}.tmp`;
-  console.log(`Downloading Whisper model to ${destPath}…`);
+  console.log(`Downloading ${label} to ${destPath}…`);
   try {
-    const res = await fetch(whisperModelUrl);
+    const res = await fetch(url);
     if (!res.ok || !res.body) {
-      throw new Error(`HTTP ${res.status} downloading ${whisperModelUrl}`);
+      throw new Error(`HTTP ${res.status} downloading ${url}`);
     }
     await Bun.write(tmpPath, res);
     await rename(tmpPath, destPath);
-    console.log("Whisper model downloaded.");
+    console.log(`${label} downloaded.`);
   } catch (err) {
     await rm(tmpPath, { force: true });
     throw err;
@@ -97,19 +140,28 @@ async function ensureWhisperModel(destPath: string): Promise<void> {
 }
 
 const llamaBin = findBinary("llama-server");
-const whisperBin = findBinary("whisper-server");
-if (!llamaBin || !whisperBin) {
+const whisperBin =
+  selectedStt.engine === "whisper" ? findBinary("whisper-server") : null;
+if (!llamaBin || (selectedStt.engine === "whisper" && !whisperBin)) {
   const missing = [
     ...(!llamaBin ? ["llama-server"] : []),
-    ...(!whisperBin ? ["whisper-server"] : []),
+    ...(selectedStt.engine === "whisper" && !whisperBin
+      ? ["whisper-server"]
+      : []),
+  ];
+  const brewPkgs = [
+    ...(!llamaBin ? ["llama.cpp"] : []),
+    ...(selectedStt.engine === "whisper" && !whisperBin ? ["whisper.cpp"] : []),
   ];
   console.error(
-    `Missing ${missing.join(" and ")}. Install both with:\n  brew install llama.cpp whisper.cpp`,
+    `Missing ${missing.join(" and ")}. Install with:\n  brew install ${brewPkgs.join(" ")}`,
   );
   process.exit(1);
 }
 
-await ensureWhisperModel(whisperModelPath);
+let sttBin: string;
+let sttArgs: string[];
+let sttDisplayModel: string;
 
 const allowedOrigins = new Set(
   corsOrigins
@@ -253,14 +305,14 @@ const llamaArgs = [
   String(internalLlmPort),
   "--no-mmproj",
   "--jinja",
-  ...(selectedPreset.chatTemplate
-    ? ["--chat-template", selectedPreset.chatTemplate]
+  ...(selectedLlm.chatTemplate
+    ? ["--chat-template", selectedLlm.chatTemplate]
     : []),
-  ...(selectedPreset.disableThinking
+  ...(selectedLlm.disableThinking
     ? ["--chat-template-kwargs", '{"enable_thinking":false}']
     : []),
   "-c",
-  selectedPreset.ctxSize,
+  selectedLlm.ctxSize,
   "-np",
   "1",
   "-fa",
@@ -277,16 +329,65 @@ const llamaArgs = [
   "localhost",
 ];
 
-const whisperArgs = [
-  "-m",
-  whisperModelPath,
-  "--host",
-  "127.0.0.1",
-  "--port",
-  String(internalSttPort),
-  "--inference-path",
-  "/v1/audio/transcriptions",
-];
+if (selectedStt.engine === "whisper") {
+  const whisperModelPath =
+    process.env.WHISPER_MODEL?.trim() || join(CACHE_DIR, selectedStt.file);
+  const whisperModelUrl =
+    process.env.WHISPER_MODEL_URL?.trim() || selectedStt.url;
+  const whisperVadPath = join(CACHE_DIR, WHISPER_VAD_FILE);
+  await Promise.all([
+    ensureDownloaded(whisperModelPath, whisperModelUrl, "Whisper model"),
+    ensureDownloaded(whisperVadPath, WHISPER_VAD_URL, "Silero VAD model"),
+  ]);
+  sttBin = whisperBin!;
+  // Silero VAD with 250 ms speech padding eliminates silence/organ hallucinations in ~7 ms
+  // without clipping initial consonants; -sns -nf -nt suppresses non-speech tags and retry spikes.
+  sttArgs = [
+    "-m",
+    whisperModelPath,
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(internalSttPort),
+    "--inference-path",
+    "/v1/audio/transcriptions",
+    "--vad",
+    "--vad-model",
+    whisperVadPath,
+    "-vp",
+    "250",
+    "-vt",
+    "0.45",
+    "-sns",
+    "-nf",
+    "-nt",
+  ];
+  sttDisplayModel = whisperModelPath;
+} else {
+  sttBin = llamaBin;
+  // Use deterministic greedy decoding (--temp 0) so /v1/audio/transcriptions doesn't sample at default temp 0.8.
+  sttArgs = [
+    "-hf",
+    sttRepo,
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(internalSttPort),
+    "-c",
+    selectedStt.ctxSize,
+    "-np",
+    "1",
+    "-fa",
+    "on",
+    "-ngl",
+    "99",
+    "--temp",
+    "0",
+    "--cors-origins",
+    "localhost",
+  ];
+  sttDisplayModel = sttRepo;
+}
 
 const proxies = [
   startCorsProxy(publicLlmPort, internalLlmPort),
@@ -296,7 +397,7 @@ const proxies = [
 console.log(
   `Starting local AI:\n` +
     `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset})\n` +
-    `  STT: http://localhost:${publicSttPort}/v1 (${whisperModelPath})\n` +
+    `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset})\n` +
     `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
     `Tip: If your browser blocks or prompts for localhost access, allow "Apps on device" (Site settings) and reload.\n` +
     `Press Ctrl+C to stop both servers.`,
@@ -308,7 +409,7 @@ const children = [
     stdout: "inherit",
     stderr: "inherit",
   }),
-  Bun.spawn([whisperBin, ...whisperArgs], {
+  Bun.spawn([sttBin, ...sttArgs], {
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
@@ -343,7 +444,12 @@ process.on("SIGTERM", () => {
 const first = await Promise.race(
   children.map((child, idx) =>
     child.exited.then((code) => ({
-      name: idx === 0 ? "llama-server" : "whisper-server",
+      name:
+        idx === 0
+          ? "llama-server (LLM)"
+          : selectedStt.engine === "whisper"
+            ? "whisper-server (STT)"
+            : "llama-server (STT)",
       code,
     })),
   ),

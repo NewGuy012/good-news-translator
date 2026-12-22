@@ -203,11 +203,34 @@ async function transcribeWithPrompt(
     return null;
   }
 
-  const encoded = tokenizer.encode(trimmedPrompt, {
-    add_special_tokens: false,
-  });
-  const promptIds = encoded.slice(-WHISPER_MAX_PROMPT_TOKENS);
-  if (promptIds.length === 0) return null;
+  // Trim at character/word boundaries before encoding so multi-byte UTF-8 Hangul tokens
+  // are never sliced mid-character when capping prompt length.
+  let promptSlice = trimmedPrompt;
+  let promptIds = tokenizer.encode(promptSlice, { add_special_tokens: false });
+  while (
+    promptIds.length > WHISPER_MAX_PROMPT_TOKENS &&
+    promptSlice.length > 1
+  ) {
+    const excessRatio = WHISPER_MAX_PROMPT_TOKENS / promptIds.length;
+    const targetLen = Math.max(
+      1,
+      Math.min(
+        promptSlice.length - 1,
+        Math.floor(promptSlice.length * excessRatio * 0.95),
+      ),
+    );
+    const cut = promptSlice.slice(-targetLen);
+    const spaceIdx = cut.indexOf(" ");
+    promptSlice =
+      spaceIdx > 0 && spaceIdx < cut.length - 4
+        ? cut.slice(spaceIdx + 1).trim()
+        : cut.trim();
+    if (!promptSlice) break;
+    promptIds = tokenizer.encode(promptSlice, { add_special_tokens: false });
+  }
+  if (promptIds.length === 0 || promptIds.length > WHISPER_MAX_PROMPT_TOKENS) {
+    return null;
+  }
 
   const initTokens = [
     startOfPrev,

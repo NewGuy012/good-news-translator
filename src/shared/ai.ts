@@ -26,7 +26,9 @@ interface StructuredTranslateMessage {
   }>;
 }
 
-export const MAX_STT_PROMPT_LENGTH = 400;
+// Keep under ~160 Whisper BPE tokens for Korean (~0.85–1.0 tok/char) so neither
+// Browser WebGPU (160-token cap) nor whisper.cpp (224-token cap) truncates topic/glossary.
+export const MAX_STT_PROMPT_LENGTH = 180;
 
 export function validateLocalBaseUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -990,45 +992,110 @@ export function isIncompleteClause(text: string, lang: Lang): boolean {
   return false;
 }
 
+const KO_STT_PRIORITY_TERMS = [
+  "보혈",
+  "회개",
+  "여호와",
+  "성령님",
+  "십자가",
+  "독생자",
+  "권사님",
+  "집사님",
+  "중보기도",
+  "하나님",
+  "예수님",
+  "은혜",
+  "구원",
+] as const;
+
+const EN_STT_PRIORITY_TERMS = [
+  "Jesus Christ",
+  "Holy Spirit",
+  "Scripture",
+  "Ephesians",
+  "Romans",
+  "Amen",
+] as const;
+
+function sliceWordBoundaryTail(text: string, maxChars: number): string {
+  const clean = text.trim().replace(/\s+/g, " ");
+  if (clean.length <= maxChars) return clean;
+  const raw = clean.slice(-maxChars);
+  const firstSpace = raw.indexOf(" ");
+  return firstSpace > 0 && firstSpace < raw.length - 8
+    ? raw.slice(firstSpace + 1).trim()
+    : raw.trim();
+}
+
+function ensureSentencePunctuation(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  return /[.?!。]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
 export function buildSermonSttPrompt(
   srcLang: Lang,
   glossary?: string,
   recentSource?: string,
   topic?: string,
 ): string {
-  const tail = (recentSource ?? "").trim().slice(-160);
   const tgtLang: Lang = srcLang === "ko" ? "en" : "ko";
   const normalizedTopic = normalizeTopic(topic);
   const topicBooks = matchBibleBooks(normalizedTopic, srcLang, tgtLang).map(
     (entry) => entry.source,
   );
-  const entries = parseGlossaryEntries(glossary, srcLang, tgtLang);
-  // Prioritize sermon topic + matched Bible books + custom glossary ahead of core biblical terms.
-  const orderedTerms = [
-    ...(normalizedTopic ? [normalizedTopic] : []),
-    ...topicBooks,
-    ...entries.filter((entry) => entry.isCustom).map((entry) => entry.source),
-    ...entries.filter((entry) => !entry.isCustom).map((entry) => entry.source),
-  ];
-  const sep = " | ";
-  const glossaryBudget = tail
-    ? Math.max(0, MAX_STT_PROMPT_LENGTH - sep.length - tail.length)
-    : MAX_STT_PROMPT_LENGTH;
+  const customTerms = parseCustomGlossary(glossary).map((entry) => {
+    if (!entry.target) return entry.source;
+    const srcHasHangul = HANGUL_PATTERN.test(entry.source);
+    const tgtHasHangul = HANGUL_PATTERN.test(entry.target);
+    if (srcLang === "en" && srcHasHangul && !tgtHasHangul) return entry.target;
+    if (srcLang === "ko" && !srcHasHangul && tgtHasHangul) return entry.target;
+    return entry.source;
+  });
+  const priorityTerms =
+    srcLang === "ko" ? KO_STT_PRIORITY_TERMS : EN_STT_PRIORITY_TERMS;
+
+  // Build compact punctuated terms block (topic + custom glossary + confusable church terms)
+  // and place it AFTER a short recent tail so right-aligned Whisper windows never drop custom terms,
+  // while sentence-ending periods keep Whisper outputting punctuated captions.
+  const orderedTerms = [...customTerms, ...topicBooks, ...priorityTerms];
+  const tail = ensureSentencePunctuation(
+    sliceWordBoundaryTail(recentSource ?? "", 68),
+  );
+  const topicSentence = normalizedTopic
+    ? ensureSentencePunctuation(normalizedTopic)
+    : "";
+  const fixedPrefix = [tail, topicSentence].filter(Boolean).join(" ");
+  // Reserve space for trailing period and separator space.
+  const termBudget = Math.max(
+    0,
+    MAX_STT_PROMPT_LENGTH - fixedPrefix.length - (fixedPrefix ? 2 : 1),
+  );
 
   let termsText = "";
   const seen = new Set<string>();
+  if (normalizedTopic) seen.add(normalizedTopic.toLowerCase());
   for (const term of orderedTerms) {
     const key = term.toLowerCase();
-    if (seen.has(key)) continue;
+    if (!key || seen.has(key) || normalizedTopic.toLowerCase().includes(key)) {
+      continue;
+    }
     seen.add(key);
     const candidate = termsText ? `${termsText}, ${term}` : term;
-    if (candidate.length > glossaryBudget) break;
+    if (candidate.length > termBudget) break;
     termsText = candidate;
   }
 
-  if (!termsText) return tail;
-  if (!tail) return termsText;
-  return `${termsText}${sep}${tail}`;
+  const termsSentence = termsText ? `${termsText}.` : "";
+  const full = [fixedPrefix, termsSentence].filter(Boolean).join(" ").trim();
+  if (full.length <= MAX_STT_PROMPT_LENGTH) return full;
+  // If topic + tail alone exceeded budget, prioritize topic + custom terms over older tail.
+  const noTail = [topicSentence, termsSentence]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  if (noTail) return noTail.slice(0, MAX_STT_PROMPT_LENGTH).trim();
+  return full.slice(-MAX_STT_PROMPT_LENGTH).trim();
 }
 
 const NON_SPEECH_TAG_PATTERN =
@@ -1245,12 +1312,17 @@ export function cleanTranscriptText(text: string, lang: Lang): string {
   const lower = stripped.toLowerCase();
   const normalized = normalizeToken(stripped).trim();
 
+  // Drop pure foreign-script filler hallucinations in Korean mode (e.g. Qwen3-ASR "嗯。" on silence).
+  if (lang === "ko" && !/[가-힣A-Za-z0-9]/.test(stripped)) {
+    return "";
+  }
+
   // Only drop boilerplate silence hallucinations, never ordinary gratitude like "Amen" or "감사합니다".
   for (const phrase of SUPPORTED_LANGUAGES[lang].hallucinations) {
     const p = phrase.toLowerCase();
     if (
       normalized === p ||
-      (stripped.length <= p.length + 12 && lower.includes(p))
+      (stripped.length <= p.length + 36 && lower.includes(p))
     ) {
       return "";
     }
