@@ -219,6 +219,19 @@ function normalizeNumericToken(token: string): string {
   return token.replaceAll(",", "");
 }
 
+const ORDINAL_WORDS: Record<string, string> = {
+  "1": "first|1st",
+  "2": "second|2nd",
+  "3": "third|3rd",
+  "4": "fourth|4th",
+  "5": "fifth|5th",
+  "6": "sixth|6th",
+  "7": "seventh|7th",
+  "8": "eighth|8th",
+  "9": "ninth|9th",
+  "10": "tenth|10th",
+};
+
 function checkRequiredNumbers(
   output: string,
   requiredNumbers: readonly string[] | undefined,
@@ -228,8 +241,11 @@ function checkRequiredNumbers(
   const missing: string[] = [];
   for (const req of requiredNumbers) {
     const normalized = normalizeNumericToken(req);
-    const re = new RegExp(`(?<!\\d)${normalized}(?!\\d)`);
-    if (!re.test(compactOut)) missing.push(req);
+    const ordinal = ORDINAL_WORDS[normalized];
+    const pattern = ordinal
+      ? `(?:(?<!\\d)${normalized}(?!\\d)|\\b(?:${ordinal})\\b)`
+      : `(?<!\\d)${normalized}(?!\\d)`;
+    if (!new RegExp(pattern, "i").test(compactOut)) missing.push(req);
   }
   return missing;
 }
