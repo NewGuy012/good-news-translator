@@ -50,12 +50,6 @@ function parseRoute(pathname: string): Route {
   return { kind: "home" };
 }
 
-function isReloadNavigation(): boolean {
-  const entry = performance.getEntriesByType("navigation")[0] as
-    PerformanceNavigationTiming | undefined;
-  return entry?.type === "reload";
-}
-
 type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "gnt-theme";
@@ -78,7 +72,7 @@ export function App() {
   const [uiLang, setUiLang] = useState<UiLang>(getInitialUiLang);
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [route, setRoute] = useState<Route>(() =>
-    isReloadNavigation() ? { kind: "home" } : parseRoute(location.pathname),
+    parseRoute(location.pathname),
   );
 
   const [joinInput, setJoinInput] = useState("");
@@ -136,9 +130,6 @@ export function App() {
   }, [showInfo]);
 
   useEffect(() => {
-    if (isReloadNavigation() && location.pathname !== "/") {
-      history.replaceState(null, "", "/");
-    }
     const onPopState = () => {
       setRoute(parseRoute(location.pathname));
     };
