@@ -28,6 +28,7 @@ export interface WorkerEnv extends Env {
 
 interface SocketAttachment {
   role: Role;
+  tokenHash?: string;
 }
 
 const AUTH_PROTOCOL_PREFIX = "auth.";
@@ -220,13 +221,17 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
   }
 
   private sendError(ws: WebSocket, code: string, message: string): void {
-    ws.send(
-      JSON.stringify({
-        type: "error",
-        code,
-        message,
-      } satisfies ServerMessage),
-    );
+    try {
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          code,
+          message,
+        } satisfies ServerMessage),
+      );
+    } catch {
+      // Socket may already be closing.
+    }
   }
 
   private async clearRoomStorage(wasLive: boolean): Promise<void> {
@@ -371,6 +376,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const isHostRequested = url.searchParams.get("role") === "host";
     const protocolHeader = request.headers.get("Sec-WebSocket-Protocol");
     let role: Role = "listener";
+    let hostTokenHash: string | undefined;
 
     if (isHostRequested) {
       const tokenHash = parseWsAuthToken(protocolHeader);
@@ -381,12 +387,16 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         );
       }
       role = "host";
+      hostTokenHash = tokenHash ?? undefined;
     }
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server, [role]);
-    server.serializeAttachment({ role } satisfies SocketAttachment);
+    server.serializeAttachment({
+      role,
+      ...(hostTokenHash ? { tokenHash: hostTokenHash } : {}),
+    } satisfies SocketAttachment);
 
     const listenerCount = this.countListeners();
     const snapshot: ServerMessage = {
@@ -431,7 +441,11 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       return;
     }
     if (msg.type === "ping") {
-      ws.send(JSON.stringify({ type: "pong" } satisfies ServerMessage));
+      try {
+        ws.send(JSON.stringify({ type: "pong" } satisfies ServerMessage));
+      } catch {
+        // Socket may already be closing.
+      }
       return;
     }
 
@@ -446,6 +460,19 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 
     const now = Date.now();
     const meta = this.readMeta();
+    if (
+      !meta.hostTokenHash ||
+      (attachment.tokenHash !== undefined &&
+        !verifyHostToken(meta, attachment.tokenHash))
+    ) {
+      this.sendError(ws, "unauthorized", "Host session is no longer active.");
+      try {
+        ws.close(4001, "Host session expired");
+      } catch {
+        // Socket may already be closing.
+      }
+      return;
+    }
 
     if (msg.type === "interim") {
       this.broadcast(

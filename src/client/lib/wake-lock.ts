@@ -1,6 +1,7 @@
 export class WakeLockController {
   private sentinel: WakeLockSentinel | null = null;
   private wanted = false;
+  private acquiring = false;
 
   private readonly handleVisibility = (): void => {
     if (this.wanted && document.visibilityState === "visible") {
@@ -20,10 +21,11 @@ export class WakeLockController {
   }
 
   private async acquire(): Promise<void> {
-    if (!("wakeLock" in navigator) || this.sentinel) return;
+    if (!("wakeLock" in navigator) || this.sentinel || this.acquiring) return;
+    this.acquiring = true;
     try {
       const sentinel = await navigator.wakeLock.request("screen");
-      if (!this.wanted) {
+      if (!this.wanted || this.sentinel) {
         await sentinel.release().catch(() => {});
         return;
       }
@@ -35,6 +37,8 @@ export class WakeLockController {
       });
     } catch {
       // Wake lock may be denied when battery saver is active or tab is backgrounded.
+    } finally {
+      this.acquiring = false;
     }
   }
 

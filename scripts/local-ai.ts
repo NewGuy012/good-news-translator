@@ -139,7 +139,7 @@ function parsePort(raw: string, label: string): number {
   return port;
 }
 
-function pickFreeLoopbackPorts(count: number): number[] {
+async function pickFreeLoopbackPorts(count: number): Promise<number[]> {
   const probes = Array.from({ length: count }, () =>
     Bun.serve({
       hostname: "127.0.0.1",
@@ -153,9 +153,7 @@ function pickFreeLoopbackPorts(count: number): number[] {
     }
     return probe.port;
   });
-  for (const probe of probes) {
-    void probe.stop(true);
-  }
+  await Promise.all(probes.map((probe) => probe.stop(true)));
   return ports;
 }
 
@@ -223,6 +221,7 @@ function startCorsProxy(listenPort: number, upstreamPort: number) {
               req.method === "GET" || req.method === "HEAD"
                 ? undefined
                 : req.body,
+            signal: req.signal,
           },
         );
         const resHeaders = new Headers(upstream.headers);
@@ -256,7 +255,7 @@ function startCorsProxy(listenPort: number, upstreamPort: number) {
 
 const publicLlmPort = parsePort(llmPort, "LLM_PORT");
 const publicSttPort = parsePort(sttPort, "STT_PORT");
-const [internalLlmPort, internalSttPort] = pickFreeLoopbackPorts(2);
+const [internalLlmPort, internalSttPort] = await pickFreeLoopbackPorts(2);
 
 const llamaArgs = [
   ...(llmModelPath ? ["-m", llmModelPath] : ["-hf", llmRepo]),

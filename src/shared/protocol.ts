@@ -212,7 +212,12 @@ function readBoundedText(
 }
 
 export function parseClientMessage(raw: string): ClientMessage | null {
-  if (textEncoder.encode(raw).length > MAX_FRAME_BYTES) return null;
+  if (
+    raw.length > MAX_FRAME_BYTES ||
+    textEncoder.encode(raw).length > MAX_FRAME_BYTES
+  ) {
+    return null;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

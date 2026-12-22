@@ -20,6 +20,7 @@ interface RoomClientOptions {
 const PING_INTERVAL_MS = 25_000;
 const PONG_TIMEOUT_MS = 8_000;
 const WAKE_PING_TIMEOUT_MS = 4_000;
+const HEALTH_PROBE_TIMEOUT_MS = 5_000;
 
 export class RoomClient {
   private ws: WebSocket | null = null;
@@ -162,13 +163,20 @@ export class RoomClient {
         this.pongTimer = null;
       }
       if (typeof event.data !== "string") return;
-      let msg: ServerMessage;
+      let parsed: unknown;
       try {
-        msg = JSON.parse(event.data) as ServerMessage;
+        parsed = JSON.parse(event.data);
       } catch {
         return;
       }
-      this.options.onMessage(msg);
+      if (
+        typeof parsed !== "object" ||
+        parsed === null ||
+        !("type" in parsed)
+      ) {
+        return;
+      }
+      this.options.onMessage(parsed as ServerMessage);
     });
 
     ws.addEventListener("close", (event) => {
@@ -198,7 +206,10 @@ export class RoomClient {
     if (this.probing) return;
     this.probing = true;
     try {
-      const res = await fetch("/api/health", { cache: "no-store" });
+      const res = await fetch("/api/health", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
+      });
       if (this.disposed || this.ws) return;
       if (res.ok) {
         this.disposed = true;
