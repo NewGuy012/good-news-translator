@@ -1522,31 +1522,6 @@ export function HostView({
     </>
   );
 
-  const preloadProgressBar = preloadStatus ? (
-    <div
-      className="preload-progress-track"
-      role="progressbar"
-      aria-label={preloadStatus.label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={preloadStatus.percent ?? undefined}
-    >
-      <div
-        key={preloadStatus.label}
-        className={
-          preloadStatus.percent === null
-            ? "preload-progress-fill preload-progress-indeterminate"
-            : "preload-progress-fill"
-        }
-        style={
-          preloadStatus.percent !== null
-            ? { width: `${preloadStatus.percent}%` }
-            : undefined
-        }
-      />
-    </div>
-  ) : null;
-
   const aiFields = (
     <section className="sheet-group">
       <h3>{strings.aiEngineSection}</h3>
@@ -1567,7 +1542,6 @@ export function HostView({
               {strings.translatorEngine}: {activeBackendLabel}
             </span>
           ) : null}
-          {preloadProgressBar}
         </div>
       ) : null}
       <div className="field-row">
@@ -1968,9 +1942,29 @@ export function HostView({
               }
             }}
           >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              {editingGlossary ? (
+                <>
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M3 10h18M12 10v10" />
+                </>
+              ) : (
+                <path d="M12 5v14M5 12h14" />
+              )}
+            </svg>
             {editingGlossary
               ? strings.glossaryViewTable
-              : strings.glossaryEditText}
+              : strings.glossaryAddText}
           </button>
         </div>
         {editingGlossary ? (
@@ -2519,17 +2513,6 @@ export function HostView({
       {authSession && connState === "reconnecting" ? (
         <div className="banner-warn no-print">{strings.offlineError}</div>
       ) : null}
-      {preloadStatus ? (
-        <div className="banner-warn preload-banner no-print">
-          <div className="preload-banner-label" role="status">
-            <span>{preloadStatus.label}</span>
-            {preloadStatus.percent !== null ? (
-              <span>{preloadStatus.percent}%</span>
-            ) : null}
-          </div>
-          {preloadProgressBar}
-        </div>
-      ) : null}
       {cacheWarning ? (
         <div className="banner-warn banner-with-actions no-print">
           <span>{strings.modelCacheWarning}</span>
@@ -2644,10 +2627,26 @@ export function HostView({
 
                 <button
                   type="button"
-                  className="btn-chip"
+                  className="icon-btn"
+                  aria-label={strings.shareRoom}
+                  title={strings.shareRoom}
                   onClick={() => setShowQr(true)}
                 >
-                  {strings.shareRoom}
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                    <polyline points="16 6 12 2 8 6" />
+                    <line x1="12" y1="2" x2="12" y2="15" />
+                  </svg>
                 </button>
               </div>
 
@@ -2877,6 +2876,45 @@ export function HostView({
         )}
       </div>
 
+      {preloadStatus ? (
+        <div
+          className={
+            showingStudio
+              ? "banner-warn preload-banner preload-toast preload-toast-studio no-print"
+              : "banner-warn preload-banner preload-toast no-print"
+          }
+        >
+          <div className="preload-banner-label" role="status">
+            <span>{preloadStatus.label}</span>
+            {preloadStatus.percent !== null ? (
+              <span>{preloadStatus.percent}%</span>
+            ) : null}
+          </div>
+          <div
+            className="preload-progress-track"
+            role="progressbar"
+            aria-label={preloadStatus.label}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={preloadStatus.percent ?? undefined}
+          >
+            <div
+              key={preloadStatus.label}
+              className={
+                preloadStatus.percent === null
+                  ? "preload-progress-fill preload-progress-indeterminate"
+                  : "preload-progress-fill"
+              }
+              style={
+                preloadStatus.percent !== null
+                  ? { width: `${preloadStatus.percent}%` }
+                  : undefined
+              }
+            />
+          </div>
+        </div>
+      ) : null}
+
       {showQr ? (
         <div className="modal-backdrop" onClick={() => setShowQr(false)}>
           <div
@@ -2887,7 +2925,7 @@ export function HostView({
             onClick={(event) => event.stopPropagation()}
           >
             <div className="modal-header">
-              <h2 id="qr-title">{strings.appName}</h2>
+              <h2 id="qr-title">{strings.shareTitle}</h2>
               <button
                 type="button"
                 className="icon-btn no-print"
@@ -2900,7 +2938,7 @@ export function HostView({
             <div className="modal-body modal-qr-body">
               <p className="qr-room-label">/{activeRoomId}</p>
               <div className="qr-frame">
-                <QrCode value={listenerUrl} size={240} label={listenerUrl} />
+                <QrCode value={listenerUrl} size={200} label={listenerUrl} />
               </div>
               <p className="qr-caption">{strings.qrCaption}</p>
               <code className="qr-url">{listenerUrl}</code>

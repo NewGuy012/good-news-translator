@@ -150,7 +150,7 @@ export interface Strings {
   glossaryStarterHint: string;
   glossaryColTerm: string;
   glossaryColTranslation: string;
-  glossaryEditText: string;
+  glossaryAddText: string;
   glossaryViewTable: string;
   fallbackNotice: (
     stage: "stt" | "translate" | "tts",
@@ -178,6 +178,7 @@ export interface Strings {
   switchToDark: string;
   listeningStatus: string;
   translatingStatus: string;
+  shareTitle: string;
   qrCaption: string;
   printQr: string;
   close: string;
@@ -190,6 +191,7 @@ export interface Strings {
   licensesColName: string;
   licensesColCreator: string;
   licensesColLicense: string;
+  footerVerses: readonly string[];
 }
 
 const EN: Strings = {
@@ -363,7 +365,7 @@ const EN: Strings = {
     "All 66 Bible books and ~60 pastoral/theological terms are built in automatically. Entries above override or extend them.",
   glossaryColTerm: "Term",
   glossaryColTranslation: "Translation",
-  glossaryEditText: "Edit text",
+  glossaryAddText: "Add text",
   glossaryViewTable: "Table",
   fallbackNotice: (stage, reason, source) =>
     source === "chrome"
@@ -390,6 +392,7 @@ const EN: Strings = {
   switchToDark: "Switch to dark theme",
   listeningStatus: "Listening…",
   translatingStatus: "Translating…",
+  shareTitle: "Share",
   qrCaption: "Scan to follow along live on your phone.",
   printQr: "Print QR",
   close: "Close",
@@ -402,6 +405,10 @@ const EN: Strings = {
   licensesColName: "Name",
   licensesColCreator: "Creator",
   licensesColLicense: "License",
+  footerVerses: [
+    "“So faith comes from hearing, and hearing through the word of Christ.” — Romans 10:17",
+    "“How beautiful are the feet of those who preach the good news!” — Romans 10:15",
+  ],
 };
 
 const KO: Strings = {
@@ -577,7 +584,7 @@ const KO: Strings = {
     "성경 66권 및 주요 신학/교회 용어가 자동 포함됩니다. 위 항목은 기본 용어를 덮어쓰거나 추가합니다.",
   glossaryColTerm: "용어",
   glossaryColTranslation: "번역",
-  glossaryEditText: "텍스트 편집",
+  glossaryAddText: "텍스트 추가",
   glossaryViewTable: "표로 보기",
   fallbackNotice: (stage, reason, source) =>
     source === "chrome"
@@ -604,6 +611,7 @@ const KO: Strings = {
   switchToDark: "다크 테마로 전환",
   listeningStatus: "듣는 중…",
   translatingStatus: "번역 중…",
+  shareTitle: "공유",
   qrCaption: "스마트폰으로 스캔해 실시간 번역을 들으세요.",
   printQr: "QR 인쇄",
   close: "닫기",
@@ -616,6 +624,10 @@ const KO: Strings = {
   licensesColName: "이름",
   licensesColCreator: "제작",
   licensesColLicense: "라이선스",
+  footerVerses: [
+    "“그러므로 믿음은 들음에서 나며 들음은 그리스도의 말씀으로 말미암았느니라.” — 로마서 10:17",
+    "“아름답도다 좋은 소식을 전하는 자들의 발이여.” — 로마서 10:15",
+  ],
 };
 
 const STORAGE_KEY = "gnt-ui-lang";
