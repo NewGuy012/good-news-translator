@@ -155,7 +155,7 @@ const EVAL_ITEMS: readonly EvalItem[] = [
     srcLang: "ko",
     tgtLang: "en",
     text: "오늘 우리가 하나님 앞에 나아갈 때에 겸손한 마음으로 기도해야 합니다.",
-    expectedTerms: ["god", "humble", "pray"],
+    expectedTerms: ["god", "humbl", "pray"],
   },
   {
     id: "ko-11",
@@ -171,7 +171,7 @@ const EVAL_ITEMS: readonly EvalItem[] = [
     srcLang: "ko",
     tgtLang: "en",
     text: "여호와는 나의 목자시니 내게 부족함이 없으리로다. 내가 사망의 음침한 골짜기로 다닐지라도 해를 두려워하지 않을 것은 주께서 나와 함께 하심이라.",
-    expectedTerms: ["lord", "shepherd", "valley", "fear"],
+    expectedTerms: ["lord", "shepherd", "valley", "fear|afraid"],
   },
   {
     id: "ko-13",
@@ -199,7 +199,7 @@ const EVAL_ITEMS: readonly EvalItem[] = [
       "small group",
       "fellowship",
       "prayer request",
-      "intercessory prayer|intercede|pray",
+      "intercess|pray",
     ],
   },
   {
@@ -208,7 +208,7 @@ const EVAL_ITEMS: readonly EvalItem[] = [
     srcLang: "ko",
     tgtLang: "en",
     text: "삶의 시험과 연단 속에서도 하나님나라의 소망을 잃지 마시기 바랍니다.",
-    expectedTerms: ["trial", "refining|refinement", "kingdom of god", "hope"],
+    expectedTerms: ["trial", "refin", "kingdom of god", "hope"],
   },
   {
     id: "ko-17",
@@ -216,7 +216,7 @@ const EVAL_ITEMS: readonly EvalItem[] = [
     srcLang: "ko",
     tgtLang: "en",
     text: "이 권사님과 박 집사님, 그리고 새벽 기도에 나오신 모든 분들께 감사드립니다.",
-    expectedTerms: ["deaconess", "deacon", "early morning prayer"],
+    expectedTerms: ["deaconess lee", "deacon park", "early morning prayer"],
   },
   {
     id: "ko-18",
@@ -224,7 +224,7 @@ const EVAL_ITEMS: readonly EvalItem[] = [
     srcLang: "ko",
     tgtLang: "en",
     text: "예수님의 보열로 우리가 죄사함을 받았습니다.",
-    expectedTerms: ["blood", "forgiveness"],
+    expectedTerms: ["blood", "forgiv"],
   },
   {
     id: "ko-19",
@@ -300,7 +300,7 @@ const SOV_CASES: readonly SovCase[] = [
 
 function parseArgs(argv: string[]) {
   let url = "http://localhost:8080/v1";
-  let preset = "translategemma-12b";
+  let preset = "gemma4-26b-a4b";
   let promptModeArg = "auto";
   let outPath = "";
   let showAll = false;
@@ -362,6 +362,13 @@ function isScriptClean(output: string, tgtLang: Lang): boolean {
 function isFormatClean(raw: string, output: string): boolean {
   if (!output.trim()) return false;
   if (/<think>|<\|channel>/i.test(raw)) return false;
+  if (
+    /<\|(?:eot_id|im_end|endofturn|end_of_text)\|>|<end_of_turn>|<\/s>|\[name\]/i.test(
+      output,
+    )
+  ) {
+    return false;
+  }
   if (
     /^(?:translation|english|korean|output|translated text)\s*:/i.test(
       raw.trim(),

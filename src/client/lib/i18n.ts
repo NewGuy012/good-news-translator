@@ -297,9 +297,9 @@ const EN: Strings = {
   presetModerateHint:
     "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). Fast dedicated translation model with matched glossary & live previews.",
   presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). Full theological context, sermon topic, custom/matched glossary & 8-line continuity with live previews.",
+    "Whisper Turbo (fp16/q4f16) + TranslateGemma 3 4B (q4, ~4.56 GB). Fast dedicated translation model with live previews (no glossary/context injection).",
   presetIntensiveHint:
-    "Whisper Turbo (fp16/q4f16) + TranslateGemma 3 4B (q4, ~4.56 GB). Dedicated SFT+RL translation model with live previews (no glossary/context injection).",
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). Best browser KO→EN accuracy with sermon topic, custom/matched glossary, typo recovery & 2-line continuity.",
   chromeTranslatorUnavailableHint:
     "Chrome Translator API requires Chrome 138+ on desktop with Korean/English support. Using Moderate (HY-MT1.5-1.8B) instead.",
   webGpuRequiredHint:
@@ -308,12 +308,12 @@ const EN: Strings = {
   localSttModel: "Local STT model",
   localLlmPresetLabel: "Local LLM",
   localLlmPresetLabels: {
-    "translategemma-12b": "TranslateGemma 3 12B — 16 GB+ Mac (Default)",
-    "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac",
-    "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
+    "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac (Default, Best)",
+    "qwen3-4b": "Qwen3-4B-Instruct — 8–16 GB (Fastest)",
     "exaone35-7.8b": "EXAONE 3.5 7.8B (KO Specialist, NC) — 16 GB+ Mac",
     "kanana15-8b": "Kanana 1.5 8B (KO Specialist) — 16 GB+ Mac",
-    "qwen3-4b": "Qwen3-4B-Instruct — 8 GB Laptop",
+    "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
+    "translategemma-12b": "TranslateGemma 3 12B — 16 GB+ Mac",
     "translategemma-4b": "TranslateGemma 3 4B — 8 GB Laptop",
   },
   localTranslateUrl: "Local LLM URL",
@@ -321,8 +321,8 @@ const EN: Strings = {
   localTranslateModelPlaceholder: "Blank = auto-use loaded llama-server model",
   testConnection: "Test",
   localSetupHint: (preset) =>
-    preset === "translategemma-12b"
-      ? "Run bun run local-ai on this computer to start local STT (:8081) and TranslateGemma 3 12B (:8080)."
+    preset === "gemma4-26b-a4b"
+      ? "Run bun run local-ai on this computer to start local STT (:8081) and Gemma 4 26B-A4B (:8080)."
       : `Run LLM_PRESET=${preset} bun run local-ai on this computer to start local STT (:8081) and ${preset} (:8080).`,
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
@@ -503,9 +503,9 @@ const KO: Strings = {
   presetModerateHint:
     "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). 빠른 전용 번역 모델, 맞춤 용어집·실시간 임시 자막 지원.",
   presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). 설교 주제·맞춤 용어집·8문장 문맥 연결, 실시간 임시 자막 지원.",
+    "Whisper Turbo (fp16/q4f16) + TranslateGemma 3 4B (q4, ~4.56 GB). 빠른 전용 번역 모델, 실시간 임시 자막 지원 (용어집/문맥 미적용).",
   presetIntensiveHint:
-    "Whisper Turbo (fp16/q4f16) + TranslateGemma 3 4B (q4, ~4.56 GB). 전용 SFT+RL 번역 모델, 실시간 임시 자막 지원 (용어집/문맥 미적용).",
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). 브라우저 최고 한영 품질 — 설교 주제·맞춤 용어집·오인식 보정·2문장 문맥 지원.",
   chromeTranslatorUnavailableHint:
     "Chrome 번역기 API는 한국어/영어를 지원하는 데스크톱 Chrome 138+가 필요합니다. 보통(HY-MT1.5-1.8B) 모델을 대신 사용합니다.",
   webGpuRequiredHint:
@@ -514,12 +514,12 @@ const KO: Strings = {
   localSttModel: "로컬 STT 모델",
   localLlmPresetLabel: "로컬 LLM",
   localLlmPresetLabels: {
-    "translategemma-12b": "TranslateGemma 3 12B — 16 GB+ Mac (기본)",
-    "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac",
-    "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
+    "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac (기본, 최고)",
+    "qwen3-4b": "Qwen3-4B-Instruct — 8–16 GB (가장 빠름)",
     "exaone35-7.8b": "EXAONE 3.5 7.8B (한영 특화, 비상업) — 16 GB+ Mac",
     "kanana15-8b": "Kanana 1.5 8B (한영 특화) — 16 GB+ Mac",
-    "qwen3-4b": "Qwen3-4B-Instruct — 8 GB 노트북",
+    "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
+    "translategemma-12b": "TranslateGemma 3 12B — 16 GB+ Mac",
     "translategemma-4b": "TranslateGemma 3 4B — 8 GB 노트북",
   },
   localTranslateUrl: "로컬 LLM URL",
@@ -527,8 +527,8 @@ const KO: Strings = {
   localTranslateModelPlaceholder: "비워 두면 llama-server 로드 모델 자동 사용",
   testConnection: "테스트",
   localSetupHint: (preset) =>
-    preset === "translategemma-12b"
-      ? "이 컴퓨터에서 bun run local-ai 를 실행하면 로컬 STT(:8081)와 TranslateGemma 3 12B(:8080)가 시작됩니다."
+    preset === "gemma4-26b-a4b"
+      ? "이 컴퓨터에서 bun run local-ai 를 실행하면 로컬 STT(:8081)와 Gemma 4 26B-A4B(:8080)가 시작됩니다."
       : `이 컴퓨터에서 LLM_PRESET=${preset} bun run local-ai 를 실행하면 로컬 STT(:8081)와 ${preset}(:8080)가 시작됩니다.`,
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",

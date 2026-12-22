@@ -132,7 +132,7 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(isIncompleteClause("We pray in Jesus' name.", "en")).toBe(false);
   });
 
-  test("includes all 66 Bible books, expanded glossary, topic priming, and 8-segment KV-cacheable context", () => {
+  test("includes all 66 Bible books, expanded glossary, topic priming, and 2-segment low-latency context", () => {
     expect(BIBLE_BOOKS_GLOSSARY).toHaveLength(66);
     expect(CORE_BIBLICAL_GLOSSARY.length).toBeGreaterThanOrEqual(50);
 
@@ -183,7 +183,7 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(msgA[1].content).toContain("요한복음 = John");
     expect(msgA[1].content).not.toContain("로마서 = Romans");
     expect(msgA[1].content).toContain(
-      "Translate this Korean line into English:\n요한복음 3장 16절을 보겠습니다.",
+      "Translate to English:\n요한복음 3장 16절을 보겠습니다.",
     );
     const overrideMsg = buildSermonTranslationMessages({
       text: "에베소서 2장 8절을 보겠습니다.",
@@ -196,11 +196,13 @@ describe("sermon transcript cleanup and prompting", () => {
       "에베소서 = Letter to the Ephesians",
     );
     expect(overrideMsg[1].content).not.toContain("에베소서 = Ephesians");
-    // 8-segment sliding window drops oldest 2 of 10.
-    expect(msgA[1].content).not.toContain("문장1 =>");
-    expect(msgA[1].content).not.toContain("문장2 =>");
-    expect(msgA[1].content).toContain("문장3 => Line3");
+    // 2-segment sliding window keeps prefill latency low while preserving pronoun continuity.
+    expect(msgA[1].content).not.toContain("문장8 =>");
+    expect(msgA[1].content).toContain("문장9 => Line9");
     expect(msgA[1].content).toContain("문장10 => Line10");
+    expect(
+      msgA[1].content.indexOf("Context (do not re-translate):"),
+    ).toBeLessThan(msgA[1].content.indexOf("Glossary (use exact terms):"));
 
     // Whole-word English boundary check: "facts" must not match "Acts".
     const enMsg = buildSermonTranslationMessages({
@@ -241,9 +243,7 @@ describe("sermon transcript cleanup and prompting", () => {
       topic: introTopic,
     });
     expect(qwenGreeting[0].content).toContain("Never converse");
-    expect(qwenGreeting[1].content).toBe(
-      "Translate this Korean line into English:\n안녕하세요",
-    );
+    expect(qwenGreeting[1].content).toBe("Translate to English:\n안녕하세요");
 
     // HY-MT1.5 uses English-only XX<=>XX prompts (no Chinese instructions that pull KO->EN into Chinese).
     const hymtVerse = buildHyMtPrompt({
@@ -312,6 +312,9 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(stripThinkingTags("Translation: Grace and peace.")).toBe(
       "Grace and peace.",
     );
+    expect(stripThinkingTags("Grace and peace.<|eot_id|>")).toBe(
+      "Grace and peace.",
+    );
     expect(stripThinkingTags("Grace<think>unclosed")).toBe("Grace");
     expect(stripThinkingTags('He said "Amen" today.')).toBe(
       'He said "Amen" today.',
@@ -340,7 +343,7 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(longGlossaryPrompt.endsWith("최근 설교 문장입니다")).toBe(true);
   });
 
-  test("builds TranslateGemma sermon prompt with topic, glossary, 3-segment context cap, and double blank line", () => {
+  test("builds TranslateGemma sermon prompt with topic, glossary, 2-segment context cap, and double blank line", () => {
     const context = Array.from({ length: 6 }, (_, idx) => ({
       sourceText: `문장${idx + 1}`,
       translatedText: `Line${idx + 1}`,
@@ -356,14 +359,16 @@ describe("sermon transcript cleanup and prompting", () => {
     });
     expect(prompt).toContain("Korean (ko) to English (en)");
     expect(prompt).toContain("church sermon tone");
-    expect(prompt).toContain("Topic: 에베소서 2장 — 구원은 은혜.");
+    expect(prompt).toContain(
+      "Topic (background only): 에베소서 2장 — 구원은 은혜.",
+    );
     expect(prompt).toContain("김목사님=Pastor Kim");
     expect(prompt).toContain("에베소서=Ephesians");
     expect(prompt).not.toContain("목사님=Pastor;");
     expect(prompt).not.toContain("집사님");
-    // 3-segment sliding window drops oldest 3 of 6.
-    expect(prompt).not.toContain("문장3 =>");
-    expect(prompt).toContain("문장4 => Line4");
+    // 2-segment sliding window drops oldest 4 of 6 for lower prefill latency.
+    expect(prompt).not.toContain("문장4 =>");
+    expect(prompt).toContain("문장5 => Line5");
     expect(prompt).toContain("문장6 => Line6");
     expect(
       prompt.endsWith(
@@ -495,8 +500,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
   test("maps all 4 browser presets to Whisper Turbo with upgraded translators", () => {
     expect(BROWSER_PRESETS.light.translatorEngine).toBe("chrome");
     expect(BROWSER_PRESETS.moderate.translatorEngine).toBe("hymt");
-    expect(BROWSER_PRESETS.heavy.translatorEngine).toBe("qwen3");
-    expect(BROWSER_PRESETS.intensive.translatorEngine).toBe("translategemma");
+    expect(BROWSER_PRESETS.heavy.translatorEngine).toBe("translategemma");
+    expect(BROWSER_PRESETS.intensive.translatorEngine).toBe("qwen3");
     for (const preset of Object.values(BROWSER_PRESETS)) {
       expect(preset.whisperModel).toBe("onnx-community/whisper-large-v3-turbo");
     }
@@ -583,7 +588,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     }
   });
 
-  test("migrates legacy balanced/accurate browser presets and defaults local preset to translategemma-12b", () => {
+  test("migrates legacy balanced/accurate browser presets and defaults local preset to gemma4-26b-a4b", () => {
     const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
     const store = new Map<string, string>();
     (globalThis as { localStorage?: Storage }).localStorage = {
@@ -600,7 +605,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     };
     try {
       expect(loadHostAiSettings().browserPreset).toBe("moderate");
-      expect(loadHostAiSettings().localLlmPreset).toBe("translategemma-12b");
+      expect(loadHostAiSettings().localLlmPreset).toBe("gemma4-26b-a4b");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
@@ -614,16 +619,16 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         "gnt-host-ai-settings-v3",
         JSON.stringify({
           browserPreset: "accurate",
-          localLlmPreset: "gemma4-26b-a4b",
+          localLlmPreset: "qwen3-4b",
         }),
       );
       expect(loadHostAiSettings().browserPreset).toBe("heavy");
-      expect(loadHostAiSettings().localLlmPreset).toBe("gemma4-26b-a4b");
+      expect(loadHostAiSettings().localLlmPreset).toBe("qwen3-4b");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({ localLlmPreset: "unknown-model" }),
       );
-      expect(loadHostAiSettings().localLlmPreset).toBe("translategemma-12b");
+      expect(loadHostAiSettings().localLlmPreset).toBe("gemma4-26b-a4b");
     } finally {
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }
@@ -789,9 +794,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     const msgs = seenBody!.messages as Array<{ role: string; content: string }>;
     expect(msgs[0].role).toBe("system");
     expect(msgs[1].content).toContain("은혜 = grace");
-    expect(msgs[1].content).toContain(
-      "Translate this Korean line into English:\n은혜와 평강",
-    );
+    expect(msgs[1].content).toContain("Translate to English:\n은혜와 평강");
   });
 
   test("uses TranslateGemma 3 4B single-user prompt and retries with structured content on strict Jinja servers", async () => {

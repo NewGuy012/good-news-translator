@@ -40,7 +40,7 @@
 3. Click **Share QR** to copy the room link or display/print the QR code for your congregation.
 4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 
-> **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (or pass `LLM_PRESET=gemma4-26b-a4b`, `qwen35-9b`, `exaone35-7.8b`, `kanana15-8b`, `qwen3-4b`, or `translategemma-4b`).
+> **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (or pass `LLM_PRESET=qwen3-4b`, `exaone35-7.8b`, `kanana15-8b`, `qwen35-9b`, `translategemma-12b`, or `translategemma-4b`).
 
 ## More Details
 

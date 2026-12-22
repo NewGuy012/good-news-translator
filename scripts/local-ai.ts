@@ -3,24 +3,22 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+// Built-in llama-server `--chat-template gemma` drops user content in v1.2.0 for TranslateGemma GGUFs.
+const GEMMA_PASSTHROUGH_TEMPLATE =
+  '{% for message in messages %}{% if message["role"] == "user" %}<start_of_turn>user\n{{ message["content"] }}<end_of_turn>\n{% elif message["role"] == "assistant" %}<start_of_turn>model\n{{ message["content"] }}<end_of_turn>\n{% endif %}{% endfor %}{% if add_generation_prompt %}<start_of_turn>model\n{% endif %}';
+
 const LLM_PRESETS = {
-  "translategemma-12b": {
-    repo: "mradermacher/translategemma-12b-it-i1-GGUF:i1-Q4_K_M",
-    ctxSize: "2048",
-    chatTemplate: "gemma",
-    disableThinking: false,
-  },
   "gemma4-26b-a4b": {
     repo: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS",
     ctxSize: "8192",
     chatTemplate: null,
     disableThinking: true,
   },
-  "qwen35-9b": {
-    repo: "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
+  "qwen3-4b": {
+    repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
     ctxSize: "8192",
     chatTemplate: null,
-    disableThinking: true,
+    disableThinking: false,
   },
   "exaone35-7.8b": {
     repo: "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct-GGUF:Q4_K_M",
@@ -34,16 +32,22 @@ const LLM_PRESETS = {
     chatTemplate: null,
     disableThinking: false,
   },
-  "qwen3-4b": {
-    repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
+  "qwen35-9b": {
+    repo: "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
     ctxSize: "8192",
     chatTemplate: null,
+    disableThinking: true,
+  },
+  "translategemma-12b": {
+    repo: "mradermacher/translategemma-12b-it-i1-GGUF:i1-Q4_K_M",
+    ctxSize: "2048",
+    chatTemplate: GEMMA_PASSTHROUGH_TEMPLATE,
     disableThinking: false,
   },
   "translategemma-4b": {
     repo: "mradermacher/translategemma-4b-it-GGUF:Q4_K_M",
     ctxSize: "2048",
-    chatTemplate: "gemma",
+    chatTemplate: GEMMA_PASSTHROUGH_TEMPLATE,
     disableThinking: false,
   },
 } as const;
@@ -55,7 +59,7 @@ const DEFAULT_CORS_ORIGINS =
   "https://good-news-translator.juyoung-m-yoo.workers.dev,http://localhost:8787,http://127.0.0.1:8787";
 
 const rawPreset =
-  process.env.LLM_PRESET?.trim().toLowerCase() || "translategemma-12b";
+  process.env.LLM_PRESET?.trim().toLowerCase() || "gemma4-26b-a4b";
 if (!Object.hasOwn(LLM_PRESETS, rawPreset)) {
   console.error(
     `Unknown LLM_PRESET "${rawPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
@@ -123,9 +127,11 @@ const llamaArgs = [
   "127.0.0.1",
   "--port",
   llmPort,
+  "--no-mmproj",
+  "--jinja",
   ...(selectedPreset.chatTemplate
     ? ["--chat-template", selectedPreset.chatTemplate]
-    : ["--jinja"]),
+    : []),
   ...(selectedPreset.disableThinking
     ? ["--chat-template-kwargs", '{"enable_thinking":false}']
     : []),

@@ -1,6 +1,5 @@
 import {
   type Lang,
-  MAX_CONTEXT_SEGMENTS,
   MAX_GLOSSARY_LENGTH,
   MAX_TOPIC_LENGTH,
   SUPPORTED_LANGUAGES,
@@ -379,37 +378,34 @@ export function buildSermonTranslationMessages(params: {
   const srcName = SUPPORTED_LANGUAGES[params.srcLang].name;
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
   const topic = normalizeTopic(params.topic);
+  // Keep system prompt static across turns (rules + topic) for LLM KV-cache reuse,
+  // keep context tight (2 recent lines) for low prefill latency, and put dynamic
+  // matched glossary terms right before the target line so attention stays sharp.
   const rules = [
-    `You are a live church sermon interpreter translating from ${srcName} to ${tgtName}.`,
-    "Preserve a reverent, natural pastoral tone—not stiff word-for-word literalism and not overly casual slang.",
-    "Use faithful theological and biblical terminology and standard book/chapter:verse references (e.g., Ephesians 2:8 / 에베소서 2장 8절).",
-    "Translate every name, title, and key phrase faithfully without omitting details.",
-    "Maintain continuity across prayers, Scripture exposition, pronouns, and extended metaphors using any recent context below.",
-    "Never converse, greet back, answer questions, or add commentary. Output ONLY the translation text with no explanations, quotation marks, labels, or preamble.",
+    `You are a live church sermon interpreter (${srcName} to ${tgtName}). Preserve a reverent, natural pastoral tone and faithful biblical terminology (e.g., Ephesians 2:8 / 에베소서 2장 8절).`,
+    "Translate ONLY what was actually spoken—never add unstated Scripture verses, verse citation tags, or placeholder brackets like [Name].",
   ];
   if (params.srcLang === "ko" && params.tgtLang === "en") {
     rules.push(
-      "Recover omitted Korean subjects (God, Jesus, the Lord, we, you) using Korean honorific markers (-시-, 께서) and recent context without inventing ideas.",
-      "Render Korean church idioms and Scripture quotations in natural, reverent English (NIV/ESV cadence).",
-      "Silently correct obvious phonetic speech-recognition typos from context (e.g., 보열 -> precious blood, 회계 -> repentance).",
-      "Style examples:\n오늘 주일 예배에 오신 성도 여러분을 주님의 이름으로 축복합니다. => May the Lord bless you, brothers and sisters, as you join us for Sunday worship today.\n우리의 연약함을 아시고 친히 붙들어 주십니다. => He knows our weaknesses and personally upholds us.",
+      "Use natural NIV/ESV cadence for Scripture. Recover omitted subjects (God, He, we) from honorifics (-시-, 께서) and context. Preserve Korean surnames with titles (이=Lee, 박=Park, 김=Kim). Silently fix obvious STT typos (보열=precious blood, 회계=repent).",
     );
   } else if (params.srcLang === "en" && params.tgtLang === "ko") {
     rules.push(
-      "Use reverent, natural Korean pastoral speech (하십시오체 for sermons, prayerful endings for prayers) and standard Korean Bible book names (개역개정 conventions).",
-      "Style examples:\nMay the grace and peace of our Lord Jesus Christ be with you. => 우리 주 예수 그리스도의 은혜와 평강이 여러분과 함께하시기를 축복합니다.\nHe knows our weaknesses and upholds us. => 주님께서는 우리의 연약함을 아시고 친히 붙들어 주십니다.",
+      "Use reverent Korean pastoral speech (하십시오체; prayerful endings for prayers) and standard 개역개정 references without extra spaces (e.g., 로마서 8장 28절을 펴겠습니다).",
     );
   }
-
-  // Keep system prompt static across turns (rules + topic) for LLM KV-cache reuse,
-  // and pass only current-line matched glossary terms in the user turn so 4B attention stays sharp.
+  rules.push(
+    "Never converse or add commentary. Output ONLY the translation text with no quotes, labels, or preamble.",
+  );
   if (topic) {
-    rules.push(`Today's sermon topic / Scripture: ${topic}`);
+    rules.push(
+      `Background sermon topic (never substitute into verses spoken in the line): ${topic}`,
+    );
   }
 
   const recent = (params.context ?? [])
     .filter((item) => item.sourceText.trim() && item.translatedText.trim())
-    .slice(-MAX_CONTEXT_SEGMENTS);
+    .slice(-MAX_SERMON_CONTEXT);
   const sourceText = params.text.trim();
   const matchedTerms = selectMatchedGlossaryTerms({
     sourceText,
@@ -419,24 +415,20 @@ export function buildSermonTranslationMessages(params: {
   });
 
   const userParts: string[] = [];
-  if (matchedTerms.length > 0) {
-    userParts.push(
-      `Preferred glossary terms:\n${formatGlossaryLines(matchedTerms)}`,
-    );
-  }
   if (recent.length > 0) {
     const history = recent
       .map(
         (item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`,
       )
       .join("\n");
+    userParts.push(`Context (do not re-translate):\n${history}`);
+  }
+  if (matchedTerms.length > 0) {
     userParts.push(
-      `Recent sermon context for continuity (do not re-translate):\n${history}`,
+      `Glossary (use exact terms):\n${formatGlossaryLines(matchedTerms)}`,
     );
   }
-  userParts.push(
-    `Translate this ${srcName} line into ${tgtName}:\n${sourceText}`,
-  );
+  userParts.push(`Translate to ${tgtName}:\n${sourceText}`);
 
   return [
     { role: "system", content: rules.join("\n") },
@@ -445,7 +437,8 @@ export function buildSermonTranslationMessages(params: {
 }
 
 const MAX_COMPACT_TERMS = 16;
-const MAX_TRANSLATEGEMMA_CONTEXT = 3;
+const MAX_SERMON_CONTEXT = 2;
+const MAX_TRANSLATEGEMMA_CONTEXT = 2;
 
 export function buildTranslateGemmaStructuredMessages(
   text: string,
@@ -490,15 +483,10 @@ export function buildTranslateGemmaPrompt(params: {
     .slice(-MAX_TRANSLATEGEMMA_CONTEXT);
 
   const guidance = [
-    `You are a professional ${srcName} (${params.srcLang}) to ${tgtName} (${params.tgtLang}) translator. Your goal is to accurately convey the meaning and nuances of the original ${srcName} text while adhering to ${tgtName} grammar, vocabulary, and cultural sensitivities. Maintain a reverent, natural church sermon tone, accurate biblical terminology, and standard Scripture references (e.g., Ephesians 2:8 / 에베소서 2장 8절).`,
+    `You are a professional ${srcName} (${params.srcLang}) to ${tgtName} (${params.tgtLang}) translator. Convey the exact meaning in a reverent church sermon tone. Translate ONLY the words given: never add unstated Scripture lines, citation tags, or [Name] brackets. Preserve Korean surnames (이=Lee, 박=Park, 김=Kim) and fix obvious speech typos (보열=precious blood, 회계=repent).`,
   ];
   if (topic) {
-    guidance.push(`Topic: ${topic}.`);
-  }
-  if (matchedTerms.length > 0) {
-    guidance.push(
-      `Glossary: ${matchedTerms.map((entry) => `${entry.source}=${entry.target}`).join("; ")}.`,
-    );
+    guidance.push(`Topic (background only): ${topic}.`);
   }
   if (recent.length > 0) {
     const history = recent
@@ -506,7 +494,12 @@ export function buildTranslateGemmaPrompt(params: {
         (item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`,
       )
       .join(" | ");
-    guidance.push(`Prior context (do not translate): ${history}.`);
+    guidance.push(`Context: ${history}.`);
+  }
+  if (matchedTerms.length > 0) {
+    guidance.push(
+      `Glossary: ${matchedTerms.map((entry) => `${entry.source}=${entry.target}`).join("; ")}.`,
+    );
   }
   // Keep Google's exact TranslateGemma closing instruction and double blank line before source text.
   guidance.push(
@@ -637,6 +630,8 @@ const GEMMA_CHANNEL_PATTERN = /<\|channel>thought[\s\S]*?<channel\|>/gi;
 const UNCLOSED_GEMMA_CHANNEL_PATTERN = /<\|channel>thought[\s\S]*$/i;
 const LEADING_META_LABEL_PATTERN =
   /^(?:translation|english|korean|output|translated text)\s*:\s+/i;
+const SPECIAL_STOP_TOKEN_PATTERN =
+  /<\|(?:eot_id|im_end|endofturn|end_of_text)\|>|<end_of_turn>|<\/s>/gi;
 
 export function stripThinkingTags(text: string): string {
   let cleaned = text
@@ -644,6 +639,7 @@ export function stripThinkingTags(text: string): string {
     .replace(UNCLOSED_THINK_PATTERN, "")
     .replace(GEMMA_CHANNEL_PATTERN, "")
     .replace(UNCLOSED_GEMMA_CHANNEL_PATTERN, "")
+    .replace(SPECIAL_STOP_TOKEN_PATTERN, "")
     .trim();
   const withoutLabel = cleaned.replace(LEADING_META_LABEL_PATTERN, "").trim();
   if (withoutLabel) cleaned = withoutLabel;

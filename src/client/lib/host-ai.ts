@@ -40,15 +40,15 @@ export const LOCAL_LLM_PRESETS: Record<
   LocalLlmPreset,
   { label: string; isTranslateGemma?: boolean }
 > = {
+  "gemma4-26b-a4b": { label: "Gemma 4 26B-A4B" },
+  "qwen3-4b": { label: "Qwen3-4B" },
+  "exaone35-7.8b": { label: "EXAONE 3.5 7.8B" },
+  "kanana15-8b": { label: "Kanana 1.5 8B" },
+  "qwen35-9b": { label: "Qwen 3.5 9B" },
   "translategemma-12b": {
     label: "TranslateGemma 3 12B",
     isTranslateGemma: true,
   },
-  "gemma4-26b-a4b": { label: "Gemma 4 26B-A4B" },
-  "qwen35-9b": { label: "Qwen 3.5 9B" },
-  "exaone35-7.8b": { label: "EXAONE 3.5 7.8B" },
-  "kanana15-8b": { label: "Kanana 1.5 8B" },
-  "qwen3-4b": { label: "Qwen3-4B" },
   "translategemma-4b": {
     label: "TranslateGemma 3 4B",
     isTranslateGemma: true,
@@ -109,13 +109,13 @@ export const BROWSER_PRESETS: Record<
   },
   heavy: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
-    translatorEngine: "qwen3",
-    translatorLabel: "Qwen3-4B",
+    translatorEngine: "translategemma",
+    translatorLabel: "TranslateGemma 3 4B",
   },
   intensive: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
-    translatorEngine: "translategemma",
-    translatorLabel: "TranslateGemma 3 4B",
+    translatorEngine: "qwen3",
+    translatorLabel: "Qwen3-4B",
   },
 };
 
@@ -127,7 +127,7 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   glossary: "",
   localSttUrl: "http://localhost:8081/v1",
   localSttModel: "whisper-large-v3",
-  localLlmPreset: "translategemma-12b",
+  localLlmPreset: "gemma4-26b-a4b",
   localTranslateUrl: "http://localhost:8080/v1",
   localTranslateModel: "",
 };
@@ -355,7 +355,11 @@ async function translateLocal(params: {
         params.tgtLang,
       ),
       temperature: 0.1,
-      max_tokens: 512,
+      max_tokens: 384,
+      chat_template_kwargs: {
+        source_lang_code: params.srcLang,
+        target_lang_code: params.tgtLang,
+      },
     };
     if (strictTranslateGemmaUrls.has(baseUrl)) {
       res = await postChatCompletion(baseUrl, strictPayload);
@@ -372,7 +376,7 @@ async function translateLocal(params: {
         ...(model ? { model } : {}),
         messages: [{ role: "user", content: prompt }],
         temperature: 0.1,
-        max_tokens: 512,
+        max_tokens: 384,
       });
       if (!res.ok && (res.status === 400 || res.status === 500)) {
         const message = await readErrorMessage(res);
@@ -399,7 +403,7 @@ async function translateLocal(params: {
       messages,
       temperature: 0.15,
       top_p: 0.9,
-      max_tokens: 512,
+      max_tokens: 384,
       chat_template_kwargs: { enable_thinking: false },
     });
   }
