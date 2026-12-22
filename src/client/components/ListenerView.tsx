@@ -264,7 +264,9 @@ export function ListenerView({
               if (ttsModeRef.current === "device") {
                 ttsRef.current?.enqueueText(
                   msg.segment.translatedText || msg.segment.sourceText,
-                  msg.segment.tgtLang,
+                  msg.segment.translatedText
+                    ? msg.segment.tgtLang
+                    : msg.segment.srcLang,
                 );
               }
             }

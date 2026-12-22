@@ -330,7 +330,7 @@ function preprocessText(raw: string, lang: Lang): string {
     .replace(/\s+/g, " ")
     .trim();
   if (!text) return "";
-  if (!/[.!?;:,'"')\]]$|…|。|」|』|】|〉|》|›|»/.test(text)) {
+  if (!/(?:[.!?;:,'")\]]|[…。」』】〉》›»])$/.test(text)) {
     text += ".";
   }
   return `<${lang}>${text}</${lang}>`;

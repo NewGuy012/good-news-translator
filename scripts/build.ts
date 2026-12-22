@@ -51,7 +51,7 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
       splitting: true,
       naming: {
         entry: dev ? "[name].[ext]" : "[name]-[hash].[ext]",
-        chunk: dev ? "chunk.[name].[ext]" : "chunk-[hash].[ext]",
+        chunk: dev ? "chunk.[name].[hash].[ext]" : "chunk-[hash].[ext]",
       },
       minify: !dev,
       sourcemap: dev ? "inline" : "none",
@@ -94,7 +94,7 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
     splitting: true,
     naming: {
       entry: dev ? "app.[ext]" : "app-[hash].[ext]",
-      chunk: dev ? "app-chunk.[name].[ext]" : "app-chunk-[hash].[ext]",
+      chunk: dev ? "app.chunk.[name].[hash].[ext]" : "app-chunk-[hash].[ext]",
     },
     publicPath: "/",
     minify: !dev,

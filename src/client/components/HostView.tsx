@@ -298,6 +298,7 @@ export function HostView({
           stage: "translating",
         });
       },
+      onTranslatingCancel: () => setInterim(null),
       onPublish: (result) => {
         setActiveBackendLabel(result.backendLabel);
         const sent =
@@ -311,6 +312,7 @@ export function HostView({
             ts: Date.now(),
           }) ?? false;
         if (!sent) {
+          setInterim(null);
           setError(offlineErrorRef.current);
         }
       },
@@ -318,7 +320,10 @@ export function HostView({
         roomClientRef.current?.sendBinary(frame);
       },
       onFallback: (event) => setFallbackNotice(event),
-      onError: (message) => setError(message),
+      onError: (message) => {
+        setInterim(null);
+        setError(message);
+      },
     });
   }
 
@@ -747,6 +752,18 @@ export function HostView({
 
   const modelsReady = isPreloadedFor(aiSettings, preloadedKey);
 
+  function disposeBrowserTranslator(): void {
+    if (
+      preloadedKeyRef.current &&
+      !preloadedKeyRef.current.startsWith("light:")
+    ) {
+      preloadedKeyRef.current = null;
+      setPreloadedKey(null);
+    }
+    setActiveBackendLabel(null);
+    void translateClient.dispose();
+  }
+
   async function preloadModels(): Promise<void> {
     const settings = aiSettingsRef.current;
     if (
@@ -769,7 +786,7 @@ export function HostView({
           )
         : null;
     if (chromeWarm) {
-      void translateClient.dispose();
+      disposeBrowserTranslator();
     }
     ensurePersistentStorage();
     preloadingRef.current = true;
@@ -992,15 +1009,38 @@ export function HostView({
         setTextInput("");
       }
     } catch (err: unknown) {
+      setInterim(null);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSendingText(false);
     }
   }
 
+  function enterSession(roomId: string, tokenHash: string): void {
+    pendingStartRef.current = true;
+    setPasscode("");
+    setRoomInput(roomId);
+    onShowSetupChange(false);
+    setAuthSession({ roomId, tokenHash });
+    onRoomChange(roomId);
+    void preloadModels();
+  }
+
+  function resumeCurrentSession(): void {
+    onShowSetupChange(false);
+    if (!live) {
+      if (connState === "connected" && roomClientRef.current) {
+        roomClientRef.current.send({ type: "start" });
+      } else {
+        pendingStartRef.current = true;
+      }
+      void preloadModels();
+    }
+  }
+
   async function handleStartService(event: React.FormEvent): Promise<void> {
     event.preventDefault();
-    if (live && !showSetup) return;
+    if (claiming || (live && !showSetup)) return;
     const normalized = normalizeRoomId(roomInput);
     if (!normalized) {
       setError(strings.invalidRoomError);
@@ -1010,28 +1050,14 @@ export function HostView({
 
     const trimmedPasscode = passcode.trim();
     if (authSession && authSession.roomId === normalized && !trimmedPasscode) {
-      onShowSetupChange(false);
-      if (!live) {
-        if (connState === "connected" && roomClientRef.current) {
-          roomClientRef.current.send({ type: "start" });
-        } else {
-          pendingStartRef.current = true;
-        }
-        void preloadModels();
-      }
+      resumeCurrentSession();
       return;
     }
 
     if (!trimmedPasscode && roomStatuses[normalized]?.isHost) {
       const storedToken = readStoredToken(normalized);
       if (storedToken) {
-        pendingStartRef.current = !roomStatuses[normalized]?.live;
-        setPasscode("");
-        setRoomInput(normalized);
-        onShowSetupChange(false);
-        setAuthSession({ roomId: normalized, tokenHash: storedToken });
-        onRoomChange(normalized);
-        void preloadModels();
+        enterSession(normalized, storedToken);
         return;
       }
     }
@@ -1058,27 +1084,22 @@ export function HostView({
         void refreshRoomStatuses([normalized]);
         return;
       }
-      saveStoredToken(data.roomId, data.tokenHash);
-      setRoomInput(data.roomId);
-      setPasscode("");
-      pendingStartRef.current = !isSelectedHostedOther;
-      onShowSetupChange(false);
-      setAuthSession({ roomId: data.roomId, tokenHash: data.tokenHash });
-      void preloadModels();
+      const { roomId: claimedRoomId, tokenHash } = data;
+      saveStoredToken(claimedRoomId, tokenHash);
+      enterSession(claimedRoomId, tokenHash);
       setRoomStatuses((prev) => ({
         ...prev,
-        [data.roomId!]: {
-          roomId: data.roomId!,
+        [claimedRoomId]: {
+          roomId: claimedRoomId,
           hosted: true,
-          live: prev[data.roomId!]?.live ?? false,
-          listenerCount: prev[data.roomId!]?.listenerCount ?? 0,
-          segmentCount: prev[data.roomId!]?.segmentCount ?? 0,
+          live: prev[claimedRoomId]?.live ?? false,
+          listenerCount: prev[claimedRoomId]?.listenerCount ?? 0,
+          segmentCount: prev[claimedRoomId]?.segmentCount ?? 0,
           lastActivityAt: Date.now(),
           isHost: true,
         },
       }));
-      onRoomChange(data.roomId);
-      void refreshRoomStatuses([data.roomId]);
+      void refreshRoomStatuses([claimedRoomId]);
     } catch {
       setError(strings.passcodeMismatch);
     } finally {
@@ -1091,25 +1112,12 @@ export function HostView({
     if (authSession?.roomId === room.roomId && room.isHost) {
       setPasscode("");
       setRoomInput(room.roomId);
-      onShowSetupChange(false);
-      if (!live) {
-        if (connState === "connected" && roomClientRef.current) {
-          roomClientRef.current.send({ type: "start" });
-        } else {
-          pendingStartRef.current = true;
-        }
-        void preloadModels();
-      }
+      resumeCurrentSession();
       return;
     }
     const storedToken = readStoredToken(room.roomId);
     if (room.isHost && storedToken) {
-      pendingStartRef.current = false;
-      setPasscode("");
-      setRoomInput(room.roomId);
-      onShowSetupChange(false);
-      setAuthSession({ roomId: room.roomId, tokenHash: storedToken });
-      onRoomChange(room.roomId);
+      enterSession(room.roomId, storedToken);
       return;
     }
     handleRoomInputChange(room.roomId);
@@ -1534,7 +1542,7 @@ export function HostView({
                     if (preset === "light") {
                       // Invoke synchronously inside click handler to preserve Chrome user activation.
                       void warmChromeTranslator(dirSrc, dirTgt).catch(() => {});
-                      void translateClient.dispose();
+                      disposeBrowserTranslator();
                     }
                   }}
                 >

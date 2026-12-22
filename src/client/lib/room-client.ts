@@ -26,6 +26,7 @@ export class RoomClient {
   private ws: WebSocket | null = null;
   private disposed = false;
   private everOpened = false;
+  private probing = false;
   private retryCount = 0;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
@@ -33,7 +34,7 @@ export class RoomClient {
   private readonly options: RoomClientOptions;
 
   private readonly handleWake = (): void => {
-    if (this.disposed) return;
+    if (this.disposed || this.probing) return;
     if (
       typeof document !== "undefined" &&
       document.visibilityState === "hidden"
@@ -66,31 +67,47 @@ export class RoomClient {
 
   send(msg: ClientMessage): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-    this.ws.send(JSON.stringify(msg));
-    return true;
+    try {
+      this.ws.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   sendBinary(data: ArrayBuffer): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
-    this.ws.send(data);
-    return true;
+    try {
+      this.ws.send(data);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   close(): void {
     this.disposed = true;
     this.clearTimers();
+    this.detachWindowListeners();
+    if (this.ws) {
+      const ws = this.ws;
+      this.ws = null;
+      try {
+        ws.close(1000, "Client closed");
+      } catch {
+        // Socket may already be closed.
+      }
+    }
+    this.options.onStateChange("closed");
+  }
+
+  private detachWindowListeners(): void {
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.handleWake);
     }
     if (typeof window !== "undefined") {
       window.removeEventListener("online", this.handleWake);
     }
-    if (this.ws) {
-      const ws = this.ws;
-      this.ws = null;
-      ws.close(1000, "Client closed");
-    }
-    this.options.onStateChange("closed");
   }
 
   private sendPing(timeoutMs: number): void {
@@ -176,6 +193,7 @@ export class RoomClient {
       this.ws = null;
       if (event.code >= 4000 && event.code < 5000) {
         this.disposed = true;
+        this.detachWindowListeners();
         this.options.onStateChange("closed");
         this.options.onAuthFailure?.(event.reason);
         return;
@@ -193,17 +211,22 @@ export class RoomClient {
   }
 
   private async probeAndReconnect(): Promise<void> {
+    if (this.probing) return;
+    this.probing = true;
     try {
       const res = await fetch("/api/health", { cache: "no-store" });
-      if (this.disposed) return;
+      if (this.disposed || this.ws) return;
       if (res.ok) {
         this.disposed = true;
+        this.detachWindowListeners();
         this.options.onStateChange("closed");
         this.options.onAuthFailure?.("");
         return;
       }
     } catch {
-      if (this.disposed) return;
+      if (this.disposed || this.ws) return;
+    } finally {
+      this.probing = false;
     }
     this.scheduleReconnect();
   }

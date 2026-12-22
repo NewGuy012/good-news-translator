@@ -452,6 +452,7 @@ interface PipelineCallbacks {
     tgtLang: Lang;
     sourceText: string;
   }) => void;
+  onTranslatingCancel?: () => void;
   onPublish: (segment: PipelineSegmentResult) => void;
   onPublishAudio?: (frame: ArrayBuffer) => void;
   onFallback: (event: FallbackEvent) => void;
@@ -741,13 +742,23 @@ export class HostSpeechPipeline {
       tgtLang,
       sourceText: boundedSource,
     });
-    const { text: translatedText, backendLabel } = await this.runTranslate(
-      boundedSource,
-      srcLang,
-      tgtLang,
-      settings,
-    );
-    if (!isActive()) return false;
+    let translatedText: string;
+    let backendLabel: string;
+    try {
+      ({ text: translatedText, backendLabel } = await this.runTranslate(
+        boundedSource,
+        srcLang,
+        tgtLang,
+        settings,
+      ));
+    } catch (err) {
+      this.callbacks.onTranslatingCancel?.();
+      throw err;
+    }
+    if (!isActive()) {
+      this.callbacks.onTranslatingCancel?.();
+      return false;
+    }
 
     const boundedTarget = translatedText.trim().slice(0, MAX_TEXT_LENGTH);
     const segmentId = crypto.randomUUID();
@@ -770,7 +781,7 @@ export class HostSpeechPipeline {
       this.enqueueTts(
         segmentId,
         boundedTarget || boundedSource,
-        tgtLang,
+        boundedTarget ? tgtLang : srcLang,
         isActive,
       );
     }

@@ -418,7 +418,10 @@ export function TranscriptFeed({
                   {(() => {
                     const text = seg.translatedText || seg.sourceText;
                     const translatedEl = (
-                      <p className="segment-translated" lang={seg.tgtLang}>
+                      <p
+                        className="segment-translated"
+                        lang={seg.translatedText ? seg.tgtLang : seg.srcLang}
+                      >
                         {text}
                       </p>
                     );
@@ -491,7 +494,12 @@ export function TranscriptFeed({
                     {interim.sourceText}
                   </p>
                 ) : null}
-                <p className="segment-translated" lang={interim.tgtLang}>
+                <p
+                  className="segment-translated"
+                  lang={
+                    interim.translatedText ? interim.tgtLang : interim.srcLang
+                  }
+                >
                   {interim.translatedText || interim.sourceText}
                 </p>
               </article>
