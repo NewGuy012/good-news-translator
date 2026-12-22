@@ -2186,6 +2186,7 @@ input[type="range"] {
 .host-sidebar-panel {
   display: flex;
   flex-direction: column;
+  gap: 16px;
   min-width: 0;
   padding: 8px 6px 4px;
 }
