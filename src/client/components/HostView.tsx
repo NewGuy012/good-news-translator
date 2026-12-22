@@ -259,7 +259,6 @@ export function HostView({
   const aiSettingsRef = useRef<HostAiSettings>(aiSettings);
   const stringsRef = useRef(strings);
   stringsRef.current = strings;
-  const offlineErrorRef = useRef(strings.offlineError);
   const storagePersistedRef = useRef(false);
   const pipelineRef = useRef<HostSpeechPipeline | null>(null);
   const pendingStartRef = useRef(false);
@@ -286,7 +285,6 @@ export function HostView({
 
   directionRef.current = direction;
   aiSettingsRef.current = aiSettings;
-  offlineErrorRef.current = strings.offlineError;
 
   if (!pipelineRef.current) {
     pipelineRef.current = new HostSpeechPipeline({
@@ -315,7 +313,7 @@ export function HostView({
           }) ?? false;
         if (!sent) {
           setInterim(null);
-          setError(offlineErrorRef.current);
+          setError(stringsRef.current.offlineError);
         }
       },
       onPublishAudio: (frame) => {
@@ -455,9 +453,21 @@ export function HostView({
     }
   }, []);
 
+  const wasLocalModeRef = useRef(false);
   useEffect(() => {
-    if (aiSettings.mode !== "local") return;
-    void probeLocalEndpoints();
+    if (aiSettings.mode !== "local") {
+      wasLocalModeRef.current = false;
+      return;
+    }
+    if (!wasLocalModeRef.current) {
+      wasLocalModeRef.current = true;
+      void probeLocalEndpoints();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void probeLocalEndpoints();
+    }, 300);
+    return () => clearTimeout(timer);
   }, [
     aiSettings.mode,
     aiSettings.localSttUrl,
@@ -952,15 +962,20 @@ export function HostView({
             (text) => {
               const cleaned = cleanTranscriptText(text, srcLang);
               if (!cleaned) return;
-              const caption: InterimCaption = {
+              setInterim({
                 srcLang,
                 tgtLang,
                 sourceText: cleaned,
                 translatedText: "",
                 stage: "listening",
-              };
-              setInterim(caption);
-              roomClientRef.current?.send({ type: "interim", ...caption });
+              });
+              roomClientRef.current?.send({
+                type: "interim",
+                srcLang,
+                tgtLang,
+                sourceText: cleaned,
+                translatedText: "",
+              });
             },
           );
         },

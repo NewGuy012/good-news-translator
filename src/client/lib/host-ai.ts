@@ -92,32 +92,27 @@ export const BROWSER_PRESETS: Record<
   {
     whisperModel: WhisperModelId;
     translatorEngine: BrowserTranslatorEngine;
-    sttLabel: string;
     translatorLabel: string;
   }
 > = {
   light: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
     translatorEngine: "chrome",
-    sttLabel: "Whisper Turbo",
     translatorLabel: "Chrome Translator",
   },
   moderate: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
     translatorEngine: "lfm2",
-    sttLabel: "Whisper Turbo",
     translatorLabel: "LFM2.5-1.2B",
   },
   heavy: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
     translatorEngine: "hymt",
-    sttLabel: "Whisper Turbo",
     translatorLabel: "HY-MT1.5",
   },
   intensive: {
     whisperModel: "onnx-community/whisper-large-v3-ONNX",
     translatorEngine: "qwen3",
-    sttLabel: "Whisper Large-v3",
     translatorLabel: "Qwen3-4B",
   },
 };

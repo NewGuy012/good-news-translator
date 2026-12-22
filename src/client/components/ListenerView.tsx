@@ -12,12 +12,9 @@ import { TtsPlayer, type TtsMode, listNativeVoices } from "../lib/tts.ts";
 import { WakeLockController } from "../lib/wake-lock.ts";
 import {
   CloseIcon,
-  DownloadIcon,
-  DropdownArrowIcon,
   type InterimCaption,
+  TranscriptExportMenu,
   TranscriptFeed,
-  copyTranscriptText,
-  exportTranscriptFile,
 } from "./TranscriptFeed.tsx";
 
 interface ListenerViewProps {
@@ -104,15 +101,11 @@ export function ListenerView({
   const [replayingId, setReplayingId] = useState<string | null>(null);
 
   const [showSheet, setShowSheet] = useState(false);
-  const [showExport, setShowExport] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   const roomClientRef = useRef<RoomClient | null>(null);
   const ttsRef = useRef<TtsPlayer | null>(null);
   const wakeLockRef = useRef<WakeLockController | null>(null);
   const seenIdsRef = useRef(new Set<string>());
-  const exportMenuRef = useRef<HTMLDivElement | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
   const audioEnabledRef = useRef(audioEnabled);
   const ttsModeRef = useRef(ttsMode);
   const speedRef = useRef(speed);
@@ -127,32 +120,13 @@ export function ListenerView({
   }, [bilingual, fontScale, speed, ttsMode, nativeVoiceUri]);
 
   useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!showSheet && !showExport) return;
+    if (!showSheet) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setShowSheet(false);
-      setShowExport(false);
+      if (event.key === "Escape") setShowSheet(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showSheet, showExport]);
-
-  useEffect(() => {
-    if (!showExport) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!exportMenuRef.current?.contains(event.target as Node)) {
-        setShowExport(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [showExport]);
+  }, [showSheet]);
 
   useEffect(() => {
     const refreshVoices = () => setNativeVoices(listNativeVoices());
@@ -341,17 +315,6 @@ export function ListenerView({
     ttsRef.current?.speakNow(text, lang, () => {
       setReplayingId((curr) => (curr === seg.id ? null : curr));
     });
-  }
-
-  async function handleCopy(): Promise<void> {
-    const ok = await copyTranscriptText(segments, roomId);
-    if (!ok) return;
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    setCopied(true);
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      setCopied(false);
-    }, 1800);
   }
 
   const badgeText =
@@ -570,62 +533,14 @@ export function ListenerView({
             <span className="dock-settings-label">{strings.audioSettings}</span>
           </button>
 
-          <div className="popover-anchor" ref={exportMenuRef}>
-            <button
-              type="button"
-              className="dock-icon-btn export-menu-btn"
-              aria-label={strings.exportTranscript}
-              title={strings.exportTranscript}
-              aria-haspopup="menu"
-              aria-expanded={showExport}
-              disabled={segments.length === 0}
-              onClick={() => setShowExport((open) => !open)}
-            >
-              <DownloadIcon />
-              <DropdownArrowIcon />
-            </button>
-
-            {showExport ? (
-              <div
-                className="popover-menu popover-menu-up"
-                role="menu"
-                aria-label={strings.exportTranscript}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-item"
-                  onClick={() => void handleCopy()}
-                >
-                  <span>
-                    {copied ? strings.copied : strings.copyTranscript}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-item"
-                  onClick={() => {
-                    exportTranscriptFile(segments, "txt", roomId);
-                    setShowExport(false);
-                  }}
-                >
-                  <span>{strings.downloadTxt}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-item"
-                  onClick={() => {
-                    exportTranscriptFile(segments, "md", roomId);
-                    setShowExport(false);
-                  }}
-                >
-                  <span>{strings.downloadMd}</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
+          <TranscriptExportMenu
+            roomId={roomId}
+            segments={segments}
+            strings={strings}
+            buttonClassName="dock-icon-btn export-menu-btn"
+            menuClassName="popover-menu-up"
+            disabled={segments.length === 0}
+          />
         </div>
       </div>
 

@@ -25,7 +25,7 @@ export function CloseIcon() {
   );
 }
 
-export function DownloadIcon() {
+function DownloadIcon() {
   return (
     <svg
       width="18"
@@ -45,7 +45,7 @@ export function DownloadIcon() {
   );
 }
 
-export function DropdownArrowIcon() {
+function DropdownArrowIcon() {
   return (
     <svg
       width="12"
@@ -84,7 +84,7 @@ interface TranscriptFeedProps {
   onReplay?: (segment: TranscriptSegment) => void;
 }
 
-export function exportTranscriptFile(
+function exportTranscriptFile(
   segments: readonly TranscriptSegment[],
   format: "txt" | "md",
   roomId: string,
@@ -105,7 +105,7 @@ export function exportTranscriptFile(
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export async function copyTranscriptText(
+async function copyTranscriptText(
   segments: readonly TranscriptSegment[],
   roomId: string,
 ): Promise<boolean> {
@@ -118,6 +118,146 @@ export async function copyTranscriptText(
     // Clipboard API may be blocked in insecure contexts.
     return false;
   }
+}
+
+interface TranscriptExportMenuProps {
+  roomId: string;
+  segments: readonly TranscriptSegment[];
+  strings: Strings;
+  buttonClassName: string;
+  menuClassName?: string;
+  disabled?: boolean;
+  onClear?: () => void;
+  clearDisabled?: boolean;
+}
+
+export function TranscriptExportMenu({
+  roomId,
+  segments,
+  strings,
+  buttonClassName,
+  menuClassName,
+  disabled,
+  onClear,
+  clearDisabled,
+}: TranscriptExportMenuProps) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [open]);
+
+  async function handleCopy(): Promise<void> {
+    const ok = await copyTranscriptText(segments, roomId);
+    if (!ok) return;
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    setCopied(true);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopied(false);
+    }, 1800);
+  }
+
+  return (
+    <div className="popover-anchor" ref={menuRef}>
+      <button
+        type="button"
+        className={buttonClassName}
+        aria-label={strings.exportTranscript}
+        title={strings.exportTranscript}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled ?? segments.length === 0}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <DownloadIcon />
+        <DropdownArrowIcon />
+      </button>
+      {open ? (
+        <div
+          className={
+            menuClassName ? `popover-menu ${menuClassName}` : "popover-menu"
+          }
+          role="menu"
+          aria-label={strings.exportTranscript}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="popover-item"
+            disabled={segments.length === 0}
+            onClick={() => void handleCopy()}
+          >
+            <span>{copied ? strings.copied : strings.copyTranscript}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="popover-item"
+            disabled={segments.length === 0}
+            onClick={() => {
+              exportTranscriptFile(segments, "txt", roomId);
+              setOpen(false);
+            }}
+          >
+            <span>{strings.downloadTxt}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="popover-item"
+            disabled={segments.length === 0}
+            onClick={() => {
+              exportTranscriptFile(segments, "md", roomId);
+              setOpen(false);
+            }}
+          >
+            <span>{strings.downloadMd}</span>
+          </button>
+          {onClear ? (
+            <>
+              <div className="popover-divider" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-item popover-item-danger"
+                disabled={clearDisabled}
+                onClick={() => {
+                  setOpen(false);
+                  onClear();
+                }}
+              >
+                <span>{strings.clearTranscript}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function formatTime(ts: number): string {
@@ -140,15 +280,11 @@ export function TranscriptFeed({
   onReplay,
 }: TranscriptFeedProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const stickBottomRef = useRef(true);
   const initialScrolledRef = useRef(false);
   const lastScrollTopRef = useRef(0);
   const programmaticScrollRef = useRef(false);
   const scrollEndTimerRef = useRef<number | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [showExport, setShowExport] = useState(false);
   const [showJumpLive, setShowJumpLive] = useState(false);
 
   const lastSegmentId = segments[segments.length - 1]?.id;
@@ -158,30 +294,11 @@ export function TranscriptFeed({
 
   useEffect(() => {
     return () => {
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
       if (scrollEndTimerRef.current !== null) {
         clearTimeout(scrollEndTimerRef.current);
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (!showExport) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowExport(false);
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (!exportMenuRef.current?.contains(event.target as Node)) {
-        setShowExport(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [showExport]);
 
   useEffect(() => {
     initialScrolledRef.current = false;
@@ -273,17 +390,6 @@ export function TranscriptFeed({
     scrollToBottom("smooth");
   }
 
-  async function handleCopy(): Promise<void> {
-    const ok = await copyTranscriptText(segments, roomId);
-    if (!ok) return;
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    setCopied(true);
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      setCopied(false);
-    }, 1800);
-  }
-
   return (
     <section
       className={
@@ -298,81 +404,15 @@ export function TranscriptFeed({
             {strings.transcriptTitle}
             {segments.length > 0 ? ` (${segments.length})` : ""}
           </span>
-          <div className="popover-anchor" ref={exportMenuRef}>
-            <button
-              type="button"
-              className="icon-btn export-menu-btn"
-              aria-label={strings.exportTranscript}
-              title={strings.exportTranscript}
-              aria-haspopup="menu"
-              aria-expanded={showExport}
-              disabled={segments.length === 0 && !(onClear && interim)}
-              onClick={() => setShowExport((open) => !open)}
-            >
-              <DownloadIcon />
-              <DropdownArrowIcon />
-            </button>
-            {showExport ? (
-              <div
-                className="popover-menu"
-                role="menu"
-                aria-label={strings.exportTranscript}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-item"
-                  disabled={segments.length === 0}
-                  onClick={() => void handleCopy()}
-                >
-                  <span>
-                    {copied ? strings.copied : strings.copyTranscript}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-item"
-                  disabled={segments.length === 0}
-                  onClick={() => {
-                    exportTranscriptFile(segments, "txt", roomId);
-                    setShowExport(false);
-                  }}
-                >
-                  <span>{strings.downloadTxt}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-item"
-                  disabled={segments.length === 0}
-                  onClick={() => {
-                    exportTranscriptFile(segments, "md", roomId);
-                    setShowExport(false);
-                  }}
-                >
-                  <span>{strings.downloadMd}</span>
-                </button>
-                {onClear ? (
-                  <>
-                    <div className="popover-divider" role="separator" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="popover-item popover-item-danger"
-                      disabled={segments.length === 0 && !interim}
-                      onClick={() => {
-                        setShowExport(false);
-                        onClear();
-                      }}
-                    >
-                      <span>{strings.clearTranscript}</span>
-                    </button>
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          <TranscriptExportMenu
+            roomId={roomId}
+            segments={segments}
+            strings={strings}
+            buttonClassName="icon-btn export-menu-btn"
+            disabled={segments.length === 0 && !(onClear && interim)}
+            onClear={onClear}
+            clearDisabled={segments.length === 0 && !interim}
+          />
         </div>
       ) : null}
 

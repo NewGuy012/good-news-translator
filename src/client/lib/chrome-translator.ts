@@ -1,6 +1,6 @@
 import type { Lang } from "../../shared/protocol.ts";
 
-export type ChromeTranslatorAvailability =
+type ChromeTranslatorAvailability =
   "available" | "downloadable" | "downloading" | "unavailable";
 
 interface DownloadProgressEvent {
@@ -51,11 +51,7 @@ function pairKey(srcLang: Lang, tgtLang: Lang): string {
   return `${srcLang}-${tgtLang}`;
 }
 
-export function isChromeTranslatorApiPresent(): boolean {
-  return getTranslatorApi() !== null;
-}
-
-export async function checkChromeTranslatorAvailability(
+async function checkChromeTranslatorAvailability(
   srcLang: Lang,
   tgtLang: Lang,
 ): Promise<ChromeTranslatorAvailability> {

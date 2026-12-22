@@ -13,7 +13,7 @@ interface BroadcastAudioClip {
   payload: Uint8Array;
 }
 
-export interface TtsPlayerCallbacks {
+interface TtsPlayerCallbacks {
   onSkipChange?: (count: number) => void;
   onPlaybackBlocked?: () => void;
   onMediaAction?: (action: "play" | "pause" | "stop") => void;

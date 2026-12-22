@@ -18,12 +18,7 @@ interface ChatMessage {
 
 export const MAX_STT_PROMPT_LENGTH = 400;
 
-function stripTrailingSlash(url: URL): string {
-  const pathname = url.pathname.replace(/\/+$/, "");
-  return `${url.origin}${pathname}`;
-}
-
-function parseCleanUrl(rawUrl: string): URL | null {
+export function validateLocalBaseUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
   let parsed: URL;
@@ -35,29 +30,15 @@ function parseCleanUrl(rawUrl: string): URL | null {
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     return null;
   }
-  return parsed;
-}
-
-function isLoopbackOrLocalHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  return (
-    lower === "localhost" ||
-    lower === "127.0.0.1" ||
-    lower === "[::1]" ||
-    lower.endsWith(".local")
-  );
-}
-
-export function validateLocalBaseUrl(rawUrl: string): string | null {
-  const parsed = parseCleanUrl(rawUrl);
-  if (!parsed) return null;
-  if (parsed.protocol === "https:") {
-    return stripTrailingSlash(parsed);
-  }
-  if (parsed.protocol === "http:" && isLoopbackOrLocalHost(parsed.hostname)) {
-    return stripTrailingSlash(parsed);
-  }
-  return null;
+  const host = parsed.hostname.toLowerCase();
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    (host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host.endsWith(".local"));
+  if (parsed.protocol !== "https:" && !isLocalHttp) return null;
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
 }
 
 interface GlossaryEntry {
