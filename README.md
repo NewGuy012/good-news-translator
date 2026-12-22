@@ -18,7 +18,7 @@
 - 🌐 **Languages:** Korean ↔ English, built to add more languages easily.
 - 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, or **Heavy** in **Browser (WebGPU)** mode, or connect your own **Local Server**.
 - 🗣️ **Device voice playback:** Uses each listener's built-in system voice with selectable voice and speed controls (`0.75×–1.5×`) plus one-tap replay on every line.
-- 📖 **Made for church services:** Built-in glossary of all 66 Bible books and ~100 common church terms, Korean clause-completion buffering, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
+- 📖 **Made for church services:** Built-in glossary of all 66 Bible books and 110+ common church terms, Korean clause-completion buffering, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
 - 📱 **Easy sharing & transcripts:** Share a link or printable QR code from either the Broadcast or Listener screen, and copy or download the transcript anytime.
 
 ![Good News Translator — Broadcast console and Listener phone view](./docs/screenshot.png)
@@ -44,5 +44,6 @@
 
 ## More Details
 
-- **[Architecture & Licensing](./docs/architecture.md)** — Technical overview, how live streaming works, and third-party licenses
-- **[STT & Translation Benchmarks](./docs/benchmark.md)** — Live KO↔EN speech-to-text CER/WER, translation latency, glossary accuracy, and model comparison matrix
+- **[Architecture & Licensing](./docs/architecture.md)** — How the app works, technical limits, and third-party licenses
+- **[STT & Translation Benchmarks](./docs/benchmark.md)** — Accuracy, speed, and model comparisons for Korean ↔ English speech-to-text and translation
+- **[Roadmap](./docs/roadmap.md)** — Planned upgrades in priority order, including browser speedups, optional fine-tuning, and Mac Studio options
