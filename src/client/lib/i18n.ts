@@ -78,8 +78,6 @@ export interface Strings {
   confirmDeleteRoom: (roomId: string) => string;
   confirmDeleteAllRooms: (count: number) => string;
   roomPasscodeRequired: string;
-  roomUnlocked: string;
-  roomCurrent: string;
   segmentsCount: (count: number) => string;
   roomHostedHint: (roomId: string, status: string, listeners: number) => string;
   roomUnlockedHint: (roomId: string) => string;
@@ -280,8 +278,6 @@ const EN: Strings = {
   confirmDeleteAllRooms: (count) =>
     `Delete all ${count} unlocked room${count === 1 ? "" : "s"}? Listeners will be cleared and their room IDs will be freed.`,
   roomPasscodeRequired: "Passcode required",
-  roomUnlocked: "Unlocked",
-  roomCurrent: "Current",
   segmentsCount: (n) => `${n} lines`,
   roomHostedHint: (roomId, status, listeners) =>
     `/${roomId} is already hosted (${status} · ${listeners} listening). Enter its passcode to rejoin it.`,
@@ -384,7 +380,7 @@ const EN: Strings = {
   modelsReady: "Models Ready",
   translatorEngine: "Translator",
   clearTranscript: "Clear",
-  startService: "Start Service",
+  startService: "Start Broadcast",
   endService: "Stop",
   passcodeUnlockedPlaceholder: "Unlocked in this browser",
   switchUiLang: "한국어로 전환",
@@ -494,8 +490,6 @@ const KO: Strings = {
   confirmDeleteAllRooms: (count) =>
     `인증된 방 ${count}개를 모두 삭제하시겠습니까? 청취자 자막이 지워지고 방 코드가 해제됩니다.`,
   roomPasscodeRequired: "암호 필요",
-  roomUnlocked: "인증됨",
-  roomCurrent: "현재 방",
   segmentsCount: (n) => `${n}문장`,
   roomHostedHint: (roomId, status, listeners) =>
     `/${roomId} 방이 이미 운영 중입니다 (${status} · ${listeners}명 청취 중). 다시 입장하려면 암호를 입력하세요.`,
@@ -600,7 +594,7 @@ const KO: Strings = {
   modelsReady: "모델 준비 완료",
   translatorEngine: "번역 엔진",
   clearTranscript: "지우기",
-  startService: "예배 시작",
+  startService: "송출 시작",
   endService: "종료",
   passcodeUnlockedPlaceholder: "이 브라우저에서 인증됨",
   switchUiLang: "Switch to English",

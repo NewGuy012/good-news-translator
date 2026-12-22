@@ -477,8 +477,8 @@ input[type="range"] {
 }
 
 .seg-active {
-  background: var(--surface-raised);
-  color: var(--text);
+  background: var(--accent);
+  color: var(--accent-on);
   box-shadow: var(--shadow-sm);
 }
 
@@ -2304,18 +2304,6 @@ input[type="range"] {
   background: color-mix(in srgb, var(--surface-subtle) 85%, var(--bg));
   color: var(--text-muted);
   border: 1px solid var(--border);
-}
-
-.sidebar-room-pill-live {
-  background: var(--live-soft);
-  color: var(--live);
-  border-color: color-mix(in srgb, var(--live) 28%, transparent);
-}
-
-.sidebar-room-pill-current {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
 }
 
 .sidebar-room-stats {
