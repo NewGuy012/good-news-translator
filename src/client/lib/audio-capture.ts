@@ -1,5 +1,6 @@
 import { type ChunkEvent, VadChunker } from "../../shared/ai.ts";
 import type { VadRequest, VadResponse } from "../workers/vad.worker.ts";
+import { WorkerRpcClient } from "./ai-client.ts";
 
 export interface AudioInputDevice {
   deviceId: string;
@@ -20,94 +21,45 @@ export async function listAudioInputs(): Promise<AudioInputDevice[]> {
     }));
 }
 
+type VadCallRequest = Extract<VadRequest, { id: number }>;
+
 class VadWorkerClient {
-  private worker: Worker | null = null;
-  private nextId = 1;
+  private readonly rpc: WorkerRpcClient<VadCallRequest, VadResponse>;
   private ready = false;
   private failed = false;
   private loadPromise: Promise<boolean> | null = null;
-  private pending = new Map<
-    number,
-    {
-      resolve: (value: unknown) => void;
-      reject: (reason: Error) => void;
-    }
-  >();
-  private progressListeners = new Set<
-    (percent: number, status: string) => void
-  >();
 
-  onProgress(listener: (percent: number, status: string) => void): () => void {
-    this.progressListeners.add(listener);
-    return () => this.progressListeners.delete(listener);
-  }
-
-  private failAll(message: string): void {
-    for (const entry of this.pending.values()) {
-      entry.reject(new Error(message));
-    }
-    this.pending.clear();
-  }
-
-  private getWorker(): Worker | null {
-    if (this.failed) return null;
-    if (this.worker) return this.worker;
-    try {
-      const worker = new Worker(__VAD_WORKER_URL__, { type: "module" });
-      worker.addEventListener("message", (event: MessageEvent<VadResponse>) => {
-        const msg = event.data;
-        if (!("id" in msg)) {
-          for (const listener of this.progressListeners) {
-            listener(Math.round(msg.progress), msg.status);
-          }
-          return;
-        }
-        const entry = this.pending.get(msg.id);
-        if (!entry) return;
-        this.pending.delete(msg.id);
-        if (msg.ok) {
-          entry.resolve(msg.data);
-        } else {
-          entry.reject(new Error(msg.error));
-        }
-      });
-      worker.addEventListener("error", (event) => {
+  constructor() {
+    this.rpc = new WorkerRpcClient<VadCallRequest, VadResponse>(
+      () => new Worker(__VAD_WORKER_URL__, { type: "module" }),
+      "VAD",
+      () => {
         this.ready = false;
         this.failed = true;
-        this.failAll(event.message || "VAD worker crashed.");
-        worker.terminate();
-        if (this.worker === worker) this.worker = null;
-      });
-      worker.addEventListener("messageerror", () => {
-        this.failAll("VAD worker sent an unreadable message.");
-      });
-      this.worker = worker;
-      return worker;
-    } catch {
-      this.failed = true;
-      return null;
-    }
+      },
+    );
+  }
+
+  onProgress(listener: (percent: number, status: string) => void): () => void {
+    return this.rpc.onProgress((msg) =>
+      listener(Math.round(msg.progress), msg.status),
+    );
   }
 
   preload(): Promise<boolean> {
     if (this.ready && !this.failed) return Promise.resolve(true);
     if (this.loadPromise) return this.loadPromise;
     this.failed = false;
-    const worker = this.getWorker();
-    if (!worker) return Promise.resolve(false);
-    const id = this.nextId++;
-    const next = new Promise<void>((resolve, reject) => {
-      this.pending.set(id, {
-        resolve: () => resolve(),
-        reject,
-      });
-      worker.postMessage({ id, type: "load" } satisfies VadRequest);
-    })
+    const next = this.rpc
+      .call<{ ready: boolean }>({ type: "load" })
       .then(() => {
         this.ready = true;
         return true;
       })
-      .catch(() => false)
+      .catch(() => {
+        this.failed = true;
+        return false;
+      })
       .finally(() => {
         this.loadPromise = null;
       });
@@ -120,32 +72,22 @@ class VadWorkerClient {
   }
 
   reset(): void {
-    this.worker?.postMessage({ type: "reset" } satisfies VadRequest);
+    this.rpc.notify({ type: "reset" } satisfies VadRequest);
   }
 
   score(samples: Float32Array): Promise<number | null> {
-    if (!this.isReady || !this.worker) return Promise.resolve(null);
-    const id = this.nextId++;
+    if (!this.isReady) return Promise.resolve(null);
     const copy = samples.slice();
-    return new Promise<number | null>((resolve) => {
-      this.pending.set(id, {
-        resolve: (value) => {
-          const prob =
-            typeof value === "object" &&
-            value !== null &&
-            "probability" in value &&
-            typeof (value as { probability?: unknown }).probability === "number"
-              ? (value as { probability: number }).probability
-              : null;
-          resolve(prob);
-        },
-        reject: () => resolve(null),
-      });
-      this.worker?.postMessage(
-        { id, type: "score", samples: copy } satisfies VadRequest,
+    return this.rpc
+      .call<{ probability?: unknown }>(
+        { type: "score", samples: copy },
+        "high",
         [copy.buffer],
-      );
-    });
+      )
+      .then((value) =>
+        typeof value?.probability === "number" ? value.probability : null,
+      )
+      .catch(() => null);
   }
 }
 

@@ -37,7 +37,7 @@ interface QueuedJob<Req> {
   reject: (reason: Error) => void;
 }
 
-class WorkerRpcClient<
+export class WorkerRpcClient<
   Req extends { id: number },
   Res extends
     | WorkerProgressMessage
@@ -53,10 +53,12 @@ class WorkerRpcClient<
   private listeners = new Set<(event: WorkerProgressMessage) => void>();
   private readonly createWorker: () => Worker;
   private readonly label: string;
+  private readonly onCrash?: () => void;
 
-  constructor(createWorker: () => Worker, label: string) {
+  constructor(createWorker: () => Worker, label: string, onCrash?: () => void) {
     this.createWorker = createWorker;
     this.label = label;
+    this.onCrash = onCrash;
   }
 
   onProgress(listener: (event: WorkerProgressMessage) => void): () => void {
@@ -66,6 +68,15 @@ class WorkerRpcClient<
 
   get hasWorker(): boolean {
     return this.worker !== null;
+  }
+
+  notify(payload: unknown): void {
+    if (!this.worker) return;
+    try {
+      this.worker.postMessage(payload);
+    } catch {
+      // Ignore postMessage errors on a terminating worker.
+    }
   }
 
   private getWorker(): Worker {
@@ -92,24 +103,28 @@ class WorkerRpcClient<
       }
     });
     const failAll = (message: string) => {
-      for (const entry of this.pending.values()) {
+      const pendingEntries = Array.from(this.pending.values());
+      const queuedJobs = this.highQueue;
+      const droppedLow = this.lowJob;
+      this.pending.clear();
+      this.highQueue = [];
+      this.lowJob = null;
+      this.activeId = null;
+      for (const entry of pendingEntries) {
         entry.reject(new Error(message));
       }
-      this.pending.clear();
-      for (const job of this.highQueue) {
+      for (const job of queuedJobs) {
         job.reject(new Error(message));
       }
-      this.highQueue = [];
-      if (this.lowJob) {
-        this.lowJob.resolve({ text: "" });
-        this.lowJob = null;
+      if (droppedLow) {
+        droppedLow.resolve({ text: "" });
       }
-      this.activeId = null;
     };
     worker.addEventListener("error", (event) => {
-      failAll(event.message || `${this.label} worker crashed.`);
       worker.terminate();
       if (this.worker === worker) this.worker = null;
+      this.onCrash?.();
+      failAll(event.message || `${this.label} worker crashed.`);
     });
     worker.addEventListener("messageerror", () => {
       failAll(`${this.label} worker sent an unreadable message.`);
@@ -125,9 +140,9 @@ class WorkerRpcClient<
     if (job === this.lowJob) this.lowJob = null;
 
     this.activeId = job.id;
-    const worker = this.getWorker();
     this.pending.set(job.id, { resolve: job.resolve, reject: job.reject });
     try {
+      const worker = this.getWorker();
       worker.postMessage({ ...job.payload, id: job.id }, job.transfer);
     } catch (error) {
       this.pending.delete(job.id);
@@ -182,6 +197,27 @@ const ttsRpc = new WorkerRpcClient<TtsRequest, TtsResponse>(
   "TTS",
 );
 
+function sendTranscribe(
+  priority: "high" | "low",
+  modelId: WhisperModelId,
+  audio: Float32Array,
+  direction: Direction,
+  prompt?: string,
+) {
+  const copy = audio.slice();
+  return sttRpc.call<{ text: string }>(
+    {
+      type: "transcribe",
+      modelId,
+      audio: copy,
+      direction,
+      ...(prompt ? { prompt } : {}),
+    },
+    priority,
+    [copy.buffer],
+  );
+}
+
 export const sttClient = {
   onProgress: (listener: (event: WorkerProgressMessage) => void) =>
     sttRpc.onProgress(listener),
@@ -194,39 +230,13 @@ export const sttClient = {
     audio: Float32Array,
     direction: Direction,
     prompt?: string,
-  ) => {
-    const copy = audio.slice();
-    return sttRpc.call<{ text: string }>(
-      {
-        type: "transcribe",
-        modelId,
-        audio: copy,
-        direction,
-        ...(prompt ? { prompt } : {}),
-      },
-      "high",
-      [copy.buffer],
-    );
-  },
+  ) => sendTranscribe("high", modelId, audio, direction, prompt),
   transcribeInterim: (
     modelId: WhisperModelId,
     audio: Float32Array,
     direction: Direction,
     prompt?: string,
-  ) => {
-    const copy = audio.slice();
-    return sttRpc.call<{ text: string }>(
-      {
-        type: "transcribe",
-        modelId,
-        audio: copy,
-        direction,
-        ...(prompt ? { prompt } : {}),
-      },
-      "low",
-      [copy.buffer],
-    );
-  },
+  ) => sendTranscribe("low", modelId, audio, direction, prompt),
 };
 
 export const translateClient = {

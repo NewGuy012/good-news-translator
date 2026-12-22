@@ -15,6 +15,7 @@ import {
   type WebGpuCapabilities,
   type WorkerProgressMessage,
   detectWebGpuCapabilities,
+  disposeTensor,
   isHfModelCached,
   makeProgressReporter,
 } from "./worker-utils.ts";
@@ -228,28 +229,34 @@ async function transcribeWithPrompt(
   );
 
   const features = (await asr.processor(audio)) as {
-    input_features: unknown;
+    input_features: { dispose?: () => void };
   };
-  const outputTensor = (await asr.model.generate({
-    inputs: features.input_features as never,
-    decoder_input_ids: initTokens,
-    max_new_tokens: maxNewTokens,
-    return_timestamps: false,
-  })) as { tolist(): unknown };
+  let outputTensor: { tolist(): unknown; dispose?: () => void } | null = null;
+  try {
+    outputTensor = (await asr.model.generate({
+      inputs: features.input_features as never,
+      decoder_input_ids: initTokens,
+      max_new_tokens: maxNewTokens,
+      return_timestamps: false,
+    })) as { tolist(): unknown; dispose?: () => void };
 
-  const rows = outputTensor.tolist();
-  const sequence = Array.isArray(rows)
-    ? Array.isArray(rows[0])
-      ? rows[0]
-      : rows
-    : [];
-  const generatedIds = sequence
-    .slice(initTokens.length)
-    .filter(
-      (id): id is number | bigint =>
-        typeof id === "number" || typeof id === "bigint",
-    );
-  return tokenizer.decode(generatedIds, { skip_special_tokens: true }).trim();
+    const rows = outputTensor.tolist();
+    const sequence = Array.isArray(rows)
+      ? Array.isArray(rows[0])
+        ? rows[0]
+        : rows
+      : [];
+    const generatedIds = sequence
+      .slice(initTokens.length)
+      .filter(
+        (id): id is number | bigint =>
+          typeof id === "number" || typeof id === "bigint",
+      );
+    return tokenizer.decode(generatedIds, { skip_special_tokens: true }).trim();
+  } finally {
+    disposeTensor(outputTensor);
+    disposeTensor(features.input_features);
+  }
 }
 
 workerScope.addEventListener("message", (event: MessageEvent<SttRequest>) => {

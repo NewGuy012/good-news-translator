@@ -53,6 +53,7 @@ import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
 import { clipToAudioBlob } from "../lib/tts.ts";
 import type { SupertonicVoiceId } from "../workers/tts.worker.ts";
+import type { WorkerProgressMessage } from "../workers/worker-utils.ts";
 import { QrCode } from "./QrCode.tsx";
 import {
   CloseIcon,
@@ -709,19 +710,16 @@ export function HostView({
   );
 
   useEffect(() => {
-    const onProgress = (event: {
-      task: "stt" | "translator" | "tts";
-      progress: number;
-      status: string;
-      label?: string;
-    }) => {
+    const onProgress = (event: WorkerProgressMessage) => {
       const label =
         event.label ??
         (event.task === "stt"
           ? "Whisper"
           : event.task === "tts"
             ? "Supertonic 3"
-            : "Translator");
+            : event.task === "vad"
+              ? "Silero VAD"
+              : "Translator");
       reportModelPhase(label, event.progress, event.status);
     };
     const u1 = sttClient.onProgress(onProgress);

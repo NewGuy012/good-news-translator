@@ -1,7 +1,12 @@
 /// <reference lib="webworker" />
 
 import { AutoModel, Tensor, env } from "@huggingface/transformers";
-import { createProgressCallback, isHfModelCached } from "./worker-utils.ts";
+import {
+  type WorkerProgressMessage,
+  disposeTensor,
+  isHfModelCached,
+  makeProgressReporter,
+} from "./worker-utils.ts";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -17,7 +22,7 @@ export type VadRequest =
   | { id: number; type: "score"; samples: Float32Array };
 
 export type VadResponse =
-  | { type: "progress"; progress: number; status: string }
+  | WorkerProgressMessage
   | { id: number; ok: true; data: unknown }
   | { id: number; ok: false; error: string };
 
@@ -35,10 +40,6 @@ let loadPromise: Promise<SileroModel> | null = null;
 let state = new Tensor("float32", new Float32Array(STATE_SIZE), [2, 1, 128]);
 let context = new Float32Array(CONTEXT_SAMPLES);
 
-function disposeTensor(tensor: Tensor | undefined): void {
-  if (tensor && typeof tensor.dispose === "function") tensor.dispose();
-}
-
 function resetState(): void {
   disposeTensor(state);
   state = new Tensor("float32", new Float32Array(STATE_SIZE), [2, 1, 128]);
@@ -53,15 +54,11 @@ function ensureModel(): Promise<SileroModel> {
       AutoModel.from_pretrained(SILERO_VAD_MODEL_ID, {
         dtype: "fp32",
         device: "wasm",
-        progress_callback: createProgressCallback(
-          (progress, status) => {
-            workerScope.postMessage({
-              type: "progress",
-              progress,
-              status,
-            } satisfies VadResponse);
-          },
-          cached ? { cached: true } : undefined,
+        progress_callback: makeProgressReporter(
+          workerScope,
+          "vad",
+          "Silero VAD",
+          cached,
         ),
       }),
     )

@@ -5,11 +5,17 @@ export interface WebGpuCapabilities {
 
 export type WorkerProgressMessage = {
   type: "progress";
-  task: "stt" | "translator" | "tts";
+  task: "stt" | "translator" | "tts" | "vad";
   progress: number;
   status: string;
   label?: string;
 };
+
+export function disposeTensor(
+  tensor: { dispose?: () => void } | null | undefined,
+): void {
+  if (tensor && typeof tensor.dispose === "function") tensor.dispose();
+}
 
 interface GpuAdapterLike {
   features?: { has(name: string): boolean };
@@ -61,7 +67,7 @@ export async function isHfModelCached(modelId: string): Promise<boolean> {
   }
 }
 
-export interface ProgressCallbackInfo {
+interface ProgressCallbackInfo {
   status?: string;
   progress?: number;
 }

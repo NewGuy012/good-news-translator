@@ -542,9 +542,20 @@ export class HostSpeechPipeline {
     this.lastTranslateDirection = null;
   }
 
-  seedContext(items: readonly TranslationContextItem[]): void {
+  seedContext(
+    items: ReadonlyArray<
+      TranslationContextItem & { srcLang?: Lang; tgtLang?: Lang }
+    >,
+  ): void {
     this.context = items.slice(-MAX_CONTEXT_SEGMENTS);
     this.lastSourceText = this.context.at(-1)?.sourceText ?? "";
+    const last = items.at(-1);
+    const seededDir =
+      last?.srcLang && last?.tgtLang && last.srcLang !== last.tgtLang
+        ? (`${last.srcLang}-${last.tgtLang}` as Direction)
+        : null;
+    this.lastSttDirection = seededDir;
+    this.lastTranslateDirection = seededDir;
   }
 
   private async runStt(

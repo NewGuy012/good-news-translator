@@ -208,19 +208,35 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
   }
 
-  private ensureFresh(roomId: string, now: number): RoomMeta {
+  private sendError(ws: WebSocket, code: string, message: string): void {
+    ws.send(
+      JSON.stringify({
+        type: "error",
+        code,
+        message,
+      } satisfies ServerMessage),
+    );
+  }
+
+  private async clearRoomStorage(wasLive: boolean): Promise<void> {
+    this.ctx.storage.sql.exec("DELETE FROM segments");
+    this.ctx.storage.sql.exec("DELETE FROM meta");
+    if (wasLive) {
+      this.broadcast({ type: "status", live: false });
+    }
+    this.broadcast({ type: "cleared" });
+    this.lastAlarmAt = 0;
+    await this.ctx.storage.deleteAlarm();
+  }
+
+  private async ensureFresh(roomId: string, now: number): Promise<RoomMeta> {
     const current = this.readMeta(roomId);
     if (
       isRoomExpired(current, now) &&
       this.ctx.getWebSockets("host").length === 0
     ) {
-      const fresh = createRoomMeta(current.roomId || roomId, now);
-      this.resetStorage(fresh);
-      if (current.live) {
-        this.broadcast({ type: "status", live: false });
-      }
-      this.broadcast({ type: "cleared" });
-      return fresh;
+      await this.clearRoomStorage(current.live);
+      return createRoomMeta(current.roomId || roomId, now);
     }
     if (!current.roomId && roomId) {
       return { ...current, roomId };
@@ -235,11 +251,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 
     if (request.method === "GET" && url.pathname === "/status") {
       const tokenHash = request.headers.get("x-host-token");
-      const current = this.readMeta(roomId);
-      const expired =
-        isRoomExpired(current, now) &&
-        this.ctx.getWebSockets("host").length === 0;
-      const meta = expired ? this.ensureFresh(roomId, now) : current;
+      const meta = await this.ensureFresh(roomId, now);
       const hosted = meta.hostTokenHash !== null;
       const segmentCount = hosted
         ? (this.ctx.storage.sql
@@ -268,17 +280,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
           { status: 403 },
         );
       }
-      const current = this.readMeta(roomId);
-      if (
-        isRoomExpired(current, now) &&
-        this.ctx.getWebSockets("host").length === 0
-      ) {
-        this.ensureFresh(roomId, now);
-        return Response.json(
-          { error: "Room is not currently hosted." },
-          { status: 404 },
-        );
-      }
+      const current = await this.ensureFresh(roomId, now);
       if (!current.hostTokenHash) {
         return Response.json(
           { error: "Room is not currently hosted." },
@@ -298,14 +300,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
           // Lingering host socket may already be closing.
         }
       }
-      this.ctx.storage.sql.exec("DELETE FROM segments");
-      this.ctx.storage.sql.exec("DELETE FROM meta");
-      if (current.live) {
-        this.broadcast({ type: "status", live: false });
-      }
-      this.broadcast({ type: "cleared" });
-      this.lastAlarmAt = 0;
-      await this.ctx.storage.deleteAlarm();
+      await this.clearRoomStorage(current.live);
       return Response.json({ ok: true, roomId: current.roomId || roomId });
     }
 
@@ -360,7 +355,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
 
-    const meta = this.ensureFresh(roomId, now);
+    const meta = await this.ensureFresh(roomId, now);
     const isHostRequested = url.searchParams.get("role") === "host";
     const protocolHeader = request.headers.get("Sec-WebSocket-Protocol");
     let role: Role = "listener";
@@ -414,22 +409,18 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 
     if (typeof message !== "string") {
       if (attachment?.role !== "host") {
-        ws.send(
-          JSON.stringify({
-            type: "error",
-            code: "read_only",
-            message: "Only the host may broadcast audio to this room.",
-          } satisfies ServerMessage),
+        this.sendError(
+          ws,
+          "read_only",
+          "Only the host may broadcast audio to this room.",
         );
         return;
       }
       if (!isValidAudioFrame(message)) {
-        ws.send(
-          JSON.stringify({
-            type: "error",
-            code: "invalid_audio",
-            message: "Malformed or oversized audio frame.",
-          } satisfies ServerMessage),
+        this.sendError(
+          ws,
+          "invalid_audio",
+          "Malformed or oversized audio frame.",
         );
         return;
       }
@@ -448,13 +439,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
     const msg = parseClientMessage(message);
     if (!msg) {
-      ws.send(
-        JSON.stringify({
-          type: "error",
-          code: "invalid_message",
-          message: "Malformed or oversized message.",
-        } satisfies ServerMessage),
-      );
+      this.sendError(ws, "invalid_message", "Malformed or oversized message.");
       return;
     }
     if (msg.type === "ping") {
@@ -472,12 +457,10 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
 
     if (attachment?.role !== "host") {
-      ws.send(
-        JSON.stringify({
-          type: "error",
-          code: "read_only",
-          message: "Only the host may broadcast to this room.",
-        } satisfies ServerMessage),
+      this.sendError(
+        ws,
+        "read_only",
+        "Only the host may broadcast to this room.",
       );
       return;
     }
@@ -584,13 +567,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const meta = this.readMeta();
     const hostCount = this.ctx.getWebSockets("host").length;
     if (hostCount === 0 && isRoomExpired(meta, now)) {
-      this.ctx.storage.sql.exec("DELETE FROM segments");
-      this.ctx.storage.sql.exec("DELETE FROM meta");
-      if (meta.live) {
-        this.broadcast({ type: "status", live: false });
-      }
-      this.broadcast({ type: "cleared" });
-      this.lastAlarmAt = 0;
+      await this.clearRoomStorage(meta.live);
       return;
     }
     if (meta.hostTokenHash !== null) {

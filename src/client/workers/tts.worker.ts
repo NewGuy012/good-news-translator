@@ -5,6 +5,7 @@ import type { Lang } from "../../shared/protocol.ts";
 import {
   type WorkerProgressMessage,
   detectWebGpuCapabilities,
+  disposeTensor,
 } from "./worker-utils.ts";
 
 export type SupertonicVoiceId =
@@ -361,10 +362,6 @@ function chunkText(raw: string, maxLen: number): string[] {
     if (current) chunks.push(current);
   }
   return chunks;
-}
-
-function disposeTensor(tensor: ort.Tensor | null | undefined): void {
-  if (tensor && typeof tensor.dispose === "function") tensor.dispose();
 }
 
 function disposeOutputTensors(outputs: Record<string, ort.Tensor>): void {
