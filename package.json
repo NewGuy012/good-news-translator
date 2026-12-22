@@ -22,6 +22,8 @@
     "local-ai": "bun run scripts/local-ai.ts",
     "eval-translation": "bun run scripts/eval-translation.ts",
     "eval-stt": "bun run scripts/eval-stt.ts",
+    "eval-stt-pipeline": "bun run scripts/eval-stt-pipeline.ts",
+    "eval-stt-webgpu": "bun run scripts/eval-stt-webgpu.ts",
     "deploy": "bun run build && bunx wrangler deploy",
     "cf-typegen": "bunx wrangler types",
     "verify": "bun check --no-script -b && bun lint --no-script --type-aware --max-warnings=0 --ignore-pattern dist --ignore-pattern worker-configuration.d.ts && bun fmt --no-script --check --ignore-pattern dist --ignore-pattern worker-configuration.d.ts && bun test"

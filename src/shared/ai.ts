@@ -1448,6 +1448,134 @@ export function trimBoundaryOverlap(
   return nextSource.trim();
 }
 
+export function applyHighPass85Hz(
+  pcm: Float32Array,
+  sampleRate = AUDIO_SAMPLE_RATE,
+): Float32Array {
+  // 2nd-order Butterworth HPF matching audio-capture.ts (fc=85 Hz, Q=1/sqrt(2)).
+  const w0 = (2 * Math.PI * 85) / sampleRate;
+  const cos = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * Math.SQRT1_2);
+  const a0 = 1 + alpha;
+  const b0 = (1 + cos) / 2 / a0;
+  const b1 = -(1 + cos) / a0;
+  const b2 = b0;
+  const a1 = (-2 * cos) / a0;
+  const a2 = (1 - alpha) / a0;
+  const out = new Float32Array(pcm.length);
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const x0 = pcm[i];
+    const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1;
+    x1 = x0;
+    y2 = y1;
+    y1 = y0;
+    out[i] = y0;
+  }
+  return out;
+}
+
+export function normalizeAudioForStt(pcm: Float32Array): Float32Array {
+  if (pcm.length === 0) return pcm;
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const v = pcm[i];
+    sumSq += v * v;
+    const av = Math.abs(v);
+    if (av > peak) peak = av;
+  }
+  const rms = Math.sqrt(sumSq / pcm.length);
+  // Leave silence, HVAC floor, and faint organ tails untouched.
+  if (rms < 0.008 || peak < 0.02) return pcm;
+  const targetGain = Math.min(0.09 / rms, 4.0, 0.92 / peak);
+  if (Math.abs(targetGain - 1) < 0.05) return pcm;
+  const out = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) {
+    const s = pcm[i] * targetGain;
+    out[i] = s > 0.98 ? 0.98 : s < -0.98 ? -0.98 : s;
+  }
+  return out;
+}
+
+const KO_BIBLICAL_BLOOD_CUE =
+  /(?:예수|주님|그리스도|십자가|흘리|흘려|죄사함|죄 사함|구원|은혜|성찬|어린양|보혈)/;
+const KO_BIBLICAL_REPENT_CUE =
+  /(?:죄|주님|하나님|예수|기도|돌아가|돌이키|용서|진심으로|구원|심판|은혜|회개|거듭)/;
+const KO_FINANCIAL_CUE =
+  /(?:감사|보고|장부|회계사|재무|예산|결산|법인|세무|회계처리|회계학|기업|분식|회사)/;
+const KO_TOPIC_GATED_BOOK_VARIANTS: ReadonlyArray<
+  readonly [canonical: string, pattern: RegExp]
+> = [
+  ["스바냐", /스바니아/g],
+  ["하박국", /하박곡|하바국/g],
+  ["스가랴", /스가리아/g],
+  ["오바댜", /오바디아/g],
+  ["느헤미야", /네헤미야/g],
+  ["말라기", /말라키/g],
+];
+const EN_TOPIC_GATED_BOOK_VARIANTS: ReadonlyArray<
+  readonly [canonical: string, pattern: RegExp]
+> = [
+  ["Zephaniah", /\bzephania\b/gi],
+  ["Habakkuk", /\bhabakuk\b|\bhabakkok\b/gi],
+  ["Melchizedek", /\bmelchisedec\b|\bmelchizidek\b/gi],
+];
+
+export function applyConservativeSttCorrections(
+  text: string,
+  lang: Lang,
+  glossary?: string,
+  topic?: string,
+): string {
+  if (!text) return text;
+  let out = text;
+  const normalizedTopic = normalizeTopic(topic);
+  const customEntries = parseCustomGlossary(glossary);
+  const domainHint = [
+    normalizedTopic,
+    ...customEntries.flatMap((e) => [e.source, e.target]),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const domainHintLower = domainHint.toLowerCase();
+
+  if (lang === "ko") {
+    if (
+      out.includes("보열") &&
+      (KO_BIBLICAL_BLOOD_CUE.test(out) || domainHint.includes("보혈"))
+    ) {
+      out = out.replaceAll("보열", "보혈");
+    }
+    if (
+      out.includes("회계") &&
+      !KO_FINANCIAL_CUE.test(out) &&
+      (KO_BIBLICAL_REPENT_CUE.test(out) || domainHint.includes("회개"))
+    ) {
+      out = out.replaceAll("회계", "회개");
+    }
+    for (const [canonical, pattern] of KO_TOPIC_GATED_BOOK_VARIANTS) {
+      if (domainHint.includes(canonical)) {
+        out = out.replace(pattern, canonical);
+      }
+    }
+    return out;
+  }
+
+  if (lang === "en") {
+    for (const [canonical, pattern] of EN_TOPIC_GATED_BOOK_VARIANTS) {
+      if (domainHintLower.includes(canonical.toLowerCase())) {
+        out = out.replace(pattern, canonical);
+      }
+    }
+  }
+  return out;
+}
+
 const AUDIO_SAMPLE_RATE = 16_000;
 const VAD_FRAME_SAMPLES = 512;
 const VAD_FRAME_MS = (VAD_FRAME_SAMPLES / AUDIO_SAMPLE_RATE) * 1_000; // 32 ms
@@ -1489,16 +1617,78 @@ interface BufferedFrame {
   voiced: boolean;
 }
 
+export interface VadChunkerOptions {
+  enableInterim?: boolean;
+  rmsThreshold?: number;
+  speechStartProb?: number;
+  speechContProb?: number;
+  preRollFrames?: number;
+  trailingSilenceFrames?: number;
+  minVoicedFrames?: number;
+  minVoicedRatio?: number;
+  silenceHangMs?: number;
+  softMaxMs?: number;
+  softPauseMs?: number;
+  hardMaxMs?: number;
+  overlapMs?: number;
+  interimIntervalMs?: number;
+}
+
 export class VadChunker {
   private preRoll: BufferedFrame[] = [];
   private utterance: BufferedFrame[] = [];
   private speaking = false;
   private silenceFrames = 0;
   private framesSinceInterim = 0;
-  private enableInterim: boolean;
+  private readonly enableInterim: boolean;
+  private readonly rmsThreshold: number;
+  private readonly speechStartProb: number;
+  private readonly speechContProb: number;
+  private readonly preRollFrames: number;
+  private readonly trailingSilenceFrames: number;
+  private readonly minVoicedFrames: number;
+  private readonly minVoicedRatio: number;
+  private readonly silenceHangFrames: number;
+  private readonly softMaxFrames: number;
+  private readonly softPauseFrames: number;
+  private readonly hardMaxFrames: number;
+  private readonly overlapFrames: number;
+  private readonly interimIntervalFrames: number;
 
-  constructor(options?: { enableInterim?: boolean }) {
+  constructor(options?: VadChunkerOptions) {
     this.enableInterim = options?.enableInterim ?? true;
+    this.rmsThreshold = options?.rmsThreshold ?? VAD_RMS_THRESHOLD;
+    this.speechStartProb = options?.speechStartProb ?? SPEECH_START_PROB;
+    this.speechContProb = options?.speechContProb ?? SPEECH_CONT_PROB;
+    this.preRollFrames = options?.preRollFrames ?? PRE_ROLL_FRAMES;
+    this.trailingSilenceFrames =
+      options?.trailingSilenceFrames ?? TRAILING_SILENCE_FRAMES;
+    this.minVoicedFrames = options?.minVoicedFrames ?? MIN_VOICED_FRAMES;
+    this.minVoicedRatio = options?.minVoicedRatio ?? MIN_VOICED_RATIO;
+    this.silenceHangFrames =
+      options?.silenceHangMs !== undefined
+        ? Math.max(1, Math.round(options.silenceHangMs / VAD_FRAME_MS))
+        : SILENCE_HANG_FRAMES;
+    this.softMaxFrames =
+      options?.softMaxMs !== undefined
+        ? Math.max(1, Math.round(options.softMaxMs / VAD_FRAME_MS))
+        : SOFT_MAX_FRAMES;
+    this.softPauseFrames =
+      options?.softPauseMs !== undefined
+        ? Math.max(1, Math.round(options.softPauseMs / VAD_FRAME_MS))
+        : SOFT_PAUSE_FRAMES;
+    this.hardMaxFrames =
+      options?.hardMaxMs !== undefined
+        ? Math.max(1, Math.round(options.hardMaxMs / VAD_FRAME_MS))
+        : HARD_MAX_FRAMES;
+    this.overlapFrames =
+      options?.overlapMs !== undefined
+        ? Math.max(0, Math.round(options.overlapMs / VAD_FRAME_MS))
+        : OVERLAP_FRAMES;
+    this.interimIntervalFrames =
+      options?.interimIntervalMs !== undefined
+        ? Math.max(1, Math.round(options.interimIntervalMs / VAD_FRAME_MS))
+        : INTERIM_INTERVAL_FRAMES;
   }
 
   reset(): void {
@@ -1524,16 +1714,16 @@ export class VadChunker {
     }
     if (
       totalSamples < MIN_UTTERANCE_SAMPLES ||
-      voicedCount < MIN_VOICED_FRAMES
+      voicedCount < this.minVoicedFrames
     ) {
       return null;
     }
     const activeSpan = lastVoiced - firstVoiced + 1;
-    if (voicedCount / activeSpan < MIN_VOICED_RATIO) return null;
+    if (voicedCount / activeSpan < this.minVoicedRatio) return null;
 
     const endIdx = Math.min(
       frames.length,
-      lastVoiced + 1 + TRAILING_SILENCE_FRAMES,
+      lastVoiced + 1 + this.trailingSilenceFrames,
     );
     return concatFrames(frames.slice(0, endIdx).map((frame) => frame.samples));
   }
@@ -1554,7 +1744,7 @@ export class VadChunker {
     while (
       i > 0 &&
       !frames[i - 1].voiced &&
-      frames.length - i < PRE_ROLL_FRAMES
+      frames.length - i < this.preRollFrames
     ) {
       i -= 1;
     }
@@ -1578,8 +1768,9 @@ export class VadChunker {
     const events: ChunkEvent[] = [];
     const voiced =
       speechProb !== null
-        ? speechProb >= (this.speaking ? SPEECH_CONT_PROB : SPEECH_START_PROB)
-        : rms >= VAD_RMS_THRESHOLD;
+        ? speechProb >=
+          (this.speaking ? this.speechContProb : this.speechStartProb)
+        : rms >= this.rmsThreshold;
     const entry: BufferedFrame = { samples, rms, voiced };
 
     if (!this.speaking) {
@@ -1591,7 +1782,7 @@ export class VadChunker {
         this.preRoll = [];
       } else {
         this.preRoll.push(entry);
-        if (this.preRoll.length > PRE_ROLL_FRAMES) this.preRoll.shift();
+        if (this.preRoll.length > this.preRollFrames) this.preRoll.shift();
       }
       return events;
     }
@@ -1604,10 +1795,10 @@ export class VadChunker {
       this.silenceFrames += 1;
     }
 
-    const hangExpired = this.silenceFrames >= SILENCE_HANG_FRAMES;
+    const hangExpired = this.silenceFrames >= this.silenceHangFrames;
     const softSplit =
-      this.utterance.length >= SOFT_MAX_FRAMES &&
-      this.silenceFrames >= SOFT_PAUSE_FRAMES;
+      this.utterance.length >= this.softMaxFrames &&
+      this.silenceFrames >= this.softPauseFrames;
 
     if (hangExpired || softSplit) {
       const toEmit = this.utterance;
@@ -1620,7 +1811,7 @@ export class VadChunker {
       return events;
     }
 
-    if (this.utterance.length >= HARD_MAX_FRAMES) {
+    if (this.utterance.length >= this.hardMaxFrames) {
       const searchStart = Math.max(
         0,
         this.utterance.length - SEARCH_TAIL_FRAMES,
@@ -1634,7 +1825,7 @@ export class VadChunker {
         }
       }
       const head = this.utterance.slice(0, splitIdx + 1);
-      const overlapStart = Math.max(0, splitIdx + 1 - OVERLAP_FRAMES);
+      const overlapStart = Math.max(0, splitIdx + 1 - this.overlapFrames);
       this.utterance = this.utterance.slice(overlapStart);
       this.silenceFrames = 0;
       this.framesSinceInterim = 0;
@@ -1644,7 +1835,7 @@ export class VadChunker {
 
     if (
       this.enableInterim &&
-      this.framesSinceInterim >= INTERIM_INTERVAL_FRAMES
+      this.framesSinceInterim >= this.interimIntervalFrames
     ) {
       this.framesSinceInterim = 0;
       events.push({
