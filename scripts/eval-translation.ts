@@ -49,7 +49,34 @@ interface BenchPresetSpec {
   defaultPromptMode?: PromptMode;
 }
 
+// Built-in llama-server `--chat-template gemma` drops user content in v1.2.0 for TranslateGemma GGUFs.
+const GEMMA_PASSTHROUGH_TEMPLATE =
+  '{% for message in messages %}{% if message["role"] == "user" %}<start_of_turn>user\n{{ message["content"] }}<end_of_turn>\n{% elif message["role"] == "assistant" %}<start_of_turn>model\n{{ message["content"] }}<end_of_turn>\n{% endif %}{% endfor %}{% if add_generation_prompt %}<start_of_turn>model\n{% endif %}';
+
 const BENCH_ONLY_PRESETS: Record<string, BenchPresetSpec> = {
+  "qwen35-9b": {
+    repo: "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
+    ctxSize: "4096",
+    chatTemplate: null,
+    disableThinking: true,
+    swaFull: false,
+  },
+  "translategemma-4b": {
+    repo: "mradermacher/translategemma-4b-it-GGUF:Q4_K_M",
+    ctxSize: "2048",
+    chatTemplate: GEMMA_PASSTHROUGH_TEMPLATE,
+    disableThinking: false,
+    swaFull: true,
+    defaultPromptMode: "tg",
+  },
+  "translategemma-12b": {
+    repo: "mradermacher/translategemma-12b-it-i1-GGUF:i1-Q4_K_M",
+    ctxSize: "2048",
+    chatTemplate: GEMMA_PASSTHROUGH_TEMPLATE,
+    disableThinking: false,
+    swaFull: true,
+    defaultPromptMode: "tg",
+  },
   "hymt-1.8b": {
     repo: "tencent/HY-MT1.5-1.8B-GGUF:Q4_K_M",
     ctxSize: "4096",

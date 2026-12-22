@@ -888,7 +888,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     expect(msgs[1].content).toContain("Translate to English:\n은혜와 평강");
   });
 
-  test("uses TranslateGemma 3 4B single-user prompt and retries with structured content on strict Jinja servers", async () => {
+  test("uses TranslateGemma single-user prompt and retries with structured content on strict Jinja servers for custom model overrides", async () => {
     const seenBodies: Array<Record<string, unknown>> = [];
     let strictAttempt = 0;
     globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
@@ -930,7 +930,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       getSettings: () =>
         makeSettings({
           mode: "local",
-          localLlmPreset: "translategemma-4b",
+          localLlmPreset: "qwen3-4b",
+          localTranslateModel: "translategemma-4b",
           localTranslateUrl: "http://localhost:8091/v1",
           sermonTopic: "에베소서 2장",
           glossary: "은혜 = grace",
@@ -946,7 +947,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     });
     await pipeline.sendManualText("은혜와 평강", "ko-en");
     expect(published).toEqual([
-      { text: "Grace and peace.", label: "TranslateGemma 3 4B" },
+      { text: "Grace and peace.", label: "translategemma-4b" },
     ]);
     expect("chat_template_kwargs" in seenBodies[0]).toBe(false);
     const msgs = seenBodies[0].messages as Array<{
@@ -963,7 +964,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       getSettings: () =>
         makeSettings({
           mode: "local",
-          localLlmPreset: "translategemma-4b",
+          localLlmPreset: "qwen3-4b",
+          localTranslateModel: "translategemma-4b",
           localTranslateUrl: "http://localhost:8092/v1",
         }),
       onPublish: (seg) =>

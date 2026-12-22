@@ -28,28 +28,11 @@ import { translateWithChrome } from "./chrome-translator.ts";
 
 export type AiMode = "browser" | "local";
 export type BrowserPreset = "light" | "moderate" | "heavy";
-export type LocalLlmPreset =
-  | "translategemma-12b"
-  | "gemma4-26b-a4b"
-  | "qwen35-9b"
-  | "qwen3-4b"
-  | "translategemma-4b";
+export type LocalLlmPreset = "gemma4-26b-a4b" | "qwen3-4b";
 
-export const LOCAL_LLM_PRESETS: Record<
-  LocalLlmPreset,
-  { label: string; isTranslateGemma?: boolean }
-> = {
+export const LOCAL_LLM_PRESETS: Record<LocalLlmPreset, { label: string }> = {
   "gemma4-26b-a4b": { label: "Gemma 4 26B-A4B" },
   "qwen3-4b": { label: "Qwen3-4B" },
-  "qwen35-9b": { label: "Qwen 3.5 9B" },
-  "translategemma-4b": {
-    label: "TranslateGemma 3 4B",
-    isTranslateGemma: true,
-  },
-  "translategemma-12b": {
-    label: "TranslateGemma 3 12B",
-    isTranslateGemma: true,
-  },
 };
 
 export const LOCAL_LLM_PRESET_IDS = Object.keys(
@@ -324,8 +307,7 @@ async function translateLocal(params: {
   }
   const model = params.settings.localTranslateModel.trim();
   const presetMeta = LOCAL_LLM_PRESETS[params.settings.localLlmPreset];
-  const useTranslateGemma =
-    Boolean(presetMeta.isTranslateGemma) || /translategemma/i.test(model);
+  const useTranslateGemma = /translategemma/i.test(model);
 
   let res: Response;
   if (useTranslateGemma) {
@@ -397,7 +379,7 @@ async function translateLocal(params: {
   const content = data.choices?.[0]?.message?.content;
   return {
     text: typeof content === "string" ? stripThinkingTags(content) : "",
-    backendLabel: presetMeta.label,
+    backendLabel: useTranslateGemma ? model : presetMeta.label,
   };
 }
 

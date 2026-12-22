@@ -87,22 +87,10 @@ const MODEL_CREDITS: readonly CreditEntry[] = [
     href: "https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX",
   },
   {
-    name: "TranslateGemma 3 4B / 12B",
-    creator: "Google",
-    license: "Gemma Terms of Use",
-    href: "https://huggingface.co/mradermacher/translategemma-12b-it-i1-GGUF",
-  },
-  {
     name: "Gemma 4 26B-A4B",
     creator: "Google",
     license: "Apache-2.0",
     href: "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF",
-  },
-  {
-    name: "Qwen 3.5 9B",
-    creator: "Alibaba",
-    license: "Apache-2.0",
-    href: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF",
   },
   {
     name: "Silero VAD",

@@ -40,7 +40,7 @@
 3. Click the **Share QR** icon to copy the room link or display/print the QR code for your congregation.
 4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone, pick **Light** / **Moderate** / **Heavy** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 
-> **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (defaults to `Cohere Transcribe 2.0` + `Gemma 4 26B-A4B`; override with `STT_PRESET=cohere-transcribe-2.0-nano|whisper-large-v3-turbo|whisper-large-v3` and `LLM_PRESET=qwen3-4b|qwen35-9b`).
+> **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (defaults to `Cohere Transcribe 2.0` + `Gemma 4 26B-A4B`; override with `STT_PRESET=cohere-transcribe-2.0-nano|whisper-large-v3-turbo|whisper-large-v3` and `LLM_PRESET=qwen3-4b`).
 
 ## More Details
 
