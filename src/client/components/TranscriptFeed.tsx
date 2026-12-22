@@ -71,12 +71,21 @@ export interface InterimCaption {
   stage?: "listening" | "translating";
 }
 
+const MIN_FONT_SCALE = 0.9;
+const MAX_FONT_SCALE = 2.0;
+const FONT_SCALE_STEP = 0.1;
+
+export function clampFontScale(value: number): number {
+  return Math.min(MAX_FONT_SCALE, Math.max(MIN_FONT_SCALE, +value.toFixed(1)));
+}
+
 interface TranscriptFeedProps {
   roomId: string;
   segments: TranscriptSegment[];
   interim: InterimCaption | null;
   bilingual: boolean;
   fontScale: number;
+  onFontScaleChange?: (fontScale: number) => void;
   strings: Strings;
   variant?: "listener" | "host";
   onClear?: () => void;
@@ -273,6 +282,7 @@ export function TranscriptFeed({
   interim,
   bilingual,
   fontScale,
+  onFontScaleChange,
   strings,
   variant = "listener",
   onClear,
@@ -404,15 +414,53 @@ export function TranscriptFeed({
             {strings.transcriptTitle}
             {segments.length > 0 ? ` (${segments.length})` : ""}
           </span>
-          <TranscriptExportMenu
-            roomId={roomId}
-            segments={segments}
-            strings={strings}
-            buttonClassName="icon-btn export-menu-btn"
-            disabled={segments.length === 0 && !(onClear && interim)}
-            onClear={onClear}
-            clearDisabled={segments.length === 0 && !interim}
-          />
+          <div className="transcript-toolbar-actions no-print">
+            {onFontScaleChange ? (
+              <div
+                className="dock-font-group"
+                role="group"
+                aria-label={strings.textSizeLabel}
+              >
+                <button
+                  type="button"
+                  className="dock-icon-btn"
+                  aria-label={strings.decreaseTextSize}
+                  title={strings.decreaseTextSize}
+                  disabled={fontScale <= MIN_FONT_SCALE}
+                  onClick={() =>
+                    onFontScaleChange(
+                      clampFontScale(fontScale - FONT_SCALE_STEP),
+                    )
+                  }
+                >
+                  A-
+                </button>
+                <button
+                  type="button"
+                  className="dock-icon-btn"
+                  aria-label={strings.increaseTextSize}
+                  title={strings.increaseTextSize}
+                  disabled={fontScale >= MAX_FONT_SCALE}
+                  onClick={() =>
+                    onFontScaleChange(
+                      clampFontScale(fontScale + FONT_SCALE_STEP),
+                    )
+                  }
+                >
+                  A+
+                </button>
+              </div>
+            ) : null}
+            <TranscriptExportMenu
+              roomId={roomId}
+              segments={segments}
+              strings={strings}
+              buttonClassName="icon-btn export-menu-btn"
+              disabled={segments.length === 0 && !(onClear && interim)}
+              onClear={onClear}
+              clearDisabled={segments.length === 0 && !interim}
+            />
+          </div>
         </div>
       ) : null}
 

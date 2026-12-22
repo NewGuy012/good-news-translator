@@ -67,8 +67,6 @@ export interface Strings {
   newRoom: string;
   hostRoomDetailsTitle: string;
   hostedRoomsTitle: string;
-  sortRoomsLabel: string;
-  sortRoomsName: string;
   sortRoomsNewest: string;
   sortRoomsOldest: string;
   noActiveRooms: string;
@@ -204,14 +202,14 @@ const EN: Strings = {
   codeJoinLabel: "Or enter Room ID manually",
   roomCodePlaceholder: "Enter Room ID",
   joinButton: "Join",
-  navHome: "Join",
-  navHost: "Host",
+  navHome: "Listen",
+  navHost: "Broadcast",
   presetRoomLabels: {
     sunday: "Sunday Service",
     main: "Main Sanctuary",
   },
   hostRoomLabel: "Room ID",
-  hostPasscodeLabel: "Host passcode",
+  hostPasscodeLabel: "Broadcast passcode",
   hostPasscodePlaceholder: "Enter room passcode",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   onDeviceNote:
@@ -260,7 +258,7 @@ const EN: Strings = {
   stopReplaySegment: "Stop replay",
   noTranscriptYet: "Translated lines will appear here as they are spoken.",
   transcriptTitle: "Transcript",
-  hostConsoleTitle: "Host",
+  hostConsoleTitle: "Broadcast",
   hostSetupBackLabel: "Back to rooms",
   navRooms: "Rooms",
   expandNav: "Expand navigation",
@@ -269,8 +267,6 @@ const EN: Strings = {
   newRoom: "New room",
   hostRoomDetailsTitle: "Room Details",
   hostedRoomsTitle: "Active Rooms",
-  sortRoomsLabel: "Sort",
-  sortRoomsName: "Name",
   sortRoomsNewest: "Newest created",
   sortRoomsOldest: "Oldest created",
   noActiveRooms: "No active rooms.",
@@ -420,14 +416,14 @@ const KO: Strings = {
   codeJoinLabel: "또는 방 코드 직접 입력",
   roomCodePlaceholder: "방 코드 입력",
   joinButton: "참여",
-  navHome: "참여",
+  navHome: "듣기",
   navHost: "송출",
   presetRoomLabels: {
     sunday: "주일 예배",
     main: "본당 예배",
   },
   hostRoomLabel: "방 코드",
-  hostPasscodeLabel: "진행자 암호",
+  hostPasscodeLabel: "송출 암호",
   hostPasscodePlaceholder: "방 암호 입력",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   onDeviceNote:
@@ -485,8 +481,6 @@ const KO: Strings = {
   newRoom: "새 방",
   hostRoomDetailsTitle: "방 정보",
   hostedRoomsTitle: "운영 중인 방",
-  sortRoomsLabel: "정렬",
-  sortRoomsName: "이름순",
   sortRoomsNewest: "최신 생성순",
   sortRoomsOldest: "오래된 순",
   noActiveRooms: "운영 중인 방이 없습니다.",

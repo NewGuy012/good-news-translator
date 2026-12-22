@@ -18,9 +18,9 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 - 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, **Heavy**, or **Intensive** right in your browser, or connect your own **Local Server**.
 - 🗣️ **Natural voices:** 10 lifelike male and female voices generated once on the booth computer and streamed to phones, with speed control and a built-in **Device Voice** backup.
 - 📖 **Made for church services:** Built-in glossary of all 66 Bible books and common church terms, keeps recent context for smoother translation, and supports your **Sermon topic / Scripture** and custom terms.
-- 📱 **Easy sharing & transcripts:** Share a link or printable QR code from the Host screen, and copy or download the transcript anytime.
+- 📱 **Easy sharing & transcripts:** Share a link or printable QR code from the Broadcast screen, and copy or download the transcript anytime.
 
-![Good News Translator — Host console and Listener phone view](./docs/screenshot.png)
+![Good News Translator — Broadcast console and Listener phone view](./docs/screenshot.png)
 
 ## Quick Start
 
@@ -32,10 +32,10 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 
 > **Tip:** Use **A- / A+** in the bottom dock for text size, open **Voice & Display** to switch between **Bilingual** and **Translated only**, adjust playback speed (`0.75×–1.5×`), or switch to **Device Voice**. Use the dock export button to copy or download the transcript.
 
-### Host a Service (AV Booth / Operator)
+### Broadcast a Service (AV Booth / Operator)
 
-1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome or Edge on your AV booth computer (Apple Silicon Mac recommended) and switch to **Host**.
-2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Host passcode**, and click **Start Service**.
+1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome or Edge on your AV booth computer (Apple Silicon Mac recommended) and switch to **Broadcast**.
+2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Broadcast passcode**, and click **Start Service**.
 3. Click **Share QR** to display or print the QR code for your congregation.
 4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone and **Broadcast Voice**, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 

@@ -78,16 +78,16 @@ Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blo
 
 ## 4. Routes & Limits
 
-| Surface        | Route / Endpoint            | Purpose                                                                |
-| -------------- | --------------------------- | ---------------------------------------------------------------------- |
-| Landing & Join | `/`                         | Preset service buttons and manual room-code entry                      |
-| Listener view  | `/r/:roomId`                | Zero-AI captions, wake lock, export, broadcast or device voice TTS     |
-| Host console   | `/host`, `/host/:roomId`    | Chat-style rooms sidebar, far-left Audio/AI/Glossary rail, studio & QR |
-| Health check   | `GET /api/health`           | Returns `{ ok: true }`                                                 |
-| Claim room     | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                        |
-| Room status    | `GET /api/rooms/:roomId`    | Hosted, live, listener, and segment status (`x-host-token` optional)   |
-| Delete room    | `DELETE /api/rooms/:roomId` | Host-authenticated room deletion                                       |
-| Live relay     | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                         |
+| Surface           | Route / Endpoint            | Purpose                                                                |
+| ----------------- | --------------------------- | ---------------------------------------------------------------------- |
+| Listen (Home)     | `/`                         | Preset service buttons and manual room-code entry                      |
+| Listener view     | `/r/:roomId`                | Zero-AI captions, wake lock, export, broadcast or device voice TTS     |
+| Broadcast console | `/host`, `/host/:roomId`    | Chat-style rooms sidebar, far-left Audio/AI/Glossary rail, studio & QR |
+| Health check      | `GET /api/health`           | Returns `{ ok: true }`                                                 |
+| Claim room        | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                        |
+| Room status       | `GET /api/rooms/:roomId`    | Hosted, live, listener, and segment status (`x-host-token` optional)   |
+| Delete room       | `DELETE /api/rooms/:roomId` | Host-authenticated room deletion                                       |
+| Live relay        | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                         |
 
 - **Payload limits:** `16 KB` text WS frame, `512 KB` binary `GNTA` frame, `2,000` chars text/glossary, `200` chars sermon topic, `4 KB` claim body, `128` chars passcode.
 - **Caching & headers:** Build code-splits `HostView` out of the listener bundle, emits content-hashed workers/chunks, and versions `gnt-shell-<hash>` in `sw.js` (precaching only `/`, `manifest.webmanifest`, and `icon.svg`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`.

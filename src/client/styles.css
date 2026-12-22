@@ -1311,6 +1311,12 @@ input[type="range"] {
   flex-shrink: 0;
 }
 
+.transcript-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .muted-count {
   font-size: 0.8rem;
   font-weight: 600;
@@ -2087,7 +2093,6 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 4px 0 6px;
 }
 
 .sidebar-preset-chip {
@@ -2105,29 +2110,10 @@ input[type="range"] {
   border-left: 1px solid var(--border);
 }
 
-.sidebar-sort-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 4px 8px;
-  font-size: 0.74rem;
-  color: var(--text-tertiary);
-}
-
-select.sidebar-sort-select {
-  width: auto;
-  min-height: 28px;
-  padding: 2px 30px 2px 10px;
-  border-radius: 8px;
-  font-size: 0.74rem;
-}
-
 .sidebar-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-left: auto;
   min-width: 18px;
   height: 18px;
   padding: 0 6px;
@@ -2346,12 +2332,16 @@ select.sidebar-sort-select {
   white-space: nowrap;
 }
 
+.sidebar-sort-btn,
 .sidebar-delete-all {
   width: 26px;
   height: 26px;
   flex-shrink: 0;
-  margin-right: 4px;
   color: var(--text-tertiary);
+}
+
+.sidebar-delete-all {
+  margin-right: 4px;
 }
 
 .sidebar-room-delete {

@@ -64,6 +64,7 @@ import {
   CloseIcon,
   type InterimCaption,
   TranscriptFeed,
+  clampFontScale,
 } from "./TranscriptFeed.tsx";
 
 interface HostViewProps {
@@ -88,7 +89,20 @@ const HOST_NAV_SECTIONS: readonly HostNavSection[] = [
 ];
 
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
+const HOST_FONT_SCALE_STORAGE_KEY = "gnt-host-font-scale";
+const DEFAULT_HOST_FONT_SCALE = 1.1;
 const DEFAULT_HOST_PASSCODE = "1234";
+
+function loadHostFontScale(): number {
+  try {
+    const raw = Number(localStorage.getItem(HOST_FONT_SCALE_STORAGE_KEY));
+    return Number.isFinite(raw) && raw > 0
+      ? clampFontScale(raw)
+      : DEFAULT_HOST_FONT_SCALE;
+  } catch {
+    return DEFAULT_HOST_FONT_SCALE;
+  }
+}
 
 function readStoredTokens(): Record<string, string> {
   try {
@@ -234,6 +248,7 @@ export function HostView({
   const [probingLocal, setProbingLocal] = useState(false);
 
   const [direction, setDirection] = useState<Direction>(DEFAULT_DIRECTION);
+  const [fontScale, setFontScale] = useState<number>(loadHostFontScale);
   const [textInput, setTextInput] = useState("");
   const [sendingText, setSendingText] = useState(false);
 
@@ -252,9 +267,7 @@ export function HostView({
   const [activeNav, setActiveNav] = useState<HostNavSection>("rooms");
   const [navExpanded, setNavExpanded] = useState(false);
   const [activeRoomsOpen, setActiveRoomsOpen] = useState(true);
-  const [roomSort, setRoomSort] = useState<
-    "name" | "created-desc" | "created-asc"
-  >("name");
+  const [roomSortDesc, setRoomSortDesc] = useState(true);
   const [editingGlossary, setEditingGlossary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
@@ -435,6 +448,16 @@ export function HostView({
 
   function updateAiSettings(patch: Partial<HostAiSettings>): void {
     setAiSettings((prev) => ({ ...prev, ...patch }));
+  }
+
+  function updateFontScale(next: number): void {
+    const clamped = clampFontScale(next);
+    setFontScale(clamped);
+    try {
+      localStorage.setItem(HOST_FONT_SCALE_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore localStorage restrictions.
+    }
   }
 
   useEffect(() => {
@@ -2005,15 +2028,11 @@ export function HostView({
           }
         : room,
     )
-    .sort((a, b) => {
-      if (roomSort === "created-desc") {
-        return b.createdAt - a.createdAt || a.roomId.localeCompare(b.roomId);
-      }
-      if (roomSort === "created-asc") {
-        return a.createdAt - b.createdAt || a.roomId.localeCompare(b.roomId);
-      }
-      return a.roomId.localeCompare(b.roomId);
-    });
+    .sort((a, b) =>
+      roomSortDesc
+        ? b.createdAt - a.createdAt || a.roomId.localeCompare(b.roomId)
+        : a.createdAt - b.createdAt || a.roomId.localeCompare(b.roomId),
+    );
 
   const deletableRoomIds = hostedRooms
     .filter((room) => room.isHost)
@@ -2362,10 +2381,9 @@ export function HostView({
               <path d="m9 18 6-6-6-6" />
             </svg>
             <span>{strings.hostPresetsTitle}</span>
-            <span className="sidebar-count">{PRESET_ROOMS.length}</span>
           </summary>
           <div
-            className="sidebar-presets"
+            className="sidebar-section-body sidebar-presets"
             role="group"
             aria-label={strings.hostPresetsTitle}
           >
@@ -2419,6 +2437,41 @@ export function HostView({
                 <span className="sidebar-count">{hostedRooms.length}</span>
               ) : null}
             </button>
+            {hostedRooms.length > 1 ? (
+              <button
+                type="button"
+                className="icon-btn sidebar-sort-btn"
+                aria-label={
+                  roomSortDesc
+                    ? strings.sortRoomsNewest
+                    : strings.sortRoomsOldest
+                }
+                title={
+                  roomSortDesc
+                    ? strings.sortRoomsNewest
+                    : strings.sortRoomsOldest
+                }
+                onClick={() => setRoomSortDesc((desc) => !desc)}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  {roomSortDesc ? (
+                    <path d="M3 6h12M3 12h8M3 18h4M18 6v12m-3-3 3 3 3-3" />
+                  ) : (
+                    <path d="M3 6h4M3 12h8M3 18h12M18 18V6m-3 3 3-3 3 3" />
+                  )}
+                </svg>
+              </button>
+            ) : null}
             {deletableRoomIds.length > 0 ? (
               <button
                 type="button"
@@ -2451,32 +2504,6 @@ export function HostView({
               id="sidebar-active-rooms-body"
               className="sidebar-section-body"
             >
-              {hostedRooms.length > 1 ? (
-                <div className="sidebar-sort-row">
-                  <label htmlFor="sidebar-room-sort">
-                    {strings.sortRoomsLabel}
-                  </label>
-                  <select
-                    id="sidebar-room-sort"
-                    className="sidebar-sort-select"
-                    value={roomSort}
-                    onChange={(event) =>
-                      setRoomSort(
-                        event.target.value as
-                          "name" | "created-desc" | "created-asc",
-                      )
-                    }
-                  >
-                    <option value="name">{strings.sortRoomsName}</option>
-                    <option value="created-desc">
-                      {strings.sortRoomsNewest}
-                    </option>
-                    <option value="created-asc">
-                      {strings.sortRoomsOldest}
-                    </option>
-                  </select>
-                </div>
-              ) : null}
               {hostedRooms.length > 0 ? (
                 hostedRoomsList
               ) : (
@@ -2699,7 +2726,8 @@ export function HostView({
               segments={segments}
               interim={interim}
               bilingual
-              fontScale={1.05}
+              fontScale={fontScale}
+              onFontScaleChange={updateFontScale}
               strings={strings}
               variant="host"
               onClear={handleClearTranscript}
