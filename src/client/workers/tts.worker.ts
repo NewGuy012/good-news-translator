@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-import * as ort from "onnxruntime-web";
+import * as ort from "onnxruntime-web/webgpu";
 import type { Lang } from "../../shared/protocol.ts";
 import {
   type WorkerProgressMessage,
