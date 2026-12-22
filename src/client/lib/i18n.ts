@@ -306,8 +306,8 @@ const EN: Strings = {
   localLlmPresetLabel: "Local LLM",
   localLlmPresetLabels: {
     "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac (Default, Best)",
-    "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
     "qwen3-4b": "Qwen3-4B-Instruct — 8–16 GB (Fastest)",
+    "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
     "translategemma-4b": "TranslateGemma 3 4B — 8 GB Laptop",
     "translategemma-12b": "TranslateGemma 3 12B — 16 GB+ Mac",
   },
@@ -510,8 +510,8 @@ const KO: Strings = {
   localLlmPresetLabel: "로컬 LLM",
   localLlmPresetLabels: {
     "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac (기본, 최고)",
-    "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
     "qwen3-4b": "Qwen3-4B-Instruct — 8–16 GB (가장 빠름)",
+    "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
     "translategemma-4b": "TranslateGemma 3 4B — 8 GB 노트북",
     "translategemma-12b": "TranslateGemma 3 12B — 16 GB+ Mac",
   },
