@@ -781,4 +781,94 @@ describe("TranslationRoom Durable Object", () => {
       ),
     ).toBe(true);
   });
+
+  test("rejects stale host WS frames after delete or reclaim without writing zombie rows", async () => {
+    activeHarness = createRoomHarness();
+    const { room, db, connect, backdateActivity } = activeHarness;
+    const tokenA = await hashHostToken("sunday", "pass-a");
+    const tokenB = await hashHostToken("sunday", "pass-b");
+
+    await room.fetch(
+      new Request("https://room.internal/claim", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash: tokenA }),
+      }),
+    );
+    const hostA = await connect("host", tokenA);
+    if (!hostA.ws) return;
+
+    await room.fetch(
+      new Request("https://room.internal/delete", {
+        method: "DELETE",
+        headers: { "x-room-id": "sunday", "x-host-token": tokenA },
+      }),
+    );
+
+    // Late in-flight frame from deleted host must not resurrect meta or segments.
+    await room.webSocketMessage(
+      hostA.ws as unknown as WebSocket,
+      JSON.stringify({
+        type: "publish",
+        id: "seg-zombie",
+        srcLang: "ko",
+        tgtLang: "en",
+        sourceText: "유령",
+        translatedText: "Ghost",
+      }),
+    );
+    expect(JSON.parse(hostA.ws.sent.at(-1) as string)).toMatchObject({
+      type: "error",
+      code: "unauthorized",
+    });
+    expect(
+      (
+        db.query("SELECT COUNT(*) as count FROM meta").get() as {
+          count: number;
+        }
+      ).count,
+    ).toBe(0);
+    expect(
+      (
+        db.query("SELECT COUNT(*) as count FROM segments").get() as {
+          count: number;
+        }
+      ).count,
+    ).toBe(0);
+
+    // Reclaim by host B after TTL; stale host A socket must not write into host B's room.
+    await room.fetch(
+      new Request("https://room.internal/claim", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash: tokenA }),
+      }),
+    );
+    const staleHostA = await connect("host", tokenA);
+    if (!staleHostA.ws) return;
+    backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
+    await room.fetch(
+      new Request("https://room.internal/claim", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify({ tokenHash: tokenB }),
+      }),
+    );
+    await room.webSocketMessage(
+      staleHostA.ws as unknown as WebSocket,
+      JSON.stringify({ type: "start" }),
+    );
+    expect(JSON.parse(staleHostA.ws.sent.at(-1) as string)).toMatchObject({
+      type: "error",
+      code: "unauthorized",
+    });
+    const statusRes = await room.fetch(
+      new Request("https://room.internal/status", {
+        headers: { "x-room-id": "sunday", "x-host-token": tokenB },
+      }),
+    );
+    const status = await statusRes.json<{ live: boolean; isHost: boolean }>();
+    expect(status.live).toBe(false);
+    expect(status.isHost).toBe(true);
+  });
 });

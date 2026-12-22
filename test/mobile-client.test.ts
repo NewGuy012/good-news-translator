@@ -4,6 +4,7 @@ import {
   RoomClient,
 } from "../src/client/lib/room-client.ts";
 import { TtsPlayer, splitSpeechChunks } from "../src/client/lib/tts.ts";
+import { WakeLockController } from "../src/client/lib/wake-lock.ts";
 import { PING_FRAME } from "../src/shared/protocol.ts";
 
 class FakeEventTarget {
@@ -694,5 +695,75 @@ describe("RoomClient mobile reconnect and liveness", () => {
     expect(listener.send({ type: "start" })).toBe(false);
     listener.close();
     hostClient.close();
+  });
+});
+
+describe("WakeLockController concurrency", () => {
+  test("deduplicates overlapping acquires and releases late sentinels after deactivation", async () => {
+    const docTarget = new FakeEventTarget();
+    Object.defineProperty(docTarget, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      writable: true,
+      value: docTarget,
+    });
+
+    const sentinels: Array<{ released: boolean; release(): Promise<void> }> =
+      [];
+    const pendingResolvers: Array<
+      (s: { released: boolean; release(): Promise<void> }) => void
+    > = [];
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      writable: true,
+      value: {
+        wakeLock: {
+          request: () =>
+            new Promise((resolve) => {
+              pendingResolvers.push(resolve);
+            }),
+        },
+      },
+    });
+
+    const makeSentinel = () => {
+      const target = new FakeEventTarget();
+      const s = {
+        released: false,
+        addEventListener: (t: string, f: (e: unknown) => void) =>
+          target.addEventListener(t, f),
+        release: () => {
+          s.released = true;
+          return Promise.resolve();
+        },
+      };
+      sentinels.push(s);
+      return s;
+    };
+
+    const ctrl = new WakeLockController();
+    const first = ctrl.setActive(true);
+    // Concurrent setActive(true) and visibilitychange while request is pending must not open a second lock.
+    const second = ctrl.setActive(true);
+    docTarget.emit("visibilitychange");
+    expect(pendingResolvers).toHaveLength(1);
+
+    pendingResolvers[0](makeSentinel());
+    await Promise.all([first, second]);
+    expect(sentinels[0].released).toBe(false);
+
+    await ctrl.setActive(false);
+    expect(sentinels[0].released).toBe(true);
+
+    // Deactivating while request is still in-flight releases the sentinel as soon as it resolves.
+    const third = ctrl.setActive(true);
+    expect(pendingResolvers).toHaveLength(2);
+    await ctrl.setActive(false);
+    pendingResolvers[1](makeSentinel());
+    await third;
+    expect(sentinels[1].released).toBe(true);
   });
 });

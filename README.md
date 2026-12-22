@@ -19,7 +19,7 @@
 - 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, **Heavy**, or **Intensive** in **Browser (WebGPU)** mode, or connect your own **Local Server**.
 - 🗣️ **Device voice playback:** Uses each listener's built-in system voice with selectable voice and speed controls (`0.75×–1.5×`) plus one-tap replay on every line.
 - 📖 **Made for church services:** Built-in glossary of all 66 Bible books and ~100 common church terms, Korean clause-completion buffering, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
-- 📱 **Easy sharing & transcripts:** Share a link or printable QR code from the Broadcast screen, and copy or download the transcript anytime.
+- 📱 **Easy sharing & transcripts:** Share a link or printable QR code from either the Broadcast or Listener screen, and copy or download the transcript anytime.
 
 ![Good News Translator — Broadcast console and Listener phone view](./docs/screenshot.png)
 
@@ -31,13 +31,13 @@
 2. Tap a service (**Sunday Service** or **Main Sanctuary**), or expand **Or enter Room ID manually**, enter the room ID, and click **Join**.
 3. Live captions appear automatically. Plug in headphones and tap **Start Listening** in the bottom dock to hear the live translation aloud — no downloads required.
 
-> **Tip:** Use **A- / A+** in the bottom dock for text size, and open **Voice & Display** to switch between **Bilingual** and **Translated only**, choose a voice, or adjust playback speed (`0.75×–1.5×`). Use the dock export button to copy or download the transcript.
+> **Tip:** In the bottom dock, tap **Aa** for text size and **Bilingual** / **Translated only**, tap **1.0×** to choose a voice or adjust playback speed (`0.75×–1.5×`), and tap **⋯** to share a QR link or copy/download the transcript.
 
 ### Broadcast a Service (AV Booth / Operator)
 
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome or Edge on your AV booth computer (Apple Silicon Mac recommended) and switch to **Broadcast**.
 2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Broadcast passcode**, and click **Start Broadcast**.
-3. Click **Share QR** to copy the room link or display/print the QR code for your congregation.
+3. Click the **Share QR** icon to copy the room link or display/print the QR code for your congregation.
 4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 
 > **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (or pass `LLM_PRESET=qwen3-4b`, `exaone35-7.8b`, `kanana15-8b`, `qwen35-9b`, `translategemma-12b`, or `translategemma-4b`).
@@ -45,3 +45,4 @@
 ## More Details
 
 - **[Architecture & Licensing](./docs/architecture.md)** — Technical overview, how live streaming works, and third-party licenses
+- **[Translation Benchmarks](./docs/benchmark.md)** — Live KO↔EN latency, glossary accuracy, and model comparison matrix

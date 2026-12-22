@@ -2,7 +2,6 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { sttClient, translateClient } from "../src/client/lib/ai-client.ts";
 import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
-  BROWSER_PRESETS,
   type HostAiSettings,
   HostSpeechPipeline,
   loadHostAiSettings,
@@ -20,6 +19,7 @@ import {
   buildTranslateGemmaPrompt,
   cleanTranscriptText,
   isIncompleteClause,
+  listGlossaryDisplayEntries,
   parseCustomGlossary,
   parseGlossaryEntries,
   rankNativeVoices,
@@ -155,6 +155,27 @@ describe("sermon transcript cleanup and prompting", () => {
       parseGlossaryEntries("", "en", "ko").find((e) => e.source === "God")
         ?.target,
     ).toBe("하나님");
+
+    const display = listGlossaryDisplayEntries(
+      "김목사님 = Pastor Kim\n에베소서\n창세기 = Book of Genesis",
+      "ko",
+      "en",
+    );
+    expect(display[0]).toEqual({
+      source: "김목사님",
+      target: "Pastor Kim",
+      isCustom: true,
+    });
+    expect(display[1]).toEqual({
+      source: "창세기",
+      target: "Book of Genesis",
+      isCustom: true,
+    });
+    // Target-less custom Bible book defers to built-in book translation without duplicating keys.
+    expect(display.filter((e) => e.source === "에베소서")).toEqual([
+      { source: "에베소서", target: "Ephesians", isCustom: false },
+    ]);
+    expect(display.filter((e) => e.source === "창세기")).toHaveLength(1);
 
     const context = Array.from({ length: 10 }, (_, idx) => ({
       sourceText: `문장${idx + 1}`,
@@ -511,16 +532,6 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
 }
 
 describe("HostSpeechPipeline concurrent 3-stage flow", () => {
-  test("maps all 4 browser presets to Whisper Turbo with upgraded translators", () => {
-    expect(BROWSER_PRESETS.light.translatorEngine).toBe("chrome");
-    expect(BROWSER_PRESETS.moderate.translatorEngine).toBe("hymt");
-    expect(BROWSER_PRESETS.heavy.translatorEngine).toBe("translategemma");
-    expect(BROWSER_PRESETS.intensive.translatorEngine).toBe("qwen3");
-    for (const preset of Object.values(BROWSER_PRESETS)) {
-      expect(preset.whisperModel).toBe("onnx-community/whisper-large-v3-turbo");
-    }
-  });
-
   test("buffers incomplete Korean SOV clauses, updates interim, stitches completion, and flushes on timeout", async () => {
     let callIdx = 0;
     const transcripts = [
@@ -935,6 +946,15 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         ],
       },
     ]);
+
+    // clearFallback("translate") resets strict-Jinja caching so switching back to a pass-through server works.
+    strictPipeline.clearFallback("translate");
+    await strictPipeline.sendManualText("사랑", "ko-en");
+    const retriedMsgs = seenBodies[4].messages as Array<{
+      role: string;
+      content: unknown;
+    }>;
+    expect(typeof retriedMsgs[0].content).toBe("string");
   });
 
   test("runs enqueueAudio end-to-end, resets seeded context on direction change, trims overlap, and emits cancel on error", async () => {

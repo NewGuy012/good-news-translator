@@ -64,7 +64,7 @@ _WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f
   - **HY-MT1.5-1.8B** stays stateless with up to 16 matched current-line terms using Tencent's English-only `XX<=>XX` template.
   - **TranslateGemma 3 4B / 12B** uses the official structured content array (`source_lang_code`/`target_lang_code`) in Browser WebGPU mode, and a lean single-turn contextual prompt (up to **2 recent segments**) in Local Server mode via a pass-through Gemma Jinja template (auto-switching to structured arrays + `chat_template_kwargs` if an external `llama-server --jinja` template requires it).
 - **Automatic fallback:** If Chrome Translator is unavailable or fails, Light falls back to **HY-MT1.5-1.8B**. If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
-- **Local Server helper:** `bun run local-ai` launches `whisper-server` (`ggml-large-v3-turbo-q5_0.bin`) on `:8081` and `llama-server` (`--no-mmproj`, `-fa on`, `-np 1`, `--cache-reuse 256`, `q8_0` KV cache) on `:8080`. Supported `LLM_PRESET` values: `gemma4-26b-a4b` (default, best for 24 GB Macs), `qwen3-4b` (fastest, 8–16 GB), `exaone35-7.8b`, `kanana15-8b`, `qwen35-9b`, `translategemma-12b`, `translategemma-4b`. Run `bun run eval-translation` to benchmark models and prompts side-by-side.
+- **Local Server helper:** `bun run local-ai` launches `whisper-server` (`ggml-large-v3-turbo-q5_0.bin`) and `llama-server` (`--no-mmproj`, `-fa on`, `-np 1`, `--cache-reuse 256`, `q8_0` KV cache) behind a loopback CORS/Private Network Access proxy (`CORS_ORIGINS`) on `:8081` and `:8080`. Supported `LLM_PRESET` values: `gemma4-26b-a4b` (default, best for 24 GB Macs), `qwen3-4b` (fastest, 8–16 GB), `exaone35-7.8b`, `kanana15-8b`, `qwen35-9b`, `translategemma-12b`, `translategemma-4b`. Run `bun run eval-translation` to benchmark models and prompts side-by-side.
 
 ## Live Room & Relay
 
@@ -76,32 +76,32 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 
 ## Routes, Limits & Caching
 
-| Surface           | Route / Endpoint            | Purpose                                                           |
-| ----------------- | --------------------------- | ----------------------------------------------------------------- |
-| Listen (Home)     | `/`                         | Preset service cards and collapsible manual Room ID join          |
-| Listener view     | `/r/:roomId`                | No-AI captions, wake lock, export, built-in Device Voice playback |
-| Broadcast console | `/host`, `/host/:roomId`    | Collapsible icon rail, rooms sidebar, live studio, text input, QR |
-| Health check      | `GET /api/health`           | Returns `{ ok: true }`                                            |
-| Claim room        | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                   |
-| Room status       | `GET /api/rooms/:roomId`    | Returns hosted/live/listener/segment/timestamp status             |
-| Delete room       | `DELETE /api/rooms/:roomId` | Host-authenticated deletion (closes host sockets, clears storage) |
-| Live relay        | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                    |
+| Surface           | Route / Endpoint            | Purpose                                                                            |
+| ----------------- | --------------------------- | ---------------------------------------------------------------------------------- |
+| Listen (Home)     | `/`                         | Preset service cards and collapsible manual Room ID join                           |
+| Listener view     | `/r/:roomId`                | No-AI captions, wake lock, compact dock (display, audio, QR, export), Device Voice |
+| Broadcast console | `/host`, `/host/:roomId`    | Collapsible icon rail, resizable sidebar, live studio, text input, QR share        |
+| Health check      | `GET /api/health`           | Returns `{ ok: true }`                                                             |
+| Claim room        | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                                    |
+| Room status       | `GET /api/rooms/:roomId`    | Returns hosted/live/listener/segment/timestamp status                              |
+| Delete room       | `DELETE /api/rooms/:roomId` | Host-authenticated deletion (closes host sockets, clears storage)                  |
+| Live relay        | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                                     |
 
 - **Limits:** `16 KB` text WS frame, `2,000` chars text/glossary, `200` chars topic, `64` chars ID, `4 KB` claim body, `128` chars passcode, `200` segments, `2 h` idle TTL.
 - **Caching & security headers:** `bun run build` code-splits `HostView` out of the listener bundle, outputs content-hashed workers/chunks, and versions `sw.js` as `gnt-shell-<hash>` (precaching `/`, `manifest.webmanifest`, and `icon.svg`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `no-cache` on `/sw.js` and `/index.html`, and immutable 1-year caching on hashed assets.
 
 ## Project Structure
 
-| Path                  | Responsibility                                                                                |
-| --------------------- | --------------------------------------------------------------------------------------------- |
-| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `QrCode`, `TranscriptFeed`, `sw.ts`)          |
-| `src/client/lib/`     | Worker RPC, audio/VAD capture, Chrome Translator, pipeline, WS client, TTS, wake lock, i18n   |
-| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                             |
-| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                    |
-| `src/shared/`         | Protocol, `audio-codec` (WAV), `ai` (VAD/glossary/prompts), `room-state`                      |
-| `scripts/`            | Bun build (`build.ts`), local dev watcher (`dev.ts`), local AI launcher (`local-ai.ts`)       |
-| `test/`               | `bun test` suites (protocol, codec, glossary, pipeline, mobile client, room state, Worker/DO) |
-| `public/`             | Icons, `manifest.webmanifest`, and `_headers`                                                 |
+| Path                  | Responsibility                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------- |
+| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `QrCode`, `TranscriptFeed`, `sw.ts`) |
+| `src/client/lib/`     | Worker RPC, audio/VAD capture, Chrome Translator, pipeline, WS client, TTS, wake lock, i18n          |
+| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                    |
+| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                           |
+| `src/shared/`         | Protocol, `audio-codec` (WAV), `ai` (VAD/glossary/prompts), `room-state`                             |
+| `scripts/`            | Bun build (`build.ts`), local dev (`dev.ts`), local AI (`local-ai.ts`), eval (`eval-translation.ts`) |
+| `test/`               | `bun test` suites (protocol, codec, glossary, pipeline, mobile client, room state, Worker/DO)        |
+| `public/`             | Icons, `manifest.webmanifest`, and `_headers`                                                        |
 
 ## Licensing & Attributions
 
