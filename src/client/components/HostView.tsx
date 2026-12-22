@@ -110,6 +110,17 @@ function clampSidebarWidth(
   );
 }
 
+function getWindowMaxSidebarWidth(): number {
+  return Math.max(HOST_SIDEBAR_MIN_WIDTH, window.innerWidth - 420);
+}
+
+function getDefaultSidebarWidth(): number {
+  return Math.max(
+    HOST_SIDEBAR_MIN_WIDTH,
+    Math.round((window.innerWidth - 57) / 3),
+  );
+}
+
 function getMaxSidebarWidth(sidebar: HTMLElement | null): number {
   const layout = sidebar?.parentElement;
   if (!sidebar || !layout) return HOST_SIDEBAR_MAX_WIDTH;
@@ -117,16 +128,15 @@ function getMaxSidebarWidth(sidebar: HTMLElement | null): number {
     layout.getBoundingClientRect().right -
     sidebar.getBoundingClientRect().left -
     HOST_MAIN_MIN_WIDTH;
-  return Math.max(
-    HOST_SIDEBAR_MIN_WIDTH,
-    Math.min(HOST_SIDEBAR_MAX_WIDTH, Math.floor(available)),
-  );
+  return Math.max(HOST_SIDEBAR_MIN_WIDTH, Math.floor(available));
 }
 
 function loadHostSidebarWidth(): number | null {
   try {
     const raw = Number(localStorage.getItem(HOST_SIDEBAR_WIDTH_STORAGE_KEY));
-    return Number.isFinite(raw) && raw > 0 ? clampSidebarWidth(raw) : null;
+    return Number.isFinite(raw) && raw > 0
+      ? clampSidebarWidth(raw, getWindowMaxSidebarWidth())
+      : null;
   } catch {
     return null;
   }
@@ -2224,7 +2234,9 @@ export function HostView({
     const sidebar = sidebarRef.current;
     const maxWidth = getMaxSidebarWidth(sidebar);
     const current = clampSidebarWidth(
-      sidebarWidth ?? sidebar?.getBoundingClientRect().width ?? 304,
+      sidebarWidth ??
+        sidebar?.getBoundingClientRect().width ??
+        getDefaultSidebarWidth(),
       maxWidth,
     );
     const step = event.shiftKey ? 32 : 16;
@@ -2239,6 +2251,9 @@ export function HostView({
     setSidebarWidth(clamped);
     saveHostSidebarWidth(clamped);
   }
+
+  const defaultSidebarWidth = getDefaultSidebarWidth();
+  const maxSidebarWidth = getWindowMaxSidebarWidth();
 
   const sidePanel = (
     <aside
@@ -2423,8 +2438,11 @@ export function HostView({
         aria-label={strings.resizeSidePanel}
         aria-controls="host-sidebar"
         aria-valuemin={HOST_SIDEBAR_MIN_WIDTH}
-        aria-valuemax={HOST_SIDEBAR_MAX_WIDTH}
-        aria-valuenow={sidebarWidth ?? (window.innerWidth <= 1024 ? 276 : 304)}
+        aria-valuemax={maxSidebarWidth}
+        aria-valuenow={Math.min(
+          sidebarWidth ?? defaultSidebarWidth,
+          maxSidebarWidth,
+        )}
         title={strings.resizeSidePanel}
         tabIndex={0}
         onPointerDown={handleSidebarResizeStart}
@@ -2501,6 +2519,7 @@ export function HostView({
     showingStudio ? "host-is-studio" : "",
     activeNav !== "rooms" ? "host-sidebar-settings" : "",
     !sidebarOpen ? "host-sidebar-closed" : "",
+    sidebarWidth !== null ? "host-sidebar-resized" : "",
     resizingSidebar ? "host-resizing" : "",
   ]
     .filter(Boolean)

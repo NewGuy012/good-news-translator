@@ -332,6 +332,9 @@ textarea::placeholder {
 
 select {
   appearance: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding-right: 36px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -2027,13 +2030,17 @@ input[type="range"] {
 
 .host-lobby-layout {
   display: grid;
-  grid-template-columns:
-    max-content
-    clamp(220px, var(--sidebar-width, 304px), max(220px, calc(100% - 420px)))
-    minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr) minmax(0, 2fr);
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.host-lobby-layout.host-sidebar-resized {
+  grid-template-columns:
+    max-content
+    clamp(220px, var(--sidebar-width), max(220px, calc(100% - 420px)))
+    minmax(0, 1fr);
 }
 
 .host-lobby-layout.host-resizing,
@@ -2184,9 +2191,13 @@ input[type="range"] {
 }
 
 .host-sidebar-panel .seg-btn {
+  min-width: 0;
   padding: 4px 8px;
   font-size: 0.8rem;
   line-height: 1.2;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: break-word;
 }
 
 .host-sidebar-panel .mode-switch .seg-btn {
@@ -2647,15 +2658,6 @@ input[type="range"] {
 
   .host-sidebar-closed .host-sidebar {
     display: none;
-  }
-}
-
-@media (max-width: 1024px) {
-  .host-lobby-layout {
-    grid-template-columns:
-      max-content
-      clamp(220px, var(--sidebar-width, 276px), max(220px, calc(100% - 420px)))
-      minmax(0, 1fr);
   }
 }
 
