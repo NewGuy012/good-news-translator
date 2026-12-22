@@ -161,6 +161,25 @@ function formatActivityTime(ts: number): string {
   });
 }
 
+function RefreshIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+      <polyline points="21 3 21 8 16 8" />
+    </svg>
+  );
+}
+
 async function fetchRoomStatus(
   roomId: string,
   tokenHash?: string,
@@ -1570,11 +1589,13 @@ export function HostView({
             </p>
             <button
               type="button"
-              className="btn-chip"
+              className="icon-btn"
+              aria-label={strings.refreshRooms}
+              title={strings.refreshRooms}
               disabled={probingLocal}
               onClick={() => void probeLocalEndpoints()}
             >
-              {strings.refreshRooms}
+              <RefreshIcon />
             </button>
           </div>
           <details className="local-advanced">
@@ -2109,20 +2130,7 @@ export function HostView({
             disabled={loadingRooms}
             onClick={() => void refreshRoomStatuses()}
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
-              <polyline points="21 3 21 8 16 8" />
-            </svg>
+            <RefreshIcon />
           </button>
           <button
             type="button"
