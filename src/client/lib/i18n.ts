@@ -86,6 +86,9 @@ export interface Strings {
   confirmEndService: string;
   confirmClearTranscript: string;
   readingModeLabel: string;
+  displaySettings: string;
+  audioSettings: string;
+  moreActions: string;
   textSizeLabel: string;
   decreaseTextSize: string;
   increaseTextSize: string;
@@ -270,6 +273,9 @@ const EN: Strings = {
   confirmEndService: "End the live service and turn off the microphone?",
   confirmClearTranscript: "Clear all transcript lines for this room?",
   readingModeLabel: "Reading mode",
+  displaySettings: "Display",
+  audioSettings: "Audio",
+  moreActions: "More",
   textSizeLabel: "Text size",
   decreaseTextSize: "Decrease text size",
   increaseTextSize: "Increase text size",
@@ -477,6 +483,9 @@ const KO: Strings = {
   confirmEndService: "실시간 예배 송출을 종료하고 마이크를 끄시겠습니까?",
   confirmClearTranscript: "이 방의 모든 자막 기록을 지우시겠습니까?",
   readingModeLabel: "자막 표시",
+  displaySettings: "화면",
+  audioSettings: "음성",
+  moreActions: "더보기",
   textSizeLabel: "글자 크기",
   decreaseTextSize: "글자 크기 줄이기",
   increaseTextSize: "글자 크기 키우기",

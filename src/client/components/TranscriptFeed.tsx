@@ -45,7 +45,7 @@ function DownloadIcon() {
   );
 }
 
-function DropdownArrowIcon({ up }: { up?: boolean }) {
+function DropdownArrowIcon() {
   return (
     <svg
       width="12"
@@ -58,7 +58,7 @@ function DropdownArrowIcon({ up }: { up?: boolean }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d={up ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6"} />
+      <path d="m6 9 6 6 6-6" />
     </svg>
   );
 }
@@ -71,9 +71,9 @@ export interface InterimCaption {
   stage?: "listening" | "translating";
 }
 
-const MIN_FONT_SCALE = 0.9;
-const MAX_FONT_SCALE = 2.0;
-const FONT_SCALE_STEP = 0.1;
+export const MIN_FONT_SCALE = 0.9;
+export const MAX_FONT_SCALE = 2.0;
+export const FONT_SCALE_STEP = 0.1;
 
 export function clampFontScale(value: number): number {
   return Math.min(MAX_FONT_SCALE, Math.max(MIN_FONT_SCALE, +value.toFixed(1)));
@@ -93,7 +93,7 @@ interface TranscriptFeedProps {
   onReplay?: (segment: TranscriptSegment) => void;
 }
 
-function exportTranscriptFile(
+export function exportTranscriptFile(
   segments: readonly TranscriptSegment[],
   format: "txt" | "md",
   roomId: string,
@@ -114,7 +114,7 @@ function exportTranscriptFile(
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-async function copyTranscriptText(
+export async function copyTranscriptText(
   segments: readonly TranscriptSegment[],
   roomId: string,
 ): Promise<boolean> {
@@ -134,7 +134,6 @@ interface TranscriptExportMenuProps {
   segments: readonly TranscriptSegment[];
   strings: Strings;
   buttonClassName: string;
-  menuClassName?: string;
   disabled?: boolean;
   onClear?: () => void;
   clearDisabled?: boolean;
@@ -145,7 +144,6 @@ export function TranscriptExportMenu({
   segments,
   strings,
   buttonClassName,
-  menuClassName,
   disabled,
   onClear,
   clearDisabled,
@@ -203,13 +201,11 @@ export function TranscriptExportMenu({
         onClick={() => setOpen((prev) => !prev)}
       >
         <DownloadIcon />
-        <DropdownArrowIcon up={menuClassName === "popover-menu-up"} />
+        <DropdownArrowIcon />
       </button>
       {open ? (
         <div
-          className={
-            menuClassName ? `popover-menu ${menuClassName}` : "popover-menu"
-          }
+          className="popover-menu"
           role="menu"
           aria-label={strings.exportTranscript}
         >
