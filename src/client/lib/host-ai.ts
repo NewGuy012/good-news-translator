@@ -304,8 +304,6 @@ async function transcribeLocal(params: {
   return typeof data.text === "string" ? data.text.trim() : "";
 }
 
-const strictTranslateGemmaUrls = new Set<string>();
-
 async function postChatCompletion(
   baseUrl: string,
   payload: Record<string, unknown>,
@@ -324,6 +322,7 @@ async function translateLocal(params: {
   tgtLang: Lang;
   context: readonly TranslationContextItem[];
   settings: HostAiSettings;
+  strictTranslateGemmaUrls: Set<string>;
 }): Promise<{ text: string; backendLabel: string }> {
   const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
   if (!baseUrl) {
@@ -352,7 +351,7 @@ async function translateLocal(params: {
         target_lang_code: params.tgtLang,
       },
     };
-    if (strictTranslateGemmaUrls.has(baseUrl)) {
+    if (params.strictTranslateGemmaUrls.has(baseUrl)) {
       res = await postChatCompletion(baseUrl, strictPayload);
     } else {
       const prompt = buildTranslateGemmaPrompt({
@@ -373,7 +372,7 @@ async function translateLocal(params: {
         const message = await readErrorMessage(res);
         // External llama-server --jinja with TranslateGemma's upstream template requires structured content arrays.
         if (/template|iterable|content|source_lang_code/i.test(message)) {
-          strictTranslateGemmaUrls.add(baseUrl);
+          params.strictTranslateGemmaUrls.add(baseUrl);
           res = await postChatCompletion(baseUrl, strictPayload);
         } else {
           throw new Error(message);
@@ -507,6 +506,7 @@ export class HostSpeechPipeline {
   private readonly maxBufferedChars: number;
   private interimInFlight = false;
   private fallbackStages = new Set<"stt" | "translate" | "chrome">();
+  private readonly strictTranslateGemmaUrls = new Set<string>();
   private readonly callbacks: PipelineCallbacks;
 
   constructor(callbacks: PipelineCallbacks, options?: PipelineOptions) {
@@ -556,10 +556,12 @@ export class HostSpeechPipeline {
     if (stage === "translate") {
       this.fallbackStages.delete("translate");
       this.fallbackStages.delete("chrome");
+      this.strictTranslateGemmaUrls.clear();
     } else if (stage) {
       this.fallbackStages.delete(stage);
     } else {
       this.fallbackStages.clear();
+      this.strictTranslateGemmaUrls.clear();
     }
   }
 
@@ -646,6 +648,7 @@ export class HostSpeechPipeline {
           tgtLang,
           context: this.context,
           settings,
+          strictTranslateGemmaUrls: this.strictTranslateGemmaUrls,
         });
         if (result.text) {
           return result;

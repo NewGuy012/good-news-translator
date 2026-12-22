@@ -307,6 +307,10 @@ export function TranscriptFeed({
   }, []);
 
   useEffect(() => {
+    if (scrollEndTimerRef.current !== null) {
+      clearTimeout(scrollEndTimerRef.current);
+      scrollEndTimerRef.current = null;
+    }
     initialScrolledRef.current = false;
     stickBottomRef.current = true;
     lastScrollTopRef.current = 0;

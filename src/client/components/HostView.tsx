@@ -282,7 +282,6 @@ export function HostView({
   const [devices, setDevices] = useState<AudioInputDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [micActive, setMicActive] = useState(false);
-  const [micLevel, setMicLevel] = useState(0);
 
   const [aiSettings, setAiSettings] =
     useState<HostAiSettings>(loadHostAiSettings);
@@ -334,6 +333,7 @@ export function HostView({
 
   const roomClientRef = useRef<RoomClient | null>(null);
   const vadRef = useRef<VadAudioCapture | null>(null);
+  const meterFillRef = useRef<HTMLDivElement | null>(null);
   const directionRef = useRef<Direction>(direction);
   const aiSettingsRef = useRef<HostAiSettings>(aiSettings);
   const stringsRef = useRef(strings);
@@ -360,6 +360,7 @@ export function HostView({
   } | null>(null);
   const preloadingRef = useRef(false);
   const preloadedKeyRef = useRef<string | null>(null);
+  const preloadGenRef = useRef(0);
   const localProbeGenRef = useRef(0);
   const preloadTimerRef = useRef<number | null>(null);
   const pendingPreloadStatusRef = useRef<{
@@ -727,6 +728,7 @@ export function HostView({
     roomClientRef.current = client;
     return () => {
       stopMic();
+      pipelineRef.current?.resetContext();
       client.close();
       roomClientRef.current = null;
     };
@@ -848,6 +850,7 @@ export function HostView({
   const modelsReady = isPreloadedFor(aiSettings, preloadedKey);
 
   function disposeBrowserTranslator(): void {
+    preloadGenRef.current += 1;
     if (preloadedKeyRef.current && preloadedKeyRef.current !== "light") {
       preloadedKeyRef.current = null;
       setPreloadedKey(null);
@@ -880,6 +883,7 @@ export function HostView({
     if (chromeWarm) {
       disposeBrowserTranslator();
     }
+    const preloadGen = preloadGenRef.current;
     ensurePersistentStorage();
     preloadingRef.current = true;
     updatePreloadStatus(
@@ -919,10 +923,12 @@ export function HostView({
       } else {
         await translateClient.load(preset.translatorEngine);
       }
-      preloadedKeyRef.current = presetKey;
-      setPreloadedKey(presetKey);
-      if (aiSettingsRef.current.browserPreset === presetKey) {
-        setActiveBackendLabel(loadedLabel);
+      if (preloadGen === preloadGenRef.current) {
+        preloadedKeyRef.current = presetKey;
+        setPreloadedKey(presetKey);
+        if (aiSettingsRef.current.browserPreset === presetKey) {
+          setActiveBackendLabel(loadedLabel);
+        }
       }
     } catch (err) {
       // Workers may have disposed the previous preset before failing.
@@ -988,7 +994,11 @@ export function HostView({
         deviceId: selectedDeviceId || undefined,
         rawAudio: aiSettingsRef.current.rawAudio,
         enableInterim: true,
-        onLevel: setMicLevel,
+        onLevel: (level) => {
+          if (meterFillRef.current) {
+            meterFillRef.current.style.width = `${Math.round(level * 100)}%`;
+          }
+        },
         onInterim: (audio) => {
           const activeDir = directionRef.current;
           const { srcLang, tgtLang } = resolveDirection(activeDir);
@@ -1016,7 +1026,13 @@ export function HostView({
         },
       });
       if (gen !== micGenRef.current) return;
-      void listAudioInputs().then(setDevices);
+      void listAudioInputs()
+        .then((list) => {
+          if (gen === micGenRef.current) setDevices(list);
+        })
+        .catch(() => {
+          // Ignore device enumeration errors in restricted contexts.
+        });
       setMicActive(true);
     } catch {
       if (gen === micGenRef.current) {
@@ -1035,7 +1051,9 @@ export function HostView({
       pipelineRef.current?.flushPendingClause();
     }
     setMicActive(false);
-    setMicLevel(0);
+    if (meterFillRef.current) {
+      meterFillRef.current.style.width = "0%";
+    }
   }
 
   async function handleSendText(event: React.FormEvent): Promise<void> {
@@ -1333,6 +1351,9 @@ export function HostView({
         : "status-badge badge-idle";
 
   function changeDirection(nextDir: Direction): void {
+    if (nextDir !== directionRef.current) {
+      pipelineRef.current?.flushPendingClause();
+    }
     setDirection(nextDir);
     if (
       aiSettingsRef.current.mode === "browser" &&
@@ -2647,8 +2668,9 @@ export function HostView({
                   {micActive ? (
                     <div className="meter-track" aria-label="Microphone level">
                       <div
+                        ref={meterFillRef}
                         className="meter-fill"
-                        style={{ width: `${Math.round(micLevel * 100)}%` }}
+                        style={{ width: "0%" }}
                       />
                     </div>
                   ) : null}

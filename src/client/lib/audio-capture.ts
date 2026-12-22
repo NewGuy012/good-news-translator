@@ -222,7 +222,9 @@ export class VadAudioCapture {
           })
           .catch(() => {})
           .finally(() => {
-            this.pendingScores = Math.max(0, this.pendingScores - 1);
+            if (gen === this.startGen) {
+              this.pendingScores = Math.max(0, this.pendingScores - 1);
+            }
           });
       };
 

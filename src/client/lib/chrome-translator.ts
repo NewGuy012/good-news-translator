@@ -138,6 +138,16 @@ export async function translateWithChrome(
   const trimmed = text.trim();
   if (!trimmed || srcLang === tgtLang) return trimmed;
   const translator = await getOrCreateTranslator(srcLang, tgtLang);
-  const result = await translator.translate(trimmed);
-  return typeof result === "string" ? result.trim() : "";
+  try {
+    const result = await translator.translate(trimmed);
+    return typeof result === "string" ? result.trim() : "";
+  } catch (err) {
+    translatorCache.delete(pairKey(srcLang, tgtLang));
+    try {
+      translator.destroy?.();
+    } catch {
+      // Ignore cleanup errors on a failed translator instance.
+    }
+    throw err;
+  }
 }
