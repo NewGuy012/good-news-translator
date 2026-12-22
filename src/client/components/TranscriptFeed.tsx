@@ -129,6 +129,32 @@ export async function copyTranscriptText(
   }
 }
 
+export function useCopyFeedback(): {
+  copied: boolean;
+  triggerCopy: (action: () => Promise<boolean>) => Promise<void>;
+} {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  async function triggerCopy(action: () => Promise<boolean>): Promise<void> {
+    if (!(await action())) return;
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    setCopied(true);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setCopied(false);
+    }, 1800);
+  }
+
+  return { copied, triggerCopy };
+}
+
 interface TranscriptExportMenuProps {
   roomId: string;
   segments: readonly TranscriptSegment[];
@@ -149,15 +175,8 @@ function TranscriptExportMenu({
   clearDisabled,
 }: TranscriptExportMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
+  const { copied, triggerCopy } = useCopyFeedback();
 
   useEffect(() => {
     if (!open) return;
@@ -177,15 +196,8 @@ function TranscriptExportMenu({
     };
   }, [open]);
 
-  async function handleCopy(): Promise<void> {
-    const ok = await copyTranscriptText(segments, roomId);
-    if (!ok) return;
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    setCopied(true);
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      setCopied(false);
-    }, 1800);
+  function handleCopy(): Promise<void> {
+    return triggerCopy(() => copyTranscriptText(segments, roomId));
   }
 
   return (

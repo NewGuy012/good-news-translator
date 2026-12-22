@@ -1953,27 +1953,19 @@ export function HostView({
 
   const showingStudio = live && !showSetup;
   const showingSetup = !showingStudio;
-  const activeSidebarTitle =
-    activeNav === "rooms"
-      ? strings.navRooms
-      : activeNav === "audio"
-        ? strings.hostAudioShort
-        : activeNav === "ai"
-          ? strings.hostAiShort
-          : strings.hostGlossaryShort;
+  const navLabels: Record<HostNavSection, string> = {
+    rooms: strings.navRooms,
+    audio: strings.hostAudioShort,
+    ai: strings.hostAiShort,
+    glossary: strings.hostGlossaryShort,
+  };
+  const activeSidebarTitle = navLabels[activeNav];
 
   const navRail = (
     <nav className="host-rail no-print" aria-label={strings.hostConsoleTitle}>
       {HOST_NAV_SECTIONS.map((section) => {
         const active = activeNav === section;
-        const label =
-          section === "rooms"
-            ? strings.navRooms
-            : section === "audio"
-              ? strings.hostAudioShort
-              : section === "ai"
-                ? strings.hostAiShort
-                : strings.hostGlossaryShort;
+        const label = navLabels[section];
         return (
           <button
             key={section}

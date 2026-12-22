@@ -8,6 +8,7 @@ import {
   clampFontScale,
   copyTranscriptText,
   exportTranscriptFile,
+  useCopyFeedback,
 } from "./TranscriptFeed.tsx";
 
 type OpenPanel = "display" | "audio" | "more" | null;
@@ -58,19 +59,12 @@ export function ListenerDock({
   onShare,
 }: ListenerDockProps) {
   const [openPanel, setOpenPanel] = useState<OpenPanel>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, triggerCopy } = useCopyFeedback();
 
   const dockRef = useRef<HTMLDivElement | null>(null);
   const displayBtnRef = useRef<HTMLButtonElement | null>(null);
   const audioBtnRef = useRef<HTMLButtonElement | null>(null);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
 
   useEffect(() => {
     if (!openPanel) return;
@@ -103,15 +97,8 @@ export function ListenerDock({
     setOpenPanel((prev) => (prev === panel ? null : panel));
   }
 
-  async function handleCopy(): Promise<void> {
-    const ok = await copyTranscriptText(segments, roomId);
-    if (!ok) return;
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    setCopied(true);
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      setCopied(false);
-    }, 1800);
+  function handleCopy(): Promise<void> {
+    return triggerCopy(() => copyTranscriptText(segments, roomId));
   }
 
   const hasSegments = segments.length > 0;

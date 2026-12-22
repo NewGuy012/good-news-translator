@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { encode } from "uqr";
 import type { Strings } from "../lib/i18n.ts";
-import { CloseIcon } from "./TranscriptFeed.tsx";
+import { CloseIcon, useCopyFeedback } from "./TranscriptFeed.tsx";
 
 interface QrCodeProps {
   value: string;
@@ -76,8 +76,7 @@ export function ShareQrModal({
   strings,
   onClose,
 }: ShareQrModalProps) {
-  const [copiedLink, setCopiedLink] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
+  const { copied: copiedLink, triggerCopy } = useCopyFeedback();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -89,24 +88,16 @@ export function ShareQrModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
-  async function handleCopyLink(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(listenerUrl);
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-      setCopiedLink(true);
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopiedLink(false);
-      }, 1800);
-    } catch {
-      // Ignore clipboard errors.
-    }
+  function handleCopyLink(): Promise<void> {
+    return triggerCopy(async () => {
+      try {
+        await navigator.clipboard.writeText(listenerUrl);
+        return true;
+      } catch {
+        // Ignore clipboard errors.
+        return false;
+      }
+    });
   }
 
   return (

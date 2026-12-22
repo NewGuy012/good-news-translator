@@ -69,6 +69,12 @@ const MODEL_CREDITS: readonly CreditEntry[] = [
     href: "https://huggingface.co/onnx-community/whisper-large-v3-turbo",
   },
   {
+    name: "Cohere Transcribe 2.0",
+    creator: "Cohere Labs",
+    license: "Apache-2.0",
+    href: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF",
+  },
+  {
     name: "Chrome Translator API",
     creator: "Google",
     license: "Chrome Built-in AI",

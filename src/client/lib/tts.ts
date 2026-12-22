@@ -1,5 +1,9 @@
 import { rankNativeVoices, voiceMatchesLang } from "../../shared/ai.ts";
-import { type Lang, SUPPORTED_LANGUAGES } from "../../shared/protocol.ts";
+import {
+  LANGUAGE_CODES,
+  type Lang,
+  SUPPORTED_LANGUAGES,
+} from "../../shared/protocol.ts";
 
 interface TtsPlayerCallbacks {
   onSkipChange?: (count: number) => void;
@@ -138,7 +142,7 @@ export function listNativeVoices(): SpeechSynthesisVoice[] {
   if (!("speechSynthesis" in window)) return [];
   const all = window.speechSynthesis.getVoices();
   const ranked: SpeechSynthesisVoice[] = [];
-  for (const code of Object.keys(SUPPORTED_LANGUAGES) as Lang[]) {
+  for (const code of LANGUAGE_CODES) {
     ranked.push(...rankNativeVoices(all, code));
   }
   return ranked;

@@ -2678,6 +2678,8 @@ input[type="range"] {
 
 .broadcast-back-btn {
   display: none;
+  flex-shrink: 0;
+  margin-left: -6px;
 }
 
 @media (min-width: 769px) {
@@ -2898,11 +2900,6 @@ input[type="range"] {
   gap: 8px;
   min-width: 0;
   white-space: nowrap;
-}
-
-.broadcast-back-btn {
-  flex-shrink: 0;
-  margin-left: -6px;
 }
 
 .broadcast-room-code {
