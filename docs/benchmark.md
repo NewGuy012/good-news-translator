@@ -3,7 +3,7 @@
 Live benchmarks run on an **Apple M5 Pro (24 GB unified memory)** with `llama-server 1.2.0` (`b13368`, Metal Flash Attention `-fa on`, `-np 1`) and `whisper-server 1.9.6` (Metal) using:
 
 - **STT suite (`bun run eval-stt`):** 70 deterministic 16 kHz WAV clips (471 s total) — **23 sermon lines** (20 KO + 3 EN, neural male/female voices), **6 sanctuary acoustics clips** (reverb + ~18 dB SNR HVAC noise), **35 real human recordings** (20 Zeroth-Korean test + 15 LibriSpeech clean/other), and **6 edge cases** (2.5 s silence, room noise, organ hum + short `아멘` / `할렐루야` / `Amen`).
-- **Translation suite (`bun run eval-translation`):** 23 sermon lines — **20 consecutive KO→EN lines** (shared topic, custom glossary, Scripture quotes, church idioms, omitted-subject lines, and Whisper homophones `보열`/`회계`) + **3 EN→KO lines**.
+- **Translation suite (`bun run eval-translation`):** 96 items across 6 multi-sermon arcs — **48 Dev** (23 legacy Ephesians 2 + 15 KO→EN edge cases + 10 EN→KO Romans 8) and **48 unseen Holdout** (20 KO→EN Acts 1 + 12 cold/no-context KO→EN stress + 16 EN→KO Philippians 4), scored with deterministic checks (glossary, anti-hallucination, numbers/ordinals, length ratio, script, format, Korean register), `chrF++`, `llama-server` prefill/decode/KV-cache timings, and optional blind LLM-as-a-Judge rubric scoring.
 
 > Browser (WebGPU) model quality follows the same underlying weights and prompts as Local Server (`whisper-large-v3-turbo` + `Qwen3-4B` / `HY-MT1.5-1.8B`). WebGPU timings were not measured separately here. TranslateGemma 3 was removed from Browser WebGPU presets (superseded by `Heavy` / `Qwen3-4B`); its Local Server numbers remain below for reference only.
 
@@ -11,10 +11,10 @@ Live benchmarks run on an **Apple M5 Pro (24 GB unified memory)** with `llama-se
 
 | Setup                                  | Best Preset (STT + Translation)                            | Combined Speed             | Quality         | RAM / Download | Best For                                                      |
 | -------------------------------------- | ---------------------------------------------------------- | -------------------------- | --------------- | -------------- | ------------------------------------------------------------- |
-| **Local Server (Best)**                | `cohere-transcribe-2.0` + `gemma4-26b-a4b` _(Defaults)_    | **~0.21 s + ~0.58 s/line** | Best            | ~17.3 GB RAM   | 24 GB Apple Silicon Mac — noisy sanctuaries & sermon KO↔EN    |
-| **Local Server (Fast / 8–16 GB)**      | `cohere-transcribe-2.0-nano` + `qwen3-4b`                  | **~0.08 s + ~0.36 s/line** | Very good       | ~4.0 GB RAM    | 8–16 GB laptops or lowest possible end-to-end latency         |
-| **Local Server (Custom-Glossary STT)** | `whisper-large-v3-turbo` (`q8_0` + VAD) + `gemma4-26b-a4b` | **~0.32 s + ~0.58 s/line** | Very good       | ~15.9 GB RAM   | Churches needing prompt biasing for unusual local names       |
-| **Browser WebGPU (Best / Default)**    | `Heavy` (`Whisper Turbo` + `Qwen3-4B`)                     | Slower than Local Server   | Best in browser | ~4.36 GB total | Zero local server setup with topic, glossary & 2-line context |
+| **Local Server (Best)**                | `cohere-transcribe-2.0` + `gemma4-26b-a4b` _(Defaults)_    | **~0.21 s + ~0.50 s/line** | Best            | ~17.3 GB RAM   | 24 GB Apple Silicon Mac — noisy sanctuaries & sermon KO↔EN    |
+| **Local Server (Fast / 8–16 GB)**      | `cohere-transcribe-2.0-nano` + `qwen3-4b`                  | **~0.08 s + ~0.35 s/line** | Very good       | ~4.0 GB RAM    | 8–16 GB laptops or lowest possible end-to-end latency         |
+| **Local Server (Custom-Glossary STT)** | `whisper-large-v3-turbo` (`q8_0` + VAD) + `gemma4-26b-a4b` | **~0.32 s + ~0.50 s/line** | Very good       | ~15.9 GB RAM   | Churches needing prompt biasing for unusual local names       |
+| **Browser WebGPU (Best / Default)**    | `Heavy` (`Whisper Turbo` + `Qwen3-4B`)                     | Slower than Local Server   | Best in browser | ~4.36 GB total | Zero local server setup with topic, glossary & 1-line context |
 | **Browser WebGPU (Fast)**              | `Moderate` (`Whisper Turbo` + `HY-MT1.5-1.8B`)             | Fastest local ONNX         | Good            | ~2.70 GB total | Lower-memory laptops; fast dedicated MT with matched glossary |
 | **Browser WebGPU (Zero-Download MT)**  | `Light` (`Whisper Turbo` + `Chrome Translator`)            | Fastest                    | Basic           | ~1.47 GB total | Desktop Chrome 138+ with built-in AI (STT only downloaded)    |
 
@@ -63,34 +63,97 @@ _Rare church-term spot check (`하박국 2장 4절`, `스바냐 3장 17절`, `�
 
 ## Full Local Server Translation Benchmark Results
 
-Suite: **20 consecutive KO→EN sermon lines** (shared topic `에베소서 2장 — 구원은 하나님의 은혜`, custom glossary `김목사님 = Pastor Kim`, `은혜교회 = Grace Church`, Scripture quotes, church idioms, omitted-subject lines, and Whisper typos `보열`/`회계`) + **3 EN→KO lines**. All models scored **8/8** on the Korean SOV clause-completion check, **23/23** script clean, and **23/23** format clean after the fixes below.
+Suite: **96 items** (`48 Dev` + `48 unseen Holdout`; **67 KO→EN** + **29 EN→KO**) across greetings, custom glossary overrides, Scripture quotes, omitted-subject lines (`pro-drop`), complex SOV sentences, church idioms & titles, unseen STT homophones/spacing noise, short conversational traps, announcements with numbers/times, Konglish code-switching, mid-clause VAD fragments, prayer register, and cold zero-context lines. All tuned `v3` runs scored **24/24 (100%)** on the expanded Korean/English SOV clause-completion check, **100%** script clean (except `Qwen 3.5 9B` baseline leaking Hanzi), and **100%** format clean.
 
-| Model                                     | Prompt   | Mean (v1 → v2)              | p50        | p95        | max     | tok/s     | Glossary          | License       | Notes                                                                                     |
-| ----------------------------------------- | -------- | --------------------------- | ---------- | ---------- | ------- | --------- | ----------------- | ------------- | ----------------------------------------------------------------------------------------- |
-| **`Gemma 4 26B-A4B MoE`**                 | `sermon` | 743 ms → **575 ms** (-23%)  | **527 ms** | **832 ms** | 1006 ms | 58.5      | **65/65 (100%)**  | Apache-2.0    | NIV/ESV cadence, zero hallucinations, exact surnames, fixes `보열`/`회계`, natural EN→KO. |
-| **`Qwen3-4B`**                            | `sermon` | 522 ms → **362 ms** (-31%)  | **340 ms** | **572 ms** | 657 ms  | **81.6**  | **65/65 (100%)**  | Apache-2.0    | Fastest full-context model (2.5 GB); occasional pronoun slip (`you Himself` on `ko-07`).  |
-| `TranslateGemma 3 4B` _(reference only)_  | `tg`     | 476 ms → **444 ms** (-7%)   | **429 ms** | **611 ms** | 644 ms  | 78.8      | **64/65 (98.5%)** | Gemma Terms   | Removed from browser; legacy local preset. Clean once Jinja template bug is bypassed.     |
-| `EXAONE 3.5 7.8B` _(removed)_             | `sermon` | 784 ms → **561 ms** (-28%)  | 518 ms     | 872 ms     | 1020 ms | 52.3      | 63/65 (96.9%)     | EXAONE 1.1-NC | Strong KO↔EN phrasing for 16 GB Macs; slower than Qwen3-4B, NC license.                   |
-| `Kanana 1.5 8B` _(removed)_               | `sermon` | 859 ms → **619 ms** (-28%)  | 594 ms     | 900 ms     | 1077 ms | 51.3      | 61/65 (93.8%)     | Apache-2.0    | Strong natural EN→KO; leaked `<\|eot_id\|>` (now stripped); rare typo (`refraings`).      |
-| `TranslateGemma 3 12B` _(reference only)_ | `tg`     | 1287 ms → **1173 ms** (-9%) | 1155 ms    | 1703 ms    | 1888 ms | 32.2      | **64/65 (98.5%)** | Gemma Terms   | Legacy local preset; v2 eliminated all 3 hallucinations, ~2× slower.                      |
-| `Qwen 3.5 9B`                             | `sermon` | 981 ms _(v1 only)_          | 893 ms     | 1581 ms    | 2471 ms | 45.4      | 63/65 (97%)       | Apache-2.0    | Hallucinated Ps 23:2-3 and `[Name]` under v1; slower than Gemma 4 26B-A4B.                |
-| `Gemma 4 E4B` _(excluded)_                | `sermon` | 475 ms _(v2 sweep)_         | —          | —          | —       | —         | 63/66 (95.5%)     | Apache-2.0    | Still hallucinated Ps 23:2-3 under v2; excluded from presets.                             |
-| **`HY-MT1.5-1.8B`**                       | `hymt`   | **205 ms** _(v1 best)_      | **185 ms** | **320 ms** | 326 ms  | **145.3** | 56/65 (86%)       | Hunyuan Comm. | Exact Tencent `XX<=>XX` (v1) beat v2 (86.4% vs 81.8%); kept untouched.                    |
+> Latency budgets on M5 Pro (24 GB): **Default tier ≤ 600 ms mean / ≤ 1,000 ms p95**, **Fast tier ≤ 400 ms mean / ≤ 700 ms p95**.
 
-### Translation Prompt Tuning Takeaways
+### Final Tuned (`v3`, Multi-Run) vs. Baseline (`v2`, 1-Run)
 
-- **Context trimming & ordering (`8` → `2` lines, `Context` before `Glossary`):** Cut prompt tokens by **58–72%** (`359` → `148` tokens on Gemma 4 26B-A4B, `359` → `100` tokens on Qwen3-4B) and reduced mean latency by **23–31%** with equal or higher accuracy.
-- **Anti-hallucination & surname rules:** Explicitly forbidding unstated Scripture verses, citation tags, and `[Name]` brackets, and adding compact surname guidance (`이=Lee, 박=Park, 김=Kim`), eliminated Psalm 23 expansions on Gemma 4 26B-A4B / TranslateGemma 3 12B and fixed `Deaconess Lee` / `Deacon Park`.
-- **Background topic framing:** Labeling the sermon topic as `"Background sermon topic (never substitute into verses spoken in the line)"` stopped Qwen3-4B from replacing `Romans 8:28` with `에베소서 2장` in EN→KO.
-- **STT typo recovery:** Including concise hints (`보열=precious blood, 회계=repent`) reliably fixed common Korean Whisper homophone errors across both `sermon` and `tg` prompts.
-- **Keep `HY-MT1.5` native template:** Modifying Tencent's `XX<=>XX` wording caused `ko-12` to echo Korean untranslated and dropped glossary accuracy from `86.4%` → `81.8%`.
+`v3` combines `MAX_CONTEXT_SEGMENTS = 1`, `computeMaxTranslationTokens`, EN→KO reverse-swap collision fix, English plural/possessive glossary matching, generalized church terms & `하십시오체`/STT rules, and `--swa-full` for Gemma 4 / TranslateGemma presets (`-c 4096` for `sermon` presets, `q8_0` KV cache, `--cache-reuse 256`).
+
+| Model / Quant                                         | Prompt   | Runs | Mean (v2 → v3)               | p50    | p95     | max     | Prefill       | Decode | Cache      | tok/s     | Dev chrF++ |  Dev Pass | HO chrF++ |    HO Pass |     Gloss |  Hall-Free |        Num |        Reg |
+| ----------------------------------------------------- | -------- | ---: | ---------------------------- | ------ | ------- | ------- | ------------- | ------ | ---------- | --------- | ---------: | --------: | --------: | ---------: | --------: | ---------: | ---------: | ---------: |
+| **`Gemma 4 26B-A4B`** (`UD-IQ4_XS`, 13.6 GB) _(Def.)_ | `sermon` |    3 | 594 → **497 ms** (-16%)      | 491 ms | **789** | 864 ms  | 204 → **110** | 385 ms | 52→**68%** | 59.0      |       72.7 | **97.9%** |  **73.2** | **100.0%** | **99.6%** | **100.0%** | **100.0%** | **100.0%** |
+| **`Qwen3-4B`** (`Q4_K_M`, 2.50 GB) _(Fast)_           | `sermon` |    3 | 389 → **410 ms**¹ (349 cool) | 411 ms | **618** | 871 ms  | 110 → **98**  | 311 ms | 58→**68%** | 74.0¹     |       62.9 |     93.8% |      56.2 |      91.0% |     96.6% |      99.3% | **100.0%** | **100.0%** |
+| `Qwen 3.5 9B` (`Q4_K_M`)                              | `sermon` |    2 | 732 → 738 ms                 | 727 ms | 1082    | 2112 ms | 258 → 217     | 520 ms | 53→62%     | 42.6      |       64.9 |     87.5% |      64.4 |      89.6% |     93.2% |      99.0% | **100.0%** | **100.0%** |
+| **`HY-MT1.5-1.8B`** (`Q4_K_M`, Browser `Moderate`)    | `hymt`   |    3 | 202 → **199 ms**             | 194 ms | **321** | 446 ms  | 33 → **17**   | 181 ms | 19→**71%** | **142.3** |       56.4 |     70.8% |      53.1 |      68.8% |     85.8% |      97.9% | **100.0%** | **100.0%** |
+| `TranslateGemma 3 4B` (`Q4_K_M`, _legacy_)            | `tg`     |    3 | 468 → **370 ms** (-21%)      | 362 ms | **591** | 702 ms  | 154 → **51**  | 316 ms | 1→**73%**  | 73.6      |       53.9 |     73.6% |      54.2 |      84.0% |     91.9% | **100.0%** |      99.3% |      93.1% |
+| `TranslateGemma 3 12B` (`i1-Q4_K_M`, _legacy_)        | `tg`     |    2 | 1260 → **973 ms** (-23%)     | 972 ms | 1528    | 1993 ms | 507 → **176** | 791 ms | 1→**66%**  | 29.7      |       62.4 |     90.6% |      62.4 |      87.5% |     96.0% | **100.0%** |      99.0% | **100.0%** |
+| `LFM2.5-24B-A2B` (`Q4_K_M`, _excluded_)               | `sermon` |    1 | 2198 ms _(budget=0)_         | 1759   | 3945    | 4188 ms | 303 ms        | 1893   | 28%        | 108.4     |       25.7 |     18.8% |      28.2 |      25.0% |     70.3% |      88.5% |      95.8% | **100.0%** |
+
+¹ _`Qwen3-4B` (`Q4_K_M`) measured **349 ms mean / 544 ms p95 / 80.2 tok/s** on single-run `dev` before sustained back-to-back 26B MoE runs lowered sustained throughput (`74.0 tok/s`). EN→KO on `Qwen3-4B v3` reached **87/87 (100.0%)** pass, **100%** glossary, **100%** hall-free, and **100%** register across all 3 runs; its misses were KO→EN (`church-title`, `pro-drop`, `stt-noise`). `LFM2.5-24B-A2B` ignored `--reasoning off` and emitted untagged chain-of-thought into `message.content` even with `--reasoning-budget 0`, so it is excluded._
+
+### Targeted Quantization Sweep (Top 2 Winners)
+
+| Model / Quant               | Size     | Split / Runs | Mean ms | p50 ms |  p95 ms |    tok/s |   chrF++ |                Det-Pass |     Gloss | Notes                                                                                 |
+| --------------------------- | -------- | ------------ | ------: | -----: | ------: | -------: | -------: | ----------------------: | --------: | ------------------------------------------------------------------------------------- |
+| **`Gemma 4 26B UD-IQ4_XS`** | 13.60 GB | ALL (n=288)  | **497** |    491 | **789** | **59.0** |     72.9 | **99.0%** (HO **100%**) | **99.6%** | Kept default: fastest, smallest, 144/144 Holdout (`dev-ko-05` `Jehovah` only flag).   |
+| `Gemma 4 26B UD-IQ4_NL`     | 13.61 GB | ALL (n=288)  |     522 |    508 |     821 |     55.9 |     73.0 | **99.0%** (HO **100%**) | **99.6%** | Tied Holdout accuracy (`73.3` vs `73.2 chrF++`), slightly slower; no need to churn.   |
+| `Gemma 4 26B MXFP4_MOE`     | 16.55 GB | ALL (n=288)  |     547 |    540 |     847 |     53.9 |     73.2 |        97.9% (HO 99.3%) |     99.2% | 3 GB heavier, 50 ms slower, lower Holdout `chrF++` (`72.2` vs `73.2`), 1 missed num.  |
+| **`Qwen3-4B Q4_K_M`**       | 2.50 GB  | DEV (n=48)   | **349** |    317 | **544** | **80.2** |     62.8 |               **93.8%** | **96.2%** | Kept default: only quant comfortably inside ≤ 400 ms Fast budget; matches WebGPU Q4.  |
+| `Qwen3-4B Q6_K`             | 3.31 GB  | DEV (n=48)   |     411 |    372 |     687 |     66.5 | **63.6** |                   93.8% |     96.2% | Over 400 ms Fast budget; repeated identical `ko-07`/`ko-17`/`dev-ko-05` errors.       |
+| `Qwen3-4B Q8_0`             | 4.28 GB  | DEV (n=48)   |     477 |    453 |     797 |     54.9 |     62.8 |                   91.7% |     95.5% | Slower and lower pass rate; confirms errors are 4B capacity limits, not quantization. |
+
+### Per-Category Det-Pass % (`v3` Final Runs, Dev + Holdout)
+
+| Category             | `gemma4-26b` | `qwen3-4b` | `qwen35-9b` | `hymt-1.8b` | `translategemma-4b` | `translategemma-12b` |
+| -------------------- | -----------: | ---------: | ----------: | ----------: | ------------------: | -------------------: |
+| announcement-numbers |     **100%** |   **100%** |         71% |         76% |            **100%** |             **100%** |
+| church-idiom         |     **100%** |        94% |    **100%** |         61% |                 73% |                  76% |
+| church-title         |     **100%** |     **0%** |         67% |      **0%** |                 67% |                  67% |
+| code-switch          |     **100%** |   **100%** |    **100%** |    **100%** |                 75% |             **100%** |
+| cold-no-context      |     **100%** |   **100%** |    **100%** |    **100%** |            **100%** |             **100%** |
+| custom-glossary      |     **100%** |   **100%** |         80% |         80% |                 80% |             **100%** |
+| greeting             |     **100%** |   **100%** |    **100%** |         25% |                 50% |             **100%** |
+| mid-clause-fragment  |     **100%** |   **100%** |    **100%** |    **100%** |            **100%** |             **100%** |
+| prayer-register      |     **100%** |   **100%** |    **100%** |         60% |                 80% |                  90% |
+| pro-drop             |     **100%** |        83% |    **100%** |         79% |                 75% |                  88% |
+| scripture-quote      |     **100%** |        93% |         64% |         64% |                 81% |                  71% |
+| short-trap           |     **100%** |   **100%** |    **100%** |    **100%** |                 88% |             **100%** |
+| sov-complex          |     **100%** |   **100%** |         83% |         67% |                 50% |             **100%** |
+| stt-noise            |          86% |        86% |         86% |         57% |                 86% |             **100%** |
+
+### Blind Local Cross-Judge Rubric (Holdout, 1–5 Scale)
+
+Both judges scored candidate outputs blind (no model name) against source text and gold references. Self-judged pairs are flagged (`yes`).
+
+| Candidate             | Judge (`gemma4` / `qwen35`) | Self? |   n | Faithfulness | No-Hallucination | Register | Fluency |      Avg |
+| --------------------- | --------------------------- | :---: | --: | -----------: | ---------------: | -------: | ------: | -------: |
+| **`Gemma 4 26B-A4B`** | `gemma4-26b-a4b`            |  yes  |  48 |         4.88 |             4.98 |     4.88 |    5.00 | **4.93** |
+| **`Gemma 4 26B-A4B`** | `qwen35-9b`                 |  no   |  47 |         4.91 |             5.00 |     4.94 |    5.00 | **4.96** |
+| `Qwen 3.5 9B`         | `gemma4-26b-a4b`            |  no   |  48 |         4.58 |             4.98 |     4.54 |    4.71 |     4.70 |
+| `Qwen 3.5 9B`         | `qwen35-9b`                 |  yes  |  48 |         4.69 |             4.94 |     4.73 |    4.85 |     4.80 |
+| `HY-MT1.5-1.8B`       | `gemma4-26b-a4b`            |  no   |  48 |         4.31 |             4.94 |     4.06 |    4.67 |     4.49 |
+| `HY-MT1.5-1.8B`       | `qwen35-9b`                 |  no   |  48 |         4.33 |             4.94 |     4.27 |    4.83 |     4.59 |
+| `Qwen3-4B`            | `gemma4-26b-a4b`            |  no   |  48 |         4.19 |             4.85 |     4.02 |    4.50 |     4.39 |
+| `Qwen3-4B`            | `qwen35-9b`                 |  no   |  48 |         4.21 |             4.81 |     4.29 |    4.65 |     4.49 |
+
+### Translation Prompt, Runtime & Ablation Takeaways
+
+- **`--swa-full` unlocked massive KV-cache reuse on sliding-window models:** Without `--swa-full`, `llama-server` evicted prefix tokens on Gemma 3/4 checkpoints. Enabling `--swa-full` with `-c 4096` (2048 for TranslateGemma) jumped KV-cache hit rate from **1% → 73%** on `TranslateGemma 3 4B` (**468 → 370 ms**, prefill **-67%**), **1% → 66%** on `TranslateGemma 3 12B` (**1260 → 973 ms**, prefill **-65%**), and **53% → 68%** on `Gemma 4 26B-A4B` (**594 → 497 ms**, prefill **-46%**).
+- **`MAX_CONTEXT_SEGMENTS = 1` outperformed `2` and `0`:** On `dev`, `ctx=0` hurt `Qwen3-4B` accuracy (`45/48 → 43/48`), while `ctx=1` matched or beat `ctx=2` across `Gemma 4 26B-A4B`, `Qwen3-4B`, and `Qwen 3.5 9B` (`+1.6 chrF++` on `Qwen 3.5 9B`) while trimming 13–45 ms of uncached prefill per line.
+- **Keep `temperature = 0.15` for `sermon` and `q8_0` KV cache:** Greedy (`temp = 0`) scored slightly lower than `0.15` on `dev` for both `Qwen3-4B` (`62.3` vs `63.4 chrF++`, `44/48` vs `45/48`) and `Gemma 4 26B-A4B` (`72.3` vs `73.2 chrF++`). `q4_0` KV dropped `Qwen3-4B` pass rate from `45/48 → 42/48`, while `q8_0` beat `f16` on both speed and accuracy. Disabling `cache_prompt` regressed latency by **+33% to +54%** (`Qwen3-4B`: `378 → 504 ms`, `Gemma 4`: `606 → 930 ms`).
+- **Dynamic output capping (`computeMaxTranslationTokens`):** Matched fixed `384` accuracy with zero truncations across all 96 items while bounding worst-case hallucination loops in both Local Server and Browser WebGPU workers.
+- **Glossary & rule fixes resolved real EN→KO and SOV failures:** Fixing the EN→KO reverse-swap collision (`"God the Father"` → `"하나님 아버지"` instead of `"성부"`, `"Holy Spirit"` → `"성령"`), adding English plural/possessive matching (`trials`, `disciples`, `testimonies`, `pastor's`), tightening `하십시오체` + pure-Hangul guidance, and adding `-지라도`/`-하여` connectives fixed `dev-en-04` across all models, pushed `Qwen3-4B` EN→KO to **87/87 (100%)**, and raised SOV checks to **24/24**.
+- **Historical `v1 → v2` wins retained:** Anti-hallucination framing (no unstated Scripture lines, citation tags, or `[Name]`), background topic labeling, compact STT homophone hints, and Tencent's untouched `HY-MT1.5` `XX<=>XX` template remain active.
 
 ### Issues Found & Fixed During Live Translation Testing
 
-1. **`llama-server 1.2.0` `--chat-template gemma` bug:** Dropped the user message (evaluated only 3 tokens) and emitted Python boilerplate (`0%` glossary). Fixed with an explicit pass-through Gemma Jinja template in `scripts/local-ai.ts` (`0%` → `98.5%`).
-2. **Unused vision projector (`mmproj`) downloads:** Added `--no-mmproj` in `scripts/local-ai.ts` to skip auto-loading vision projectors for TranslateGemma and Gemma 4.
-3. **External strict-Jinja TranslateGemma language defaults:** Passed `chat_template_kwargs: { source_lang_code, target_lang_code }` in `src/client/lib/host-ai.ts` so both `ko→en` and `en→ko` resolve cleanly instead of defaulting to `en-GB`.
-4. **Leaked stop / reasoning tokens:** Extended `stripThinkingTags` in `src/shared/ai.ts` to strip `<|channel>thought...<channel|>`, `<|eot_id|>`, `<|im_end|>`, `<|endofturn|>`, `<|end_of_text|>`, `<end_of_turn>`, `</s>`, and stray leading labels (`Translation:`).
+1. **EN→KO reverse-swap collision (`src/shared/ai.ts`):** `CORE_BIBLICAL_GLOSSARY` mapped `"God the Father"` to `"성부"` (overwriting `"하나님 아버지"`) and `"Holy Spirit"` to `"성령님"` (overwriting `"성령"`). Preserving first-entry priority on reverse swaps fixed `dev-en-04` across 5/6 models.
+2. **English plural glossary misses (`src/shared/ai.ts`):** Whole-word matching missed `trials`, `disciples`, `prayers`, `testimonies`, and `pastor's`. Replaced with `findEnglishTermSpan`, matching inflections/possessives while still rejecting substring false positives (`facts` ≠ `Acts`, `remark` ≠ `Mark`).
+3. **Korean SOV connective gaps (`src/shared/ai.ts`):** Added `"지라도"` (`있을지라도`) and `"하여"` (`대신하여`) to `KO_INCOMPLETE_CONNECTIVES` (`22/24 → 24/24`).
+4. **SWA prefix eviction in `llama-server` (`scripts/local-ai.ts`):** Added `--swa-full` for Gemma 4 and TranslateGemma presets, cutting prefill latency by **46–67%**.
+5. **Prior fixes retained:** Pass-through Gemma Jinja template for TranslateGemma (`0% → 98.5%`), `--no-mmproj`, strict-Jinja `chat_template_kwargs` fallback, and extended `stripThinkingTags`.
+
+### Phase 2 LoRA Fine-Tuning Gate & Preset Notes
+
+- **Phase 2 LoRA Gate — Triggered (awaiting approval before starting):**
+  - `Qwen3-4B` (Fast / Browser `Heavy`) trails `Gemma 4 26B-A4B` on unseen Holdout by **-17.0 chrF++** (`56.2` vs `73.2`), **-9.0% Det-Pass** (`91.0%` vs `100.0%`), and **-0.47 to -0.54 Judge avg** (`4.39/4.49` vs `4.93/4.96`). Upgrading `Qwen3-4B` to `Q6_K`/`Q8_0` did **not** fix `church-title` (`0%`), `pro-drop` (`83%`), or `stt-noise` (`86%`), confirming these are 4B capacity gaps ideal for a targeted **KO→EN sermon LoRA adapter** (trained via `uv` + `mlx-lm` on separate non-overlapping parallel sermon data and served via `llama-server --lora`).
+  - `HY-MT1.5-1.8B` (Browser `Moderate`) scored slightly higher than `Qwen3-4B` on cross-judge fluency (`4.49/4.59`) at **199 ms**, but trails sharply on EN→KO (`51.7%` pass) and glossary adherence (`85.8%`).
+- **Preset recommendations (not modified automatically; pending approval):**
+  - Keep `gemma4-26b-a4b` (`UD-IQ4_XS`) as Default and `qwen3-4b` (`Q4_K_M`) as Fast.
+  - Do **not** add `LFM2.5-24B-A2B` (emits untagged CoT into output).
+  - Consider removing legacy `translategemma-4b` / `translategemma-12b` (and possibly `qwen35-9b`, which is slower than `Gemma 4 26B-A4B` at `738 vs 497 ms` and occasionally leaks Hanzi / Psalm 23 lines) from the Local Server dropdown in a follow-up UI cleanup.
 
 ---
 
@@ -109,8 +172,14 @@ bun run eval-stt --preset cohere-transcribe-2.0 --out /tmp/eval-stt-cohere2.json
 bun run eval-stt --preset whisper-large-v3-turbo --out /tmp/eval-stt-whisper.json
 bun run eval-stt --compare /tmp/eval-stt-cohere2.json /tmp/eval-stt-whisper.json
 
-# Run the 23-item sermon translation eval suite and compare:
-bun run eval-translation --preset gemma4-26b-a4b --out /tmp/eval-gemma4.json --show-all
-bun run eval-translation --preset qwen3-4b --out /tmp/eval-qwen3.json --show-all
-bun run eval-translation --compare /tmp/eval-gemma4.json /tmp/eval-qwen3.json
+# Run the 96-item (48 dev + 48 holdout) translation eval with auto-spawned llama-server:
+bun run eval-translation --spawn --preset gemma4-26b-a4b --suite all --runs 3 --out /tmp/eval-gemma4.json
+bun run eval-translation --spawn --preset qwen3-4b --suite all --runs 3 --out /tmp/eval-qwen3.json
+
+# Sweep multiple models and compare side-by-side (includes Dev/Holdout, timings & category table):
+bun run eval-translation --sweep gemma4-26b-a4b qwen3-4b qwen35-9b hymt-1.8b --suite all --runs 3 --out-dir /tmp/eval-sweep
+bun run eval-translation --compare /tmp/eval-sweep/eval-*.json
+
+# Run blind LLM-as-a-Judge rubric scoring (local preset or any OpenAI-compatible API via --judge-url + EVAL_JUDGE_API_KEY):
+bun run eval-translation --judge-preset qwen35-9b --judge-split holdout --judge-files /tmp/eval-gemma4.json /tmp/eval-qwen3.json
 ```
