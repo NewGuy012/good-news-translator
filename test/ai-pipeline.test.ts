@@ -768,6 +768,74 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     }
   });
 
+  test("enqueueFlush stitches trailing flushed audio onto a buffered Korean clause before translating and fires onIdle only when empty", async () => {
+    let callIdx = 0;
+    const transcripts = [
+      "오늘 우리가 하나님 앞에 나아갈 때에",
+      "겸손한 마음으로 기도해야 합니다.",
+      "사랑하는 성도 여러분,",
+    ];
+    const sttSpy = spyOn(sttClient, "transcribe").mockImplementation(() =>
+      Promise.resolve({ text: transcripts[callIdx++] ?? "" }),
+    );
+    const translateSpy = spyOn(translateClient, "translate").mockImplementation(
+      (_engine, text) => Promise.resolve({ text: `EN:${text}` }),
+    );
+    const published: string[] = [];
+    let idleCount = 0;
+
+    try {
+      const pipeline = new HostSpeechPipeline(
+        {
+          getSettings: () => makeSettings(),
+          onPublish: (seg) => published.push(seg.sourceText),
+          onFallback: (ev) => {
+            throw new Error(ev.message);
+          },
+          onError: (msg) => {
+            throw new Error(msg);
+          },
+        },
+        { clauseFlushTimeoutMs: 5_000, maxBufferedChunks: 2 },
+      );
+
+      // Buffered clause followed by Stop Mic with trailing flushed audio stitches into one publish.
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      await new Promise((r) => setTimeout(r, 15));
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true, true);
+      pipeline.enqueueFlush(() => {
+        idleCount += 1;
+      });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(published).toEqual([
+        "오늘 우리가 하나님 앞에 나아갈 때에 겸손한 마음으로 기도해야 합니다.",
+      ]);
+      expect(idleCount).toBe(0);
+
+      // Standalone enqueueFlush publishes a buffered clause without calling onIdle.
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      pipeline.enqueueFlush(() => {
+        idleCount += 1;
+      });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(published).toEqual([
+        "오늘 우리가 하나님 앞에 나아갈 때에 겸손한 마음으로 기도해야 합니다.",
+        "사랑하는 성도 여러분,",
+      ]);
+      expect(idleCount).toBe(0);
+
+      // When nothing is pending or flushed, enqueueFlush signals onIdle to clear stale interim.
+      pipeline.enqueueFlush(() => {
+        idleCount += 1;
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(idleCount).toBe(1);
+    } finally {
+      sttSpy.mockRestore();
+      translateSpy.mockRestore();
+    }
+  });
+
   test("resets browser and local presets to defaults on load and omits them on save", () => {
     const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
     const store = new Map<string, string>();

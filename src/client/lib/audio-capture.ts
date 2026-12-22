@@ -194,13 +194,12 @@ export class VadAudioCapture {
         const useNeural =
           vadClient.isReady && this.pendingScores < MAX_PENDING_VAD_FRAMES;
         if (!useNeural) {
-          if (vadClient.isReady && !this.vadDesynced) {
-            this.vadDesynced = true;
-            vadClient.reset();
-          }
+          const shouldReset = vadClient.isReady && !this.vadDesynced;
+          if (shouldReset) this.vadDesynced = true;
           this.vadChain = this.vadChain
             .then(() => {
               if (gen !== this.startGen) return;
+              if (shouldReset) vadClient.reset();
               emitEvents(this.chunker.push(samples, rms, null));
             })
             .catch(() => {});

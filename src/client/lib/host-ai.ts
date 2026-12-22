@@ -65,7 +65,7 @@ const MAX_PENDING_TRANSLATE = 4;
 const LOCAL_STT_TIMEOUT_MS = 20_000;
 const LOCAL_INTERIM_TIMEOUT_MS = 6_000;
 const LOCAL_TRANSLATE_TIMEOUT_MS = 20_000;
-// Keep hold tight (on top of VAD's ~0.9 s silence hang) so captions stay responsive while stitching mid-clause Korean pauses.
+// Keep hold tight (on top of VAD's ~0.7 s silence hang) so captions stay responsive while stitching mid-clause Korean pauses.
 const DEFAULT_CLAUSE_FLUSH_TIMEOUT_MS = 1_800;
 const DEFAULT_MAX_BUFFERED_CHUNKS = 2;
 const DEFAULT_MAX_BUFFERED_CHARS = 160;
@@ -476,6 +476,7 @@ export class HostSpeechPipeline {
   private lastTranslateDirection: Direction | null = null;
   private pendingClause: PendingClause | null = null;
   private clauseTimer: ReturnType<typeof setTimeout> | null = null;
+  private translateEnqueuedCount = 0;
   private readonly clauseFlushTimeoutMs: number;
   private readonly maxBufferedChunks: number;
   private readonly maxBufferedChars: number;
@@ -511,6 +512,7 @@ export class HostSpeechPipeline {
     const pending = this.pendingClause;
     this.pendingClause = null;
     if (!pending) return;
+    this.translateEnqueuedCount += 1;
     this.translateQueue.enqueue({
       run: () =>
         this.translateAndEmit(
@@ -518,6 +520,20 @@ export class HostSpeechPipeline {
           pending.direction,
           pending.isActive,
         ).then(() => undefined),
+    });
+  }
+
+  enqueueFlush(onIdle?: () => void): void {
+    const before = this.translateEnqueuedCount;
+    this.sttQueue.enqueue({
+      run: () => {
+        if (this.pendingClause) {
+          this.flushPendingClause();
+        } else if (this.translateEnqueuedCount === before) {
+          onIdle?.();
+        }
+        return Promise.resolve();
+      },
     });
   }
 
@@ -869,6 +885,7 @@ export class HostSpeechPipeline {
 
         this.clearClauseTimer();
         this.pendingClause = null;
+        this.translateEnqueuedCount += 1;
         this.translateQueue.enqueue({
           run: () =>
             this.translateAndEmit(deduped, direction, isActive).then(

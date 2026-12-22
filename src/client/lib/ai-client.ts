@@ -78,6 +78,7 @@ export class WorkerRpcClient<
     if (this.worker) return this.worker;
     const worker = this.createWorker();
     worker.addEventListener("message", (event: MessageEvent<Res>) => {
+      if (this.worker !== worker) return;
       const msg = event.data;
       if (!("id" in msg)) {
         for (const listener of this.listeners) listener(msg);
@@ -117,11 +118,13 @@ export class WorkerRpcClient<
     };
     worker.addEventListener("error", (event) => {
       worker.terminate();
-      if (this.worker === worker) this.worker = null;
+      if (this.worker !== worker) return;
+      this.worker = null;
       this.onCrash?.();
       failAll(event.message || `${this.label} worker crashed.`);
     });
     worker.addEventListener("messageerror", () => {
+      if (this.worker !== worker) return;
       failAll(`${this.label} worker sent an unreadable message.`);
     });
     this.worker = worker;

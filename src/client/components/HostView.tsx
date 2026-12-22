@@ -384,6 +384,7 @@ export function HostView({
   const pipelineRef = useRef<HostSpeechPipeline | null>(null);
   const pendingStartRef = useRef(false);
   const startingMicRef = useRef(false);
+  const hasListeningInterimRef = useRef(false);
   const micGenRef = useRef(0);
   const sessionGenRef = useRef(0);
   const roomRefreshGenRef = useRef(0);
@@ -422,6 +423,7 @@ export function HostView({
     tgtLang: Lang,
     sourceText: string,
   ) => {
+    hasListeningInterimRef.current = true;
     setInterim({
       srcLang,
       tgtLang,
@@ -445,6 +447,7 @@ export function HostView({
         emitListeningInterim(srcLang, tgtLang, sourceText);
       },
       onTranslating: ({ srcLang, tgtLang, sourceText }) => {
+        hasListeningInterimRef.current = false;
         setInterim({
           srcLang,
           tgtLang,
@@ -453,7 +456,10 @@ export function HostView({
           stage: "translating",
         });
       },
-      onTranslatingCancel: () => setInterim(null),
+      onTranslatingCancel: () => {
+        hasListeningInterimRef.current = false;
+        setInterim(null);
+      },
       onPublish: (result) => {
         setActiveBackendLabel(result.backendLabel);
         const sent =
@@ -473,6 +479,7 @@ export function HostView({
       },
       onFallback: (event) => setFallbackNotice(event),
       onError: (message) => {
+        hasListeningInterimRef.current = false;
         setInterim(null);
         setError(message);
       },
@@ -744,6 +751,7 @@ export function HostView({
             }
             break;
           case "segment":
+            hasListeningInterimRef.current = false;
             setInterim(null);
             setLive(true);
             setSegments((prev) =>
@@ -757,6 +765,7 @@ export function HostView({
             break;
           case "cleared":
             sessionGenRef.current += 1;
+            hasListeningInterimRef.current = false;
             setSegments([]);
             setInterim(null);
             pipelineRef.current?.resetContext();
@@ -894,7 +903,7 @@ export function HostView({
       setPreloadedKey(null);
     }
     setActiveBackendLabel(null);
-    void translateClient.dispose();
+    void translateClient.dispose().catch(() => {});
   }
 
   async function preloadModels(): Promise<void> {
@@ -1024,9 +1033,10 @@ export function HostView({
       void warmChromeTranslator(srcLang, tgtLang).catch(() => {});
     }
 
+    let capture: VadAudioCapture | null = null;
     try {
       const sessionGen = sessionGenRef.current;
-      const capture = new VadAudioCapture();
+      capture = new VadAudioCapture();
       vadRef.current = capture;
       await capture.start({
         deviceId: selectedDeviceId || undefined,
@@ -1055,10 +1065,7 @@ export function HostView({
           pipelineRef.current?.enqueueAudio(
             audio,
             directionRef.current,
-            () =>
-              flushed
-                ? sessionGen === sessionGenRef.current
-                : gen === micGenRef.current,
+            () => sessionGen === sessionGenRef.current,
             flushed,
           );
         },
@@ -1073,8 +1080,11 @@ export function HostView({
         });
       setMicActive(true);
     } catch {
+      if (capture && vadRef.current === capture) {
+        vadRef.current = null;
+      }
       if (gen === micGenRef.current) {
-        setError(strings.hostErrorNoMic);
+        setError(stringsRef.current.hostErrorNoMic);
       }
     } finally {
       startingMicRef.current = false;
@@ -1086,7 +1096,27 @@ export function HostView({
     vadRef.current?.stop({ flush });
     vadRef.current = null;
     if (flush) {
-      pipelineRef.current?.flushPendingClause();
+      const sessionGen = sessionGenRef.current;
+      pipelineRef.current?.enqueueFlush(() => {
+        if (
+          sessionGen !== sessionGenRef.current ||
+          !hasListeningInterimRef.current
+        ) {
+          return;
+        }
+        hasListeningInterimRef.current = false;
+        setInterim((prev) => (prev?.stage === "listening" ? null : prev));
+        const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+        roomClientRef.current?.send({
+          type: "interim",
+          srcLang,
+          tgtLang,
+          sourceText: "",
+          translatedText: "",
+        });
+      });
+    } else {
+      hasListeningInterimRef.current = false;
     }
     setMicActive(false);
     if (meterFillRef.current) {
