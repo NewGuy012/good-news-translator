@@ -39,14 +39,14 @@ export const LOCAL_LLM_PRESETS: Record<
   { label: string; isTranslateGemma?: boolean }
 > = {
   "gemma4-26b-a4b": { label: "Gemma 4 26B-A4B" },
-  "qwen3-4b": { label: "Qwen3-4B" },
   "qwen35-9b": { label: "Qwen 3.5 9B" },
-  "translategemma-12b": {
-    label: "TranslateGemma 3 12B",
-    isTranslateGemma: true,
-  },
+  "qwen3-4b": { label: "Qwen3-4B" },
   "translategemma-4b": {
     label: "TranslateGemma 3 4B",
+    isTranslateGemma: true,
+  },
+  "translategemma-12b": {
+    label: "TranslateGemma 3 12B",
     isTranslateGemma: true,
   },
 };
