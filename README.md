@@ -10,14 +10,15 @@
 
 </div>
 
-Good News Translator turns live spoken sermons into real-time captions and natural voice audio for your congregation. Everything runs directly on your AV booth computer with no external AI service to set up — and congregants join from a link with no app downloads or accounts.
+> [!NOTE]
+> Speech recognition, translation, and natural voice audio all run **locally in your browser** — no external AI service, API keys, app downloads, or accounts required.
 
 ## Features
 
 - 🌐 **Languages:** Korean ↔ English, built to add more languages easily.
-- 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, **Heavy**, or **Intensive** right in your browser, or connect your own **Local Server**.
-- 🗣️ **Natural voices:** 10 lifelike male and female voices generated once on the booth computer and streamed to phones, with speed control and a built-in **Device Voice** backup.
-- 📖 **Made for church services:** Built-in glossary of all 66 Bible books and common church terms, keeps recent context for smoother translation, and supports your **Sermon topic / Scripture** and custom terms.
+- 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, **Heavy**, or **Intensive** in **Browser (WebGPU)** mode, or connect your own **Local Server**.
+- 🗣️ **Natural voices:** 10 lifelike male and female voices generated once on the booth computer and streamed to phones, with speed control and a built-in **Device Voice** option.
+- 📖 **Made for church services:** Built-in glossary of all 66 Bible books and 65 common church terms, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
 - 📱 **Easy sharing & transcripts:** Share a link or printable QR code from the Broadcast screen, and copy or download the transcript anytime.
 
 ![Good News Translator — Broadcast console and Listener phone view](./docs/screenshot.png)
@@ -27,7 +28,7 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 ### Listen In (Congregants)
 
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)**, or scan the QR code / open the room link shared by your church.
-2. Tap a service (**Sunday Service** or **Main Sanctuary**), or type a room code and click **Join**.
+2. Tap a service (**Sunday Service** or **Main Sanctuary**), or expand **Or enter Room ID manually**, enter the room ID, and click **Join**.
 3. Live captions appear automatically. Plug in headphones and tap **Start Listening** in the bottom dock to hear the live translation aloud — no downloads required.
 
 > **Tip:** Use **A- / A+** in the bottom dock for text size, open **Voice & Display** to switch between **Bilingual** and **Translated only**, adjust playback speed (`0.75×–1.5×`), or switch to **Device Voice**. Use the dock export button to copy or download the transcript.
@@ -36,10 +37,10 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome or Edge on your AV booth computer (Apple Silicon Mac recommended) and switch to **Broadcast**.
 2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Broadcast passcode**, and click **Start Broadcast**.
-3. Click **Share QR** to display or print the QR code for your congregation.
+3. Click **Share QR** to copy the room link or display/print the QR code for your congregation.
 4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone and **Broadcast Voice**, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 
-> **Tip:** In **Browser** mode, the AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services).
+> **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (or `LLM_PRESET=translategemma-4b bun run local-ai`).
 
 ## More Details
 
