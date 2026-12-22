@@ -9,12 +9,9 @@ import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
 import { TtsPlayer, listNativeVoices } from "../lib/tts.ts";
 import { WakeLockController } from "../lib/wake-lock.ts";
-import { LinkIcon, ShareQrModal } from "./QrCode.tsx";
-import {
-  type InterimCaption,
-  TranscriptExportMenu,
-  TranscriptFeed,
-} from "./TranscriptFeed.tsx";
+import { ListenerDock } from "./ListenerDock.tsx";
+import { ShareQrModal } from "./QrCode.tsx";
+import { type InterimCaption, TranscriptFeed } from "./TranscriptFeed.tsx";
 
 interface ListenerViewProps {
   roomId: string;
@@ -364,169 +361,24 @@ export function ListenerView({
         )}
       </main>
 
-      <div className="listener-dock-wrap no-print">
-        {skippedCount > 0 ? (
-          <div className="dock-status-pills">
-            <span className="pill-meta">
-              {strings.catchUpSkipped(skippedCount)}
-            </span>
-          </div>
-        ) : null}
-
-        <div className="listener-dock">
-          <div
-            className="dock-font-group"
-            role="group"
-            aria-label={strings.textSizeLabel}
-          >
-            <button
-              type="button"
-              className="dock-icon-btn"
-              aria-label={strings.decreaseTextSize}
-              disabled={fontScale <= 0.9}
-              onClick={() =>
-                setFontScale((s) => Math.max(0.9, +(s - 0.1).toFixed(1)))
-              }
-            >
-              A-
-            </button>
-            <button
-              type="button"
-              className="dock-icon-btn"
-              aria-label={strings.increaseTextSize}
-              disabled={fontScale >= 2.0}
-              onClick={() =>
-                setFontScale((s) => Math.min(2.0, +(s + 0.1).toFixed(1)))
-              }
-            >
-              A+
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className={
-              audioEnabled
-                ? "btn-primary listener-play-btn listener-play-active"
-                : "btn-primary listener-play-btn"
-            }
-            aria-pressed={audioEnabled}
-            onClick={() => setAudioActive(!audioEnabled)}
-          >
-            {audioEnabled ? (
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </svg>
-            ) : (
-              <svg
-                width="17"
-                height="17"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z" />
-              </svg>
-            )}
-            <span>
-              {audioEnabled ? strings.listeningActive : strings.startListening}
-            </span>
-          </button>
-
-          <div className="dock-options-group">
-            <div
-              className="segmented dock-mode-switch"
-              role="group"
-              aria-label={strings.readingModeLabel}
-            >
-              <button
-                type="button"
-                className={bilingual ? "seg-btn seg-active" : "seg-btn"}
-                aria-pressed={bilingual}
-                onClick={() => setBilingual(true)}
-              >
-                {strings.viewBilingual}
-              </button>
-              <button
-                type="button"
-                className={!bilingual ? "seg-btn seg-active" : "seg-btn"}
-                aria-pressed={!bilingual}
-                onClick={() => setBilingual(false)}
-              >
-                {strings.viewTranslatedOnly}
-              </button>
-            </div>
-
-            <label htmlFor="tts-voice" className="sr-only">
-              {strings.ttsVoice}
-            </label>
-            <select
-              id="tts-voice"
-              className="dock-voice-select"
-              title={strings.ttsPlaybackHint}
-              value={nativeVoiceUri}
-              onChange={(event) => setNativeVoiceUri(event.target.value)}
-            >
-              <option value="">Auto</option>
-              {nativeVoices.map((voice) => (
-                <option key={voice.voiceURI} value={voice.voiceURI}>
-                  {voice.name} ({voice.lang})
-                </option>
-              ))}
-            </select>
-
-            <div className="dock-speed-group">
-              <label htmlFor="tts-speed" className="sr-only">
-                {strings.ttsSpeed}
-              </label>
-              <input
-                id="tts-speed"
-                type="range"
-                min={0.75}
-                max={1.5}
-                step={0.05}
-                value={speed}
-                aria-valuetext={`${speed.toFixed(2)}×`}
-                onChange={(event) => setSpeed(Number(event.target.value))}
-              />
-              <span className="range-value" aria-hidden="true">
-                {speed.toFixed(2)}×
-              </span>
-            </div>
-          </div>
-
-          <TranscriptExportMenu
-            roomId={roomId}
-            segments={segments}
-            strings={strings}
-            buttonClassName="dock-icon-btn export-menu-btn"
-            menuClassName="popover-menu-up"
-            disabled={segments.length === 0}
-          />
-
-          <button
-            type="button"
-            className="dock-icon-btn dock-share-btn"
-            aria-label={strings.shareRoom}
-            title={strings.shareRoom}
-            onClick={() => setShowQr(true)}
-          >
-            <LinkIcon />
-          </button>
-        </div>
-      </div>
+      <ListenerDock
+        roomId={roomId}
+        segments={segments}
+        strings={strings}
+        audioEnabled={audioEnabled}
+        onToggleAudio={() => setAudioActive(!audioEnabled)}
+        bilingual={bilingual}
+        onBilingualChange={setBilingual}
+        fontScale={fontScale}
+        onFontScaleChange={setFontScale}
+        nativeVoices={nativeVoices}
+        nativeVoiceUri={nativeVoiceUri}
+        onVoiceChange={setNativeVoiceUri}
+        speed={speed}
+        onSpeedChange={setSpeed}
+        skippedCount={skippedCount}
+        onShare={() => setShowQr(true)}
+      />
 
       {showQr ? (
         <ShareQrModal
