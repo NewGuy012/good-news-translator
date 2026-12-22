@@ -84,6 +84,7 @@ const HOST_NAV_SECTIONS: readonly HostNavSection[] = [
 ];
 
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
+const ROOMS_COLLAPSED_STORAGE_KEY = "gnt-rooms-collapsed";
 const DEFAULT_HOST_PASSCODE = "1234";
 
 function readStoredTokens(): Record<string, string> {
@@ -246,6 +247,13 @@ export function HostView({
 
   const [showQr, setShowQr] = useState(false);
   const [activeNav, setActiveNav] = useState<HostNavSection>("rooms");
+  const [roomsSidebarCollapsed, setRoomsSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(ROOMS_COLLAPSED_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [editingGlossary, setEditingGlossary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
@@ -270,6 +278,8 @@ export function HostView({
   const deletingRoomRef = useRef<string | null>(null);
   const roomInputRef = useRef<HTMLInputElement | null>(null);
   const passcodeInputRef = useRef<HTMLInputElement | null>(null);
+  const collapseRoomsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const expandRoomsBtnRef = useRef<HTMLButtonElement | null>(null);
   const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
   const preloadingRef = useRef(false);
   const preloadedKeyRef = useRef<string | null>(null);
@@ -2062,11 +2072,13 @@ export function HostView({
           <div
             key={room.roomId}
             role="listitem"
-            className={
-              isSelected
-                ? "sidebar-room-item sidebar-room-item-active"
-                : "sidebar-room-item"
-            }
+            className={[
+              "sidebar-room-item",
+              isSelected ? "sidebar-room-item-active" : "",
+              room.isHost ? "sidebar-room-item-deletable" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
           >
             <button
               type="button"
@@ -2075,38 +2087,55 @@ export function HostView({
               aria-current={isSelected ? "true" : undefined}
               onClick={() => handleRejoinRoom(room)}
             >
-              <span className="room-avatar" aria-hidden="true">
-                {monogram}
-                {room.live ? <span className="room-avatar-dot" /> : null}
-              </span>
-              <span className="sidebar-room-body">
-                <span className="sidebar-room-top">
+              <span className="sidebar-room-header">
+                <span className="room-avatar" aria-hidden="true">
+                  {monogram}
+                  {room.live ? <span className="room-avatar-dot" /> : null}
+                </span>
+                <span className="sidebar-room-heading">
                   <strong className="sidebar-room-name">
                     {presetLabel ?? `/${room.roomId}`}
                   </strong>
-                  {activeTime ? (
-                    <span className="hosted-room-time">{activeTime}</span>
+                  {isPreset || activeTime ? (
+                    <span className="sidebar-room-id-time">
+                      {isPreset ? (
+                        <span className="sidebar-room-slug">
+                          /{room.roomId}
+                        </span>
+                      ) : null}
+                      {activeTime ? (
+                        <span className="hosted-room-time">{activeTime}</span>
+                      ) : null}
+                    </span>
                   ) : null}
                 </span>
-                <span className="sidebar-room-sub">
-                  {isPreset ? <span>/{room.roomId} · </span> : null}
-                  <span>
-                    {room.live ? strings.liveBadge : strings.waitingBadge}
-                  </span>
-                  {isCurrent ? <span> · {strings.roomCurrent}</span> : null}
+              </span>
+              <span className="sidebar-room-meta">
+                <span
+                  className={
+                    room.live
+                      ? "sidebar-room-pill sidebar-room-pill-live"
+                      : "sidebar-room-pill"
+                  }
+                >
+                  {room.live ? strings.liveBadge : strings.waitingBadge}
                 </span>
-                <span className="sidebar-room-sub">
-                  <span>{strings.listenersCount(room.listenerCount)}</span>
-                  {room.segmentCount > 0 ? (
-                    <span> · {strings.segmentsCount(room.segmentCount)}</span>
-                  ) : null}
-                  <span>
-                    {" · "}
-                    {room.isHost
-                      ? strings.roomUnlocked
-                      : strings.roomPasscodeRequired}
+                {isCurrent ? (
+                  <span className="sidebar-room-pill sidebar-room-pill-current">
+                    {strings.roomCurrent}
                   </span>
+                ) : null}
+                <span className="sidebar-room-pill">
+                  {room.isHost
+                    ? strings.roomUnlocked
+                    : strings.roomPasscodeRequired}
                 </span>
+              </span>
+              <span className="sidebar-room-stats">
+                <span>{strings.listenersCount(room.listenerCount)}</span>
+                {room.segmentCount > 0 ? (
+                  <span>{strings.segmentsCount(room.segmentCount)}</span>
+                ) : null}
               </span>
             </button>
             {room.isHost ? (
@@ -2144,8 +2173,58 @@ export function HostView({
     </div>
   );
 
+  const setRoomsCollapsed = (collapsed: boolean, fromKeyboard: boolean) => {
+    setRoomsSidebarCollapsed(collapsed);
+    try {
+      if (collapsed) {
+        localStorage.setItem(ROOMS_COLLAPSED_STORAGE_KEY, "1");
+      } else {
+        localStorage.removeItem(ROOMS_COLLAPSED_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore localStorage restrictions.
+    }
+    if (fromKeyboard) {
+      const target = collapsed ? expandRoomsBtnRef : collapseRoomsBtnRef;
+      window.setTimeout(() => target.current?.focus(), 0);
+    }
+  };
+
+  const expandRoomsButton = roomsSidebarCollapsed ? (
+    <button
+      ref={expandRoomsBtnRef}
+      type="button"
+      className="icon-btn sidebar-expand-btn"
+      aria-label={strings.expandRooms}
+      title={strings.expandRooms}
+      aria-expanded={false}
+      aria-controls="host-rooms-sidebar"
+      onClick={(event) => setRoomsCollapsed(false, event.detail === 0)}
+    >
+      <svg
+        width="17"
+        height="17"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="3" y="3" width="18" height="18" rx="2" />
+        <path d="M9 3v18" />
+        <path d="m14 9 3 3-3 3" />
+      </svg>
+    </button>
+  ) : null;
+
   const roomsSidebar = (
-    <aside className="host-sidebar no-print" aria-label={strings.navRooms}>
+    <aside
+      id="host-rooms-sidebar"
+      className="host-sidebar no-print"
+      aria-label={strings.navRooms}
+    >
       <div className="host-sidebar-header">
         <h2>{strings.navRooms}</h2>
         <div className="host-sidebar-actions">
@@ -2195,6 +2274,32 @@ export function HostView({
               aria-hidden="true"
             >
               <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button
+            ref={collapseRoomsBtnRef}
+            type="button"
+            className="icon-btn sidebar-collapse-btn"
+            aria-label={strings.collapseRooms}
+            title={strings.collapseRooms}
+            aria-expanded={!roomsSidebarCollapsed}
+            aria-controls="host-rooms-sidebar"
+            onClick={(event) => setRoomsCollapsed(true, event.detail === 0)}
+          >
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M9 3v18" />
+              <path d="m16 15-3-3 3-3" />
             </svg>
           </button>
         </div>
@@ -2312,11 +2417,17 @@ export function HostView({
     </>
   );
 
-  const layoutClass = showingStudio
-    ? "host-lobby-layout host-is-studio"
-    : activeNav === "rooms"
-      ? "host-lobby-layout"
-      : "host-lobby-layout host-is-settings";
+  const layoutClass = [
+    "host-lobby-layout",
+    showingStudio
+      ? "host-is-studio"
+      : activeNav === "rooms"
+        ? ""
+        : "host-is-settings",
+    roomsSidebarCollapsed ? "host-sidebar-collapsed" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const activeSettingsTitle =
     activeNav === "audio"
@@ -2338,6 +2449,7 @@ export function HostView({
             <section className="broadcast-bar no-print">
               <div className="broadcast-row broadcast-row-top">
                 <div className="broadcast-meta">
+                  {expandRoomsButton}
                   <button
                     type="button"
                     className="icon-btn broadcast-back-btn"
@@ -2481,7 +2593,10 @@ export function HostView({
             <div className="host-pane-inner no-print">
               <div className="room-header">
                 <div className="room-header-top">
-                  <h1 className="room-title">{strings.hostConsoleTitle}</h1>
+                  <div className="room-title-group">
+                    {expandRoomsButton}
+                    <h1 className="room-title">{strings.hostConsoleTitle}</h1>
+                  </div>
                   <div className="room-badges">
                     <span className={badgeClass}>{badgeText}</span>
                     {authSession ? (

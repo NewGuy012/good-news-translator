@@ -59,6 +59,8 @@ export interface Strings {
   hostConsoleTitle: string;
   hostSetupBackLabel: string;
   navRooms: string;
+  collapseRooms: string;
+  expandRooms: string;
   newRoom: string;
   hostRoomDetailsTitle: string;
   hostedRoomsTitle: string;
@@ -248,6 +250,8 @@ const EN: Strings = {
   hostConsoleTitle: "AV Booth",
   hostSetupBackLabel: "Back to rooms",
   navRooms: "Rooms",
+  collapseRooms: "Collapse rooms",
+  expandRooms: "Expand rooms",
   newRoom: "New room",
   hostRoomDetailsTitle: "Room Details",
   hostedRoomsTitle: "Active Rooms",
@@ -379,7 +383,7 @@ const EN: Strings = {
   hostErrorNoMic: "Microphone permission was denied or unavailable.",
   passcodeMismatch: "Could not claim room. Check the passcode and try again.",
   infoButton: "Info",
-  infoTitle: "Info & Licenses",
+  infoTitle: "Info",
   licensesModelsHeading: "On-Device AI Models",
   licensesLibrariesHeading: "Open-Source Software",
   licensesColName: "Name",
@@ -450,6 +454,8 @@ const KO: Strings = {
   hostConsoleTitle: "방송실 콘솔",
   hostSetupBackLabel: "방 목록으로 돌아가기",
   navRooms: "방",
+  collapseRooms: "방 목록 접기",
+  expandRooms: "방 목록 펼치기",
   newRoom: "새 방",
   hostRoomDetailsTitle: "방 정보",
   hostedRoomsTitle: "운영 중인 방",
@@ -583,7 +589,7 @@ const KO: Strings = {
   hostErrorNoMic: "마이크 권한이 거부되었거나 장치를 사용할 수 없습니다.",
   passcodeMismatch: "방에 연결하지 못했습니다. 암호를 확인해 주세요.",
   infoButton: "정보",
-  infoTitle: "정보 및 라이선스",
+  infoTitle: "정보",
   licensesModelsHeading: "기기 내 AI 모델",
   licensesLibrariesHeading: "오픈소스 소프트웨어",
   licensesColName: "이름",

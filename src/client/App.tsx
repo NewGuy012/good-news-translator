@@ -87,6 +87,7 @@ export function App() {
     Record<string, RoomStatus>
   >({});
   const [showInfo, setShowInfo] = useState(false);
+  const [infoTab, setInfoTab] = useState<"models" | "libraries">("models");
   const [hostShowSetup, setHostShowSetup] = useState(true);
 
   const strings = getStrings(uiLang);
@@ -518,151 +519,211 @@ export function App() {
             <div className="modal-body">
               <p className="hint-text">{strings.onDeviceNote}</p>
 
-              <details className="licenses-section">
-                <summary>{strings.licensesModelsHeading}</summary>
-                <table className="licenses-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{strings.licensesColName}</th>
-                      <th scope="col">{strings.licensesColCreator}</th>
-                      <th scope="col">{strings.licensesColLicense}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>
-                        <a
-                          href="https://huggingface.co/onnx-community/whisper-large-v3-turbo"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          Whisper large-v3 / turbo
-                        </a>
-                      </td>
-                      <td>OpenAI</td>
-                      <td>MIT / Apache-2.0</td>
-                    </tr>
-                    <tr>
-                      <td>
-                        <a
-                          href="https://developer.chrome.com/docs/ai/translator-api"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          Chrome Translator API
-                        </a>
-                      </td>
-                      <td>Google</td>
-                      <td>Chrome Built-in AI</td>
-                    </tr>
-                    <tr>
-                      <td>
-                        <a
-                          href="https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-ONNX"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          LFM2.5-1.2B-Instruct
-                        </a>
-                      </td>
-                      <td>Liquid AI</td>
-                      <td>LFM Open License v1.0</td>
-                    </tr>
-                    <tr>
-                      <td>
-                        <a
-                          href="https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          HY-MT1.5-1.8B
-                        </a>
-                      </td>
-                      <td>Tencent</td>
-                      <td>Hunyuan Community</td>
-                    </tr>
-                    <tr>
-                      <td>
-                        <a
-                          href="https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          Qwen3-4B-Instruct
-                        </a>
-                      </td>
-                      <td>Alibaba</td>
-                      <td>Apache-2.0</td>
-                    </tr>
-                    <tr>
-                      <td>
-                        <a
-                          href="https://huggingface.co/onnx-community/silero-vad"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          Silero VAD
-                        </a>
-                      </td>
-                      <td>Silero</td>
-                      <td>MIT</td>
-                    </tr>
-                    <tr>
-                      <td>
-                        <a
-                          href="https://huggingface.co/Supertone/supertonic-3"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          Supertonic 3
-                        </a>
-                      </td>
-                      <td>Supertone</td>
-                      <td>OpenRAIL-M</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </details>
+              <div
+                className="segmented segmented-2 info-tabs"
+                role="tablist"
+                aria-label={strings.infoTitle}
+                onKeyDown={(event) => {
+                  const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+                  if (!keys.includes(event.key)) return;
+                  event.preventDefault();
+                  const next =
+                    event.key === "Home"
+                      ? "models"
+                      : event.key === "End"
+                        ? "libraries"
+                        : infoTab === "models"
+                          ? "libraries"
+                          : "models";
+                  setInfoTab(next);
+                  event.currentTarget
+                    .querySelector<HTMLButtonElement>(`#info-tab-${next}`)
+                    ?.focus();
+                }}
+              >
+                <button
+                  id="info-tab-models"
+                  type="button"
+                  role="tab"
+                  className={
+                    infoTab === "models" ? "seg-btn seg-active" : "seg-btn"
+                  }
+                  aria-selected={infoTab === "models"}
+                  aria-controls="info-panel-models"
+                  tabIndex={infoTab === "models" ? 0 : -1}
+                  onClick={() => setInfoTab("models")}
+                >
+                  {strings.licensesModelsHeading}
+                </button>
+                <button
+                  id="info-tab-libraries"
+                  type="button"
+                  role="tab"
+                  className={
+                    infoTab === "libraries" ? "seg-btn seg-active" : "seg-btn"
+                  }
+                  aria-selected={infoTab === "libraries"}
+                  aria-controls="info-panel-libraries"
+                  tabIndex={infoTab === "libraries" ? 0 : -1}
+                  onClick={() => setInfoTab("libraries")}
+                >
+                  {strings.licensesLibrariesHeading}
+                </button>
+              </div>
 
-              <details className="licenses-section">
-                <summary>{strings.licensesLibrariesHeading}</summary>
-                <table className="licenses-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{strings.licensesColName}</th>
-                      <th scope="col">{strings.licensesColCreator}</th>
-                      <th scope="col">{strings.licensesColLicense}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>React &amp; React DOM</td>
-                      <td>Meta</td>
-                      <td>MIT</td>
-                    </tr>
-                    <tr>
-                      <td>Transformers.js</td>
-                      <td>Hugging Face</td>
-                      <td>Apache-2.0</td>
-                    </tr>
-                    <tr>
-                      <td>ONNX Runtime Web</td>
-                      <td>Microsoft</td>
-                      <td>MIT</td>
-                    </tr>
-                    <tr>
-                      <td>uqr</td>
-                      <td>Anthony Fu</td>
-                      <td>MIT</td>
-                    </tr>
-                    <tr>
-                      <td>Wrangler</td>
-                      <td>Cloudflare</td>
-                      <td>MIT / Apache-2.0</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </details>
+              {infoTab === "models" ? (
+                <div
+                  id="info-panel-models"
+                  role="tabpanel"
+                  aria-labelledby="info-tab-models"
+                >
+                  <table className="licenses-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">{strings.licensesColName}</th>
+                        <th scope="col">{strings.licensesColCreator}</th>
+                        <th scope="col">{strings.licensesColLicense}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/onnx-community/whisper-large-v3-turbo"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Whisper large-v3 / turbo
+                          </a>
+                        </td>
+                        <td>OpenAI</td>
+                        <td>MIT / Apache-2.0</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://developer.chrome.com/docs/ai/translator-api"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Chrome Translator API
+                          </a>
+                        </td>
+                        <td>Google</td>
+                        <td>Chrome Built-in AI</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-ONNX"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            LFM2.5-1.2B-Instruct
+                          </a>
+                        </td>
+                        <td>Liquid AI</td>
+                        <td>LFM Open License v1.0</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            HY-MT1.5-1.8B
+                          </a>
+                        </td>
+                        <td>Tencent</td>
+                        <td>Hunyuan Community</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Qwen3-4B-Instruct
+                          </a>
+                        </td>
+                        <td>Alibaba</td>
+                        <td>Apache-2.0</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/onnx-community/silero-vad"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Silero VAD
+                          </a>
+                        </td>
+                        <td>Silero</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <a
+                            href="https://huggingface.co/Supertone/supertonic-3"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Supertonic 3
+                          </a>
+                        </td>
+                        <td>Supertone</td>
+                        <td>OpenRAIL-M</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div
+                  id="info-panel-libraries"
+                  role="tabpanel"
+                  aria-labelledby="info-tab-libraries"
+                >
+                  <table className="licenses-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">{strings.licensesColName}</th>
+                        <th scope="col">{strings.licensesColCreator}</th>
+                        <th scope="col">{strings.licensesColLicense}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>React &amp; React DOM</td>
+                        <td>Meta</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td>Transformers.js</td>
+                        <td>Hugging Face</td>
+                        <td>Apache-2.0</td>
+                      </tr>
+                      <tr>
+                        <td>ONNX Runtime Web</td>
+                        <td>Microsoft</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td>uqr</td>
+                        <td>Anthony Fu</td>
+                        <td>MIT</td>
+                      </tr>
+                      <tr>
+                        <td>Wrangler</td>
+                        <td>Cloudflare</td>
+                        <td>MIT / Apache-2.0</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         </div>
