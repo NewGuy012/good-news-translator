@@ -223,6 +223,9 @@ export async function testLocalEndpoint(
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) {
+      if (res.status === 503) {
+        return { ok: false, message: "Loading model…" };
+      }
       // Native whisper-server exposes /health instead of /v1/models.
       if (res.status === 404 && options?.allowHealthFallback) {
         const healthRes = await fetch(`${new URL(baseUrl).origin}/health`, {

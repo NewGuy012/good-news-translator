@@ -57,6 +57,8 @@ const DEFAULT_WHISPER_FILE = "ggml-large-v3-turbo-q5_0.bin";
 const DEFAULT_WHISPER_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${DEFAULT_WHISPER_FILE}`;
 const DEFAULT_CORS_ORIGINS =
   "https://good-news-translator.juyoung-m-yoo.workers.dev,http://localhost:8787,http://127.0.0.1:8787";
+const PROXY_ALLOW_HEADERS = "content-type, authorization";
+const PROXY_ALLOW_METHODS = "GET, POST, OPTIONS";
 
 const rawPreset =
   process.env.LLM_PRESET?.trim().toLowerCase() || "gemma4-26b-a4b";
@@ -121,12 +123,139 @@ if (!llamaBin || !whisperBin) {
 
 await ensureWhisperModel(whisperModelPath);
 
+const allowedOrigins = new Set(
+  corsOrigins
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean),
+);
+
+function parsePort(raw: string, label: string): number {
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    console.error(`Invalid ${label} "${raw}". Expected 1–65535.`);
+    process.exit(1);
+  }
+  return port;
+}
+
+function pickFreeLoopbackPorts(count: number): number[] {
+  const probes = Array.from({ length: count }, () =>
+    Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(),
+    }),
+  );
+  const ports = probes.map((probe) => {
+    if (typeof probe.port !== "number") {
+      throw new Error("Could not allocate a free loopback port.");
+    }
+    return probe.port;
+  });
+  for (const probe of probes) {
+    void probe.stop(true);
+  }
+  return ports;
+}
+
+function buildCorsHeaders(origin: string | null): Headers {
+  const headers = new Headers({
+    "Cross-Origin-Resource-Policy": "cross-origin",
+  });
+  if (origin) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Vary", "Origin");
+    headers.set("Access-Control-Allow-Methods", PROXY_ALLOW_METHODS);
+    headers.set("Access-Control-Allow-Headers", PROXY_ALLOW_HEADERS);
+    headers.set("Access-Control-Allow-Private-Network", "true");
+  }
+  return headers;
+}
+
+// Proxy loopback requests so public HTTPS origins satisfy Chrome's Private/Local Network Access preflight.
+function startCorsProxy(listenPort: number, upstreamPort: number) {
+  const upstreamBase = `http://127.0.0.1:${upstreamPort}`;
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port: listenPort,
+    idleTimeout: 60,
+    async fetch(req) {
+      const origin = req.headers.get("origin");
+      if (origin && !allowedOrigins.has(origin)) {
+        return new Response("Forbidden origin", { status: 403 });
+      }
+      const corsHeaders = buildCorsHeaders(origin);
+      if (req.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsHeaders });
+      }
+      if (
+        req.method !== "GET" &&
+        req.method !== "HEAD" &&
+        req.method !== "POST"
+      ) {
+        return new Response("Method not allowed", {
+          status: 405,
+          headers: corsHeaders,
+        });
+      }
+
+      const url = new URL(req.url);
+      const forwardHeaders = new Headers(req.headers);
+      forwardHeaders.delete("host");
+      forwardHeaders.delete("origin");
+      forwardHeaders.delete("accept-encoding");
+      try {
+        const upstream = await fetch(
+          `${upstreamBase}${url.pathname}${url.search}`,
+          {
+            method: req.method,
+            headers: forwardHeaders,
+            body:
+              req.method === "GET" || req.method === "HEAD"
+                ? undefined
+                : req.body,
+          },
+        );
+        const resHeaders = new Headers(upstream.headers);
+        for (const name of [
+          "access-control-allow-origin",
+          "access-control-allow-methods",
+          "access-control-allow-headers",
+          "access-control-allow-credentials",
+          "access-control-allow-private-network",
+          "cross-origin-resource-policy",
+          "vary",
+        ]) {
+          resHeaders.delete(name);
+        }
+        corsHeaders.forEach((value, key) => resHeaders.set(key, value));
+        return new Response(upstream.body, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: resHeaders,
+        });
+      } catch {
+        corsHeaders.set("content-type", "application/json");
+        return new Response(
+          JSON.stringify({ error: { message: "Loading model…" } }),
+          { status: 503, headers: corsHeaders },
+        );
+      }
+    },
+  });
+}
+
+const publicLlmPort = parsePort(llmPort, "LLM_PORT");
+const publicSttPort = parsePort(sttPort, "STT_PORT");
+const [internalLlmPort, internalSttPort] = pickFreeLoopbackPorts(2);
+
 const llamaArgs = [
   ...(llmModelPath ? ["-m", llmModelPath] : ["-hf", llmRepo]),
   "--host",
   "127.0.0.1",
   "--port",
-  llmPort,
+  String(internalLlmPort),
   "--no-mmproj",
   "--jinja",
   ...(selectedPreset.chatTemplate
@@ -150,7 +279,7 @@ const llamaArgs = [
   "-ngl",
   "99",
   "--cors-origins",
-  corsOrigins,
+  "localhost",
 ];
 
 const whisperArgs = [
@@ -159,15 +288,22 @@ const whisperArgs = [
   "--host",
   "127.0.0.1",
   "--port",
-  sttPort,
+  String(internalSttPort),
   "--inference-path",
   "/v1/audio/transcriptions",
 ];
 
+const proxies = [
+  startCorsProxy(publicLlmPort, internalLlmPort),
+  startCorsProxy(publicSttPort, internalSttPort),
+];
+
 console.log(
   `Starting local AI:\n` +
-    `  LLM: http://localhost:${llmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset})\n` +
-    `  STT: http://localhost:${sttPort}/v1 (${whisperModelPath})\n` +
+    `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset})\n` +
+    `  STT: http://localhost:${publicSttPort}/v1 (${whisperModelPath})\n` +
+    `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
+    `Tip: If your browser prompts for Local Network Access, click Allow.\n` +
     `Press Ctrl+C to stop both servers.`,
 );
 
@@ -188,6 +324,9 @@ let stopping = false;
 function stopAll(): void {
   if (stopping) return;
   stopping = true;
+  for (const proxy of proxies) {
+    void proxy.stop(true);
+  }
   for (const child of children) {
     try {
       child.kill();
