@@ -59,8 +59,7 @@ export interface Strings {
   hostConsoleTitle: string;
   hostSetupBackLabel: string;
   navRooms: string;
-  collapseRooms: string;
-  expandRooms: string;
+  hostPresetsTitle: string;
   newRoom: string;
   hostRoomDetailsTitle: string;
   hostedRoomsTitle: string;
@@ -250,8 +249,7 @@ const EN: Strings = {
   hostConsoleTitle: "AV Booth",
   hostSetupBackLabel: "Back to rooms",
   navRooms: "Rooms",
-  collapseRooms: "Collapse rooms",
-  expandRooms: "Expand rooms",
+  hostPresetsTitle: "Presets",
   newRoom: "New room",
   hostRoomDetailsTitle: "Room Details",
   hostedRoomsTitle: "Active Rooms",
@@ -454,8 +452,7 @@ const KO: Strings = {
   hostConsoleTitle: "방송실 콘솔",
   hostSetupBackLabel: "방 목록으로 돌아가기",
   navRooms: "방",
-  collapseRooms: "방 목록 접기",
-  expandRooms: "방 목록 펼치기",
+  hostPresetsTitle: "프리셋",
   newRoom: "새 방",
   hostRoomDetailsTitle: "방 정보",
   hostedRoomsTitle: "운영 중인 방",

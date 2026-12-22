@@ -84,7 +84,6 @@ const HOST_NAV_SECTIONS: readonly HostNavSection[] = [
 ];
 
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
-const ROOMS_COLLAPSED_STORAGE_KEY = "gnt-rooms-collapsed";
 const DEFAULT_HOST_PASSCODE = "1234";
 
 function readStoredTokens(): Record<string, string> {
@@ -247,13 +246,6 @@ export function HostView({
 
   const [showQr, setShowQr] = useState(false);
   const [activeNav, setActiveNav] = useState<HostNavSection>("rooms");
-  const [roomsSidebarCollapsed, setRoomsSidebarCollapsed] = useState(() => {
-    try {
-      return localStorage.getItem(ROOMS_COLLAPSED_STORAGE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
   const [editingGlossary, setEditingGlossary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
@@ -278,8 +270,6 @@ export function HostView({
   const deletingRoomRef = useRef<string | null>(null);
   const roomInputRef = useRef<HTMLInputElement | null>(null);
   const passcodeInputRef = useRef<HTMLInputElement | null>(null);
-  const collapseRoomsBtnRef = useRef<HTMLButtonElement | null>(null);
-  const expandRoomsBtnRef = useRef<HTMLButtonElement | null>(null);
   const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
   const preloadingRef = useRef(false);
   const preloadedKeyRef = useRef<string | null>(null);
@@ -1936,11 +1926,7 @@ export function HostView({
           }
         : room,
     )
-    .sort((a, b) => {
-      if (a.live !== b.live) return a.live ? -1 : 1;
-      if (a.isHost !== b.isHost) return a.isHost ? -1 : 1;
-      return b.lastActivityAt - a.lastActivityAt;
-    });
+    .sort((a, b) => a.roomId.localeCompare(b.roomId));
 
   const showingStudio = activeNav === "rooms" && live && !showSetup;
   const showingSetup = activeNav === "rooms" && !showingStudio;
@@ -1965,6 +1951,7 @@ export function HostView({
               active ? "host-rail-btn host-rail-btn-active" : "host-rail-btn"
             }
             aria-pressed={active}
+            aria-label={label}
             title={label}
             onClick={() => setActiveNav(section)}
           >
@@ -2036,7 +2023,6 @@ export function HostView({
                 <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
               </svg>
             )}
-            <span>{label}</span>
           </button>
         );
       })}
@@ -2173,52 +2159,6 @@ export function HostView({
     </div>
   );
 
-  const setRoomsCollapsed = (collapsed: boolean, fromKeyboard: boolean) => {
-    setRoomsSidebarCollapsed(collapsed);
-    try {
-      if (collapsed) {
-        localStorage.setItem(ROOMS_COLLAPSED_STORAGE_KEY, "1");
-      } else {
-        localStorage.removeItem(ROOMS_COLLAPSED_STORAGE_KEY);
-      }
-    } catch {
-      // Ignore localStorage restrictions.
-    }
-    if (fromKeyboard) {
-      const target = collapsed ? expandRoomsBtnRef : collapseRoomsBtnRef;
-      window.setTimeout(() => target.current?.focus(), 0);
-    }
-  };
-
-  const expandRoomsButton = roomsSidebarCollapsed ? (
-    <button
-      ref={expandRoomsBtnRef}
-      type="button"
-      className="icon-btn sidebar-expand-btn"
-      aria-label={strings.expandRooms}
-      title={strings.expandRooms}
-      aria-expanded={false}
-      aria-controls="host-rooms-sidebar"
-      onClick={(event) => setRoomsCollapsed(false, event.detail === 0)}
-    >
-      <svg
-        width="17"
-        height="17"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <rect x="3" y="3" width="18" height="18" rx="2" />
-        <path d="M9 3v18" />
-        <path d="m14 9 3 3-3 3" />
-      </svg>
-    </button>
-  ) : null;
-
   const roomsSidebar = (
     <aside
       id="host-rooms-sidebar"
@@ -2276,74 +2216,87 @@ export function HostView({
               <path d="M12 5v14M5 12h14" />
             </svg>
           </button>
-          <button
-            ref={collapseRoomsBtnRef}
-            type="button"
-            className="icon-btn sidebar-collapse-btn"
-            aria-label={strings.collapseRooms}
-            title={strings.collapseRooms}
-            aria-expanded={!roomsSidebarCollapsed}
-            aria-controls="host-rooms-sidebar"
-            onClick={(event) => setRoomsCollapsed(true, event.detail === 0)}
-          >
+        </div>
+      </div>
+
+      <div className="host-sidebar-scroll">
+        <details open className="sidebar-section">
+          <summary className="sidebar-section-summary">
             <svg
-              width="17"
-              height="17"
+              className="sidebar-section-chevron"
+              width="14"
+              height="14"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="1.9"
+              strokeWidth="2.2"
               strokeLinecap="round"
               strokeLinejoin="round"
               aria-hidden="true"
             >
-              <rect x="3" y="3" width="18" height="18" rx="2" />
-              <path d="M9 3v18" />
-              <path d="m16 15-3-3 3-3" />
+              <path d="m9 18 6-6-6-6" />
             </svg>
-          </button>
-        </div>
-      </div>
-
-      <div
-        className="sidebar-presets"
-        role="group"
-        aria-label={strings.servicesHeading}
-      >
-        {PRESET_ROOMS.map((presetId) => (
-          <button
-            key={presetId}
-            type="button"
-            className={
-              showingSetup && normalizedRoomInput === presetId
-                ? "btn-chip sidebar-preset-chip preset-chip-active"
-                : "btn-chip sidebar-preset-chip"
-            }
-            aria-pressed={showingSetup && normalizedRoomInput === presetId}
-            onClick={() => {
-              setActiveNav("rooms");
-              onShowSetupChange(true);
-              handleRoomInputChange(presetId);
-            }}
+            <span>{strings.hostPresetsTitle}</span>
+            <span className="sidebar-count">{PRESET_ROOMS.length}</span>
+          </summary>
+          <div
+            className="sidebar-presets"
+            role="group"
+            aria-label={strings.hostPresetsTitle}
           >
-            {strings.presetRoomLabels[presetId]}
-          </button>
-        ))}
-      </div>
+            {PRESET_ROOMS.map((presetId) => (
+              <button
+                key={presetId}
+                type="button"
+                className={
+                  showingSetup && normalizedRoomInput === presetId
+                    ? "btn-chip sidebar-preset-chip preset-chip-active"
+                    : "btn-chip sidebar-preset-chip"
+                }
+                aria-pressed={showingSetup && normalizedRoomInput === presetId}
+                onClick={() => {
+                  setActiveNav("rooms");
+                  onShowSetupChange(true);
+                  handleRoomInputChange(presetId);
+                }}
+              >
+                {strings.presetRoomLabels[presetId]}
+              </button>
+            ))}
+          </div>
+        </details>
 
-      <div className="sidebar-section-label">
-        <span>{strings.hostedRoomsTitle}</span>
-        {hostedRooms.length > 0 ? (
-          <span className="sidebar-count">{hostedRooms.length}</span>
-        ) : null}
-      </div>
-
-      <div className="host-sidebar-scroll">
-        {hostedRooms.length > 0 ? (
-          hostedRoomsList
-        ) : (
-          <p className="hint-text lobby-empty-state">{strings.noActiveRooms}</p>
-        )}
+        <details open className="sidebar-section">
+          <summary className="sidebar-section-summary">
+            <svg
+              className="sidebar-section-chevron"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m9 18 6-6-6-6" />
+            </svg>
+            <span>{strings.hostedRoomsTitle}</span>
+            {hostedRooms.length > 0 ? (
+              <span className="sidebar-count">{hostedRooms.length}</span>
+            ) : null}
+          </summary>
+          <div className="sidebar-section-body">
+            {hostedRooms.length > 0 ? (
+              hostedRoomsList
+            ) : (
+              <p className="hint-text lobby-empty-state">
+                {strings.noActiveRooms}
+              </p>
+            )}
+          </div>
+        </details>
       </div>
     </aside>
   );
@@ -2424,7 +2377,6 @@ export function HostView({
       : activeNav === "rooms"
         ? ""
         : "host-is-settings",
-    roomsSidebarCollapsed ? "host-sidebar-collapsed" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -2449,7 +2401,6 @@ export function HostView({
             <section className="broadcast-bar no-print">
               <div className="broadcast-row broadcast-row-top">
                 <div className="broadcast-meta">
-                  {expandRoomsButton}
                   <button
                     type="button"
                     className="icon-btn broadcast-back-btn"
@@ -2594,7 +2545,6 @@ export function HostView({
               <div className="room-header">
                 <div className="room-header-top">
                   <div className="room-title-group">
-                    {expandRoomsButton}
                     <h1 className="room-title">{strings.hostConsoleTitle}</h1>
                   </div>
                   <div className="room-badges">
