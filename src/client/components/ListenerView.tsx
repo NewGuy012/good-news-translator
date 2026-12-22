@@ -11,7 +11,11 @@ import { TtsPlayer, listNativeVoices } from "../lib/tts.ts";
 import { WakeLockController } from "../lib/wake-lock.ts";
 import { ListenerDock } from "./ListenerDock.tsx";
 import { ShareQrModal } from "./QrCode.tsx";
-import { type InterimCaption, TranscriptFeed } from "./TranscriptFeed.tsx";
+import {
+  type InterimCaption,
+  TranscriptFeed,
+  clampFontScale,
+} from "./TranscriptFeed.tsx";
 
 interface ListenerViewProps {
   roomId: string;
@@ -45,7 +49,7 @@ function loadListenerPrefs(): ListenerPrefs {
       fontScale:
         typeof parsed.fontScale === "number" &&
         Number.isFinite(parsed.fontScale)
-          ? Math.min(2.0, Math.max(0.9, parsed.fontScale))
+          ? clampFontScale(parsed.fontScale)
           : DEFAULT_PREFS.fontScale,
       speed:
         typeof parsed.speed === "number" && Number.isFinite(parsed.speed)

@@ -54,6 +54,84 @@ type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "gnt-theme";
 
+interface CreditEntry {
+  name: string;
+  creator: string;
+  license: string;
+  href?: string;
+}
+
+const MODEL_CREDITS: readonly CreditEntry[] = [
+  {
+    name: "Whisper large-v3-turbo",
+    creator: "OpenAI",
+    license: "MIT / Apache-2.0",
+    href: "https://huggingface.co/onnx-community/whisper-large-v3-turbo",
+  },
+  {
+    name: "Chrome Translator API",
+    creator: "Google",
+    license: "Chrome Built-in AI",
+    href: "https://developer.chrome.com/docs/ai/translator-api",
+  },
+  {
+    name: "HY-MT1.5-1.8B",
+    creator: "Tencent",
+    license: "Hunyuan Community",
+    href: "https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX",
+  },
+  {
+    name: "Qwen3-4B-Instruct",
+    creator: "Alibaba",
+    license: "Apache-2.0",
+    href: "https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX",
+  },
+  {
+    name: "TranslateGemma 3 4B / 12B",
+    creator: "Google",
+    license: "Gemma Terms of Use",
+    href: "https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX",
+  },
+  {
+    name: "Gemma 4 26B-A4B",
+    creator: "Google",
+    license: "Apache-2.0",
+    href: "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF",
+  },
+  {
+    name: "Qwen 3.5 9B",
+    creator: "Alibaba",
+    license: "Apache-2.0",
+    href: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF",
+  },
+  {
+    name: "EXAONE 3.5 7.8B",
+    creator: "LG AI Research",
+    license: "EXAONE 1.1 - NC",
+    href: "https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct-GGUF",
+  },
+  {
+    name: "Kanana 1.5 8B",
+    creator: "Kakao",
+    license: "Apache-2.0",
+    href: "https://huggingface.co/mradermacher/kanana-1.5-8b-instruct-2505-i1-GGUF",
+  },
+  {
+    name: "Silero VAD",
+    creator: "Silero",
+    license: "MIT",
+    href: "https://huggingface.co/onnx-community/silero-vad",
+  },
+];
+
+const LIBRARY_CREDITS: readonly CreditEntry[] = [
+  { name: "React & React DOM", creator: "Meta", license: "MIT" },
+  { name: "Transformers.js", creator: "Hugging Face", license: "Apache-2.0" },
+  { name: "ONNX Runtime Web", creator: "Microsoft", license: "MIT" },
+  { name: "uqr", creator: "Anthony Fu", license: "MIT" },
+  { name: "Wrangler", creator: "Cloudflare", license: "MIT / Apache-2.0" },
+];
+
 function getInitialTheme(): Theme {
   const preset = document.documentElement.dataset.theme;
   if (preset === "light" || preset === "dark") return preset;
@@ -585,198 +663,45 @@ export function App() {
                 </button>
               </div>
 
-              {infoTab === "models" ? (
-                <div
-                  id="info-panel-models"
-                  role="tabpanel"
-                  aria-labelledby="info-tab-models"
-                >
-                  <table className="licenses-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">{strings.licensesColName}</th>
-                        <th scope="col">{strings.licensesColCreator}</th>
-                        <th scope="col">{strings.licensesColLicense}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
+              <div
+                id={`info-panel-${infoTab}`}
+                role="tabpanel"
+                aria-labelledby={`info-tab-${infoTab}`}
+              >
+                <table className="licenses-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{strings.licensesColName}</th>
+                      <th scope="col">{strings.licensesColCreator}</th>
+                      <th scope="col">{strings.licensesColLicense}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(infoTab === "models"
+                      ? MODEL_CREDITS
+                      : LIBRARY_CREDITS
+                    ).map((item) => (
+                      <tr key={item.name}>
                         <td>
-                          <a
-                            href="https://huggingface.co/onnx-community/whisper-large-v3-turbo"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Whisper large-v3-turbo
-                          </a>
+                          {item.href ? (
+                            <a
+                              href={item.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {item.name}
+                            </a>
+                          ) : (
+                            item.name
+                          )}
                         </td>
-                        <td>OpenAI</td>
-                        <td>MIT / Apache-2.0</td>
+                        <td>{item.creator}</td>
+                        <td>{item.license}</td>
                       </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://developer.chrome.com/docs/ai/translator-api"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Chrome Translator API
-                          </a>
-                        </td>
-                        <td>Google</td>
-                        <td>Chrome Built-in AI</td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            HY-MT1.5-1.8B
-                          </a>
-                        </td>
-                        <td>Tencent</td>
-                        <td>Hunyuan Community</td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Qwen3-4B-Instruct
-                          </a>
-                        </td>
-                        <td>Alibaba</td>
-                        <td>Apache-2.0</td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            TranslateGemma 3 4B / 12B
-                          </a>
-                        </td>
-                        <td>Google</td>
-                        <td>Gemma Terms of Use</td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Gemma 4 26B-A4B
-                          </a>
-                        </td>
-                        <td>Google</td>
-                        <td>Apache-2.0</td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/unsloth/Qwen3.5-9B-GGUF"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Qwen 3.5 9B
-                          </a>
-                        </td>
-                        <td>Alibaba</td>
-                        <td>Apache-2.0</td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct-GGUF"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            EXAONE 3.5 7.8B
-                          </a>
-                        </td>
-                        <td>LG AI Research</td>
-                        <td>EXAONE 1.1 - NC</td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/mradermacher/kanana-1.5-8b-instruct-2505-i1-GGUF"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Kanana 1.5 8B
-                          </a>
-                        </td>
-                        <td>Kakao</td>
-                        <td>Apache-2.0</td>
-                      </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/onnx-community/silero-vad"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Silero VAD
-                          </a>
-                        </td>
-                        <td>Silero</td>
-                        <td>MIT</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div
-                  id="info-panel-libraries"
-                  role="tabpanel"
-                  aria-labelledby="info-tab-libraries"
-                >
-                  <table className="licenses-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">{strings.licensesColName}</th>
-                        <th scope="col">{strings.licensesColCreator}</th>
-                        <th scope="col">{strings.licensesColLicense}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td>React &amp; React DOM</td>
-                        <td>Meta</td>
-                        <td>MIT</td>
-                      </tr>
-                      <tr>
-                        <td>Transformers.js</td>
-                        <td>Hugging Face</td>
-                        <td>Apache-2.0</td>
-                      </tr>
-                      <tr>
-                        <td>ONNX Runtime Web</td>
-                        <td>Microsoft</td>
-                        <td>MIT</td>
-                      </tr>
-                      <tr>
-                        <td>uqr</td>
-                        <td>Anthony Fu</td>
-                        <td>MIT</td>
-                      </tr>
-                      <tr>
-                        <td>Wrangler</td>
-                        <td>Cloudflare</td>
-                        <td>MIT / Apache-2.0</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>

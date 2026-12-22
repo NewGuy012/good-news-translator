@@ -297,7 +297,7 @@ export class TtsPlayer {
     }
   }
 
-  unlockAudio(): void {
+  private unlockAudio(): void {
     configureAudioSession();
     if (!("speechSynthesis" in window)) return;
     const synth = window.speechSynthesis;

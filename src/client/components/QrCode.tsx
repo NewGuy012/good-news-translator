@@ -9,7 +9,7 @@ interface QrCodeProps {
   label?: string;
 }
 
-export function QrCode({ value, size = 220, label }: QrCodeProps) {
+function QrCode({ value, size = 220, label }: QrCodeProps) {
   const { viewSize, path } = useMemo(() => {
     const matrix = encode(value, { ecc: "M" });
     const q = 2;
@@ -78,14 +78,16 @@ export function ShareQrModal({
 }: ShareQrModalProps) {
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, []);
 
   useEffect(() => {
     return () => {

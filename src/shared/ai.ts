@@ -397,6 +397,17 @@ function formatGlossaryLines(entries: readonly GlossaryEntry[]): string {
     .join("\n");
 }
 
+function formatRecentContext(
+  context: readonly TranslationContextItem[] | undefined,
+  separator: string,
+): string {
+  return (context ?? [])
+    .filter((item) => item.sourceText.trim() && item.translatedText.trim())
+    .slice(-MAX_CONTEXT_SEGMENTS)
+    .map((item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`)
+    .join(separator);
+}
+
 export function buildSermonTranslationMessages(params: {
   text: string;
   srcLang: Lang;
@@ -433,9 +444,7 @@ export function buildSermonTranslationMessages(params: {
     );
   }
 
-  const recent = (params.context ?? [])
-    .filter((item) => item.sourceText.trim() && item.translatedText.trim())
-    .slice(-MAX_CONTEXT_SEGMENTS);
+  const history = formatRecentContext(params.context, "\n");
   const sourceText = params.text.trim();
   const matchedTerms = selectMatchedGlossaryTerms({
     sourceText,
@@ -445,12 +454,7 @@ export function buildSermonTranslationMessages(params: {
   });
 
   const userParts: string[] = [];
-  if (recent.length > 0) {
-    const history = recent
-      .map(
-        (item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`,
-      )
-      .join("\n");
+  if (history) {
     userParts.push(`Context (do not re-translate):\n${history}`);
   }
   if (matchedTerms.length > 0) {
@@ -506,9 +510,7 @@ export function buildTranslateGemmaPrompt(params: {
     tgtLang: params.tgtLang,
     glossary: params.glossary,
   });
-  const recent = (params.context ?? [])
-    .filter((item) => item.sourceText.trim() && item.translatedText.trim())
-    .slice(-MAX_CONTEXT_SEGMENTS);
+  const history = formatRecentContext(params.context, " | ");
 
   const guidance = [
     `You are a professional ${srcName} (${params.srcLang}) to ${tgtName} (${params.tgtLang}) translator. Convey the exact meaning in a reverent church sermon tone. Translate ONLY the words given: never add unstated Scripture lines, citation tags, or [Name] brackets. Preserve Korean surnames (이=Lee, 박=Park, 김=Kim) and fix obvious speech typos (보열=precious blood, 회계=repent).`,
@@ -516,12 +518,7 @@ export function buildTranslateGemmaPrompt(params: {
   if (topic) {
     guidance.push(`Topic (background only): ${topic}.`);
   }
-  if (recent.length > 0) {
-    const history = recent
-      .map(
-        (item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`,
-      )
-      .join(" | ");
+  if (history) {
     guidance.push(`Context: ${history}.`);
   }
   if (matchedTerms.length > 0) {
@@ -801,17 +798,7 @@ const KO_INCOMPLETE_EXACT = new Set([
   "만일",
   "비록",
   "여러분",
-  "그런데요",
-  "그래서요",
-  "왜냐하면요",
-  "하는",
-  "되는",
-  "있는",
-  "없는",
-  "받은",
-  "주신",
-  "오신",
-  "계신",
+  ...KO_DISCOURSE_OPENERS_WITH_YO,
   "할",
   "될",
   "갈",

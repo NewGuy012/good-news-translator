@@ -139,7 +139,7 @@ interface TranscriptExportMenuProps {
   clearDisabled?: boolean;
 }
 
-export function TranscriptExportMenu({
+function TranscriptExportMenu({
   roomId,
   segments,
   strings,
