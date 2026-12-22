@@ -16,6 +16,16 @@ interface ChatMessage {
   content: string;
 }
 
+interface StructuredTranslateMessage {
+  role: "user";
+  content: Array<{
+    type: "text";
+    source_lang_code: Lang;
+    target_lang_code: Lang;
+    text: string;
+  }>;
+}
+
 export const MAX_STT_PROMPT_LENGTH = 400;
 
 export function validateLocalBaseUrl(rawUrl: string): string | null {
@@ -51,12 +61,16 @@ export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
   readonly [ko: string, en: string]
 > = [
   ["하나님", "God"],
+  ["하나님 아버지", "God the Father"],
   ["여호와", "the LORD"],
   ["주님", "Lord"],
+  ["예수님", "Jesus"],
   ["예수 그리스도", "Jesus Christ"],
+  ["주 예수 그리스도", "the Lord Jesus Christ"],
   ["성부", "God the Father"],
   ["성자", "God the Son"],
   ["성령", "Holy Spirit"],
+  ["성령님", "Holy Spirit"],
   ["삼위일체", "Trinity"],
   ["독생자", "one and only Son"],
   ["은혜", "grace"],
@@ -69,26 +83,49 @@ export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
   ["승천", "ascension"],
   ["재림", "second coming"],
   ["회개", "repentance"],
+  ["거듭남", "being born again"],
   ["죄사함", "forgiveness of sins"],
   ["칭의", "justification"],
   ["성화", "sanctification"],
   ["구속", "redemption"],
   ["언약", "covenant"],
+  ["심판", "judgment"],
   ["멸망", "perish"],
   ["천국", "Kingdom of Heaven"],
   ["하나님 나라", "Kingdom of God"],
   ["말씀", "the Word"],
+  ["본문", "Scripture passage"],
   ["성경", "Scripture"],
+  ["구약", "Old Testament"],
+  ["신약", "New Testament"],
+  ["복음서", "the Gospels"],
+  ["율법", "the Law"],
+  ["시편 기자", "the Psalmist"],
   ["믿음", "faith"],
   ["소망", "hope"],
   ["사랑", "love"],
   ["순종", "obedience"],
+  ["헌신", "devotion"],
+  ["순교", "martyrdom"],
   ["겸손", "humility"],
   ["평강", "peace"],
   ["축복", "blessing"],
+  ["시험", "trial"],
+  ["연단", "refining"],
+  ["우상", "idol"],
   ["기도", "prayer"],
   ["중보기도", "intercessory prayer"],
+  ["기도 제목", "prayer request"],
+  ["기도하시겠습니다", "Let us pray"],
   ["예배", "worship"],
+  ["주일 예배", "Sunday worship service"],
+  ["새벽 기도", "early morning prayer"],
+  ["수요 예배", "Wednesday service"],
+  ["금요 기도회", "Friday prayer meeting"],
+  ["설교", "sermon"],
+  ["강단", "pulpit"],
+  ["교제", "fellowship"],
+  ["구역", "small group"],
   ["찬양", "praise"],
   ["경배", "adoration"],
   ["교회", "church"],
@@ -102,6 +139,12 @@ export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
   ["간증", "testimony"],
   ["사명", "calling"],
   ["제자", "disciple"],
+  ["사도", "apostle"],
+  ["선지자", "prophet"],
+  ["바리새인", "Pharisee"],
+  ["천사", "angel"],
+  ["사탄", "Satan"],
+  ["마귀", "the devil"],
   ["선교", "mission"],
   ["전도", "evangelism"],
   ["목자", "shepherd"],
@@ -109,11 +152,15 @@ export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
   ["가나안", "Canaan"],
   ["할렐루야", "Hallelujah"],
   ["아멘", "Amen"],
+  ["담임목사님", "Senior Pastor"],
+  ["부목사님", "Associate Pastor"],
   ["목사님", "Pastor"],
   ["장로님", "Elder"],
   ["권사님", "Deaconess"],
+  ["안수집사님", "Ordained Deacon"],
   ["집사님", "Deacon"],
   ["전도사님", "Evangelist"],
+  ["성도 여러분", "brothers and sisters"],
   ["성도님", "believer"],
 ];
 
@@ -209,9 +256,28 @@ function isAsciiWordChar(ch: string): boolean {
   );
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildFlexibleKoPattern(termLower: string): RegExp {
+  const parts = termLower.split(/\s+/).filter(Boolean).map(escapeRegex);
+  return new RegExp(parts.join("\\s*"), "g");
+}
+
 function matchesTerm(haystackLower: string, term: string, lang: Lang): boolean {
   const needle = term.toLowerCase();
   if (!needle) return false;
+  if (lang === "ko") {
+    if (haystackLower.includes(needle)) return true;
+    // Match multi-word Korean glossary entries even when Whisper omits internal spaces (e.g. "하나님나라").
+    if (/\s/.test(needle)) {
+      return haystackLower
+        .replace(/\s+/g, "")
+        .includes(needle.replace(/\s+/g, ""));
+    }
+    return false;
+  }
   if (lang !== "en") return haystackLower.includes(needle);
   let start = 0;
   while (start <= haystackLower.length - needle.length) {
@@ -321,6 +387,19 @@ export function buildSermonTranslationMessages(params: {
     "Maintain continuity across prayers, Scripture exposition, pronouns, and extended metaphors using any recent context below.",
     "Never converse, greet back, answer questions, or add commentary. Output ONLY the translation text with no explanations, quotation marks, labels, or preamble.",
   ];
+  if (params.srcLang === "ko" && params.tgtLang === "en") {
+    rules.push(
+      "Recover omitted Korean subjects (God, Jesus, the Lord, we, you) using Korean honorific markers (-시-, 께서) and recent context without inventing ideas.",
+      "Render Korean church idioms and Scripture quotations in natural, reverent English (NIV/ESV cadence).",
+      "Silently correct obvious phonetic speech-recognition typos from context (e.g., 보열 -> precious blood, 회계 -> repentance).",
+      "Style examples:\n오늘 주일 예배에 오신 성도 여러분을 주님의 이름으로 축복합니다. => May the Lord bless you, brothers and sisters, as you join us for Sunday worship today.\n우리의 연약함을 아시고 친히 붙들어 주십니다. => He knows our weaknesses and personally upholds us.",
+    );
+  } else if (params.srcLang === "en" && params.tgtLang === "ko") {
+    rules.push(
+      "Use reverent, natural Korean pastoral speech (하십시오체 for sermons, prayerful endings for prayers) and standard Korean Bible book names (개역개정 conventions).",
+      "Style examples:\nMay the grace and peace of our Lord Jesus Christ be with you. => 우리 주 예수 그리스도의 은혜와 평강이 여러분과 함께하시기를 축복합니다.\nHe knows our weaknesses and upholds us. => 주님께서는 우리의 연약함을 아시고 친히 붙들어 주십니다.",
+    );
+  }
 
   // Keep system prompt static across turns (rules + topic) for LLM KV-cache reuse,
   // and pass only current-line matched glossary terms in the user turn so 4B attention stays sharp.
@@ -366,7 +445,27 @@ export function buildSermonTranslationMessages(params: {
 }
 
 const MAX_COMPACT_TERMS = 16;
-const MAX_TRANSLATEGEMMA_CONTEXT = 4;
+const MAX_TRANSLATEGEMMA_CONTEXT = 3;
+
+export function buildTranslateGemmaStructuredMessages(
+  text: string,
+  srcLang: Lang,
+  tgtLang: Lang,
+): StructuredTranslateMessage[] {
+  return [
+    {
+      role: "user",
+      content: [
+        {
+          type: "text",
+          source_lang_code: srcLang,
+          target_lang_code: tgtLang,
+          text: text.trim(),
+        },
+      ],
+    },
+  ];
+}
 
 export function buildTranslateGemmaPrompt(params: {
   text: string;
@@ -390,15 +489,15 @@ export function buildTranslateGemmaPrompt(params: {
     .filter((item) => item.sourceText.trim() && item.translatedText.trim())
     .slice(-MAX_TRANSLATEGEMMA_CONTEXT);
 
-  const blocks = [
-    `You are a professional ${srcName} (${params.srcLang}) to ${tgtName} (${params.tgtLang}) church sermon translator. Your goal is to accurately convey the reverent, natural pastoral tone, honorifics, and theological meaning of the original ${srcName} sermon while adhering to natural ${tgtName} grammar, biblical terminology, and standard Scripture references (e.g., Ephesians 2:8 / 에베소서 2장 8절). Recover omitted ${srcName} subjects or obvious phonetic speech-recognition errors from context when needed without inventing ideas. Produce only the ${tgtName} translation, without any additional explanations, quotation marks, or commentary.`,
+  const guidance = [
+    `You are a professional ${srcName} (${params.srcLang}) to ${tgtName} (${params.tgtLang}) translator. Your goal is to accurately convey the meaning and nuances of the original ${srcName} text while adhering to ${tgtName} grammar, vocabulary, and cultural sensitivities. Maintain a reverent, natural church sermon tone, accurate biblical terminology, and standard Scripture references (e.g., Ephesians 2:8 / 에베소서 2장 8절).`,
   ];
   if (topic) {
-    blocks.push(`Sermon topic / Scripture: ${topic}`);
+    guidance.push(`Topic: ${topic}.`);
   }
   if (matchedTerms.length > 0) {
-    blocks.push(
-      `Preferred glossary terms (use these exact renderings):\n${formatGlossaryLines(matchedTerms)}`,
+    guidance.push(
+      `Glossary: ${matchedTerms.map((entry) => `${entry.source}=${entry.target}`).join("; ")}.`,
     );
   }
   if (recent.length > 0) {
@@ -406,16 +505,14 @@ export function buildTranslateGemmaPrompt(params: {
       .map(
         (item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`,
       )
-      .join("\n");
-    blocks.push(
-      `Recent sermon context for continuity (do not re-translate):\n${history}`,
-    );
+      .join(" | ");
+    guidance.push(`Prior context (do not translate): ${history}.`);
   }
-  // TranslateGemma expects a double blank line right before the source text.
-  blocks.push(
-    `Please translate the following ${srcName} text into ${tgtName}:\n\n\n${sourceText}`,
+  // Keep Google's exact TranslateGemma closing instruction and double blank line before source text.
+  guidance.push(
+    `Produce only the ${tgtName} translation, without any additional explanations or commentary. Please translate the following ${srcName} text into ${tgtName}:\n\n\n${sourceText}`,
   );
-  return blocks.join("\n\n");
+  return guidance.join(" ");
 }
 
 function consumeTerm(
@@ -423,6 +520,11 @@ function consumeTerm(
   termLower: string,
   lang: Lang,
 ): string {
+  if (lang === "ko") {
+    return /\s/.test(termLower)
+      ? haystackLower.replace(buildFlexibleKoPattern(termLower), " ")
+      : haystackLower.replaceAll(termLower, " ");
+  }
   if (lang !== "en") return haystackLower.replaceAll(termLower, " ");
   let out = "";
   let cursor = 0;
@@ -529,47 +631,22 @@ export function buildHyMtPrompt(params: {
   return sections.join("\n\n");
 }
 
-export function buildCompactSermonMessages(params: {
-  text: string;
-  srcLang: Lang;
-  tgtLang: Lang;
-  glossary?: string;
-}): ChatMessage[] {
-  const srcName = SUPPORTED_LANGUAGES[params.srcLang].name;
-  const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
-  const sourceText = params.text.trim();
-  const selected = selectMatchedGlossaryTerms({
-    sourceText,
-    srcLang: params.srcLang,
-    tgtLang: params.tgtLang,
-    glossary: params.glossary,
-  });
-
-  // Keep 1.2B stateless with explicit user framing so greetings aren't answered as chat
-  // and topic/prior lines aren't hallucinated or merged into the current translation.
-  const sysLines = [
-    `You are a ${srcName}-to-${tgtName} sermon translator. Translate the user's ${srcName} text into natural, reverent ${tgtName}. Output ONLY the ${tgtName} translation. Never converse, greet back, answer questions, or add extra sentences.`,
-  ];
-  if (selected.length > 0) {
-    sysLines.push(
-      `Glossary: ${selected.map((entry) => `${entry.source} = ${entry.target}`).join("; ")}`,
-    );
-  }
-
-  return [
-    { role: "system", content: sysLines.join("\n") },
-    { role: "user", content: `Translate to ${tgtName}:\n${sourceText}` },
-  ];
-}
-
 const THINK_BLOCK_PATTERN = /<think>[\s\S]*?<\/think>/gi;
 const UNCLOSED_THINK_PATTERN = /<think>[\s\S]*$/i;
+const GEMMA_CHANNEL_PATTERN = /<\|channel>thought[\s\S]*?<channel\|>/gi;
+const UNCLOSED_GEMMA_CHANNEL_PATTERN = /<\|channel>thought[\s\S]*$/i;
+const LEADING_META_LABEL_PATTERN =
+  /^(?:translation|english|korean|output|translated text)\s*:\s+/i;
 
 export function stripThinkingTags(text: string): string {
-  const cleaned = text
+  let cleaned = text
     .replace(THINK_BLOCK_PATTERN, "")
     .replace(UNCLOSED_THINK_PATTERN, "")
+    .replace(GEMMA_CHANNEL_PATTERN, "")
+    .replace(UNCLOSED_GEMMA_CHANNEL_PATTERN, "")
     .trim();
+  const withoutLabel = cleaned.replace(LEADING_META_LABEL_PATTERN, "").trim();
+  if (withoutLabel) cleaned = withoutLabel;
   if (cleaned.length >= 2) {
     const first = cleaned[0];
     const last = cleaned[cleaned.length - 1];
@@ -585,6 +662,321 @@ export function stripThinkingTags(text: string): string {
     }
   }
   return cleaned;
+}
+
+const HANGUL_PATTERN = /[가-힣]/;
+const KO_TRAILING_NOISE_PATTERN = /[\s.·。"'”’)\]]+$/u;
+const KO_DISCOURSE_OPENERS_WITH_YO = new Set([
+  "그런데요",
+  "그래서요",
+  "왜냐하면요",
+]);
+const KO_FINAL_ENDINGS = [
+  "습니다",
+  "습니까",
+  "십시오",
+  "합시다",
+  "읍시다",
+  "옵소서",
+  "소서",
+  "시오",
+  "해요",
+  "예요",
+  "이에요",
+  "네요",
+  "군요",
+  "래요",
+  "대요",
+  "지요",
+  "까요",
+  "나요",
+  "가요",
+  "세요",
+  "셔요",
+  "어요",
+  "아요",
+  "여요",
+  "워요",
+  "와요",
+  "봐요",
+  "줘요",
+  "돼요",
+  "거예요",
+  "거든요",
+  "잖아요",
+  "말이에요",
+  "인데요",
+  "는데요",
+  "죠",
+  "한다",
+  "된다",
+  "있다",
+  "없다",
+  "이다",
+  "아니다",
+  "했다",
+  "였다",
+  "었다",
+  "았다",
+  "겠다",
+  "셨다",
+  "렸다",
+  "졌다",
+  "났다",
+  "왔다",
+  "갔다",
+  "봤다",
+  "줬다",
+  "는다",
+  "하리라",
+  "되리라",
+  "으리라",
+  "리라",
+  "노라",
+  "도다",
+  "로다",
+  "지어다",
+  "이니라",
+  "느니라",
+  "더라",
+  "이라",
+  "느냐",
+  "는가",
+  "인가",
+  "을까",
+  "거라",
+  "아라",
+  "어라",
+  "하라",
+  "말라",
+  "되라",
+  "보라",
+  "오라",
+  "가라",
+  "주라",
+  "아멘",
+  "할렐루야",
+  "감사합니다",
+  "안녕하세요",
+  "반갑습니다",
+  "축복합니다",
+  "사랑합니다",
+  "평안하세요",
+  "샬롬",
+];
+const KO_INCOMPLETE_EXACT = new Set([
+  "그리고",
+  "그러나",
+  "하지만",
+  "그런데",
+  "그래서",
+  "왜냐하면",
+  "그러므로",
+  "또한",
+  "만약",
+  "만일",
+  "비록",
+  "여러분",
+  "그런데요",
+  "그래서요",
+  "왜냐하면요",
+  "하는",
+  "되는",
+  "있는",
+  "없는",
+  "받은",
+  "주신",
+  "오신",
+  "계신",
+  "할",
+  "될",
+  "갈",
+  "올",
+  "볼",
+  "줄",
+]);
+const KO_INCOMPLETE_PARTICLES = [
+  "에게서",
+  "께서",
+  "에서",
+  "에게",
+  "으로",
+  "까지",
+  "부터",
+  "처럼",
+  "같이",
+  "보다",
+  "밖에",
+  "조차",
+  "마저",
+  "하고",
+  "은",
+  "는",
+  "을",
+  "를",
+  "의",
+  "에",
+  "께",
+  "로",
+  "와",
+  "과",
+  "이",
+  "가",
+];
+const KO_INCOMPLETE_CONNECTIVES = [
+  "위해서",
+  "통해서",
+  "대해서",
+  "때문에",
+  "아니라",
+  "안에서",
+  "속에서",
+  "앞에서",
+  "따라서",
+  "면서",
+  "지만",
+  "는데",
+  "은데",
+  "으면",
+  "다면",
+  "라면",
+  "아서",
+  "어서",
+  "해서",
+  "여서",
+  "셔서",
+  "으니",
+  "시니",
+  "니까",
+  "므로",
+  "도록",
+  "려고",
+  "위해",
+  "때에",
+  "중에",
+  "통해",
+  "향해",
+  "대해",
+  "따라",
+  "않고",
+  "말고",
+  "없이",
+  "하사",
+  "고",
+  "며",
+  "면",
+];
+const KO_INCOMPLETE_MODIFIER_SUFFIXES = [
+  "하는",
+  "되는",
+  "있는",
+  "없는",
+  "받은",
+  "주신",
+  "오신",
+  "계신",
+  "믿는",
+  "드리는",
+  "구하는",
+  "찾는",
+  "할",
+  "될",
+  "갈",
+  "올",
+  "볼",
+  "줄",
+];
+const KO_COMPLETE_EXCEPTIONS = new Set([
+  "십자가",
+  "아가",
+  "성가",
+  "찬송가",
+  "찬가",
+  "정의",
+  "어린이",
+  "사과",
+  "결과",
+  "효과",
+  "광고",
+  "경고",
+  "수고",
+  "장면",
+  "내면",
+  "설교",
+  "선교",
+  "순교",
+  "종교",
+]);
+const EN_INCOMPLETE_TAIL = new Set([
+  "and",
+  "but",
+  "or",
+  "that",
+  "which",
+  "who",
+  "because",
+  "when",
+  "if",
+  "to",
+  "of",
+  "in",
+  "for",
+  "with",
+  "the",
+  "a",
+  "an",
+]);
+
+function isDeferentialKoEnding(token: string): boolean {
+  for (const suffix of ["니다", "니까", "시다"]) {
+    if (token.endsWith(suffix) && token.length > suffix.length) {
+      const code = token.charCodeAt(token.length - suffix.length - 1);
+      // Hangul final consonant ㅂ (jongseong index 17) marks deferential verb stems (합니다, 믿습니다, 입니까, 갑시다).
+      if (code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 === 17) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function isIncompleteClause(text: string, lang: Lang): boolean {
+  const raw = text.trim();
+  if (!raw) return false;
+  if (/[,…—-]$|\.\.\.$/.test(raw)) return true;
+
+  if (lang === "en") {
+    if (/[.?!]$/.test(raw)) return false;
+    const last = normalizeToken(raw.split(/\s+/).at(-1) ?? "");
+    return EN_INCOMPLETE_TAIL.has(last);
+  }
+
+  if (/[?!]["'”’)\]]*$/.test(raw)) return false;
+  const cleaned = raw.replace(KO_TRAILING_NOISE_PATTERN, "");
+  if (!cleaned) return false;
+  const lastToken = normalizeToken(cleaned.split(/\s+/).at(-1) ?? "");
+  if (!lastToken || !HANGUL_PATTERN.test(lastToken)) return false;
+  if (KO_COMPLETE_EXCEPTIONS.has(lastToken)) return false;
+  if (
+    !KO_DISCOURSE_OPENERS_WITH_YO.has(lastToken) &&
+    (isDeferentialKoEnding(lastToken) ||
+      KO_FINAL_ENDINGS.some((ending) => lastToken.endsWith(ending)))
+  ) {
+    return false;
+  }
+  if (KO_INCOMPLETE_EXACT.has(lastToken)) return true;
+  if (lastToken.length >= 2) {
+    if (
+      KO_INCOMPLETE_PARTICLES.some((suffix) => lastToken.endsWith(suffix)) ||
+      KO_INCOMPLETE_CONNECTIVES.some((suffix) => lastToken.endsWith(suffix)) ||
+      KO_INCOMPLETE_MODIFIER_SUFFIXES.some((suffix) =>
+        lastToken.endsWith(suffix),
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function buildSermonSttPrompt(
@@ -776,6 +1168,26 @@ export function trimBoundaryOverlap(
     }
     if (matches) {
       return nextTokens.slice(overlap).join(" ").trim();
+    }
+  }
+  if (HANGUL_PATTERN.test(prevSource) && HANGUL_PATTERN.test(nextSource)) {
+    const prevCompact = prevSource.replace(/\s+/g, "").toLowerCase();
+    const nextTrimmed = nextSource.trim();
+    let nextCompact = "";
+    const nextOrigEndIdx: number[] = [];
+    for (let i = 0; i < nextTrimmed.length; i++) {
+      const ch = nextTrimmed[i];
+      if (!/\s/.test(ch)) {
+        nextCompact += ch.toLowerCase();
+        nextOrigEndIdx.push(i + 1);
+      }
+    }
+    const maxChars = Math.min(18, prevCompact.length, nextCompact.length - 1);
+    for (let len = maxChars; len >= 4; len--) {
+      if (prevCompact.endsWith(nextCompact.slice(0, len))) {
+        const sliced = nextTrimmed.slice(nextOrigEndIdx[len - 1]).trim();
+        if (sliced) return sliced;
+      }
     }
   }
   return nextSource.trim();
