@@ -3,7 +3,9 @@ import {
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
   buildTranslateGemmaPrompt,
+  buildTranslateGemmaStructuredMessages,
   cleanTranscriptText,
+  isIncompleteClause,
   stripThinkingTags,
   trimBoundaryOverlap,
   validateLocalBaseUrl,
@@ -25,7 +27,37 @@ import { translateWithChrome } from "./chrome-translator.ts";
 
 export type AiMode = "browser" | "local";
 export type BrowserPreset = "light" | "moderate" | "heavy" | "intensive";
-export type LocalLlmPreset = "qwen3-4b" | "translategemma-4b";
+export type LocalLlmPreset =
+  | "translategemma-12b"
+  | "gemma4-26b-a4b"
+  | "qwen35-9b"
+  | "exaone35-7.8b"
+  | "kanana15-8b"
+  | "qwen3-4b"
+  | "translategemma-4b";
+
+export const LOCAL_LLM_PRESETS: Record<
+  LocalLlmPreset,
+  { label: string; isTranslateGemma?: boolean }
+> = {
+  "translategemma-12b": {
+    label: "TranslateGemma 3 12B",
+    isTranslateGemma: true,
+  },
+  "gemma4-26b-a4b": { label: "Gemma 4 26B-A4B" },
+  "qwen35-9b": { label: "Qwen 3.5 9B" },
+  "exaone35-7.8b": { label: "EXAONE 3.5 7.8B" },
+  "kanana15-8b": { label: "Kanana 1.5 8B" },
+  "qwen3-4b": { label: "Qwen3-4B" },
+  "translategemma-4b": {
+    label: "TranslateGemma 3 4B",
+    isTranslateGemma: true,
+  },
+};
+
+export const LOCAL_LLM_PRESET_IDS = Object.keys(
+  LOCAL_LLM_PRESETS,
+) as LocalLlmPreset[];
 
 export interface HostAiSettings {
   mode: AiMode;
@@ -51,7 +83,11 @@ const MAX_PENDING_STT = 4;
 const MAX_PENDING_TRANSLATE = 4;
 const LOCAL_STT_TIMEOUT_MS = 20_000;
 const LOCAL_INTERIM_TIMEOUT_MS = 6_000;
-const LOCAL_TRANSLATE_TIMEOUT_MS = 15_000;
+const LOCAL_TRANSLATE_TIMEOUT_MS = 20_000;
+// Keep hold tight (on top of VAD's ~0.9 s silence hang) so captions stay responsive while stitching mid-clause Korean pauses.
+const DEFAULT_CLAUSE_FLUSH_TIMEOUT_MS = 1_800;
+const DEFAULT_MAX_BUFFERED_CHUNKS = 2;
+const DEFAULT_MAX_BUFFERED_CHARS = 160;
 
 export const BROWSER_PRESETS: Record<
   BrowserPreset,
@@ -68,18 +104,18 @@ export const BROWSER_PRESETS: Record<
   },
   moderate: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
-    translatorEngine: "lfm2",
-    translatorLabel: "LFM2.5-1.2B",
-  },
-  heavy: {
-    whisperModel: "onnx-community/whisper-large-v3-turbo",
     translatorEngine: "hymt",
     translatorLabel: "HY-MT1.5",
   },
-  intensive: {
-    whisperModel: "onnx-community/whisper-large-v3-ONNX",
+  heavy: {
+    whisperModel: "onnx-community/whisper-large-v3-turbo",
     translatorEngine: "qwen3",
     translatorLabel: "Qwen3-4B",
+  },
+  intensive: {
+    whisperModel: "onnx-community/whisper-large-v3-turbo",
+    translatorEngine: "translategemma",
+    translatorLabel: "TranslateGemma 3 4B",
   },
 };
 
@@ -91,7 +127,7 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   glossary: "",
   localSttUrl: "http://localhost:8081/v1",
   localSttModel: "whisper-large-v3",
-  localLlmPreset: "qwen3-4b",
+  localLlmPreset: "translategemma-12b",
   localTranslateUrl: "http://localhost:8080/v1",
   localTranslateModel: "",
 };
@@ -137,9 +173,10 @@ export function loadHostAiSettings(): HostAiSettings {
         128,
       ),
       localLlmPreset:
-        parsed.localLlmPreset === "translategemma-4b"
-          ? "translategemma-4b"
-          : "qwen3-4b",
+        typeof parsed.localLlmPreset === "string" &&
+        Object.hasOwn(LOCAL_LLM_PRESETS, parsed.localLlmPreset)
+          ? (parsed.localLlmPreset as LocalLlmPreset)
+          : DEFAULT_HOST_AI_SETTINGS.localLlmPreset,
       localTranslateUrl: readString(
         parsed.localTranslateUrl,
         DEFAULT_HOST_AI_SETTINGS.localTranslateUrl,
@@ -161,10 +198,6 @@ export function saveHostAiSettings(settings: HostAiSettings): void {
   } catch {
     // Ignore storage write errors.
   }
-}
-
-export function shouldEnableInterim(settings: HostAiSettings): boolean {
-  return settings.mode === "local" || settings.browserPreset !== "intensive";
 }
 
 export interface LocalEndpointProbe {
@@ -308,27 +341,19 @@ async function translateLocal(params: {
     );
   }
   const model = params.settings.localTranslateModel.trim();
+  const presetMeta = LOCAL_LLM_PRESETS[params.settings.localLlmPreset];
   const useTranslateGemma =
-    params.settings.localLlmPreset === "translategemma-4b" ||
-    /translategemma/i.test(model);
+    Boolean(presetMeta.isTranslateGemma) || /translategemma/i.test(model);
 
   let res: Response;
   if (useTranslateGemma) {
     const strictPayload = {
       ...(model ? { model } : {}),
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              source_lang_code: params.srcLang,
-              target_lang_code: params.tgtLang,
-              text: params.text.trim(),
-            },
-          ],
-        },
-      ],
+      messages: buildTranslateGemmaStructuredMessages(
+        params.text,
+        params.srcLang,
+        params.tgtLang,
+      ),
       temperature: 0.1,
       max_tokens: 512,
     };
@@ -372,7 +397,8 @@ async function translateLocal(params: {
     res = await postChatCompletion(baseUrl, {
       ...(model ? { model } : {}),
       messages,
-      temperature: 0.1,
+      temperature: 0.15,
+      top_p: 0.9,
       max_tokens: 512,
       chat_template_kwargs: { enable_thinking: false },
     });
@@ -385,7 +411,7 @@ async function translateLocal(params: {
   const content = data.choices?.[0]?.message?.content;
   return {
     text: typeof content === "string" ? stripThinkingTags(content) : "",
-    backendLabel: useTranslateGemma ? "TranslateGemma 3 4B" : "Local LLM",
+    backendLabel: presetMeta.label,
   };
 }
 
@@ -400,6 +426,11 @@ interface PipelineSegmentResult {
 
 interface PipelineCallbacks {
   getSettings: () => HostAiSettings;
+  onClauseBuffered?: (info: {
+    srcLang: Lang;
+    tgtLang: Lang;
+    sourceText: string;
+  }) => void;
   onTranslating?: (info: {
     srcLang: Lang;
     tgtLang: Lang;
@@ -409,6 +440,19 @@ interface PipelineCallbacks {
   onPublish: (segment: PipelineSegmentResult) => void;
   onFallback: (event: FallbackEvent) => void;
   onError: (message: string) => void;
+}
+
+interface PendingClause {
+  text: string;
+  direction: Direction;
+  chunks: number;
+  isActive: () => boolean;
+}
+
+interface PipelineOptions {
+  clauseFlushTimeoutMs?: number;
+  maxBufferedChunks?: number;
+  maxBufferedChars?: number;
 }
 
 interface PendingJob {
@@ -461,17 +505,56 @@ export class HostSpeechPipeline {
   private lastSourceText = "";
   private lastSttDirection: Direction | null = null;
   private lastTranslateDirection: Direction | null = null;
+  private pendingClause: PendingClause | null = null;
+  private clauseTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly clauseFlushTimeoutMs: number;
+  private readonly maxBufferedChunks: number;
+  private readonly maxBufferedChars: number;
   private interimInFlight = false;
   private fallbackStages = new Set<"stt" | "translate" | "chrome">();
   private readonly callbacks: PipelineCallbacks;
 
-  constructor(callbacks: PipelineCallbacks) {
+  constructor(callbacks: PipelineCallbacks, options?: PipelineOptions) {
     this.callbacks = callbacks;
+    this.clauseFlushTimeoutMs =
+      options?.clauseFlushTimeoutMs ?? DEFAULT_CLAUSE_FLUSH_TIMEOUT_MS;
+    this.maxBufferedChunks =
+      options?.maxBufferedChunks ?? DEFAULT_MAX_BUFFERED_CHUNKS;
+    this.maxBufferedChars =
+      options?.maxBufferedChars ?? DEFAULT_MAX_BUFFERED_CHARS;
     this.sttQueue = new SerialQueue(MAX_PENDING_STT, callbacks.onError);
     this.translateQueue = new SerialQueue(
       MAX_PENDING_TRANSLATE,
       callbacks.onError,
     );
+  }
+
+  private clearClauseTimer(): void {
+    if (this.clauseTimer !== null) {
+      clearTimeout(this.clauseTimer);
+      this.clauseTimer = null;
+    }
+  }
+
+  flushPendingClause(): void {
+    this.clearClauseTimer();
+    const pending = this.pendingClause;
+    this.pendingClause = null;
+    if (!pending) return;
+    this.translateQueue.enqueue({
+      run: () =>
+        this.translateAndEmit(
+          pending.text,
+          pending.direction,
+          pending.isActive,
+        ).then(() => undefined),
+    });
+  }
+
+  private joinClauseText(prefix: string, next: string): string {
+    const trimmed = trimBoundaryOverlap(prefix, next);
+    if (!trimmed) return prefix;
+    return `${prefix} ${trimmed}`;
   }
 
   clearFallback(stage?: "stt" | "translate"): void {
@@ -486,6 +569,8 @@ export class HostSpeechPipeline {
   }
 
   resetContext(): void {
+    this.clearClauseTimer();
+    this.pendingClause = null;
     this.context = [];
     this.lastSourceText = "";
     this.lastSttDirection = null;
@@ -600,7 +685,7 @@ export class HostSpeechPipeline {
         }
       }
       const fallback = await translateClient.translate(
-        "lfm2",
+        "hymt",
         text,
         srcLang,
         tgtLang,
@@ -696,7 +781,7 @@ export class HostSpeechPipeline {
     onInterim: (text: string) => void,
   ): void {
     const settings = this.callbacks.getSettings();
-    if (!shouldEnableInterim(settings) || !isActive()) return;
+    if (!isActive()) return;
     const { srcLang } = resolveDirection(direction);
     const prompt = buildSermonSttPrompt(
       srcLang,
@@ -704,6 +789,15 @@ export class HostSpeechPipeline {
       this.lastSourceText,
       settings.sermonTopic,
     );
+    const emit = (rawText: string) => {
+      if (!rawText || !isActive()) return;
+      const pending =
+        this.pendingClause?.direction === direction
+          ? this.pendingClause.text
+          : "";
+      const display = pending ? this.joinClauseText(pending, rawText) : rawText;
+      onInterim(display);
+    };
 
     if (settings.mode === "local" && !this.fallbackStages.has("stt")) {
       if (this.interimInFlight) return;
@@ -715,9 +809,7 @@ export class HostSpeechPipeline {
         settings,
         timeoutMs: LOCAL_INTERIM_TIMEOUT_MS,
       })
-        .then((text) => {
-          if (text && isActive()) onInterim(text);
-        })
+        .then(emit)
         .catch(() => {
           // Ignore transient interim errors without latching fallback mid-utterance.
         })
@@ -730,9 +822,7 @@ export class HostSpeechPipeline {
     const { whisperModel } = BROWSER_PRESETS[settings.browserPreset];
     void sttClient
       .transcribeInterim(whisperModel, audio, direction, prompt)
-      .then(({ text }) => {
-        if (text && isActive()) onInterim(text);
-      })
+      .then(({ text }) => emit(text))
       .catch(() => {
         // Ignore transient interim errors without interrupting live speech.
       });
@@ -742,25 +832,65 @@ export class HostSpeechPipeline {
     audio: Float32Array,
     direction: Direction,
     isActive: () => boolean,
+    flushed = false,
   ): void {
     this.sttQueue.enqueue({
       run: async () => {
         if (!isActive()) return;
+        if (this.pendingClause && this.pendingClause.direction !== direction) {
+          this.flushPendingClause();
+        }
         if (this.lastSttDirection && this.lastSttDirection !== direction) {
           this.lastSourceText = "";
         }
         this.lastSttDirection = direction;
 
         const settings = this.callbacks.getSettings();
-        const { srcLang } = resolveDirection(direction);
+        const { srcLang, tgtLang } = resolveDirection(direction);
         const raw = await this.runStt(audio, direction, settings);
         if (!isActive()) return;
         const cleaned = cleanTranscriptText(raw, srcLang);
-        if (!cleaned) return;
-        const deduped = trimBoundaryOverlap(this.lastSourceText, cleaned);
-        if (!deduped) return;
+        if (!cleaned) {
+          if (flushed) this.flushPendingClause();
+          return;
+        }
+        const prevClause =
+          this.pendingClause?.direction === direction
+            ? this.pendingClause
+            : null;
+        const deduped = prevClause
+          ? this.joinClauseText(prevClause.text, cleaned)
+          : trimBoundaryOverlap(this.lastSourceText, cleaned);
+        if (!deduped) {
+          if (flushed) this.flushPendingClause();
+          return;
+        }
+        const chunks = (prevClause?.chunks ?? 0) + 1;
         this.lastSourceText = deduped;
 
+        // Hold incomplete Korean SOV clauses briefly so the verb arrives before translation.
+        const shouldHold =
+          !flushed &&
+          chunks < this.maxBufferedChunks &&
+          deduped.length < this.maxBufferedChars &&
+          isIncompleteClause(deduped, srcLang);
+        if (shouldHold) {
+          this.pendingClause = { text: deduped, direction, chunks, isActive };
+          this.clearClauseTimer();
+          this.clauseTimer = setTimeout(
+            () => this.flushPendingClause(),
+            this.clauseFlushTimeoutMs,
+          );
+          this.callbacks.onClauseBuffered?.({
+            srcLang,
+            tgtLang,
+            sourceText: deduped,
+          });
+          return;
+        }
+
+        this.clearClauseTimer();
+        this.pendingClause = null;
         this.translateQueue.enqueue({
           run: () =>
             this.translateAndEmit(deduped, direction, isActive).then(

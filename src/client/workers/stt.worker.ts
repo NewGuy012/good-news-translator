@@ -23,9 +23,7 @@ import {
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-export type WhisperModelId =
-  | "onnx-community/whisper-large-v3-turbo"
-  | "onnx-community/whisper-large-v3-ONNX";
+export type WhisperModelId = "onnx-community/whisper-large-v3-turbo";
 
 export type SttRequest =
   | { id: number; type: "capabilities" }
@@ -48,8 +46,6 @@ const WHISPER_MAX_AUDIO_SAMPLES = 16_000 * 30;
 const WHISPER_MAX_PROMPT_TOKENS = 160;
 const WHISPER_DEFAULT_MAX_TARGET = 448;
 const WHISPER_MAX_NEW_TOKENS = 224;
-const WHISPER_LARGE_V3_ID: WhisperModelId =
-  "onnx-community/whisper-large-v3-ONNX";
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -80,8 +76,7 @@ async function loadModel(
       "Browser STT requires WebGPU. Use a WebGPU-capable browser or switch to Local Server.",
     );
   }
-  const label =
-    modelId === WHISPER_LARGE_V3_ID ? "Whisper Large-v3" : "Whisper Turbo";
+  const label = "Whisper Turbo";
   const cached = await isHfModelCached(modelId);
   const pipe = await pipeline("automatic-speech-recognition", modelId, {
     device: "webgpu",

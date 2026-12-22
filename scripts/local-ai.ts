@@ -4,15 +4,47 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const LLM_PRESETS = {
+  "translategemma-12b": {
+    repo: "mradermacher/translategemma-12b-it-i1-GGUF:i1-Q4_K_M",
+    ctxSize: "2048",
+    chatTemplate: "gemma",
+    disableThinking: false,
+  },
+  "gemma4-26b-a4b": {
+    repo: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS",
+    ctxSize: "8192",
+    chatTemplate: null,
+    disableThinking: true,
+  },
+  "qwen35-9b": {
+    repo: "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
+    ctxSize: "8192",
+    chatTemplate: null,
+    disableThinking: true,
+  },
+  "exaone35-7.8b": {
+    repo: "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct-GGUF:Q4_K_M",
+    ctxSize: "8192",
+    chatTemplate: null,
+    disableThinking: false,
+  },
+  "kanana15-8b": {
+    repo: "mradermacher/kanana-1.5-8b-instruct-2505-i1-GGUF:i1-Q4_K_M",
+    ctxSize: "8192",
+    chatTemplate: null,
+    disableThinking: false,
+  },
   "qwen3-4b": {
     repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
     ctxSize: "8192",
     chatTemplate: null,
+    disableThinking: false,
   },
   "translategemma-4b": {
     repo: "mradermacher/translategemma-4b-it-GGUF:Q4_K_M",
     ctxSize: "2048",
     chatTemplate: "gemma",
+    disableThinking: false,
   },
 } as const;
 type LlmPreset = keyof typeof LLM_PRESETS;
@@ -22,7 +54,8 @@ const DEFAULT_WHISPER_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolv
 const DEFAULT_CORS_ORIGINS =
   "https://good-news-translator.juyoung-m-yoo.workers.dev,http://localhost:8787,http://127.0.0.1:8787";
 
-const rawPreset = process.env.LLM_PRESET?.trim().toLowerCase() || "qwen3-4b";
+const rawPreset =
+  process.env.LLM_PRESET?.trim().toLowerCase() || "translategemma-12b";
 if (!Object.hasOwn(LLM_PRESETS, rawPreset)) {
   console.error(
     `Unknown LLM_PRESET "${rawPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
@@ -93,8 +126,21 @@ const llamaArgs = [
   ...(selectedPreset.chatTemplate
     ? ["--chat-template", selectedPreset.chatTemplate]
     : ["--jinja"]),
+  ...(selectedPreset.disableThinking
+    ? ["--chat-template-kwargs", '{"enable_thinking":false}']
+    : []),
   "-c",
   selectedPreset.ctxSize,
+  "-np",
+  "1",
+  "-fa",
+  "on",
+  "--cache-reuse",
+  "256",
+  "--cache-type-k",
+  "q8_0",
+  "--cache-type-v",
+  "q8_0",
   "-ngl",
   "99",
   "--cors-origins",
