@@ -2,7 +2,7 @@
 
 Investigation notes on how local model selection changes if the AV booth upgrades from the current **Apple M5 Pro (24 GB, 307 GB/s)** benchmark baseline ([benchmark.md](./benchmark.md)) to a **Mac Studio**.
 
-> **Scope note:** These upgrades apply to **Local Server** mode ([architecture.md](./architecture.md)). **Browser (WebGPU)** mode keeps the same practical ceiling (`Heavy` / `Whisper Turbo` + `Qwen3-4B`) regardless of host RAM because of Chromium/WebGPU buffer and tab memory limits.
+> **Scope note:** Sections 1–4 apply to **Local Server** mode ([architecture.md](./architecture.md)). **Browser (WebGPU)** mode keeps the same hardware ceiling (`Heavy` / `Whisper Turbo` + `Qwen3-4B`) regardless of host RAM because of Chromium/WebGPU buffer and tab memory limits; see [Section 5](#5-future-browser-webgpu-upgrades-to-watch) for upcoming browser model upgrades that fit inside that budget.
 
 ## Hardware Envelope Comparison
 
@@ -84,7 +84,21 @@ bun run eval-stt --preset whisper-large-v3 --out /tmp/eval-stt-whisper-v3.json
 bun run eval-stt --compare /tmp/eval-stt-cohere2.json /tmp/eval-stt-whisper-v3.json
 ```
 
+## 5. Future Browser (WebGPU) Upgrades to Watch
+
+Browser mode is constrained by Chromium/WebGPU buffer limits and first-load download size rather than host RAM, so upgrades come from **higher efficiency per gigabyte** rather than larger models. Today's recommended browser stack stays **`onnx-community/whisper-large-v3-turbo`** (~1.47 GB, now using the 180-char v2 prompt and UTF-8-safe trimming) + **`Heavy` (`Qwen3-4B`, ~2.89 GB)**.
+
+| Area                      | Candidate                                                                                                                                | Size (`q4f16`) | Why Watch                                                                                                                                                                     | Current Blocker                                                                                                                                                  |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **STT (Fast / Default)**  | [`onnx-community/cohere-transcribe-2.0-nano-ONNX`](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX) _(Apache-2.0)_ |    **~371 MB** | **4× smaller download** than Whisper Turbo (~1.47 GB), freeing ~1.1 GB of browser VRAM; achieved `79 ms`, `0.29%` sermon KO CER, and `3.16%` real EN WER in local benchmarks. | Requires `cohere_asr_v2` in `@huggingface/transformers` (not yet in `4.3.2`; only v1 `cohere_asr` is supported) and WebGPU validation (currently Node CPU only). |
+| **STT (Noisy Sanctuary)** | [`onnx-community/cohere-transcribe-2.0-ONNX`](https://huggingface.co/onnx-community/cohere-transcribe-2.0-ONNX) _(Apache-2.0)_           |   **~1.61 GB** | Similar size to Whisper Turbo with **2× lower noisy-sanctuary KO CER** (`1.09%` vs `2.17%`) and 3/3 raw silence cleanliness.                                                  | Same `cohere_asr_v2` + WebGPU validation blocker as Nano; also ignores `prompt` (keep Whisper if custom-name biasing is needed).                                 |
+| **Translation (`Heavy`)** | Next-gen 3B–4B / small-MoE ONNX (`Qwen3.5`, `Gemma 4` successors)                                                                        |      ~2–3.5 GB | Pairing a ~371 MB Cohere Nano STT with a ~3.5 GB translator keeps total browser memory under ~4 GB while raising KO↔EN nuance closer to `Gemma 4 26B-A4B`.                    | Must pass the 23-item sermon anti-hallucination check (`Gemma 4 E4B` was excluded for still expanding Ps 23:2-3).                                                |
+| **Translation (`Light`)** | Chrome Built-in Translator API                                                                                                           |           0 MB | Zero-download instant translation for older booth laptops; monitor Chrome KO↔EN pack quality improvements.                                                                    | No custom glossary or sermon-context steering.                                                                                                                   |
+
+- **Not worth moving to Browser WebGPU:** `onnx-community/whisper-large-v3-ONNX` (~1.88 GB) uses a 32-layer decoder that is ~2× slower per token than Turbo's 4-layer decoder in WebGPU, hurting live caption responsiveness for a minor KO CER gain (`0.88%` vs `1.33%`).
+
 ## Summary Recommendations
 
 - **Mac Studio Max (36–128 GB):** Keep **`cohere-transcribe-2.0` (`Q8_0`)** for STT (or use **`whisper-large-v3`** if prompt-steered custom names are needed), and upgrade **`Gemma 4 26B-A4B`** from `UD-IQ4_XS` → **`Q8_0`** for an immediate quality and speed gain.
 - **Mac Studio Ultra (128–512 GB):** Same STT setup, plus A/B benchmark **`Gemma 4 31B` (`UD-Q4_K_XL` / `Q8_0`)** and **`Qwen3.5-122B-A10B` (`UD-Q4_K_XL`)** against `Gemma 4 26B-A4B Q8_0` to pick the best live quality/latency winner.
+- **Browser (WebGPU):** Stay on **`Whisper Turbo` + `Qwen3-4B` (`Heavy`)** for now; adopt **`Cohere Transcribe 2.0 Nano` ONNX (~371 MB)** as soon as `@huggingface/transformers` adds validated `cohere_asr_v2` WebGPU support.
