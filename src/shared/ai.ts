@@ -1095,6 +1095,56 @@ const NOVELTY_VOICES = new Set([
   "zarvox",
 ]);
 
+const MALE_VOICE_NAMES = new Set([
+  // Apple macOS / iOS English & Korean
+  "aaron",
+  "alex",
+  "aman",
+  "arthur",
+  "daniel",
+  "evan",
+  "gordon",
+  "jamie",
+  "lee",
+  "malcolm",
+  "minsu",
+  "nathan",
+  "oliver",
+  "rishi",
+  "tom",
+  "민수",
+  // Microsoft Windows / Edge English & Korean
+  "andrew",
+  "bongjin",
+  "brian",
+  "christopher",
+  "david",
+  "eric",
+  "george",
+  "gookmin",
+  "guy",
+  "hyunsu",
+  "injoon",
+  "james",
+  "liam",
+  "mark",
+  "richard",
+  "roger",
+  "ryan",
+  "sean",
+  "steffan",
+  "william",
+  "국민",
+  "봉진",
+  "인준",
+  "현수",
+]);
+
+const ANDROID_MALE_VOICE_PATTERN =
+  /(?:en-us-x-(?:iol|iom|tpd)|en-gb-x-(?:gbb|gbd|rjs)|ko-kr-x-(?:koc|kod))\b/i;
+
+const PREFERRED_EN_LOCALES = new Set(["en-gb", "en-au", "en-ca", "en-ie"]);
+
 function normalizeVoiceLang(tag: string): string {
   return tag.trim().toLowerCase().replace(/_/g, "-");
 }
@@ -1111,19 +1161,35 @@ function isNoveltyVoice(name: string): boolean {
   return parenIdx > 0 && NOVELTY_VOICES.has(lower.slice(0, parenIdx).trim());
 }
 
+function isMaleVoice(voice: { name: string; voiceURI?: string }): boolean {
+  const combined = `${voice.name} ${voice.voiceURI ?? ""}`.toLowerCase();
+  if (/\bfemale\b/.test(combined)) return false;
+  if (/\bmale\b/.test(combined) || ANDROID_MALE_VOICE_PATTERN.test(combined)) {
+    return true;
+  }
+  const tokens = voice.name
+    .toLowerCase()
+    .split(/[^a-z가-힣]+/)
+    .filter(Boolean);
+  return tokens.some((token) => MALE_VOICE_NAMES.has(token));
+}
+
 function voiceQualityScore(
   voice: {
     name: string;
     lang: string;
+    voiceURI?: string;
     localService: boolean;
     default?: boolean;
   },
   lang: Lang,
 ): number {
   const lower = voice.name.toLowerCase();
+  const normalizedLang = normalizeVoiceLang(voice.lang);
   let score = 0;
-  // Prefer local OS voices over remote cloud voices, which frequently stall or drop events in Chromium.
-  if (voice.localService) score += 20;
+  // Prefer local on-device voices over remote cloud voices, which frequently stall in Chromium.
+  if (voice.localService) score += 40;
+  if (isMaleVoice(voice)) score += 20;
   if (
     lower.includes("premium") ||
     lower.includes("enhanced") ||
@@ -1137,11 +1203,10 @@ function voiceQualityScore(
   ) {
     score += 6;
   }
-  if (
-    normalizeVoiceLang(voice.lang) ===
-    normalizeVoiceLang(SUPPORTED_LANGUAGES[lang].bcp47)
-  ) {
-    score += 4;
+  if (normalizedLang === normalizeVoiceLang(SUPPORTED_LANGUAGES[lang].bcp47)) {
+    score += 5;
+  } else if (lang === "en" && PREFERRED_EN_LOCALES.has(normalizedLang)) {
+    score += 2;
   }
   if (voice.default) score += 3;
   return score;
@@ -1151,6 +1216,7 @@ export function rankNativeVoices<
   T extends {
     name: string;
     lang: string;
+    voiceURI?: string;
     localService: boolean;
     default?: boolean;
   },
