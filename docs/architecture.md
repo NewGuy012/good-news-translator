@@ -43,7 +43,7 @@ Static requests bypass the Worker (`run_worker_first: ["/api/*", "/ws/*"]`), so 
 
 ## Booth AI Pipeline
 
-Speech capture applies an 85 Hz high-pass filter (plus a 7.2 kHz anti-aliasing low-pass filter when resampling from >16 kHz) to 16 kHz mono 32 ms frames. **Silero VAD** (WASM, with RMS fallback until loaded) segments speech using a ~0.9 s pause tolerance, ~8 s soft split, ~16 s hard cap (~0.45 s overlap), and ~2 s interim previews.
+Speech capture applies an 85 Hz high-pass filter (plus a 7.2 kHz anti-aliasing low-pass filter when resampling from >16 kHz) to 16 kHz mono 32 ms frames. **Silero VAD** (WASM, via `PreTrainedModel` + `PretrainedConfig`, with RMS fallback until loaded) segments speech using a ~0.7 s pause tolerance, ~8 s soft split, ~16 s hard cap (~0.45 s overlap), and ~2 s interim previews.
 
 Dedicated Web Workers run STT and translation concurrently:
 
@@ -59,7 +59,7 @@ _WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f
 - **Pipeline queuing:** Translations publish with a `segmentId` (`SerialQueue` caps: 4 STT, 4 translate; drops oldest when behind).
 - **Device voice playback:** Phones use native `speechSynthesis` (preferring Enhanced/Premium/Neural/Natural/Siri/Google voices) with sentence/clause chunking (≤160 chars), retained utterance references, cancel-to-speak settle delay, periodic `resume()` checks, a 6-line backlog cap, and `+0.15×` catch-up boost when 2+ lines are queued (max `1.5×`).
 - **Sermon context & glossary:** All **66 Bible books** (KO ↔ EN) and **~100 church terms** are built in (with spacing-tolerant Korean matching), plus custom terms and overrides.
-  - **Whisper STT** gets a compact 180-char punctuated prompt (fits inside both WebGPU's 160-token cap and `whisper.cpp`'s 224-token cap with zero truncation): ~68-char word-boundary recent tail → sermon topic → language-matched custom terms → topic-matched Bible books → confusable biblical homophones (`보혈`, `회개`, `여호와`, etc.).
+  - **Whisper STT** gets a compact 180-char punctuated prompt (fits inside both WebGPU's 160-token cap and `whisper.cpp`'s 224-token cap with zero truncation): ~56-char word-boundary recent tail → language-matched sermon topic (Hangul topic prose is excluded in `en` mode; matched Bible books are translated to English) → language-matched custom terms → topic-matched Bible books → confusable biblical homophones (`보혈`, `회개`, `여호와`, etc.), followed by conservative context/topic-gated post-correction (`applyConservativeSttCorrections`) before translation.
   - **Context-aware LLMs** (`Gemma 4 26B-A4B`, `Qwen3-4B`) keep concise rules and background sermon topic static in the `system` message for KV-cache reuse, passing the **1 most recent bilingual segment** followed by matched current-line terms (up to 16, longest-first with English plural-tolerant boundary matching) in the `user` turn for low prefill latency.
   - **HY-MT1.5-1.8B** stays stateless with up to 16 matched current-line terms using Tencent's English-only `XX<=>XX` template.
 - **Automatic fallback:** If Chrome Translator is unavailable or fails, Light falls back to **HY-MT1.5-1.8B**. If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
@@ -91,16 +91,16 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 
 ## Project Structure
 
-| Path                  | Responsibility                                                                                                       |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `QrCode`, `TranscriptFeed`, `sw.ts`)                 |
-| `src/client/lib/`     | Worker RPC, audio/VAD capture, Chrome Translator, pipeline, WS client, TTS, wake lock, i18n                          |
-| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                                    |
-| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                                           |
-| `src/shared/`         | Protocol, `audio-codec` (WAV), `ai` (VAD/glossary/prompts), `room-state`                                             |
-| `scripts/`            | Bun build (`build.ts`), local dev (`dev.ts`), local AI (`local-ai.ts`), evals (`eval-stt.ts`, `eval-translation.ts`) |
-| `test/`               | `bun test` suites (protocol, codec, glossary, pipeline, mobile client, room state, Worker/DO)                        |
-| `public/`             | Icons, `manifest.webmanifest`, and `_headers`                                                                        |
+| Path                  | Responsibility                                                                                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `QrCode`, `TranscriptFeed`, `sw.ts`)                                                               |
+| `src/client/lib/`     | Worker RPC, audio/VAD capture, Chrome Translator, pipeline, WS client, TTS, wake lock, i18n                                                                        |
+| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                                                                                  |
+| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                                                                                         |
+| `src/shared/`         | Protocol, `audio-codec` (WAV), `ai` (VAD/glossary/prompts), `room-state`                                                                                           |
+| `scripts/`            | Bun build (`build.ts`), local dev (`dev.ts`), local AI (`local-ai.ts`), evals (`eval-stt.ts`, `eval-stt-pipeline.ts`, `eval-stt-webgpu.ts`, `eval-translation.ts`) |
+| `test/`               | `bun test` suites (protocol, codec, glossary, pipeline, mobile client, room state, Worker/DO)                                                                      |
+| `public/`             | Icons, `manifest.webmanifest`, and `_headers`                                                                                                                      |
 
 ## Licensing & Attributions
 
