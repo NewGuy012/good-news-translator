@@ -1,5 +1,6 @@
 import {
   type Lang,
+  MAX_CONTEXT_SEGMENTS,
   MAX_GLOSSARY_LENGTH,
   MAX_TOPIC_LENGTH,
   SUPPORTED_LANGUAGES,
@@ -359,6 +360,35 @@ export function parseGlossaryEntries(
   return Array.from(bySource.values());
 }
 
+export function listGlossaryDisplayEntries(
+  customGlossary?: string,
+  srcLang: Lang = "ko",
+  tgtLang: Lang = "en",
+): GlossaryEntry[] {
+  const merged = parseGlossaryEntries(customGlossary, srcLang, tgtLang);
+  const swap = srcLang === "en" && tgtLang === "ko";
+  const byKey = new Map<string, GlossaryEntry>();
+  for (const entry of merged) {
+    byKey.set(entry.source.toLowerCase(), entry);
+  }
+  const bibleBooks: GlossaryEntry[] = [];
+  for (const pair of BIBLE_BOOKS_GLOSSARY) {
+    const entry = pairToEntry(pair, swap);
+    const key = entry.source.toLowerCase();
+    const existing = byKey.get(key);
+    if (!existing || (existing.isCustom && !existing.target)) {
+      byKey.delete(key);
+      bibleBooks.push(entry);
+    }
+  }
+  const custom: GlossaryEntry[] = [];
+  const core: GlossaryEntry[] = [];
+  for (const entry of byKey.values()) {
+    (entry.isCustom ? custom : core).push(entry);
+  }
+  return [...custom, ...core, ...bibleBooks];
+}
+
 function formatGlossaryLines(entries: readonly GlossaryEntry[]): string {
   return entries
     .map((entry) =>
@@ -405,7 +435,7 @@ export function buildSermonTranslationMessages(params: {
 
   const recent = (params.context ?? [])
     .filter((item) => item.sourceText.trim() && item.translatedText.trim())
-    .slice(-MAX_SERMON_CONTEXT);
+    .slice(-MAX_CONTEXT_SEGMENTS);
   const sourceText = params.text.trim();
   const matchedTerms = selectMatchedGlossaryTerms({
     sourceText,
@@ -437,8 +467,6 @@ export function buildSermonTranslationMessages(params: {
 }
 
 const MAX_COMPACT_TERMS = 16;
-const MAX_SERMON_CONTEXT = 2;
-const MAX_TRANSLATEGEMMA_CONTEXT = 2;
 
 export function buildTranslateGemmaStructuredMessages(
   text: string,
@@ -480,7 +508,7 @@ export function buildTranslateGemmaPrompt(params: {
   });
   const recent = (params.context ?? [])
     .filter((item) => item.sourceText.trim() && item.translatedText.trim())
-    .slice(-MAX_TRANSLATEGEMMA_CONTEXT);
+    .slice(-MAX_CONTEXT_SEGMENTS);
 
   const guidance = [
     `You are a professional ${srcName} (${params.srcLang}) to ${tgtName} (${params.tgtLang}) translator. Convey the exact meaning in a reverent church sermon tone. Translate ONLY the words given: never add unstated Scripture lines, citation tags, or [Name] brackets. Preserve Korean surnames (이=Lee, 박=Park, 김=Kim) and fix obvious speech typos (보열=precious blood, 회계=repent).`,
@@ -1281,10 +1309,6 @@ export class VadChunker {
 
   constructor(options?: { enableInterim?: boolean }) {
     this.enableInterim = options?.enableInterim ?? true;
-  }
-
-  setInterimEnabled(enabled: boolean): void {
-    this.enableInterim = enabled;
   }
 
   reset(): void {

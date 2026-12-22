@@ -11,7 +11,7 @@ import {
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../src/shared/ai.ts";
-import type { Lang } from "../src/shared/protocol.ts";
+import { type Lang, MAX_CONTEXT_SEGMENTS } from "../src/shared/protocol.ts";
 
 type PromptMode = "sermon" | "tg" | "tg-strict" | "hymt";
 
@@ -613,7 +613,7 @@ async function main(): Promise<void> {
     context = [
       ...context,
       { sourceText: item.text, translatedText: r.output },
-    ].slice(-8);
+    ].slice(-MAX_CONTEXT_SEGMENTS);
 
     const outLower = r.output.toLowerCase();
     const glossaryMatched: string[] = [];

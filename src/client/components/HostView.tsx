@@ -4,13 +4,13 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import {
-  BIBLE_BOOKS_GLOSSARY,
   cleanTranscriptText,
-  parseGlossaryEntries,
+  listGlossaryDisplayEntries,
 } from "../../shared/ai.ts";
 import {
   DEFAULT_DIRECTION,
@@ -67,6 +67,7 @@ import {
   type InterimCaption,
   TranscriptFeed,
   clampFontScale,
+  formatLocalTime,
 } from "./TranscriptFeed.tsx";
 
 interface HostViewProps {
@@ -206,14 +207,6 @@ function clearStoredToken(roomId: string): void {
   if (!(roomId in tokens)) return;
   delete tokens[roomId];
   writeStoredTokens(tokens);
-}
-
-function formatActivityTime(ts: number): string {
-  if (!Number.isFinite(ts) || ts <= 0) return "";
-  return new Date(ts).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 function RefreshIcon() {
@@ -789,10 +782,6 @@ export function HostView({
   const reportModelPhase = useCallback(
     (label: string, progress: number, status: string) => {
       const s = stringsRef.current;
-      if (status === "cache-warning") {
-        setCacheWarning(true);
-        return;
-      }
       if (status === "ready") {
         if (!preloadingRef.current) updatePreloadStatus(null);
         return;
@@ -1759,42 +1748,10 @@ export function HostView({
     </section>
   );
 
-  const mergedGlossary = parseGlossaryEntries(
-    aiSettings.glossary,
-    dirSrc,
-    dirTgt,
+  const glossaryEntries = useMemo(
+    () => listGlossaryDisplayEntries(aiSettings.glossary, dirSrc, dirTgt),
+    [aiSettings.glossary, dirSrc, dirTgt],
   );
-  const swapBuiltIn = dirSrc === "en" && dirTgt === "ko";
-  const customWithTarget = new Set(
-    mergedGlossary
-      .filter((entry) => entry.isCustom && entry.target.length > 0)
-      .map((entry) => entry.source.toLowerCase()),
-  );
-  const bibleBookRows = BIBLE_BOOKS_GLOSSARY.map(([ko, en]) => ({
-    source: swapBuiltIn ? en : ko,
-    target: swapBuiltIn ? ko : en,
-    isCustom: false,
-  })).filter((entry) => !customWithTarget.has(entry.source.toLowerCase()));
-  const bibleBookKeys = new Set(
-    bibleBookRows.map((entry) => entry.source.toLowerCase()),
-  );
-  const coreKeys = new Set(
-    mergedGlossary
-      .filter((entry) => !entry.isCustom)
-      .map((entry) => entry.source.toLowerCase()),
-  );
-  const glossaryEntries = [
-    ...mergedGlossary.filter(
-      (entry) =>
-        entry.isCustom &&
-        (entry.target.length > 0 ||
-          !bibleBookKeys.has(entry.source.toLowerCase())),
-    ),
-    ...mergedGlossary.filter((entry) => !entry.isCustom),
-    ...bibleBookRows.filter(
-      (entry) => !coreKeys.has(entry.source.toLowerCase()),
-    ),
-  ];
   const glossaryFields = (
     <section className="sheet-group">
       <div className="field-row">
@@ -2070,7 +2027,7 @@ export function HostView({
         const isSelected = showingStudio
           ? isCurrent
           : normalizedRoomInput === room.roomId;
-        const activeTime = formatActivityTime(room.lastActivityAt);
+        const activeTime = formatLocalTime(room.lastActivityAt);
         const labelWords = (presetLabel ?? room.roomId)
           .trim()
           .split(/[\s-]+/)

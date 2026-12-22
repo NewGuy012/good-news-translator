@@ -265,7 +265,8 @@ export function TranscriptExportMenu({
   );
 }
 
-function formatTime(ts: number): string {
+export function formatLocalTime(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return "";
   return new Date(ts).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
@@ -491,7 +492,7 @@ export function TranscriptFeed({
                   }
                 >
                   <div className="segment-meta">
-                    <time>{formatTime(seg.ts)}</time>
+                    <time>{formatLocalTime(seg.ts)}</time>
                     {showDir ? (
                       <span className="segment-dir">
                         {formatDirectionLabel(seg.srcLang, seg.tgtLang)}

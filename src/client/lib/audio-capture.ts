@@ -121,10 +121,6 @@ export class VadAudioCapture {
   private vadChain: Promise<void> = Promise.resolve();
   private startGen = 0;
 
-  setInterimEnabled(enabled: boolean): void {
-    this.chunker.setInterimEnabled(enabled);
-  }
-
   async start(options: VadCaptureOptions): Promise<void> {
     this.stop();
     const gen = this.startGen;

@@ -379,7 +379,7 @@ export function ListenerDock({
                 value={nativeVoiceUri}
                 onChange={(event) => onVoiceChange(event.target.value)}
               >
-                <option value="">Auto</option>
+                <option value="">{strings.ttsVoiceAuto}</option>
                 {nativeVoices.map((voice) => (
                   <option key={voice.voiceURI} value={voice.voiceURI}>
                     {voice.name} ({voice.lang})

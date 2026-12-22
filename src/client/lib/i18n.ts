@@ -35,6 +35,7 @@ export interface Strings {
   viewBilingual: string;
   ttsPlaybackHint: string;
   ttsVoice: string;
+  ttsVoiceAuto: string;
   ttsSpeed: string;
   preparingModels: string;
   downloadingModel: (label: string) => string;
@@ -66,7 +67,6 @@ export interface Strings {
   sortRoomsOldest: string;
   noActiveRooms: string;
   refreshRooms: string;
-  rejoinRoom: string;
   rejoinRoomButton: string;
   deleteShort: string;
   deleteAllRooms: string;
@@ -76,7 +76,6 @@ export interface Strings {
   segmentsCount: (count: number) => string;
   roomHostedHint: (roomId: string, status: string, listeners: number) => string;
   roomUnlockedHint: (roomId: string) => string;
-  hostSettingsTitle: string;
   hostAudioShort: string;
   hostAiShort: string;
   hostGlossaryShort: string;
@@ -218,6 +217,7 @@ const EN: Strings = {
   ttsPlaybackHint:
     "Uses your device's built-in voice for live listening and line replay — no audio download needed.",
   ttsVoice: "Voice",
+  ttsVoiceAuto: "Auto",
   ttsSpeed: "Speed",
   preparingModels: "Preparing models…",
   downloadingModel: (label) => `Downloading ${label}…`,
@@ -250,7 +250,6 @@ const EN: Strings = {
   sortRoomsOldest: "Oldest created",
   noActiveRooms: "No active rooms.",
   refreshRooms: "Refresh",
-  rejoinRoom: "Rejoin",
   rejoinRoomButton: "Rejoin Room",
   deleteShort: "Delete",
   deleteAllRooms: "Delete all rooms",
@@ -263,7 +262,6 @@ const EN: Strings = {
   roomHostedHint: (roomId, status, listeners) =>
     `/${roomId} is already hosted (${status} · ${listeners} listening). Enter its passcode to rejoin it.`,
   roomUnlockedHint: (roomId) => `/${roomId} is unlocked in this browser.`,
-  hostSettingsTitle: "Settings",
   hostAudioShort: "Audio",
   hostAiShort: "AI",
   hostGlossaryShort: "Glossary",
@@ -427,6 +425,7 @@ const KO: Strings = {
   ttsPlaybackHint:
     "실시간 듣기와 이전 자막 다시 듣기에 기기 내장 음성을 사용합니다. 추가 다운로드가 필요 없습니다.",
   ttsVoice: "목소리",
+  ttsVoiceAuto: "자동",
   ttsSpeed: "속도",
   preparingModels: "모델 준비 중…",
   downloadingModel: (label) => `${label} 다운로드 중…`,
@@ -459,7 +458,6 @@ const KO: Strings = {
   sortRoomsOldest: "오래된 순",
   noActiveRooms: "운영 중인 방이 없습니다.",
   refreshRooms: "새로고침",
-  rejoinRoom: "다시 입장",
   rejoinRoomButton: "방 다시 입장",
   deleteShort: "삭제",
   deleteAllRooms: "모든 방 삭제",
@@ -473,7 +471,6 @@ const KO: Strings = {
     `/${roomId} 방이 이미 운영 중입니다 (${status} · ${listeners}명 청취 중). 다시 입장하려면 암호를 입력하세요.`,
   roomUnlockedHint: (roomId) =>
     `/${roomId} 방이 이 브라우저에서 인증되어 있습니다.`,
-  hostSettingsTitle: "설정",
   hostAudioShort: "오디오",
   hostAiShort: "AI",
   hostGlossaryShort: "용어집",
