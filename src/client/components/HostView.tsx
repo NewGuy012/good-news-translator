@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   BIBLE_BOOKS_GLOSSARY,
   cleanTranscriptText,
@@ -54,9 +62,8 @@ import {
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
 import type { WorkerProgressMessage } from "../workers/worker-utils.ts";
-import { QrCode } from "./QrCode.tsx";
+import { LinkIcon, ShareQrModal } from "./QrCode.tsx";
 import {
-  CloseIcon,
   type InterimCaption,
   TranscriptFeed,
   clampFontScale,
@@ -85,8 +92,56 @@ const HOST_NAV_SECTIONS: readonly HostNavSection[] = [
 
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
 const HOST_FONT_SCALE_STORAGE_KEY = "gnt-host-font-scale";
+const HOST_SIDEBAR_WIDTH_STORAGE_KEY = "gnt-host-sidebar-width";
+const HOST_SIDEBAR_MIN_WIDTH = 220;
+const HOST_SIDEBAR_MAX_WIDTH = 520;
+const HOST_MAIN_MIN_WIDTH = 320;
 const DEFAULT_HOST_FONT_SCALE = 1.1;
 const DEFAULT_HOST_PASSCODE = "1234";
+
+function clampSidebarWidth(
+  width: number,
+  maxWidth = HOST_SIDEBAR_MAX_WIDTH,
+): number {
+  return Math.max(
+    HOST_SIDEBAR_MIN_WIDTH,
+    Math.min(maxWidth, Math.round(width)),
+  );
+}
+
+function getMaxSidebarWidth(sidebar: HTMLElement | null): number {
+  const layout = sidebar?.parentElement;
+  if (!sidebar || !layout) return HOST_SIDEBAR_MAX_WIDTH;
+  const available =
+    layout.getBoundingClientRect().right -
+    sidebar.getBoundingClientRect().left -
+    HOST_MAIN_MIN_WIDTH;
+  return Math.max(
+    HOST_SIDEBAR_MIN_WIDTH,
+    Math.min(HOST_SIDEBAR_MAX_WIDTH, Math.floor(available)),
+  );
+}
+
+function loadHostSidebarWidth(): number | null {
+  try {
+    const raw = Number(localStorage.getItem(HOST_SIDEBAR_WIDTH_STORAGE_KEY));
+    return Number.isFinite(raw) && raw > 0 ? clampSidebarWidth(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveHostSidebarWidth(width: number | null): void {
+  try {
+    if (width === null) {
+      localStorage.removeItem(HOST_SIDEBAR_WIDTH_STORAGE_KEY);
+    } else {
+      localStorage.setItem(HOST_SIDEBAR_WIDTH_STORAGE_KEY, String(width));
+    }
+  } catch {
+    // Ignore localStorage restrictions.
+  }
+}
 
 function loadHostFontScale(): number {
   try {
@@ -263,11 +318,14 @@ export function HostView({
 
   const [showQr, setShowQr] = useState(false);
   const [activeNav, setActiveNav] = useState<HostNavSection>("rooms");
-  const [navExpanded, setNavExpanded] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number | null>(
+    loadHostSidebarWidth,
+  );
+  const [resizingSidebar, setResizingSidebar] = useState(false);
   const [activeRoomsOpen, setActiveRoomsOpen] = useState(true);
   const [roomSortDesc, setRoomSortDesc] = useState(true);
   const [editingGlossary, setEditingGlossary] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
     {},
   );
@@ -291,6 +349,15 @@ export function HostView({
   const roomInputRef = useRef<HTMLInputElement | null>(null);
   const passcodeInputRef = useRef<HTMLInputElement | null>(null);
   const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const sidebarDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    maxWidth: number;
+    latestWidth: number;
+    moved: boolean;
+  } | null>(null);
   const preloadingRef = useRef(false);
   const preloadedKeyRef = useRef<string | null>(null);
   const localProbeGenRef = useRef(0);
@@ -300,7 +367,6 @@ export function HostView({
     percent: number | null;
   } | null>(null);
   const lastPreloadAtRef = useRef(0);
-  const copyTimerRef = useRef<number | null>(null);
 
   const onShowSetupChangeRef = useRef(onShowSetupChange);
   onShowSetupChangeRef.current = onShowSetupChange;
@@ -583,22 +649,6 @@ export function HostView({
       return token ? { roomId: initialRoomId, tokenHash: token } : null;
     });
   }, [initialRoomId]);
-
-  useEffect(() => {
-    if (!showQr) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setShowQr(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showQr]);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
 
   useEffect(() => {
     sessionGenRef.current += 1;
@@ -1266,20 +1316,6 @@ export function HostView({
     }
   }
 
-  async function handleCopyLink(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(listenerUrl);
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-      setCopiedLink(true);
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopiedLink(false);
-      }, 1800);
-    } catch {
-      // Ignore clipboard errors.
-    }
-  }
-
   const badgeText =
     connState === "reconnecting"
       ? strings.reconnectingBadge
@@ -1861,18 +1897,19 @@ export function HostView({
     .filter((room) => room.isHost)
     .map((room) => room.roomId);
 
-  const showingStudio = activeNav === "rooms" && live && !showSetup;
-  const showingSetup = activeNav === "rooms" && !showingStudio;
+  const showingStudio = live && !showSetup;
+  const showingSetup = !showingStudio;
+  const activeSidebarTitle =
+    activeNav === "rooms"
+      ? strings.navRooms
+      : activeNav === "audio"
+        ? strings.hostAudioShort
+        : activeNav === "ai"
+          ? strings.hostAiShort
+          : strings.hostGlossaryShort;
 
   const navRail = (
-    <nav
-      className={
-        navExpanded
-          ? "host-rail host-rail-expanded no-print"
-          : "host-rail no-print"
-      }
-      aria-label={strings.hostConsoleTitle}
-    >
+    <nav className="host-rail no-print" aria-label={strings.hostConsoleTitle}>
       {HOST_NAV_SECTIONS.map((section) => {
         const active = activeNav === section;
         const label =
@@ -1892,8 +1929,11 @@ export function HostView({
             }
             aria-pressed={active}
             aria-label={label}
-            title={navExpanded ? undefined : label}
-            onClick={() => setActiveNav(section)}
+            title={label}
+            onClick={() => {
+              setActiveNav(section);
+              setSidebarOpen(true);
+            }}
           >
             {section === "rooms" ? (
               <svg
@@ -1963,19 +2003,17 @@ export function HostView({
                 <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
               </svg>
             )}
-            {navExpanded ? (
-              <span className="host-rail-label">{label}</span>
-            ) : null}
           </button>
         );
       })}
       <button
         type="button"
         className="host-rail-btn host-rail-toggle"
-        aria-expanded={navExpanded}
-        aria-label={navExpanded ? strings.collapseNav : strings.expandNav}
-        title={navExpanded ? strings.collapseNav : strings.expandNav}
-        onClick={() => setNavExpanded((prev) => !prev)}
+        aria-expanded={sidebarOpen}
+        aria-controls="host-sidebar"
+        aria-label={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
+        title={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
+        onClick={() => setSidebarOpen((prev) => !prev)}
       >
         <svg
           width="18"
@@ -1990,7 +2028,7 @@ export function HostView({
         >
           <rect x="3" y="3" width="18" height="18" rx="2" />
           <path d="M9 3v18" />
-          <path d={navExpanded ? "m16 15-3-3 3-3" : "m14 9 3 3-3 3"} />
+          <path d={sidebarOpen ? "m16 15-3-3 3-3" : "m14 9 3 3-3 3"} />
         </svg>
       </button>
     </nav>
@@ -2122,205 +2160,318 @@ export function HostView({
     </div>
   );
 
-  const roomsSidebar = (
+  function handleSidebarResizeStart(
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const sidebar = sidebarRef.current;
+    if (!sidebar) return;
+    event.preventDefault();
+    const startWidth = sidebar.getBoundingClientRect().width;
+    const maxWidth = getMaxSidebarWidth(sidebar);
+    sidebarDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth,
+      maxWidth,
+      latestWidth: clampSidebarWidth(startWidth, maxWidth),
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setResizingSidebar(true);
+  }
+
+  function handleSidebarResizeMove(
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void {
+    const drag = sidebarDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const next = clampSidebarWidth(
+      drag.startWidth + (event.clientX - drag.startX),
+      drag.maxWidth,
+    );
+    if (!drag.moved && Math.abs(event.clientX - drag.startX) < 2) return;
+    drag.moved = true;
+    drag.latestWidth = next;
+    setSidebarWidth(next);
+  }
+
+  function handleSidebarResizeEnd(
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void {
+    const drag = sidebarDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    sidebarDragRef.current = null;
+    setResizingSidebar(false);
+    if (drag.moved) {
+      saveHostSidebarWidth(drag.latestWidth);
+    }
+  }
+
+  function handleSidebarResizeReset(): void {
+    sidebarDragRef.current = null;
+    setResizingSidebar(false);
+    setSidebarWidth(null);
+    saveHostSidebarWidth(null);
+  }
+
+  function handleSidebarResizeKeyDown(
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ): void {
+    const sidebar = sidebarRef.current;
+    const maxWidth = getMaxSidebarWidth(sidebar);
+    const current = clampSidebarWidth(
+      sidebarWidth ?? sidebar?.getBoundingClientRect().width ?? 304,
+      maxWidth,
+    );
+    const step = event.shiftKey ? 32 : 16;
+    let next: number | null = null;
+    if (event.key === "ArrowLeft") next = current - step;
+    else if (event.key === "ArrowRight") next = current + step;
+    else if (event.key === "Home") next = HOST_SIDEBAR_MIN_WIDTH;
+    else if (event.key === "End") next = maxWidth;
+    if (next === null) return;
+    event.preventDefault();
+    const clamped = clampSidebarWidth(next, maxWidth);
+    setSidebarWidth(clamped);
+    saveHostSidebarWidth(clamped);
+  }
+
+  const sidePanel = (
     <aside
-      id="host-rooms-sidebar"
+      ref={sidebarRef}
+      id="host-sidebar"
       className="host-sidebar no-print"
-      aria-label={strings.navRooms}
+      aria-label={activeSidebarTitle}
     >
       <div className="host-sidebar-header">
-        <h2>{strings.navRooms}</h2>
-        <div className="host-sidebar-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={strings.refreshRooms}
-            title={strings.refreshRooms}
-            disabled={loadingRooms}
-            onClick={() => void refreshRoomStatuses()}
-          >
-            <RefreshIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={strings.newRoom}
-            title={strings.newRoom}
-            onClick={() => {
-              setActiveNav("rooms");
-              onShowSetupChange(true);
-              window.setTimeout(() => roomInputRef.current?.focus(), 0);
-            }}
-          >
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      <div className="host-sidebar-scroll">
-        <details open className="sidebar-section">
-          <summary className="sidebar-section-summary">
-            <svg
-              className="sidebar-section-chevron"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="m9 18 6-6-6-6" />
-            </svg>
-            <span>{strings.hostPresetsTitle}</span>
-          </summary>
-          <div
-            className="sidebar-section-body sidebar-presets"
-            role="group"
-            aria-label={strings.hostPresetsTitle}
-          >
-            {PRESET_ROOMS.map((presetId) => (
-              <button
-                key={presetId}
-                type="button"
-                className={
-                  showingSetup && normalizedRoomInput === presetId
-                    ? "btn-chip sidebar-preset-chip preset-chip-active"
-                    : "btn-chip sidebar-preset-chip"
-                }
-                aria-pressed={showingSetup && normalizedRoomInput === presetId}
-                onClick={() => {
-                  setActiveNav("rooms");
-                  onShowSetupChange(true);
-                  handleRoomInputChange(presetId);
-                }}
-              >
-                {strings.presetRoomLabels[presetId]}
-              </button>
-            ))}
-          </div>
-        </details>
-
-        <div className="sidebar-section">
-          <div className="sidebar-section-header">
+        <h2>{activeSidebarTitle}</h2>
+        {activeNav === "rooms" ? (
+          <div className="host-sidebar-actions">
             <button
               type="button"
-              className="sidebar-section-summary"
-              aria-expanded={activeRoomsOpen}
-              aria-controls="sidebar-active-rooms-body"
-              onClick={() => setActiveRoomsOpen((open) => !open)}
+              className="icon-btn"
+              aria-label={strings.refreshRooms}
+              title={strings.refreshRooms}
+              disabled={loadingRooms}
+              onClick={() => void refreshRoomStatuses()}
+            >
+              <RefreshIcon />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={strings.newRoom}
+              title={strings.newRoom}
+              onClick={() => {
+                setActiveNav("rooms");
+                onShowSetupChange(true);
+                window.setTimeout(() => roomInputRef.current?.focus(), 0);
+              }}
             >
               <svg
-                className="sidebar-section-chevron"
-                width="14"
-                height="14"
+                width="17"
+                height="17"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2.2"
+                strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="m9 18 6-6-6-6" />
+                <path d="M12 5v14M5 12h14" />
               </svg>
-              <span>{strings.hostedRoomsTitle}</span>
-              {hostedRooms.length > 0 ? (
-                <span className="sidebar-count">{hostedRooms.length}</span>
-              ) : null}
             </button>
-            {hostedRooms.length > 1 ? (
-              <button
-                type="button"
-                className="icon-btn sidebar-sort-btn"
-                aria-label={
-                  roomSortDesc
-                    ? strings.sortRoomsNewest
-                    : strings.sortRoomsOldest
-                }
-                title={
-                  roomSortDesc
-                    ? strings.sortRoomsNewest
-                    : strings.sortRoomsOldest
-                }
-                onClick={() => setRoomSortDesc((desc) => !desc)}
-              >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  {roomSortDesc ? (
-                    <path d="M3 6h12M3 12h8M3 18h4M18 6v12m-3-3 3 3 3-3" />
-                  ) : (
-                    <path d="M3 6h4M3 12h8M3 18h12M18 18V6m-3 3 3-3 3 3" />
-                  )}
-                </svg>
-              </button>
-            ) : null}
-            {deletableRoomIds.length > 0 ? (
-              <button
-                type="button"
-                className="icon-btn sidebar-delete-all"
-                aria-label={strings.deleteAllRooms}
-                title={strings.deleteAllRooms}
-                disabled={deletingRoomIds.length > 0}
-                onClick={() => void handleDeleteAllRooms(deletableRoomIds)}
-              >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M3 6h18" />
-                  <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                </svg>
-              </button>
-            ) : null}
           </div>
-          {activeRoomsOpen ? (
-            <div
-              id="sidebar-active-rooms-body"
-              className="sidebar-section-body"
-            >
-              {hostedRooms.length > 0 ? (
-                hostedRoomsList
-              ) : (
-                <p className="hint-text lobby-empty-state">
-                  {strings.noActiveRooms}
-                </p>
-              )}
-            </div>
-          ) : null}
-        </div>
+        ) : null}
       </div>
+
+      <div className="host-sidebar-scroll">
+        {activeNav === "rooms" ? (
+          <>
+            <details open className="sidebar-section">
+              <summary className="sidebar-section-summary">
+                <svg
+                  className="sidebar-section-chevron"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+                <span>{strings.hostPresetsTitle}</span>
+              </summary>
+              <div
+                className="sidebar-section-body sidebar-presets"
+                role="group"
+                aria-label={strings.hostPresetsTitle}
+              >
+                {PRESET_ROOMS.map((presetId) => (
+                  <button
+                    key={presetId}
+                    type="button"
+                    className={
+                      showingSetup && normalizedRoomInput === presetId
+                        ? "btn-chip sidebar-preset-chip preset-chip-active"
+                        : "btn-chip sidebar-preset-chip"
+                    }
+                    aria-pressed={
+                      showingSetup && normalizedRoomInput === presetId
+                    }
+                    onClick={() => {
+                      setActiveNav("rooms");
+                      onShowSetupChange(true);
+                      handleRoomInputChange(presetId);
+                    }}
+                  >
+                    {strings.presetRoomLabels[presetId]}
+                  </button>
+                ))}
+              </div>
+            </details>
+
+            <div className="sidebar-section">
+              <div className="sidebar-section-header">
+                <button
+                  type="button"
+                  className="sidebar-section-summary"
+                  aria-expanded={activeRoomsOpen}
+                  aria-controls="sidebar-active-rooms-body"
+                  onClick={() => setActiveRoomsOpen((open) => !open)}
+                >
+                  <svg
+                    className="sidebar-section-chevron"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                  <span>{strings.hostedRoomsTitle}</span>
+                  {hostedRooms.length > 0 ? (
+                    <span className="sidebar-count">{hostedRooms.length}</span>
+                  ) : null}
+                </button>
+                {hostedRooms.length > 1 ? (
+                  <button
+                    type="button"
+                    className="icon-btn sidebar-sort-btn"
+                    aria-label={
+                      roomSortDesc
+                        ? strings.sortRoomsNewest
+                        : strings.sortRoomsOldest
+                    }
+                    title={
+                      roomSortDesc
+                        ? strings.sortRoomsNewest
+                        : strings.sortRoomsOldest
+                    }
+                    onClick={() => setRoomSortDesc((desc) => !desc)}
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      {roomSortDesc ? (
+                        <path d="M3 6h12M3 12h8M3 18h4M18 6v12m-3-3 3 3 3-3" />
+                      ) : (
+                        <path d="M3 6h4M3 12h8M3 18h12M18 18V6m-3 3 3-3 3 3" />
+                      )}
+                    </svg>
+                  </button>
+                ) : null}
+                {deletableRoomIds.length > 0 ? (
+                  <button
+                    type="button"
+                    className="icon-btn sidebar-delete-all"
+                    aria-label={strings.deleteAllRooms}
+                    title={strings.deleteAllRooms}
+                    disabled={deletingRoomIds.length > 0}
+                    onClick={() => void handleDeleteAllRooms(deletableRoomIds)}
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 6h18" />
+                      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    </svg>
+                  </button>
+                ) : null}
+              </div>
+              {activeRoomsOpen ? (
+                <div
+                  id="sidebar-active-rooms-body"
+                  className="sidebar-section-body"
+                >
+                  {hostedRooms.length > 0 ? (
+                    hostedRoomsList
+                  ) : (
+                    <p className="hint-text lobby-empty-state">
+                      {strings.noActiveRooms}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </>
+        ) : (
+          <div className="host-sidebar-panel">
+            {activeNav === "audio"
+              ? audioFields
+              : activeNav === "ai"
+                ? aiFields
+                : glossaryFields}
+          </div>
+        )}
+      </div>
+      <div
+        className="sidebar-resizer no-print"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={strings.resizeSidePanel}
+        aria-controls="host-sidebar"
+        aria-valuemin={HOST_SIDEBAR_MIN_WIDTH}
+        aria-valuemax={HOST_SIDEBAR_MAX_WIDTH}
+        aria-valuenow={sidebarWidth ?? (window.innerWidth <= 1024 ? 276 : 304)}
+        title={strings.resizeSidePanel}
+        tabIndex={0}
+        onPointerDown={handleSidebarResizeStart}
+        onPointerMove={handleSidebarResizeMove}
+        onPointerUp={handleSidebarResizeEnd}
+        onPointerCancel={handleSidebarResizeEnd}
+        onLostPointerCapture={handleSidebarResizeEnd}
+        onDoubleClick={handleSidebarResizeReset}
+        onKeyDown={handleSidebarResizeKeyDown}
+      />
     </aside>
   );
 
@@ -2384,27 +2535,24 @@ export function HostView({
 
   const layoutClass = [
     "host-lobby-layout",
-    showingStudio
-      ? "host-is-studio"
-      : activeNav === "rooms"
-        ? ""
-        : "host-is-settings",
+    showingStudio ? "host-is-studio" : "",
+    activeNav !== "rooms" ? "host-sidebar-settings" : "",
+    !sidebarOpen ? "host-sidebar-closed" : "",
+    resizingSidebar ? "host-resizing" : "",
   ]
     .filter(Boolean)
     .join(" ");
 
-  const activeSettingsTitle =
-    activeNav === "audio"
-      ? strings.hostAudioShort
-      : activeNav === "ai"
-        ? strings.hostAiShort
-        : strings.hostGlossaryShort;
+  const layoutStyle =
+    sidebarWidth !== null
+      ? ({ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties)
+      : undefined;
 
   return (
     <>
-      <div className={layoutClass}>
+      <div className={layoutClass} style={layoutStyle}>
         {navRail}
-        {roomsSidebar}
+        {sidePanel}
 
         {showingStudio ? (
           <main className="host-main host-studio">
@@ -2448,21 +2596,7 @@ export function HostView({
                   title={strings.shareRoom}
                   onClick={() => setShowQr(true)}
                 >
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
-                    <polyline points="16 6 12 2 8 6" />
-                    <line x1="12" y1="2" x2="12" y2="15" />
-                  </svg>
+                  <LinkIcon />
                 </button>
               </div>
 
@@ -2568,7 +2702,7 @@ export function HostView({
               </button>
             </form>
           </main>
-        ) : activeNav === "rooms" ? (
+        ) : (
           <main className="host-main host-main-scroll">
             <div className="host-pane-inner no-print">
               <div className="room-header">
@@ -2671,24 +2805,6 @@ export function HostView({
               </section>
             </div>
           </main>
-        ) : (
-          <main className="host-main host-main-scroll">
-            <div className="host-pane-inner no-print">
-              <div className="room-header">
-                <h1 className="room-title">{activeSettingsTitle}</h1>
-              </div>
-
-              {banners}
-
-              <section className="card-surface host-settings-card">
-                {activeNav === "audio"
-                  ? audioFields
-                  : activeNav === "ai"
-                    ? aiFields
-                    : glossaryFields}
-              </section>
-            </div>
-          </main>
         )}
       </div>
 
@@ -2732,51 +2848,12 @@ export function HostView({
       ) : null}
 
       {showQr ? (
-        <div className="modal-backdrop" onClick={() => setShowQr(false)}>
-          <div
-            className="modal-card modal-qr printable-qr"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="qr-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="modal-header">
-              <h2 id="qr-title">{strings.shareTitle}</h2>
-              <button
-                type="button"
-                className="icon-btn no-print"
-                aria-label={strings.close}
-                onClick={() => setShowQr(false)}
-              >
-                <CloseIcon />
-              </button>
-            </div>
-            <div className="modal-body modal-qr-body">
-              <p className="qr-room-label">/{activeRoomId}</p>
-              <div className="qr-frame">
-                <QrCode value={listenerUrl} size={200} label={listenerUrl} />
-              </div>
-              <p className="qr-caption">{strings.qrCaption}</p>
-              <code className="qr-url">{listenerUrl}</code>
-              <div className="modal-actions no-print">
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => void handleCopyLink()}
-                >
-                  {copiedLink ? strings.copied : strings.copyLink}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => window.print()}
-                >
-                  {strings.printQr}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <ShareQrModal
+          roomId={activeRoomId}
+          listenerUrl={listenerUrl}
+          strings={strings}
+          onClose={() => setShowQr(false)}
+        />
       ) : null}
     </>
   );

@@ -33,7 +33,6 @@ export interface Strings {
   tapToResume: string;
   viewTranslatedOnly: string;
   viewBilingual: string;
-  audioSettings: string;
   ttsPlaybackHint: string;
   ttsVoice: string;
   ttsSpeed: string;
@@ -56,8 +55,9 @@ export interface Strings {
   hostConsoleTitle: string;
   hostSetupBackLabel: string;
   navRooms: string;
-  expandNav: string;
-  collapseNav: string;
+  resizeSidePanel: string;
+  expandPanel: string;
+  collapsePanel: string;
   hostPresetsTitle: string;
   newRoom: string;
   hostRoomDetailsTitle: string;
@@ -85,8 +85,6 @@ export interface Strings {
   hostComposerTitle: string;
   confirmEndService: string;
   confirmClearTranscript: string;
-  displaySectionTitle: string;
-  playbackVoiceSectionTitle: string;
   readingModeLabel: string;
   textSizeLabel: string;
   decreaseTextSize: string;
@@ -214,7 +212,6 @@ const EN: Strings = {
   tapToResume: "Resume",
   viewTranslatedOnly: "Translated only",
   viewBilingual: "Bilingual",
-  audioSettings: "Voice & Display",
   ttsPlaybackHint:
     "Uses your device's built-in voice for live listening and line replay — no audio download needed.",
   ttsVoice: "Voice",
@@ -239,8 +236,9 @@ const EN: Strings = {
   hostConsoleTitle: "Broadcast",
   hostSetupBackLabel: "Back to rooms",
   navRooms: "Rooms",
-  expandNav: "Expand navigation",
-  collapseNav: "Collapse navigation",
+  resizeSidePanel: "Resize side panel",
+  expandPanel: "Expand panel",
+  collapsePanel: "Collapse panel",
   hostPresetsTitle: "Presets",
   newRoom: "New room",
   hostRoomDetailsTitle: "Room Details",
@@ -271,8 +269,6 @@ const EN: Strings = {
   hostComposerTitle: "Manual Text Broadcast",
   confirmEndService: "End the live service and turn off the microphone?",
   confirmClearTranscript: "Clear all transcript lines for this room?",
-  displaySectionTitle: "Display",
-  playbackVoiceSectionTitle: "Voice",
   readingModeLabel: "Reading mode",
   textSizeLabel: "Text size",
   decreaseTextSize: "Decrease text size",
@@ -341,7 +337,7 @@ const EN: Strings = {
     "All 66 Bible books and ~100 pastoral/theological terms are built in automatically. Entries above override or extend them.",
   glossaryColTerm: "Term",
   glossaryColTranslation: "Translation",
-  glossaryAddText: "Add text",
+  glossaryAddText: "Add terms",
   glossaryViewTable: "Table",
   fallbackNotice: (stage, reason, source) =>
     source === "chrome"
@@ -422,7 +418,6 @@ const KO: Strings = {
   tapToResume: "다시 듣기",
   viewTranslatedOnly: "번역만 보기",
   viewBilingual: "원문 함께 보기",
-  audioSettings: "음성 및 화면 설정",
   ttsPlaybackHint:
     "실시간 듣기와 이전 자막 다시 듣기에 기기 내장 음성을 사용합니다. 추가 다운로드가 필요 없습니다.",
   ttsVoice: "목소리",
@@ -447,8 +442,9 @@ const KO: Strings = {
   hostConsoleTitle: "송출",
   hostSetupBackLabel: "방 목록으로 돌아가기",
   navRooms: "방",
-  expandNav: "탐색 메뉴 펼치기",
-  collapseNav: "탐색 메뉴 접기",
+  resizeSidePanel: "사이드 패널 너비 조절",
+  expandPanel: "패널 펼치기",
+  collapsePanel: "패널 접기",
   hostPresetsTitle: "프리셋",
   newRoom: "새 방",
   hostRoomDetailsTitle: "방 정보",
@@ -480,8 +476,6 @@ const KO: Strings = {
   hostComposerTitle: "텍스트 직접 전송",
   confirmEndService: "실시간 예배 송출을 종료하고 마이크를 끄시겠습니까?",
   confirmClearTranscript: "이 방의 모든 자막 기록을 지우시겠습니까?",
-  displaySectionTitle: "화면",
-  playbackVoiceSectionTitle: "음성",
   readingModeLabel: "자막 표시",
   textSizeLabel: "글자 크기",
   decreaseTextSize: "글자 크기 줄이기",
@@ -551,7 +545,7 @@ const KO: Strings = {
     "성경 66권 및 주요 신학/교회 용어가 자동 포함됩니다. 위 항목은 기본 용어를 덮어쓰거나 추가합니다.",
   glossaryColTerm: "용어",
   glossaryColTranslation: "번역",
-  glossaryAddText: "텍스트 추가",
+  glossaryAddText: "용어 추가",
   glossaryViewTable: "표로 보기",
   fallbackNotice: (stage, reason, source) =>
     source === "chrome"

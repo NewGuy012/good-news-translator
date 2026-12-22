@@ -9,8 +9,8 @@ import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
 import { TtsPlayer, listNativeVoices } from "../lib/tts.ts";
 import { WakeLockController } from "../lib/wake-lock.ts";
+import { LinkIcon, ShareQrModal } from "./QrCode.tsx";
 import {
-  CloseIcon,
   type InterimCaption,
   TranscriptExportMenu,
   TranscriptFeed,
@@ -94,26 +94,17 @@ export function ListenerView({
   const [speed, setSpeed] = useState(initialPrefs.speed);
   const [skippedCount, setSkippedCount] = useState(0);
   const [replayingId, setReplayingId] = useState<string | null>(null);
-
-  const [showSheet, setShowSheet] = useState(false);
+  const [showQr, setShowQr] = useState(false);
 
   const roomClientRef = useRef<RoomClient | null>(null);
   const ttsRef = useRef<TtsPlayer | null>(null);
   const wakeLockRef = useRef<WakeLockController | null>(null);
   const seenIdsRef = useRef(new Set<string>());
+  const hasSnapshotRef = useRef(false);
 
   useEffect(() => {
     saveListenerPrefs({ bilingual, fontScale, speed, nativeVoiceUri });
   }, [bilingual, fontScale, speed, nativeVoiceUri]);
-
-  useEffect(() => {
-    if (!showSheet) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowSheet(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showSheet]);
 
   useEffect(() => {
     const refreshVoices = () => setNativeVoices(listNativeVoices());
@@ -161,6 +152,7 @@ export function ListenerView({
 
   useEffect(() => {
     seenIdsRef.current.clear();
+    hasSnapshotRef.current = false;
     setLive(false);
     setListenerCount(0);
     setSegments([]);
@@ -176,12 +168,24 @@ export function ListenerView({
       },
       onMessage: (msg) => {
         switch (msg.type) {
-          case "snapshot":
+          case "snapshot": {
+            const missed = hasSnapshotRef.current
+              ? msg.segments.filter((seg) => !seenIdsRef.current.has(seg.id))
+              : [];
+            hasSnapshotRef.current = true;
             setLive(msg.live);
             setListenerCount(msg.listenerCount);
             setSegments(msg.segments);
             seenIdsRef.current = new Set(msg.segments.map((seg) => seg.id));
+            // Speak only recent lines missed across a reconnect, never initial room history.
+            for (const seg of missed.slice(-2)) {
+              ttsRef.current?.enqueueText(
+                seg.translatedText || seg.sourceText,
+                seg.translatedText ? seg.tgtLang : seg.srcLang,
+              );
+            }
             break;
+          }
           case "segment":
             setInterim(null);
             setLive(true);
@@ -232,19 +236,17 @@ export function ListenerView({
 
   function setAudioActive(next: boolean): void {
     setAudioBlocked(false);
-    if (next) {
-      ttsRef.current?.configure({
-        enabled: true,
-        speed,
-        nativeVoiceUri: nativeVoiceUri || null,
-      });
-    }
+    ttsRef.current?.configure({
+      enabled: next,
+      speed,
+      nativeVoiceUri: nativeVoiceUri || null,
+    });
     setAudioEnabled(next);
   }
 
   function handleReplay(seg: TranscriptSegment): void {
     if (replayingId === seg.id) {
-      ttsRef.current?.stop();
+      ttsRef.current?.stopReplay();
       setReplayingId(null);
       return;
     }
@@ -274,6 +276,8 @@ export function ListenerView({
       : live
         ? "live"
         : "idle";
+
+  const listenerUrl = `${location.origin}/r/${roomId}`;
 
   const roomDisplayName = (PRESET_ROOMS as readonly string[]).includes(roomId)
     ? strings.presetRoomLabels[roomId as PresetRoomId]
@@ -441,37 +445,67 @@ export function ListenerView({
             </span>
           </button>
 
-          <button
-            type="button"
-            className="dock-settings-btn"
-            aria-label={strings.audioSettings}
-            aria-haspopup="dialog"
-            aria-expanded={showSheet}
-            onClick={() => setShowSheet(true)}
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          <div className="dock-options-group">
+            <div
+              className="segmented dock-mode-switch"
+              role="group"
+              aria-label={strings.readingModeLabel}
             >
-              <line x1="4" y1="21" x2="4" y2="14" />
-              <line x1="4" y1="10" x2="4" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12" y2="3" />
-              <line x1="20" y1="21" x2="20" y2="16" />
-              <line x1="20" y1="12" x2="20" y2="3" />
-              <line x1="2" y1="14" x2="6" y2="14" />
-              <line x1="10" y1="8" x2="14" y2="8" />
-              <line x1="18" y1="16" x2="22" y2="16" />
-            </svg>
-            <span className="dock-settings-label">{strings.audioSettings}</span>
-          </button>
+              <button
+                type="button"
+                className={bilingual ? "seg-btn seg-active" : "seg-btn"}
+                aria-pressed={bilingual}
+                onClick={() => setBilingual(true)}
+              >
+                {strings.viewBilingual}
+              </button>
+              <button
+                type="button"
+                className={!bilingual ? "seg-btn seg-active" : "seg-btn"}
+                aria-pressed={!bilingual}
+                onClick={() => setBilingual(false)}
+              >
+                {strings.viewTranslatedOnly}
+              </button>
+            </div>
+
+            <label htmlFor="tts-voice" className="sr-only">
+              {strings.ttsVoice}
+            </label>
+            <select
+              id="tts-voice"
+              className="dock-voice-select"
+              title={strings.ttsPlaybackHint}
+              value={nativeVoiceUri}
+              onChange={(event) => setNativeVoiceUri(event.target.value)}
+            >
+              <option value="">Auto</option>
+              {nativeVoices.map((voice) => (
+                <option key={voice.voiceURI} value={voice.voiceURI}>
+                  {voice.name} ({voice.lang})
+                </option>
+              ))}
+            </select>
+
+            <div className="dock-speed-group">
+              <label htmlFor="tts-speed" className="sr-only">
+                {strings.ttsSpeed}
+              </label>
+              <input
+                id="tts-speed"
+                type="range"
+                min={0.75}
+                max={1.5}
+                step={0.05}
+                value={speed}
+                aria-valuetext={`${speed.toFixed(2)}×`}
+                onChange={(event) => setSpeed(Number(event.target.value))}
+              />
+              <span className="range-value" aria-hidden="true">
+                {speed.toFixed(2)}×
+              </span>
+            </div>
+          </div>
 
           <TranscriptExportMenu
             roomId={roomId}
@@ -481,140 +515,26 @@ export function ListenerView({
             menuClassName="popover-menu-up"
             disabled={segments.length === 0}
           />
+
+          <button
+            type="button"
+            className="dock-icon-btn dock-share-btn"
+            aria-label={strings.shareRoom}
+            title={strings.shareRoom}
+            onClick={() => setShowQr(true)}
+          >
+            <LinkIcon />
+          </button>
         </div>
       </div>
 
-      {showSheet ? (
-        <div
-          className="sheet-backdrop no-print"
-          onClick={() => setShowSheet(false)}
-        >
-          <div
-            className="bottom-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="voice-display-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="sheet-handle" aria-hidden="true" />
-            <div className="modal-header">
-              <h2 id="voice-display-title">{strings.audioSettings}</h2>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={strings.close}
-                onClick={() => setShowSheet(false)}
-              >
-                <CloseIcon />
-              </button>
-            </div>
-
-            <div className="modal-body">
-              <div className="sheet-group">
-                <h3>{strings.displaySectionTitle}</h3>
-
-                <div className="field-row">
-                  <span className="field-label">
-                    {strings.readingModeLabel}
-                  </span>
-                  <div className="segmented segmented-2">
-                    <button
-                      type="button"
-                      className={bilingual ? "seg-btn seg-active" : "seg-btn"}
-                      aria-pressed={bilingual}
-                      onClick={() => setBilingual(true)}
-                    >
-                      {strings.viewBilingual}
-                    </button>
-                    <button
-                      type="button"
-                      className={!bilingual ? "seg-btn seg-active" : "seg-btn"}
-                      aria-pressed={!bilingual}
-                      onClick={() => setBilingual(false)}
-                    >
-                      {strings.viewTranslatedOnly}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="field-inline">
-                  <span className="field-label">{strings.textSizeLabel}</span>
-                  <div className="font-stepper">
-                    <button
-                      type="button"
-                      className="btn-chip"
-                      aria-label={strings.decreaseTextSize}
-                      disabled={fontScale <= 0.9}
-                      onClick={() =>
-                        setFontScale((s) =>
-                          Math.max(0.9, +(s - 0.1).toFixed(1)),
-                        )
-                      }
-                    >
-                      A-
-                    </button>
-                    <span className="font-scale-value">
-                      {Math.round(fontScale * 100)}%
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-chip"
-                      aria-label={strings.increaseTextSize}
-                      disabled={fontScale >= 2.0}
-                      onClick={() =>
-                        setFontScale((s) =>
-                          Math.min(2.0, +(s + 0.1).toFixed(1)),
-                        )
-                      }
-                    >
-                      A+
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="sheet-group">
-                <h3>{strings.playbackVoiceSectionTitle}</h3>
-
-                <div className="field-row">
-                  <label htmlFor="tts-voice">{strings.ttsVoice}</label>
-                  <select
-                    id="tts-voice"
-                    value={nativeVoiceUri}
-                    onChange={(event) => setNativeVoiceUri(event.target.value)}
-                  >
-                    <option value="">Auto</option>
-                    {nativeVoices.map((voice) => (
-                      <option key={voice.voiceURI} value={voice.voiceURI}>
-                        {voice.name} ({voice.lang})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <p className="hint-text">{strings.ttsPlaybackHint}</p>
-              </div>
-
-              <div className="sheet-group">
-                <div className="field-row">
-                  <div className="field-inline">
-                    <label htmlFor="tts-speed">{strings.ttsSpeed}</label>
-                    <span className="range-value">{speed.toFixed(2)}×</span>
-                  </div>
-                  <input
-                    id="tts-speed"
-                    type="range"
-                    min={0.75}
-                    max={1.5}
-                    step={0.05}
-                    value={speed}
-                    onChange={(event) => setSpeed(Number(event.target.value))}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+      {showQr ? (
+        <ShareQrModal
+          roomId={roomId}
+          listenerUrl={listenerUrl}
+          strings={strings}
+          onClose={() => setShowQr(false)}
+        />
       ) : null}
     </div>
   );

@@ -458,20 +458,33 @@ describe("VadChunker sermon timing", () => {
 });
 
 describe("native voice ranking", () => {
-  test("filters novelty voices and prioritizes Enhanced/Premium/Natural voices", () => {
+  test("filters novelty/Eloquence voices, matches exact language prefixes, and prefers local target-locale voices", () => {
     const fakeVoices = [
       { name: "Zarvox", lang: "en-US", localService: true },
-      { name: "Samantha", lang: "en-US", localService: true },
+      { name: "Eddy (English (US))", lang: "en-US", localService: true },
+      { name: "Aman", lang: "en-IN", localService: true },
+      { name: "Samantha", lang: "en-US", localService: true, default: true },
       { name: "Evan (Enhanced)", lang: "en-US", localService: true },
+      { name: "Google UK English Female", lang: "en-GB", localService: false },
       { name: "Google US English", lang: "en-US", localService: false },
+      {
+        name: "Eddy (Korean (South Korea))",
+        lang: "ko-KR",
+        localService: true,
+      },
+      { name: "Konkani", lang: "kok-IN", localService: true },
       { name: "Yuna", lang: "ko-KR", localService: true },
     ];
     const rankedEn = rankNativeVoices(fakeVoices, "en");
     expect(rankedEn.map((v) => v.name)).toEqual([
       "Evan (Enhanced)",
-      "Google US English",
       "Samantha",
+      "Aman",
+      "Google US English",
+      "Google UK English Female",
     ]);
+    const rankedKo = rankNativeVoices(fakeVoices, "ko");
+    expect(rankedKo.map((v) => v.name)).toEqual(["Yuna"]);
   });
 });
 

@@ -33,8 +33,17 @@ interface FakeUtterance {
   rate: number;
   volume: number;
   voice: unknown;
+  onstart: (() => void) | null;
   onend: (() => void) | null;
   onerror: ((event?: { error?: string }) => void) | null;
+}
+
+interface FakeVoice {
+  name: string;
+  lang: string;
+  voiceURI: string;
+  localService: boolean;
+  default?: boolean;
 }
 
 const savedGlobals = {
@@ -72,24 +81,36 @@ function restoreGlobals(): void {
 
 afterEach(restoreGlobals);
 
-function setupSpeechEnv() {
+function setupSpeechEnv(opts?: {
+  userAgent?: string;
+  voices?: FakeVoice[];
+  withAudioSession?: boolean;
+}) {
   const spoken: FakeUtterance[] = [];
   const events: string[] = [];
+  const docTarget = new FakeEventTarget();
+  let visibilityState: "visible" | "hidden" = "visible";
   const timers = new Map<
     number,
     { fn: () => void; interval: boolean; ms: number }
   >();
   let nextTimer = 1;
+  const voices: FakeVoice[] = opts?.voices ?? [];
+  const audioSession = opts?.withAudioSession ? { type: "auto" } : undefined;
 
   const speechSynthesis = {
     paused: false,
-    getVoices: () => [],
+    speaking: false,
+    pending: false,
+    getVoices: () => voices,
     resume: () => {
       events.push("resume");
       speechSynthesis.paused = false;
     },
     cancel: () => {
       events.push("cancel");
+      speechSynthesis.speaking = false;
+      speechSynthesis.pending = false;
     },
     speak: (u: FakeUtterance) => {
       events.push(`speak:${u.text}`);
@@ -117,6 +138,26 @@ function setupSpeechEnv() {
     },
   };
 
+  Object.defineProperty(docTarget, "visibilityState", {
+    configurable: true,
+    get: () => visibilityState,
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    writable: true,
+    value: docTarget,
+  });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    writable: true,
+    value: {
+      userAgent:
+        opts?.userAgent ??
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+      maxTouchPoints: 0,
+      ...(audioSession ? { audioSession } : {}),
+    },
+  });
   Object.defineProperty(globalThis, "clearTimeout", {
     configurable: true,
     writable: true,
@@ -141,6 +182,7 @@ function setupSpeechEnv() {
       rate = 1;
       volume = 1;
       voice: unknown = null;
+      onstart: (() => void) | null = null;
       onend: (() => void) | null = null;
       onerror: ((event?: { error?: string }) => void) | null = null;
       constructor(text: string) {
@@ -158,6 +200,22 @@ function setupSpeechEnv() {
     }
     return null;
   };
+  const fireShortestTimeout = () => {
+    let bestId: number | null = null;
+    let bestMs = Number.POSITIVE_INFINITY;
+    for (const [id, entry] of timers) {
+      if (entry.interval) continue;
+      if (entry.ms < bestMs) {
+        bestMs = entry.ms;
+        bestId = id;
+      }
+    }
+    if (bestId === null) return null;
+    const entry = timers.get(bestId)!;
+    timers.delete(bestId);
+    entry.fn();
+    return entry.ms;
+  };
   const fireIntervals = () => {
     for (const entry of Array.from(timers.values())) {
       if (entry.interval) entry.fn();
@@ -166,14 +224,21 @@ function setupSpeechEnv() {
   const flushMicrotasks = async (turns = 6) => {
     for (let i = 0; i < turns; i++) await Promise.resolve();
   };
+  const setVisibility = (next: "visible" | "hidden") => {
+    visibilityState = next;
+    docTarget.emit("visibilitychange");
+  };
 
   return {
     spoken,
     events,
     speechSynthesis,
+    audioSession,
     fireNextTimeout,
+    fireShortestTimeout,
     fireIntervals,
     flushMicrotasks,
+    setVisibility,
   };
 }
 
@@ -192,7 +257,7 @@ describe("TtsPlayer device voice hardening", () => {
     expect(chunks.join(" ")).toBe(longSentence);
   });
 
-  test("unlocks speech, boosts catch-up speed, tracks backlog overflow past 6, and resets on stop", async () => {
+  test("skips empty priming on Chromium, boosts catch-up speed, tracks backlog overflow past 6, and resets on stop", async () => {
     const env = setupSpeechEnv();
     const skipped: number[] = [];
     const player = new TtsPlayer({
@@ -200,28 +265,112 @@ describe("TtsPlayer device voice hardening", () => {
     });
 
     player.configure({ enabled: true, speed: 1.2, nativeVoiceUri: null });
-    // Priming utterance unlocks iOS Safari inside gesture.
-    expect(env.spoken).toHaveLength(1);
-    expect(env.spoken[0].volume).toBe(0);
-    env.spoken[0].onend?.();
+    // Desktop Chromium must not emit an empty "" priming utterance that can wedge the queue.
+    expect(env.spoken).toHaveLength(0);
 
     // Enqueue 8 lines: line 1 starts immediately at base rate, 7 remain -> line 2 dropped (MAX_BACKLOG=6).
     for (let i = 1; i <= 8; i++) player.enqueueText(`Line ${i}`, "en");
     expect(skipped).toEqual([1]);
-    expect(env.spoken[1].text).toBe("Line 1");
-    expect(env.spoken[1].rate).toBe(1.2);
+    expect(env.spoken[0].text).toBe("Line 1");
+    expect(env.spoken[0].rate).toBe(1.2);
 
     // Finish line 1 and verify line 3 plays at boosted catch-up rate (5 queued >= CATCH_UP_THRESHOLD).
-    env.spoken[1].onend?.();
+    env.spoken[0].onstart?.();
+    env.spoken[0].onend?.();
     await env.flushMicrotasks();
-    expect(env.spoken[2].text).toBe("Line 3");
-    expect(env.spoken[2].rate).toBeCloseTo(1.35, 5);
+    expect(env.spoken[1].text).toBe("Line 3");
+    expect(env.spoken[1].rate).toBeCloseTo(1.35, 5);
 
     player.stop();
     expect(skipped.at(-1)).toBe(0);
+    player.dispose();
   });
 
-  test("waits for cancel settle before speaking again, resumes paused synthesis, and surfaces not-allowed", async () => {
+  test("primes WebKit with space utterance, configures playback audioSession, and flushes stuck priming before live lines", async () => {
+    const env = setupSpeechEnv({
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+      withAudioSession: true,
+    });
+    const player = new TtsPlayer();
+
+    player.configure({ enabled: true, speed: 1, nativeVoiceUri: null });
+    expect(env.audioSession?.type).toBe("playback");
+    expect(env.spoken).toHaveLength(1);
+    expect(env.spoken[0].text).toBe(" ");
+    expect(env.spoken[0].volume).toBe(0);
+
+    // Live line arrives while priming is still stuck (onend never fired): player cancels priming and settles before speaking.
+    player.enqueueText("Live verse", "en");
+    expect(env.events.at(-1)).toBe("cancel");
+    expect(env.spoken).toHaveLength(1);
+    env.fireShortestTimeout();
+    await env.flushMicrotasks();
+    expect(env.spoken[1].text).toBe("Live verse");
+    player.dispose();
+  });
+
+  test("syncs utterance.lang to voice.lang, falls back on synthesis-failed or start stall, and surfaces silent drops", async () => {
+    const voices: FakeVoice[] = [
+      {
+        name: "Broken UK",
+        lang: "en-GB",
+        voiceURI: "broken-uk",
+        localService: true,
+      },
+      {
+        name: "Samantha",
+        lang: "en-US",
+        voiceURI: "samantha",
+        localService: true,
+        default: true,
+      },
+    ];
+    const env = setupSpeechEnv({ voices });
+    let blockedCount = 0;
+    const player = new TtsPlayer({
+      onPlaybackBlocked: () => {
+        blockedCount += 1;
+      },
+    });
+    player.configure({
+      enabled: true,
+      speed: 1,
+      nativeVoiceUri: "broken-uk",
+    });
+
+    // Explicit voice uses its own BCP-47 lang and falls back to Samantha on synthesis-failed.
+    player.enqueueText("First verse", "en");
+    expect(env.spoken[0].voice).toBe(voices[0]);
+    expect(env.spoken[0].lang).toBe("en-GB");
+    env.spoken[0].onerror?.({ error: "synthesis-failed" });
+    await env.flushMicrotasks();
+    env.fireShortestTimeout();
+    await env.flushMicrotasks();
+    expect(env.spoken[1].text).toBe("First verse");
+    expect(env.spoken[1].voice).toBe(voices[1]);
+    expect(env.spoken[1].lang).toBe("en-US");
+    env.spoken[1].onstart?.();
+    env.spoken[1].onend?.();
+    await env.flushMicrotasks();
+
+    // Next line skips blacklisted broken-uk immediately, then stalls without onstart -> falls back to default voice (null) -> silent drop triggers blocked.
+    player.enqueueText("Second verse", "en");
+    expect(env.spoken[2].voice).toBe(voices[1]);
+    env.fireShortestTimeout(); // 3500 ms start timeout on Samantha -> blacklists & retries with default (null)
+    await env.flushMicrotasks();
+    env.fireShortestTimeout(); // 60 ms cancel settle
+    await env.flushMicrotasks();
+    expect(env.spoken[3].text).toBe("Second verse");
+    expect(env.spoken[3].voice).toBeNull();
+    // Default voice is neither speaking nor pending and never starts -> surfaced as playback blocked.
+    env.fireShortestTimeout();
+    await env.flushMicrotasks();
+    expect(blockedCount).toBe(1);
+    player.dispose();
+  });
+
+  test("waits for cancel settle before speaking again, resumes paused synthesis on poll/visibility, and surfaces not-allowed", async () => {
     const env = setupSpeechEnv();
     let blockedCount = 0;
     const player = new TtsPlayer({
@@ -230,13 +379,17 @@ describe("TtsPlayer device voice hardening", () => {
       },
     });
     player.configure({ enabled: true, speed: 1, nativeVoiceUri: null });
-    env.spoken[0].onend?.();
 
-    // Line 1 stalls mid-utterance: resume poll unpauses it.
+    // Line 1 starts, then stalls mid-utterance: resume poll and visibilitychange unpause it.
     player.enqueueText("First line", "en");
+    env.spoken[0].onstart?.();
     env.speechSynthesis.paused = true;
     env.fireIntervals();
     expect(env.events).toContain("resume");
+
+    env.speechSynthesis.paused = true;
+    env.setVisibility("visible");
+    expect(env.speechSynthesis.paused).toBe(false);
 
     // Watchdog cancels stuck line 1 and queues line 2 only after settle delay.
     player.enqueueText("Second line", "en");
@@ -256,9 +409,10 @@ describe("TtsPlayer device voice hardening", () => {
     env.spoken.at(-1)?.onerror?.({ error: "not-allowed" });
     await env.flushMicrotasks();
     expect(blockedCount).toBe(1);
+    player.dispose();
   });
 
-  test("speakNow replays even when disabled, supersedes prior replay, and preserves queued live lines", async () => {
+  test("speakNow replays even when disabled, supersedes prior replay, and stopReplay preserves queued live lines", async () => {
     const env = setupSpeechEnv();
     const player = new TtsPlayer();
     player.configure({ enabled: false, speed: 1.25, nativeVoiceUri: null });
@@ -273,36 +427,37 @@ describe("TtsPlayer device voice hardening", () => {
     player.speakNow("안녕하세요", "ko", () => done.push("second"));
     await env.flushMicrotasks();
     expect(done).toEqual(["first"]);
-    env.fireNextTimeout();
+    env.fireShortestTimeout();
     await env.flushMicrotasks();
     expect(env.spoken[1].text).toBe("안녕하세요");
     expect(env.spoken[1].lang).toBe("ko-KR");
+    env.spoken[1].onstart?.();
     env.spoken[1].onend?.();
     await env.flushMicrotasks();
     expect(done).toEqual(["first", "second"]);
 
-    // Replay during live playback interrupts active line and resumes queued live lines afterward.
+    // Replay during live playback interrupts active line; stopReplay resumes queued live lines.
     player.configure({ enabled: true, speed: 1, nativeVoiceUri: null });
-    env.spoken.at(-1)?.onend?.();
     player.enqueueText("Live 1", "en");
     player.enqueueText("Live 2", "en");
-    env.fireNextTimeout();
-    await env.flushMicrotasks();
     const live1 = env.spoken.at(-1)!;
     expect(live1.text).toBe("Live 1");
+    live1.onstart?.();
 
     player.speakNow("Replay line", "en", () => done.push("replay"));
-    env.fireNextTimeout();
+    env.fireShortestTimeout();
     await env.flushMicrotasks();
     const replay = env.spoken.at(-1)!;
     expect(replay.text).toBe("Replay line");
+    replay.onstart?.();
 
-    replay.onend?.();
+    player.stopReplay();
     await env.flushMicrotasks();
-    env.fireNextTimeout();
+    env.fireShortestTimeout();
     await env.flushMicrotasks();
     expect(done).toEqual(["first", "second", "replay"]);
     expect(env.spoken.at(-1)?.text).toBe("Live 2");
+    player.dispose();
   });
 });
 

@@ -1057,14 +1057,22 @@ const NOVELTY_VOICES = new Set([
   "bubbles",
   "cellos",
   "deranged",
+  "eddy",
+  "flo",
   "fred",
   "good news",
+  "grandma",
+  "grandpa",
   "jester",
   "junior",
   "kathy",
   "organ",
   "pipe organ",
   "ralph",
+  "reed",
+  "rocko",
+  "sandy",
+  "shelley",
   "superstar",
   "trinoids",
   "whisper",
@@ -1072,12 +1080,35 @@ const NOVELTY_VOICES = new Set([
   "zarvox",
 ]);
 
-function voiceQualityScore(voice: {
-  name: string;
-  localService: boolean;
-}): number {
+function normalizeVoiceLang(tag: string): string {
+  return tag.trim().toLowerCase().replace(/_/g, "-");
+}
+
+export function voiceMatchesLang(voiceLang: string, lang: Lang): boolean {
+  const normalized = normalizeVoiceLang(voiceLang);
+  return normalized === lang || normalized.startsWith(`${lang}-`);
+}
+
+function isNoveltyVoice(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  if (NOVELTY_VOICES.has(lower)) return true;
+  const parenIdx = lower.indexOf("(");
+  return parenIdx > 0 && NOVELTY_VOICES.has(lower.slice(0, parenIdx).trim());
+}
+
+function voiceQualityScore(
+  voice: {
+    name: string;
+    lang: string;
+    localService: boolean;
+    default?: boolean;
+  },
+  lang: Lang,
+): number {
   const lower = voice.name.toLowerCase();
   let score = 0;
+  // Prefer local OS voices over remote cloud voices, which frequently stall or drop events in Chromium.
+  if (voice.localService) score += 20;
   if (
     lower.includes("premium") ||
     lower.includes("enhanced") ||
@@ -1091,22 +1122,32 @@ function voiceQualityScore(voice: {
   ) {
     score += 6;
   }
-  if (voice.localService) score += 1;
+  if (
+    normalizeVoiceLang(voice.lang) ===
+    normalizeVoiceLang(SUPPORTED_LANGUAGES[lang].bcp47)
+  ) {
+    score += 4;
+  }
+  if (voice.default) score += 3;
   return score;
 }
 
 export function rankNativeVoices<
-  T extends { name: string; lang: string; localService: boolean },
+  T extends {
+    name: string;
+    lang: string;
+    localService: boolean;
+    default?: boolean;
+  },
 >(voices: readonly T[], lang: Lang): T[] {
   return voices
     .filter(
       (voice) =>
-        voice.lang.toLowerCase().startsWith(lang) &&
-        !NOVELTY_VOICES.has(voice.name.toLowerCase()),
+        voiceMatchesLang(voice.lang, lang) && !isNoveltyVoice(voice.name),
     )
     .sort(
       (a, b) =>
-        voiceQualityScore(b) - voiceQualityScore(a) ||
+        voiceQualityScore(b, lang) - voiceQualityScore(a, lang) ||
         a.name.localeCompare(b.name),
     );
 }
