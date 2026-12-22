@@ -254,7 +254,7 @@ export async function testLocalEndpoint(
       ok: false,
       blocked: true,
       message:
-        "Unreachable or blocked by browser (allow Local Network Access / CORS).",
+        "Unreachable or blocked by browser (allow Apps on device in Site settings / CORS).",
     };
   }
 }

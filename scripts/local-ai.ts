@@ -182,7 +182,11 @@ function startCorsProxy(listenPort: number, upstreamPort: number) {
     idleTimeout: 60,
     async fetch(req) {
       const origin = req.headers.get("origin");
-      if (origin && !allowedOrigins.has(origin)) {
+      const secFetchSite = req.headers.get("sec-fetch-site");
+      if (
+        (origin && !allowedOrigins.has(origin)) ||
+        (!origin && secFetchSite === "cross-site")
+      ) {
         return new Response("Forbidden origin", { status: 403 });
       }
       const corsHeaders = buildCorsHeaders(origin);
@@ -205,6 +209,10 @@ function startCorsProxy(listenPort: number, upstreamPort: number) {
       forwardHeaders.delete("host");
       forwardHeaders.delete("origin");
       forwardHeaders.delete("accept-encoding");
+      // Strip Sec-Fetch-* after verifying Origin so llama-server accepts the proxied request.
+      forwardHeaders.delete("sec-fetch-site");
+      forwardHeaders.delete("sec-fetch-mode");
+      forwardHeaders.delete("sec-fetch-dest");
       try {
         const upstream = await fetch(
           `${upstreamBase}${url.pathname}${url.search}`,
@@ -303,7 +311,7 @@ console.log(
     `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset})\n` +
     `  STT: http://localhost:${publicSttPort}/v1 (${whisperModelPath})\n` +
     `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
-    `Tip: If your browser prompts for Local Network Access, click Allow.\n` +
+    `Tip: If your browser blocks or prompts for localhost access, allow "Apps on device" (Site settings) and reload.\n` +
     `Press Ctrl+C to stop both servers.`,
 );
 

@@ -331,7 +331,7 @@ const EN: Strings = {
   localStatusOffline: "Not running",
   localStatusBlocked: "Unreachable / blocked",
   localNetworkBlockedHint:
-    "If local-ai is running, allow Local Network Access in your browser (site icon → Site settings) or CORS, or open http://localhost:8787/host.",
+    "If local-ai is running, allow Apps on device (not just Local network) in Site settings (address bar icon), or open http://localhost:8787/host.",
   localAdvancedToggle: "Advanced",
   sermonTopicLabel: "Sermon topic / Scripture (optional)",
   sermonTopicPlaceholder: "e.g. 에베소서 2장 — 구원은 하나님의 은혜",
@@ -540,7 +540,7 @@ const KO: Strings = {
   localStatusOffline: "실행 중 아님",
   localStatusBlocked: "연결 불가 / 차단됨",
   localNetworkBlockedHint:
-    "local-ai가 실행 중이라면 브라우저의 로컬 네트워크 접근(주소창 아이콘 → 사이트 설정) 또는 CORS를 허용하거나 http://localhost:8787/host 를 여세요.",
+    "local-ai가 실행 중이라면 사이트 설정(주소창 아이콘)에서 로컬 네트워크뿐 아니라 기기의 앱(Apps on device)을 허용하거나 http://localhost:8787/host 를 여세요.",
   localAdvancedToggle: "고급 설정",
   sermonTopicLabel: "설교 주제 / 성경 본문 (선택)",
   sermonTopicPlaceholder: "예: 에베소서 2장 — 구원은 하나님의 은혜",
