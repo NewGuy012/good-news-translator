@@ -2354,52 +2354,58 @@ export function HostView({
                     <span className="sidebar-count">{hostedRooms.length}</span>
                   ) : null}
                 </button>
-                {hostedRooms.length > 1 ? (
-                  <button
-                    type="button"
-                    className="icon-btn sidebar-sort-btn"
-                    aria-label={
-                      roomSortDesc
-                        ? strings.sortRoomsNewest
-                        : strings.sortRoomsOldest
-                    }
-                    title={
-                      roomSortDesc
-                        ? strings.sortRoomsNewest
-                        : strings.sortRoomsOldest
-                    }
-                    onClick={() => setRoomSortDesc((desc) => !desc)}
-                  >
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.9"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      {roomSortDesc ? (
-                        <path d="M3 6h12M3 12h8M3 18h4M18 6v12m-3-3 3 3 3-3" />
-                      ) : (
-                        <path d="M3 6h4M3 12h8M3 18h12M18 18V6m-3 3 3-3 3 3" />
-                      )}
-                    </svg>
-                  </button>
-                ) : null}
-                {deletableRoomIds.length > 0 ? (
-                  <button
-                    type="button"
-                    className="icon-btn sidebar-delete-all"
-                    aria-label={strings.deleteAllRooms}
-                    title={strings.deleteAllRooms}
-                    disabled={deletingRoomIds.length > 0}
-                    onClick={() => void handleDeleteAllRooms(deletableRoomIds)}
-                  >
-                    <TrashIcon />
-                  </button>
+                {hostedRooms.length > 1 || deletableRoomIds.length > 0 ? (
+                  <div className="sidebar-section-actions">
+                    {hostedRooms.length > 1 ? (
+                      <button
+                        type="button"
+                        className="icon-btn sidebar-sort-btn"
+                        aria-label={
+                          roomSortDesc
+                            ? strings.sortRoomsNewest
+                            : strings.sortRoomsOldest
+                        }
+                        title={
+                          roomSortDesc
+                            ? strings.sortRoomsNewest
+                            : strings.sortRoomsOldest
+                        }
+                        onClick={() => setRoomSortDesc((desc) => !desc)}
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.9"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          {roomSortDesc ? (
+                            <path d="M3 6h12M3 12h8M3 18h4M18 6v12m-3-3 3 3 3-3" />
+                          ) : (
+                            <path d="M3 6h4M3 12h8M3 18h12M18 18V6m-3 3 3-3 3 3" />
+                          )}
+                        </svg>
+                      </button>
+                    ) : null}
+                    {deletableRoomIds.length > 0 ? (
+                      <button
+                        type="button"
+                        className="icon-btn sidebar-delete-all"
+                        aria-label={strings.deleteAllRooms}
+                        title={strings.deleteAllRooms}
+                        disabled={deletingRoomIds.length > 0}
+                        onClick={() =>
+                          void handleDeleteAllRooms(deletableRoomIds)
+                        }
+                      >
+                        <TrashIcon />
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
               {activeRoomsOpen ? (
