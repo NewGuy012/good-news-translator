@@ -296,7 +296,7 @@ const EN: Strings = {
   presetModerateHint:
     "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). Fast dedicated translation model with matched glossary & live previews.",
   presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). Best browser KO→EN accuracy with sermon topic, custom/matched glossary, typo recovery & 2-line continuity.",
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). Best browser KO→EN accuracy with sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
   chromeTranslatorUnavailableHint:
     "Chrome Translator API requires Chrome 138+ on desktop with Korean/English support. Using Moderate (HY-MT1.5-1.8B) instead.",
   webGpuRequiredHint:
@@ -500,7 +500,7 @@ const KO: Strings = {
   presetModerateHint:
     "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). 빠른 전용 번역 모델, 맞춤 용어집·실시간 임시 자막 지원.",
   presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). 브라우저 최고 한영 품질 — 설교 주제·맞춤 용어집·오인식 보정·2문장 문맥 지원.",
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). 브라우저 최고 한영 품질 — 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
   chromeTranslatorUnavailableHint:
     "Chrome 번역기 API는 한국어/영어를 지원하는 데스크톱 Chrome 138+가 필요합니다. 보통(HY-MT1.5-1.8B) 모델을 대신 사용합니다.",
   webGpuRequiredHint:

@@ -18,6 +18,7 @@ import {
   buildSermonTranslationMessages,
   buildTranslateGemmaPrompt,
   cleanTranscriptText,
+  computeMaxTranslationTokens,
   isIncompleteClause,
   listGlossaryDisplayEntries,
   parseCustomGlossary,
@@ -118,6 +119,8 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(
       isIncompleteClause("오늘 우리가 하나님 앞에 나아갈 때에", "ko"),
     ).toBe(true);
+    expect(isIncompleteClause("비록 고난 가운데 있을지라도", "ko")).toBe(true);
+    expect(isIncompleteClause("우리의 죄를 대신하여", "ko")).toBe(true);
     expect(isIncompleteClause("하나님이 세상을 이처럼 사랑하사", "ko")).toBe(
       true,
     );
@@ -140,7 +143,7 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(isIncompleteClause("We pray in Jesus' name.", "en")).toBe(false);
   });
 
-  test("includes all 66 Bible books, expanded glossary, topic priming, and 2-segment low-latency context", () => {
+  test("includes all 66 Bible books, expanded glossary, topic priming, and 1-segment low-latency context", () => {
     expect(BIBLE_BOOKS_GLOSSARY).toHaveLength(66);
     expect(CORE_BIBLICAL_GLOSSARY.length).toBeGreaterThanOrEqual(50);
 
@@ -162,6 +165,20 @@ describe("sermon transcript cleanup and prompting", () => {
       parseGlossaryEntries("", "en", "ko").find((e) => e.source === "God")
         ?.target,
     ).toBe("하나님");
+    // Primary pastoral rendering wins on EN->KO reverse-swap collisions.
+    expect(
+      parseGlossaryEntries("", "en", "ko").find(
+        (e) => e.source === "God the Father",
+      )?.target,
+    ).toBe("하나님 아버지");
+    expect(
+      parseGlossaryEntries("", "en", "ko").find(
+        (e) => e.source === "Holy Spirit",
+      )?.target,
+    ).toBe("성령");
+    expect(computeMaxTranslationTokens("아멘.", "en")).toBe(64);
+    expect(computeMaxTranslationTokens("a".repeat(300), "en")).toBe(384);
+    expect(computeMaxTranslationTokens("Let us pray.", "ko")).toBe(64);
 
     const display = listGlossaryDisplayEntries(
       "김목사님 = Pastor Kim\n에베소서\n창세기 = Book of Genesis",
@@ -225,22 +242,24 @@ describe("sermon transcript cleanup and prompting", () => {
       "에베소서 = Letter to the Ephesians",
     );
     expect(overrideMsg[1].content).not.toContain("에베소서 = Ephesians");
-    // 2-segment sliding window keeps prefill latency low while preserving pronoun continuity.
-    expect(msgA[1].content).not.toContain("문장8 =>");
-    expect(msgA[1].content).toContain("문장9 => Line9");
+    // 1-segment sliding window cuts prefill latency while keeping immediate pronoun continuity.
+    expect(msgA[1].content).not.toContain("문장9 =>");
     expect(msgA[1].content).toContain("문장10 => Line10");
     expect(
       msgA[1].content.indexOf("Context (do not re-translate):"),
     ).toBeLessThan(msgA[1].content.indexOf("Glossary (use exact terms):"));
 
-    // Whole-word English boundary check: "facts" must not match "Acts".
+    // Whole-word English boundary check rejects substring false positives while matching plurals/possessives.
     const enMsg = buildSermonTranslationMessages({
-      text: "These are important facts to remark on.",
+      text: "These are important facts to remark on during trials, testimonies, and the pastor's prayers.",
       srcLang: "en",
       tgtLang: "ko",
     });
     expect(enMsg[1].content).not.toContain("Acts = 사도행전");
     expect(enMsg[1].content).not.toContain("Mark = 마가복음");
+    expect(enMsg[1].content).toContain("trial = 시험");
+    expect(enMsg[1].content).toContain("testimony = 간증");
+    expect(enMsg[1].content).toContain("prayer = 기도");
 
     // Short sermon intro verified across Moderate (HY-MT1.5) and Heavy/Local (Qwen3/etc.).
     const sermonIntroKo = [
@@ -387,7 +406,7 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(longGlossaryPrompt.endsWith(".")).toBe(true);
   });
 
-  test("builds TranslateGemma sermon prompt with topic, glossary, 2-segment context cap, and double blank line", () => {
+  test("builds TranslateGemma sermon prompt with topic, glossary, 1-segment context cap, and double blank line", () => {
     const context = Array.from({ length: 6 }, (_, idx) => ({
       sourceText: `문장${idx + 1}`,
       translatedText: `Line${idx + 1}`,
@@ -410,9 +429,8 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(prompt).toContain("에베소서=Ephesians");
     expect(prompt).not.toContain("목사님=Pastor;");
     expect(prompt).not.toContain("집사님");
-    // 2-segment sliding window drops oldest 4 of 6 for lower prefill latency.
-    expect(prompt).not.toContain("문장4 =>");
-    expect(prompt).toContain("문장5 => Line5");
+    // 1-segment sliding window drops oldest 5 of 6 for lower prefill latency.
+    expect(prompt).not.toContain("문장5 =>");
     expect(prompt).toContain("문장6 => Line6");
     expect(
       prompt.endsWith(

@@ -6,6 +6,7 @@ import {
   buildSermonTranslationMessages,
   buildTranslateGemmaPrompt,
   buildTranslateGemmaStructuredMessages,
+  computeMaxTranslationTokens,
   isIncompleteClause,
   stripThinkingTags,
   trimBoundaryOverlap,
@@ -44,6 +45,7 @@ interface BenchPresetSpec {
   ctxSize: string;
   chatTemplate: string | null;
   disableThinking: boolean;
+  swaFull?: boolean;
   defaultPromptMode?: PromptMode;
 }
 
@@ -77,6 +79,7 @@ function getPresetSpec(preset: string): BenchPresetSpec | null {
       ctxSize: p.ctxSize,
       chatTemplate: p.chatTemplate,
       disableThinking: p.disableThinking,
+      swaFull: p.swaFull,
       defaultPromptMode: preset.includes("translategemma") ? "tg" : "sermon",
     };
   }
@@ -235,7 +238,7 @@ function parseArgs(argv: string[]): CliArgs {
     topP: null,
     topK: null,
     repeatPenalty: null,
-    maxTokensArg: "384",
+    maxTokensArg: "dynamic",
     contextLimit: MAX_CONTEXT_SEGMENTS,
     kvType: "q8_0",
     ctxSize: "",
@@ -353,15 +356,8 @@ function resolveDefaultTemperature(promptMode: PromptMode): number {
   return promptMode === "tg" || promptMode === "tg-strict" ? 0.1 : 0.15;
 }
 
-function computeDynamicMaxTokens(text: string, tgtLang: Lang): number {
-  const len = text.trim().length;
-  const est =
-    tgtLang === "en" ? Math.ceil(len * 2.4) + 32 : Math.ceil(len * 1.3) + 32;
-  return Math.min(384, Math.max(64, est));
-}
-
 function resolveMaxTokens(arg: string, text: string, tgtLang: Lang): number {
-  if (arg === "dynamic") return computeDynamicMaxTokens(text, tgtLang);
+  if (arg === "dynamic") return computeMaxTranslationTokens(text, tgtLang);
   const parsed = Math.floor(Number(arg));
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 384;
 }
@@ -517,6 +513,7 @@ async function withSpawnedLlama<T>(
     ctxSize: opts.ctxSize || spec?.ctxSize || "8192",
     chatTemplate: spec?.chatTemplate ?? null,
     disableThinking: spec?.disableThinking ?? false,
+    swaFull: spec?.swaFull ?? false,
     cacheReuse: opts.cacheReuse ?? 256,
     kvType: opts.kvType ?? "q8_0",
   });

@@ -5,6 +5,7 @@ import {
   buildTranslateGemmaPrompt,
   buildTranslateGemmaStructuredMessages,
   cleanTranscriptText,
+  computeMaxTranslationTokens,
   isIncompleteClause,
   stripThinkingTags,
   trimBoundaryOverlap,
@@ -336,7 +337,7 @@ async function translateLocal(params: {
         params.tgtLang,
       ),
       temperature: 0.1,
-      max_tokens: 384,
+      max_tokens: computeMaxTranslationTokens(params.text, params.tgtLang),
       chat_template_kwargs: {
         source_lang_code: params.srcLang,
         target_lang_code: params.tgtLang,
@@ -357,7 +358,7 @@ async function translateLocal(params: {
         ...(model ? { model } : {}),
         messages: [{ role: "user", content: prompt }],
         temperature: 0.1,
-        max_tokens: 384,
+        max_tokens: computeMaxTranslationTokens(params.text, params.tgtLang),
       });
       if (!res.ok && (res.status === 400 || res.status === 500)) {
         const message = await readErrorMessage(res);
@@ -384,7 +385,7 @@ async function translateLocal(params: {
       messages,
       temperature: 0.15,
       top_p: 0.9,
-      max_tokens: 384,
+      max_tokens: computeMaxTranslationTokens(params.text, params.tgtLang),
       chat_template_kwargs: { enable_thinking: false },
     });
   }

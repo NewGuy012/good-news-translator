@@ -30,6 +30,16 @@ interface StructuredTranslateMessage {
 // Browser WebGPU (160-token cap) nor whisper.cpp (224-token cap) truncates topic/glossary.
 export const MAX_STT_PROMPT_LENGTH = 180;
 
+export function computeMaxTranslationTokens(
+  text: string,
+  tgtLang: Lang,
+): number {
+  const len = text.trim().length;
+  const est =
+    tgtLang === "en" ? Math.ceil(len * 2.4) + 32 : Math.ceil(len * 1.3) + 32;
+  return Math.min(384, Math.max(64, est));
+}
+
 export function validateLocalBaseUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
@@ -116,26 +126,38 @@ export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
   ["연단", "refining"],
   ["우상", "idol"],
   ["기도", "prayer"],
+  ["대표기도", "congregational prayer"],
+  ["통성기도", "united prayer aloud"],
   ["중보기도", "intercessory prayer"],
   ["기도 제목", "prayer request"],
   ["기도하시겠습니다", "Let us pray"],
+  ["묵상", "meditation"],
+  ["심방", "pastoral visitation"],
   ["예배", "worship"],
   ["주일 예배", "Sunday worship service"],
   ["새벽 기도", "early morning prayer"],
   ["수요 예배", "Wednesday service"],
   ["금요 기도회", "Friday prayer meeting"],
+  ["수련회", "retreat"],
+  ["새신자", "newcomer"],
+  ["청년부", "young adult ministry"],
   ["설교", "sermon"],
   ["강단", "pulpit"],
   ["교제", "fellowship"],
   ["구역", "small group"],
   ["찬양", "praise"],
+  ["찬송가", "hymn"],
+  ["성가대", "choir"],
   ["경배", "adoration"],
   ["교회", "church"],
+  ["성찬식", "Communion service"],
   ["성찬", "Communion"],
   ["세례", "baptism"],
   ["십일조", "tithe"],
   ["헌금", "offering"],
+  ["봉헌", "offering"],
   ["축도", "benediction"],
+  ["긍휼", "compassion"],
   ["사도신경", "Apostles' Creed"],
   ["주기도문", "the Lord's Prayer"],
   ["간증", "testimony"],
@@ -267,6 +289,64 @@ function buildFlexibleKoPattern(termLower: string): RegExp {
   return new RegExp(parts.join("\\s*"), "g");
 }
 
+function findEnglishTermSpan(
+  haystackLower: string,
+  needle: string,
+  startFrom = 0,
+): [start: number, end: number] | null {
+  // Match exact phrase or simple plural/possessive inflections (trial→trials, testimony→testimonies).
+  const variants =
+    needle.endsWith("y") && needle.length > 2
+      ? [needle, `${needle.slice(0, -1)}ies`]
+      : [needle];
+  let best: [number, number] | null = null;
+  for (const variant of variants) {
+    let cursor = startFrom;
+    while (cursor <= haystackLower.length - variant.length) {
+      const idx = haystackLower.indexOf(variant, cursor);
+      if (idx === -1) break;
+      const beforeOk = idx === 0 || !isAsciiWordChar(haystackLower[idx - 1]);
+      if (beforeOk) {
+        let end = idx + variant.length;
+        if (
+          end < haystackLower.length &&
+          !isAsciiWordChar(haystackLower[end])
+        ) {
+          if (
+            (haystackLower[end] === "'" || haystackLower[end] === "’") &&
+            haystackLower[end + 1] === "s" &&
+            (end + 2 === haystackLower.length ||
+              !isAsciiWordChar(haystackLower[end + 2]))
+          ) {
+            end += 2;
+          }
+          if (!best || idx < best[0]) best = [idx, end];
+          break;
+        }
+        if (end === haystackLower.length) {
+          if (!best || idx < best[0]) best = [idx, end];
+          break;
+        }
+        if (variant === needle) {
+          for (const suffix of ["s", "es"]) {
+            if (
+              haystackLower.startsWith(suffix, end) &&
+              (end + suffix.length === haystackLower.length ||
+                !isAsciiWordChar(haystackLower[end + suffix.length]))
+            ) {
+              if (!best || idx < best[0]) best = [idx, end + suffix.length];
+              break;
+            }
+          }
+          if (best && best[0] === idx) break;
+        }
+      }
+      cursor = idx + 1;
+    }
+  }
+  return best;
+}
+
 function matchesTerm(haystackLower: string, term: string, lang: Lang): boolean {
   const needle = term.toLowerCase();
   if (!needle) return false;
@@ -281,18 +361,7 @@ function matchesTerm(haystackLower: string, term: string, lang: Lang): boolean {
     return false;
   }
   if (lang !== "en") return haystackLower.includes(needle);
-  let start = 0;
-  while (start <= haystackLower.length - needle.length) {
-    const idx = haystackLower.indexOf(needle, start);
-    if (idx === -1) return false;
-    const beforeOk = idx === 0 || !isAsciiWordChar(haystackLower[idx - 1]);
-    const end = idx + needle.length;
-    const afterOk =
-      end === haystackLower.length || !isAsciiWordChar(haystackLower[end]);
-    if (beforeOk && afterOk) return true;
-    start = idx + 1;
-  }
-  return false;
+  return findEnglishTermSpan(haystackLower, needle) !== null;
 }
 
 function matchBibleBooks(
@@ -351,7 +420,10 @@ export function parseGlossaryEntries(
   const swapCore = srcLang === "en" && tgtLang === "ko";
   for (const pair of CORE_BIBLICAL_GLOSSARY) {
     const entry = pairToEntry(pair, swapCore);
-    bySource.set(entry.source.toLowerCase(), entry);
+    const key = entry.source.toLowerCase();
+    // Preserve primary pastoral rendering on reverse swaps (e.g. "God the Father" -> "하나님 아버지", not "성부").
+    if (swapCore && bySource.has(key)) continue;
+    bySource.set(key, entry);
   }
 
   for (const { source, target } of parseCustomGlossary(customGlossary)) {
@@ -422,7 +494,7 @@ export function buildSermonTranslationMessages(params: {
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
   const topic = normalizeTopic(params.topic);
   // Keep system prompt static across turns (rules + topic) for LLM KV-cache reuse,
-  // keep context tight (2 recent lines) for low prefill latency, and put dynamic
+  // keep context tight (1 recent line) for low prefill latency, and put dynamic
   // matched glossary terms right before the target line so attention stays sharp.
   const rules = [
     `You are a live church sermon interpreter (${srcName} to ${tgtName}). Preserve a reverent, natural pastoral tone and faithful biblical terminology (e.g., Ephesians 2:8 / 에베소서 2장 8절).`,
@@ -430,11 +502,11 @@ export function buildSermonTranslationMessages(params: {
   ];
   if (params.srcLang === "ko" && params.tgtLang === "en") {
     rules.push(
-      "Use natural NIV/ESV cadence for Scripture. Recover omitted subjects (God, He, we) from honorifics (-시-, 께서) and context. Preserve Korean surnames with titles (이=Lee, 박=Park, 김=Kim). Silently fix obvious STT typos (보열=precious blood, 회계=repent).",
+      "Use natural NIV/ESV cadence for Scripture. Recover omitted subjects (God, He, we) from honorifics (-시-, 께서) and context. Romanize Korean surnames accurately with titles (e.g., 김=Kim, 이=Lee, 박=Park, 최=Choi). Silently fix Korean STT homophone/spacing typos from church context (e.g., 보열=precious blood, 회계=repent).",
     );
   } else if (params.srcLang === "en" && params.tgtLang === "ko") {
     rules.push(
-      "Use reverent Korean pastoral speech (하십시오체; prayerful endings for prayers) and standard 개역개정 references without extra spaces (e.g., 로마서 8장 28절을 펴겠습니다).",
+      "Use reverent Korean pastoral speech (하십시오체: -습니다/-십니다, never plain -다; prayerful endings for prayers), pure Korean/Hangul with no Chinese characters, and standard 개역개정 references without extra spaces (e.g., 로마서 8장 28절).",
     );
   }
   rules.push(
@@ -549,22 +621,13 @@ function consumeTerm(
   let out = "";
   let cursor = 0;
   while (cursor < haystackLower.length) {
-    const idx = haystackLower.indexOf(termLower, cursor);
-    if (idx === -1) {
+    const span = findEnglishTermSpan(haystackLower, termLower, cursor);
+    if (!span) {
       out += haystackLower.slice(cursor);
       break;
     }
-    const end = idx + termLower.length;
-    const beforeOk = idx === 0 || !isAsciiWordChar(haystackLower[idx - 1]);
-    const afterOk =
-      end === haystackLower.length || !isAsciiWordChar(haystackLower[end]);
-    if (beforeOk && afterOk) {
-      out += `${haystackLower.slice(cursor, idx)} `;
-      cursor = end;
-    } else {
-      out += haystackLower.slice(cursor, idx + 1);
-      cursor = idx + 1;
-    }
+    out += `${haystackLower.slice(cursor, span[0])} `;
+    cursor = span[1];
   }
   return out;
 }
@@ -875,6 +938,8 @@ const KO_INCOMPLETE_CONNECTIVES = [
   "말고",
   "없이",
   "하사",
+  "하여",
+  "지라도",
   "고",
   "며",
   "면",

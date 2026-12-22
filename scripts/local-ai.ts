@@ -10,33 +10,38 @@ export const GEMMA_PASSTHROUGH_TEMPLATE =
 export const LLM_PRESETS = {
   "gemma4-26b-a4b": {
     repo: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS",
-    ctxSize: "8192",
+    ctxSize: "4096",
     chatTemplate: null,
     disableThinking: true,
+    swaFull: true,
   },
   "qwen3-4b": {
     repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
-    ctxSize: "8192",
+    ctxSize: "4096",
     chatTemplate: null,
     disableThinking: false,
+    swaFull: false,
   },
   "qwen35-9b": {
     repo: "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
-    ctxSize: "8192",
+    ctxSize: "4096",
     chatTemplate: null,
     disableThinking: true,
+    swaFull: false,
   },
   "translategemma-12b": {
     repo: "mradermacher/translategemma-12b-it-i1-GGUF:i1-Q4_K_M",
     ctxSize: "2048",
     chatTemplate: GEMMA_PASSTHROUGH_TEMPLATE,
     disableThinking: false,
+    swaFull: true,
   },
   "translategemma-4b": {
     repo: "mradermacher/translategemma-4b-it-GGUF:Q4_K_M",
     ctxSize: "2048",
     chatTemplate: GEMMA_PASSTHROUGH_TEMPLATE,
     disableThinking: false,
+    swaFull: true,
   },
 } as const;
 export type LlmPreset = keyof typeof LLM_PRESETS;
@@ -48,6 +53,7 @@ export interface LlamaServerArgsOptions {
   ctxSize: string;
   chatTemplate?: string | null;
   disableThinking?: boolean;
+  swaFull?: boolean;
   cacheReuse?: number;
   kvType?: "f16" | "q8_0" | "q4_0";
   flashAttn?: "on" | "off" | "auto";
@@ -69,6 +75,7 @@ export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
     ...(opts.disableThinking
       ? ["--chat-template-kwargs", '{"enable_thinking":false}']
       : []),
+    ...(opts.swaFull ? ["--swa-full"] : []),
     "-c",
     opts.ctxSize,
     "-np",
@@ -360,6 +367,7 @@ async function main(): Promise<void> {
     ctxSize: selectedLlm.ctxSize,
     chatTemplate: selectedLlm.chatTemplate,
     disableThinking: selectedLlm.disableThinking,
+    swaFull: selectedLlm.swaFull,
   });
 
   if (selectedStt.engine === "whisper") {

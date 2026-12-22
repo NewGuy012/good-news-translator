@@ -9,6 +9,7 @@ import {
   type TranslationContextItem,
   buildHyMtPrompt,
   buildSermonTranslationMessages,
+  computeMaxTranslationTokens,
   stripThinkingTags,
 } from "../../shared/ai.ts";
 import type { Lang } from "../../shared/protocol.ts";
@@ -222,7 +223,7 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
                 },
               ];
         const output = await pipe(messages, {
-          max_new_tokens: 384,
+          max_new_tokens: computeMaxTranslationTokens(req.text, req.tgtLang),
           do_sample: false,
           ...(req.engine === "hymt" ? { repetition_penalty: 1.05 } : {}),
           return_full_text: false,
