@@ -33,9 +33,11 @@ class VadWorkerClient {
       reject: (reason: Error) => void;
     }
   >();
-  private progressListeners = new Set<(percent: number) => void>();
+  private progressListeners = new Set<
+    (percent: number, status: string) => void
+  >();
 
-  onProgress(listener: (percent: number) => void): () => void {
+  onProgress(listener: (percent: number, status: string) => void): () => void {
     this.progressListeners.add(listener);
     return () => this.progressListeners.delete(listener);
   }
@@ -56,7 +58,7 @@ class VadWorkerClient {
         const msg = event.data;
         if (!("id" in msg)) {
           for (const listener of this.progressListeners) {
-            listener(Math.round(msg.progress));
+            listener(Math.round(msg.progress), msg.status);
           }
           return;
         }
@@ -150,7 +152,7 @@ class VadWorkerClient {
 const vadClient = new VadWorkerClient();
 
 export function preloadVad(
-  onProgress?: (percent: number) => void,
+  onProgress?: (percent: number, status: string) => void,
 ): Promise<boolean> {
   const unsub = onProgress ? vadClient.onProgress(onProgress) : () => {};
   return vadClient.preload().finally(unsub);

@@ -81,6 +81,7 @@ if (ort.env.wasm) {
 
 let engine: SupertonicEngine | null = null;
 let loadPromise: Promise<SupertonicEngine> | null = null;
+let cacheWarned = false;
 const styleCache = new Map<SupertonicVoiceId, Promise<StyleTensors>>();
 
 function reportProgress(progress: number, status = "progress"): void {
@@ -91,6 +92,12 @@ function reportProgress(progress: number, status = "progress"): void {
     progress: Math.min(100, Math.max(0, progress)),
     status,
   } satisfies WorkerProgressMessage);
+}
+
+function warnCacheFailure(): void {
+  if (cacheWarned) return;
+  cacheWarned = true;
+  reportProgress(0, "cache-warning");
 }
 
 async function openModelCache(): Promise<Cache | null> {
@@ -114,6 +121,8 @@ async function fetchCachedBytes(
       onDelta?.(data.byteLength);
       return data;
     }
+  } else {
+    warnCacheFailure();
   }
 
   const res = await fetch(url);
@@ -121,7 +130,7 @@ async function fetchCachedBytes(
     throw new Error(`Failed to download ${relPath} (HTTP ${res.status}).`);
   }
   const body = res.body;
-  let bytes: Uint8Array;
+  let bytes: Uint8Array<ArrayBuffer>;
   if (!body) {
     bytes = new Uint8Array(await res.arrayBuffer());
     onDelta?.(bytes.byteLength);
@@ -140,7 +149,7 @@ async function fetchCachedBytes(
     } finally {
       reader.releaseLock();
     }
-    bytes = new Uint8Array(total);
+    bytes = new Uint8Array(new ArrayBuffer(total));
     let offset = 0;
     for (const chunk of chunks) {
       bytes.set(chunk, offset);
@@ -154,11 +163,13 @@ async function fetchCachedBytes(
     await cache
       .put(
         url,
-        new Response(bytes.slice(), {
+        new Response(bytes, {
           headers: { "content-type": contentType },
         }),
       )
-      .catch(() => {});
+      .catch(() => {
+        warnCacheFailure();
+      });
   }
   return bytes;
 }
@@ -192,6 +203,18 @@ async function createSessions(
 }
 
 async function loadEngine(): Promise<SupertonicEngine> {
+  const cache = await openModelCache();
+  const allCached = cache
+    ? (
+        await Promise.all(
+          ONNX_FILES.map((file) =>
+            cache.match(`${MODEL_BASE_URL}/${file}`).catch(() => undefined),
+          ),
+        )
+      ).every(Boolean)
+    : false;
+  const fetchPhase = allCached ? "loading" : "progress";
+
   let loadedBytes = 0;
   let lastPercent = -1;
   const onDelta = (delta: number) => {
@@ -202,17 +225,18 @@ async function loadEngine(): Promise<SupertonicEngine> {
     );
     if (pct > lastPercent) {
       lastPercent = pct;
-      reportProgress(pct, "progress");
+      reportProgress(pct, fetchPhase);
     }
   };
 
-  reportProgress(0, "progress");
+  reportProgress(0, fetchPhase);
   const [cfg, indexer, ...buffers] = await Promise.all([
     fetchCachedJson<SupertonicConfig>("onnx/tts.json"),
     fetchCachedJson<number[]>("onnx/unicode_indexer.json"),
     ...ONNX_FILES.map((file) => fetchCachedBytes(file, onDelta)),
   ]);
 
+  reportProgress(100, "initializing");
   const caps = await detectWebGpuCapabilities();
   let sessions: ort.InferenceSession[];
   if (caps.webgpu) {

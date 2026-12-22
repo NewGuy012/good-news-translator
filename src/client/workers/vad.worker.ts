@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 
 import { AutoModel, Tensor, env } from "@huggingface/transformers";
-import { createProgressCallback } from "./worker-utils.ts";
+import { createProgressCallback, isHfModelCached } from "./worker-utils.ts";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -48,17 +48,23 @@ function resetState(): void {
 function ensureModel(): Promise<SileroModel> {
   if (model) return Promise.resolve(model);
   if (loadPromise) return loadPromise;
-  const next = AutoModel.from_pretrained(SILERO_VAD_MODEL_ID, {
-    dtype: "fp32",
-    device: "wasm",
-    progress_callback: createProgressCallback((progress, status) => {
-      workerScope.postMessage({
-        type: "progress",
-        progress,
-        status,
-      } satisfies VadResponse);
-    }),
-  })
+  const next = isHfModelCached(SILERO_VAD_MODEL_ID)
+    .then((cached) =>
+      AutoModel.from_pretrained(SILERO_VAD_MODEL_ID, {
+        dtype: "fp32",
+        device: "wasm",
+        progress_callback: createProgressCallback(
+          (progress, status) => {
+            workerScope.postMessage({
+              type: "progress",
+              progress,
+              status,
+            } satisfies VadResponse);
+          },
+          cached ? { cached: true } : undefined,
+        ),
+      }),
+    )
     .then((loaded) => {
       model = loaded;
       return loaded;

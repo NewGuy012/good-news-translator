@@ -77,8 +77,6 @@ interface AuthSession {
 
 type SettingsSection = "audio" | "ai" | "glossary";
 const SETTINGS_TABS: readonly SettingsSection[] = ["audio", "ai", "glossary"];
-type HostLobbyTab = "active" | "presets";
-const HOST_LOBBY_TABS: readonly HostLobbyTab[] = ["presets", "active"];
 
 const HOST_TOKENS_STORAGE_KEY = "gnt-host-tokens";
 const DEFAULT_HOST_PASSCODE = "1234";
@@ -237,13 +235,13 @@ export function HostView({
     label: string;
     percent: number | null;
   } | null>(null);
+  const [cacheWarning, setCacheWarning] = useState(false);
   const [activeBackendLabel, setActiveBackendLabel] = useState<string | null>(
     null,
   );
   const [testingVoice, setTestingVoice] = useState(false);
 
   const [showQr, setShowQr] = useState(false);
-  const [lobbyTab, setLobbyTab] = useState<HostLobbyTab>("presets");
   const [settingsTab, setSettingsTab] = useState<SettingsSection>("audio");
   const [editingGlossary, setEditingGlossary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -257,7 +255,10 @@ export function HostView({
   const vadRef = useRef<VadAudioCapture | null>(null);
   const directionRef = useRef<Direction>(direction);
   const aiSettingsRef = useRef<HostAiSettings>(aiSettings);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
   const offlineErrorRef = useRef(strings.offlineError);
+  const storagePersistedRef = useRef(false);
   const pipelineRef = useRef<HostSpeechPipeline | null>(null);
   const pendingStartRef = useRef(false);
   const startingMicRef = useRef(false);
@@ -661,6 +662,47 @@ export function HostView({
     [],
   );
 
+  const ensurePersistentStorage = useCallback(() => {
+    if (storagePersistedRef.current) return;
+    storagePersistedRef.current = true;
+    if (typeof window !== "undefined" && !("caches" in window)) {
+      setCacheWarning(true);
+    }
+    if (typeof navigator !== "undefined" && navigator.storage?.persist) {
+      void navigator.storage.persist().catch(() => {});
+    }
+  }, []);
+
+  const reportModelPhase = useCallback(
+    (label: string, progress: number, status: string) => {
+      const s = stringsRef.current;
+      if (status === "cache-warning") {
+        setCacheWarning(true);
+        return;
+      }
+      if (status === "ready") {
+        if (!preloadingRef.current) updatePreloadStatus(null);
+        return;
+      }
+      if (status === "initializing") {
+        updatePreloadStatus(
+          { label: s.initializingModel(label), percent: null },
+          true,
+        );
+        return;
+      }
+      const percent = Math.min(100, Math.max(0, Math.round(progress)));
+      updatePreloadStatus({
+        label:
+          status === "loading"
+            ? s.loadingCachedModel(label)
+            : s.downloadingModel(label),
+        percent,
+      });
+    },
+    [updatePreloadStatus],
+  );
+
   useEffect(() => {
     const onProgress = (event: {
       task: "stt" | "translator" | "tts";
@@ -668,10 +710,6 @@ export function HostView({
       status: string;
       label?: string;
     }) => {
-      if (event.status === "ready") {
-        if (!preloadingRef.current) updatePreloadStatus(null);
-        return;
-      }
       const label =
         event.label ??
         (event.task === "stt"
@@ -679,10 +717,7 @@ export function HostView({
           : event.task === "tts"
             ? "Supertonic 3"
             : "Translator");
-      updatePreloadStatus({
-        label,
-        percent: Math.min(100, Math.max(0, Math.round(event.progress))),
-      });
+      reportModelPhase(label, event.progress, event.status);
     };
     const u1 = sttClient.onProgress(onProgress);
     const u2 = translateClient.onProgress(onProgress);
@@ -697,7 +732,7 @@ export function HostView({
       }
       pendingPreloadStatusRef.current = null;
     };
-  }, [updatePreloadStatus]);
+  }, [reportModelPhase]);
 
   function isPreloadedFor(
     settings: HostAiSettings,
@@ -730,20 +765,21 @@ export function HostView({
       preset.translatorEngine === "chrome" &&
       chromeTranslatorAvailable !== false
         ? warmChromeTranslator(srcLang, tgtLang, (percent) =>
-            updatePreloadStatus({ label: preset.translatorLabel, percent }),
+            reportModelPhase(preset.translatorLabel, percent, "progress"),
           )
         : null;
     if (chromeWarm) {
       void translateClient.dispose();
     }
+    ensurePersistentStorage();
     preloadingRef.current = true;
-    updatePreloadStatus({ label: strings.downloading, percent: null }, true);
+    updatePreloadStatus(
+      { label: strings.preparingModels, percent: null },
+      true,
+    );
     try {
-      await preloadVad((percent) =>
-        updatePreloadStatus({
-          label: "Silero VAD",
-          percent: Math.min(100, Math.max(0, percent)),
-        }),
+      await preloadVad((percent, status) =>
+        reportModelPhase("Silero VAD", percent, status),
       );
       await sttClient.load(preset.whisperModel);
       let loadedLabel = preset.translatorLabel;
@@ -815,6 +851,7 @@ export function HostView({
         if (blob) await playPreviewBlob(blob);
         return;
       }
+      ensurePersistentStorage();
       const frame = await synthesizeBrowserAudioFrame(
         "preview",
         sample,
@@ -1075,9 +1112,8 @@ export function HostView({
       onRoomChange(room.roomId);
       return;
     }
-    setLobbyTab("presets");
     handleRoomInputChange(room.roomId);
-    window.setTimeout(() => passcodeInputRef.current?.focus(), 0);
+    passcodeInputRef.current?.focus();
   }
 
   async function handleDeleteRoom(targetRoomId: string): Promise<void> {
@@ -1939,6 +1975,20 @@ export function HostView({
           {preloadProgressBar}
         </div>
       ) : null}
+      {cacheWarning ? (
+        <div className="banner-warn banner-with-actions no-print">
+          <span>{strings.modelCacheWarning}</span>
+          <div className="banner-actions">
+            <button
+              type="button"
+              className="btn-chip"
+              onClick={() => setCacheWarning(false)}
+            >
+              {strings.dismiss}
+            </button>
+          </div>
+        </div>
+      ) : null}
       {fallbackNotice ? (
         <div className="banner-warn banner-with-actions no-print">
           <span>
@@ -1992,59 +2042,6 @@ export function HostView({
                     {strings.listenersCount(listenerCount)}
                   </span>
                 ) : null}
-                <div
-                  className="segmented lobby-tabs"
-                  role="tablist"
-                  aria-label={strings.hostConsoleTitle}
-                >
-                  {HOST_LOBBY_TABS.map((tab, idx) => {
-                    const selected = lobbyTab === tab;
-                    const label =
-                      tab === "active"
-                        ? hostedRooms.length > 0
-                          ? `${strings.hostedRoomsTitle} (${hostedRooms.length})`
-                          : strings.hostedRoomsTitle
-                        : strings.servicesHeading;
-                    return (
-                      <button
-                        key={tab}
-                        id={`lobby-tab-${tab}`}
-                        type="button"
-                        role="tab"
-                        className={selected ? "seg-btn seg-active" : "seg-btn"}
-                        aria-selected={selected}
-                        aria-controls={`lobby-panel-${tab}`}
-                        tabIndex={selected ? 0 : -1}
-                        onClick={() => setLobbyTab(tab)}
-                        onKeyDown={(event) => {
-                          let nextIdx: number;
-                          if (event.key === "ArrowRight") {
-                            nextIdx = (idx + 1) % HOST_LOBBY_TABS.length;
-                          } else if (event.key === "ArrowLeft") {
-                            nextIdx =
-                              (idx - 1 + HOST_LOBBY_TABS.length) %
-                              HOST_LOBBY_TABS.length;
-                          } else if (event.key === "Home") {
-                            nextIdx = 0;
-                          } else if (event.key === "End") {
-                            nextIdx = HOST_LOBBY_TABS.length - 1;
-                          } else {
-                            return;
-                          }
-                          event.preventDefault();
-                          setLobbyTab(HOST_LOBBY_TABS[nextIdx]);
-                          const tabs =
-                            event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-                              '[role="tab"]',
-                            );
-                          tabs?.[nextIdx]?.focus();
-                        }}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
             </div>
           </div>
@@ -2053,150 +2050,133 @@ export function HostView({
 
           <div className="host-setup-stack no-print">
             <section className="card-surface section-card">
-              <div
-                id={`lobby-panel-${lobbyTab}`}
-                className="lobby-tab-panel"
-                role="tabpanel"
-                aria-labelledby={`lobby-tab-${lobbyTab}`}
-              >
-                {lobbyTab === "active" ? (
-                  <>
-                    <div className="section-header-row">
-                      <h2>{strings.hostedRoomsTitle}</h2>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={strings.refreshRooms}
-                        title={strings.refreshRooms}
-                        disabled={loadingRooms}
-                        onClick={() => void refreshRoomStatuses()}
-                      >
-                        <svg
-                          width="18"
-                          height="18"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.9"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
-                          <polyline points="21 3 21 8 16 8" />
-                        </svg>
-                      </button>
-                    </div>
-                    {hostedRooms.length > 0 ? (
-                      hostedRoomsList
-                    ) : (
-                      <p className="hint-text lobby-empty-state">
-                        {strings.noActiveRooms}
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <h2>{strings.servicesHeading}</h2>
-                    <div className="preset-chips">
-                      {PRESET_ROOMS.map((presetId) => (
-                        <button
-                          key={presetId}
-                          type="button"
-                          className={
-                            normalizedRoomInput === presetId
-                              ? "btn-chip preset-chip-active"
-                              : "btn-chip"
-                          }
-                          aria-pressed={normalizedRoomInput === presetId}
-                          onClick={() => handleRoomInputChange(presetId)}
-                        >
-                          {strings.presetRoomLabels[presetId]}
-                        </button>
-                      ))}
-                    </div>
-                    <h2>{strings.hostRoomDetailsTitle}</h2>
-                    <form
-                      className="host-session-form"
-                      onSubmit={(event) => void handleStartService(event)}
-                    >
-                      <div className="field-grid-2">
-                        <div className="field-row">
-                          <label htmlFor="host-room">
-                            {strings.hostRoomLabel}
-                          </label>
-                          <input
-                            id="host-room"
-                            type="text"
-                            value={roomInput}
-                            onChange={(event) =>
-                              handleRoomInputChange(event.target.value)
-                            }
-                            placeholder={DEFAULT_ROOM_ID}
-                            autoCapitalize="none"
-                            autoCorrect="off"
-                            spellCheck={false}
-                          />
-                        </div>
-
-                        <div className="field-row">
-                          <label htmlFor="host-passcode">
-                            {strings.hostPasscodeLabel}
-                          </label>
-                          <input
-                            ref={passcodeInputRef}
-                            id="host-passcode"
-                            type="password"
-                            value={passcode}
-                            maxLength={MAX_PASSCODE_LENGTH}
-                            onChange={(event) =>
-                              setPasscode(event.target.value)
-                            }
-                            placeholder={
-                              isSelectedUnlocked
-                                ? strings.passcodeUnlockedPlaceholder
-                                : strings.hostPasscodePlaceholder
-                            }
-                            autoComplete="current-password"
-                          />
-                        </div>
-                      </div>
-
-                      {isSelectedHostedOther && selectedRoomStatus ? (
-                        <p className="hint-text">
-                          {strings.roomHostedHint(
-                            selectedRoomStatus.roomId,
-                            selectedRoomStatus.live
-                              ? strings.liveBadge
-                              : strings.waitingBadge,
-                            selectedRoomStatus.listenerCount,
-                          )}
-                        </p>
-                      ) : isSelectedUnlocked && normalizedRoomInput ? (
-                        <p className="hint-text">
-                          {strings.roomUnlockedHint(normalizedRoomInput)}
-                        </p>
-                      ) : null}
-
-                      <button
-                        type="submit"
-                        className="btn-primary host-start-btn"
-                        disabled={
-                          claiming || deletingRoomId === normalizedRoomInput
-                        }
-                      >
-                        {isSelectedHostedOther ||
-                        (isSelectedUnlocked &&
-                          (authSession?.roomId === normalizedRoomInput
-                            ? live
-                            : Boolean(selectedRoomStatus?.live)))
-                          ? strings.rejoinRoomButton
-                          : strings.startService}
-                      </button>
-                    </form>
-                  </>
-                )}
+              <h2>{strings.servicesHeading}</h2>
+              <div className="preset-chips">
+                {PRESET_ROOMS.map((presetId) => (
+                  <button
+                    key={presetId}
+                    type="button"
+                    className={
+                      normalizedRoomInput === presetId
+                        ? "btn-chip preset-chip-active"
+                        : "btn-chip"
+                    }
+                    aria-pressed={normalizedRoomInput === presetId}
+                    onClick={() => handleRoomInputChange(presetId)}
+                  >
+                    {strings.presetRoomLabels[presetId]}
+                  </button>
+                ))}
               </div>
+              <h2>{strings.hostRoomDetailsTitle}</h2>
+              <form
+                className="host-session-form"
+                onSubmit={(event) => void handleStartService(event)}
+              >
+                <div className="field-grid-2">
+                  <div className="field-row">
+                    <label htmlFor="host-room">{strings.hostRoomLabel}</label>
+                    <input
+                      id="host-room"
+                      type="text"
+                      value={roomInput}
+                      onChange={(event) =>
+                        handleRoomInputChange(event.target.value)
+                      }
+                      placeholder={DEFAULT_ROOM_ID}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  </div>
+
+                  <div className="field-row">
+                    <label htmlFor="host-passcode">
+                      {strings.hostPasscodeLabel}
+                    </label>
+                    <input
+                      ref={passcodeInputRef}
+                      id="host-passcode"
+                      type="password"
+                      value={passcode}
+                      maxLength={MAX_PASSCODE_LENGTH}
+                      onChange={(event) => setPasscode(event.target.value)}
+                      placeholder={
+                        isSelectedUnlocked
+                          ? strings.passcodeUnlockedPlaceholder
+                          : strings.hostPasscodePlaceholder
+                      }
+                      autoComplete="current-password"
+                    />
+                  </div>
+                </div>
+
+                {isSelectedHostedOther && selectedRoomStatus ? (
+                  <p className="hint-text">
+                    {strings.roomHostedHint(
+                      selectedRoomStatus.roomId,
+                      selectedRoomStatus.live
+                        ? strings.liveBadge
+                        : strings.waitingBadge,
+                      selectedRoomStatus.listenerCount,
+                    )}
+                  </p>
+                ) : isSelectedUnlocked && normalizedRoomInput ? (
+                  <p className="hint-text">
+                    {strings.roomUnlockedHint(normalizedRoomInput)}
+                  </p>
+                ) : null}
+
+                <button
+                  type="submit"
+                  className="btn-primary host-start-btn"
+                  disabled={claiming || deletingRoomId === normalizedRoomInput}
+                >
+                  {isSelectedHostedOther ||
+                  (isSelectedUnlocked &&
+                    (authSession?.roomId === normalizedRoomInput
+                      ? live
+                      : Boolean(selectedRoomStatus?.live)))
+                    ? strings.rejoinRoomButton
+                    : strings.startService}
+                </button>
+              </form>
+            </section>
+
+            <section className="card-surface section-card">
+              <div className="section-header-row">
+                <h2>{strings.hostedRoomsTitle}</h2>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={strings.refreshRooms}
+                  title={strings.refreshRooms}
+                  disabled={loadingRooms}
+                  onClick={() => void refreshRoomStatuses()}
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+                    <polyline points="21 3 21 8 16 8" />
+                  </svg>
+                </button>
+              </div>
+              {hostedRooms.length > 0 ? (
+                hostedRoomsList
+              ) : (
+                <p className="hint-text lobby-empty-state">
+                  {strings.noActiveRooms}
+                </p>
+              )}
             </section>
           </div>
         </main>

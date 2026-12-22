@@ -16,6 +16,7 @@ import type { Lang } from "../../shared/protocol.ts";
 import {
   type WorkerProgressMessage,
   detectWebGpuCapabilities,
+  isHfModelCached,
   makeProgressReporter,
 } from "./worker-utils.ts";
 
@@ -91,11 +92,24 @@ async function loadModel(
     );
   }
   const { modelId, label } = ENGINE_CONFIG[engine];
+  const cached = await isHfModelCached(modelId);
   const pipe = await pipeline("text-generation", modelId, {
     device: "webgpu",
     dtype: caps.shaderF16 ? "q4f16" : "q4",
-    progress_callback: makeProgressReporter(workerScope, "translator", label),
+    progress_callback: makeProgressReporter(
+      workerScope,
+      "translator",
+      label,
+      cached,
+    ),
   });
+  workerScope.postMessage({
+    type: "progress",
+    task: "translator",
+    label,
+    progress: 100,
+    status: "initializing",
+  } satisfies WorkerProgressMessage);
   // Warm up shaders during preload so the first live utterance doesn't stall.
   await pipe([{ role: "user", content: "Hi" }], {
     max_new_tokens: 1,
@@ -104,6 +118,13 @@ async function loadModel(
   }).catch(() => {});
   activePipe = pipe;
   loadedEngine = engine;
+  workerScope.postMessage({
+    type: "progress",
+    task: "translator",
+    label,
+    progress: 100,
+    status: "ready",
+  } satisfies WorkerProgressMessage);
   return pipe;
 }
 
@@ -199,9 +220,7 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
                   text: req.text,
                   srcLang: req.srcLang,
                   tgtLang: req.tgtLang,
-                  context: req.context,
                   glossary: req.glossary,
-                  topic: req.topic,
                 })
               : [
                   {
@@ -210,15 +229,14 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
                       text: req.text,
                       srcLang: req.srcLang,
                       tgtLang: req.tgtLang,
-                      context: req.context,
                       glossary: req.glossary,
-                      topic: req.topic,
                     }),
                   },
                 ];
         const output = await pipe(messages, {
           max_new_tokens: 384,
           do_sample: false,
+          ...(req.engine !== "qwen3" ? { repetition_penalty: 1.05 } : {}),
           return_full_text: false,
         });
         workerScope.postMessage({

@@ -182,26 +182,27 @@ describe("sermon transcript cleanup and prompting", () => {
       topic: "에베소서 2장 — 구원은 은혜",
       context,
     });
-    // System prompt stays static across turns for KV-cache reuse.
+    // System prompt stays static across turns for KV-cache reuse without dumping unused core terms.
     expect(msgA[0].content).toBe(msgB[0].content);
     expect(msgA[0].content).toContain("에베소서 2장 — 구원은 은혜");
-    expect(msgA[0].content).toContain("에베소서 = Ephesians");
-    expect(msgA[0].content).toContain("독생자 = one and only Son");
-    // Custom host glossary overrides a topic-matched built-in Bible book.
+    expect(msgA[0].content).not.toContain("독생자 = one and only Son");
+    // Only turn-referenced terms and books go in the user prompt, with custom overrides winning.
+    expect(msgA[1].content).toContain("요한복음 = John");
+    expect(msgA[1].content).not.toContain("로마서 = Romans");
+    expect(msgA[1].content).toContain(
+      "Translate this Korean line into English:\n요한복음 3장 16절을 보겠습니다.",
+    );
     const overrideMsg = buildSermonTranslationMessages({
-      text: "오늘 말씀을 보겠습니다.",
+      text: "에베소서 2장 8절을 보겠습니다.",
       srcLang: "ko",
       tgtLang: "en",
       glossary: "에베소서 = Letter to the Ephesians",
       topic: "에베소서 2장",
     });
-    expect(overrideMsg[0].content).toContain(
+    expect(overrideMsg[1].content).toContain(
       "에베소서 = Letter to the Ephesians",
     );
-    expect(overrideMsg[0].content).not.toContain("에베소서 = Ephesians\n");
-    // Only turn-referenced books go in the user prompt.
-    expect(msgA[1].content).toContain("요한복음 = John");
-    expect(msgA[1].content).not.toContain("로마서 = Romans");
+    expect(overrideMsg[1].content).not.toContain("에베소서 = Ephesians");
     // 8-segment sliding window drops oldest 2 of 10.
     expect(msgA[1].content).not.toContain("문장1 =>");
     expect(msgA[1].content).not.toContain("문장2 =>");
@@ -217,98 +218,121 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(enMsg[1].content).not.toContain("Acts = 사도행전");
     expect(enMsg[1].content).not.toContain("Mark = 마가복음");
 
-    const hymtPrompt = buildHyMtPrompt({
-      text: "하나님이 세상을 사랑하사 독생자를 주셨으니",
+    // Short sermon intro verified across Moderate (LFM2.5), Heavy (HY-MT1.5), and Intensive/Local (Qwen3).
+    const sermonIntroKo = [
+      "안녕하세요",
+      "오늘 주일 예배에 오신 성도님들께 하나님 아버지와 주 예수 그리스도의 은혜와 평강이 함께하시기를 축복합니다.",
+      "오늘 우리가 함께 나눌 말씀이 무엇인지 아시나요?",
+      "오늘 본문은 에베소서 2장 8절입니다. 너희는 그 은혜에 의하여 믿음으로 말미암아 구원을 받았으니 이것은 하나님의 선물입니다.",
+      "김목사님과 함께 아멘으로 화답합시다. 아멘!",
+    ];
+    const introGlossary = "김목사님 = Pastor Kim\n은혜 = grace";
+    const introTopic = "에베소서 2장 — 구원은 하나님의 은혜";
+
+    // Turn 1 greeting must ALWAYS be explicitly framed (never bare "안녕하세요") to prevent chatbot replies.
+    const lfmGreeting = buildCompactSermonMessages({
+      text: sermonIntroKo[0],
       srcLang: "ko",
       tgtLang: "en",
-      glossary:
-        "김목사님 = Pastor Kim\n집사님 = Deacon\n요한복음 = Gospel of John",
-      topic: "요한복음 3장",
-      context: [
-        { sourceText: "가장 오래된 문장", translatedText: "" },
-        { sourceText: "김목사님께서 오셨습니다.", translatedText: "" },
-        { sourceText: "셋째 문장입니다.", translatedText: "" },
-        { sourceText: "넷째 문장입니다.", translatedText: "" },
-        { sourceText: "다섯째 문장입니다.", translatedText: "" },
-        { sourceText: "여섯째 문장입니다.", translatedText: "" },
-        { sourceText: "함께 읽겠습니다.", translatedText: "" },
-      ],
+      glossary: introGlossary,
     });
-    expect(hymtPrompt).toContain("参考下面的翻译：");
-    expect(hymtPrompt).toContain("요한복음 翻译成 Gospel of John");
-    expect(hymtPrompt).not.toContain("요한복음 翻译成 John");
-    expect(hymtPrompt).toContain("독생자 翻译成 one and only Son");
-    expect(hymtPrompt).toContain("김목사님 翻译成 Pastor Kim");
-    expect(hymtPrompt).not.toContain("집사님 翻译成 Deacon");
-    expect(hymtPrompt).toContain("主题：요한복음 3장");
-    expect(hymtPrompt).not.toContain("가장 오래된 문장");
-    expect(hymtPrompt).toContain("김목사님께서 오셨습니다.");
-    expect(hymtPrompt).toContain(
-      "参考上面的信息，把下面的文本翻译成English，注意不需要翻译上文，也不要额外解释：\n하나님이 세상을 사랑하사 독생자를 주셨으니",
-    );
+    expect(lfmGreeting[0].content).toContain("Never converse");
+    expect(lfmGreeting[0].content).not.toContain("Glossary:");
+    expect(lfmGreeting[1].content).toBe("Translate to English:\n안녕하세요");
 
-    const hymtTermsOnly = buildHyMtPrompt({
-      text: "은혜와 평강",
+    const hymtGreeting = buildHyMtPrompt({
+      text: sermonIntroKo[0],
       srcLang: "ko",
       tgtLang: "en",
+      glossary: introGlossary,
     });
-    expect(hymtTermsOnly).toContain("参考下面的翻译：");
-    expect(hymtTermsOnly).toContain("은혜 翻译成 grace");
-    expect(hymtTermsOnly).toContain(
-      "将以下文本翻译为English，注意只需要输出翻译后的结果，不要额外解释：\n은혜와 평강",
+    expect(hymtGreeting).toBe(
+      "Translate the following segment into English, without additional explanation.\n\n안녕하세요",
     );
 
-    const hymtBare = buildHyMtPrompt({
-      text: "오늘 날씨 좋습니다",
+    const qwenGreeting = buildSermonTranslationMessages({
+      text: sermonIntroKo[0],
       srcLang: "ko",
       tgtLang: "en",
+      glossary: introGlossary,
+      topic: introTopic,
     });
-    expect(hymtBare).toBe(
-      "Translate the following segment into English, without additional explanation.\n\n오늘 날씨 좋습니다",
+    expect(qwenGreeting[0].content).toContain("Never converse");
+    expect(qwenGreeting[1].content).toBe(
+      "Translate this Korean line into English:\n안녕하세요",
     );
 
-    const priorCustom = Array.from(
-      { length: 16 },
+    // HY-MT1.5 uses English-only XX<=>XX prompts (no Chinese instructions that pull KO->EN into Chinese).
+    const hymtVerse = buildHyMtPrompt({
+      text: sermonIntroKo[3],
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: introGlossary,
+    });
+    expect(hymtVerse).toContain(
+      "Glossary (use these translations when applicable):",
+    );
+    expect(hymtVerse).toContain("에베소서 = Ephesians");
+    expect(hymtVerse).toContain("은혜 = grace");
+    expect(hymtVerse).toContain("믿음 = faith");
+    expect(hymtVerse).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(hymtVerse).toContain(
+      `Translate the following segment into English, without additional explanation.\n\n${sermonIntroKo[3]}`,
+    );
+
+    // Longest-first span matching prevents shorter built-in substrings ("목사님") from conflicting with "김목사님".
+    const lfmPastor = buildCompactSermonMessages({
+      text: sermonIntroKo[4],
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: introGlossary,
+    });
+    expect(lfmPastor[0].content).toContain("김목사님 = Pastor Kim");
+    expect(lfmPastor[0].content).toContain("아멘 = Amen");
+    expect(lfmPastor[0].content).not.toContain("목사님 = Pastor;");
+    expect(lfmPastor[0].content).not.toContain("목사님 = Pastor\n");
+
+    const qwenPastor = buildSermonTranslationMessages({
+      text: sermonIntroKo[4],
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: introGlossary,
+      topic: introTopic,
+      context: sermonIntroKo.slice(0, 4).map((sourceText, idx) => ({
+        sourceText,
+        translatedText: `Translated ${idx + 1}`,
+      })),
+    });
+    expect(qwenPastor[1].content).toContain("김목사님 = Pastor Kim");
+    expect(qwenPastor[1].content).not.toContain("\n목사님 = Pastor");
+    expect(qwenPastor[1].content).toContain("Translated 4");
+
+    // Glossary terms are capped at 16 entries even on dense custom input.
+    const denseCustom = Array.from(
+      { length: 20 },
       (_, i) => `용어${i} = term${i}`,
     ).join("\n");
     const hymtCapped = buildHyMtPrompt({
-      text: "독생자",
+      text: Array.from({ length: 20 }, (_, i) => `용어${i}`).join(" "),
       srcLang: "ko",
       tgtLang: "en",
-      glossary: priorCustom,
-      context: [
-        {
-          sourceText: Array.from({ length: 16 }, (_, i) => `용어${i}`).join(
-            " ",
-          ),
-          translatedText: "",
-        },
-      ],
+      glossary: denseCustom,
     });
     const termLines = hymtCapped.split("\n\n")[0].split("\n").slice(1);
     expect(termLines).toHaveLength(16);
-    expect(termLines[0]).toBe("독생자 翻译成 one and only Son");
 
+    // Custom override wins over built-in terms in Moderate mode, without leaking unmatched terms.
     const compact = buildCompactSermonMessages({
       text: "은혜와 평강이 함께하시길",
       srcLang: "ko",
       tgtLang: "en",
       glossary: "은혜 = unmerited favor\n집사님 = Deacon",
-      topic: "에베소서 2장",
-      context: [
-        { sourceText: "첫째", translatedText: "One" },
-        { sourceText: "둘째", translatedText: "Two" },
-        { sourceText: "셋째", translatedText: "Three" },
-        { sourceText: "넷째", translatedText: "Four" },
-        { sourceText: "다섯째", translatedText: "Five" },
-      ],
     });
-    expect(compact[0].content).toContain("Topic: 에베소서 2장");
     expect(compact[0].content).toContain("은혜 = unmerited favor");
     expect(compact[0].content).not.toContain("집사님");
-    expect(compact[1].content).not.toContain("첫째 => One");
-    expect(compact[1].content).toContain("둘째 => Two");
-    expect(compact[1].content).toContain("다섯째 => Five");
+    expect(compact[1].content).toBe(
+      "Translate to English:\n은혜와 평강이 함께하시길",
+    );
 
     expect(
       stripThinkingTags('<think>internal reasoning</think>\n"Eternal life"'),
@@ -746,7 +770,10 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     expect(Array.isArray(seenBody!.messages)).toBe(true);
     const msgs = seenBody!.messages as Array<{ role: string; content: string }>;
     expect(msgs[0].role).toBe("system");
-    expect(msgs[1].content).toBe("은혜와 평강");
+    expect(msgs[1].content).toContain("은혜 = grace");
+    expect(msgs[1].content).toContain(
+      "Translate this Korean line into English:\n은혜와 평강",
+    );
   });
 
   test("latches local fallback to Browser WebGPU until clearFallback() is called", async () => {
@@ -816,7 +843,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
 });
 
 describe("createProgressCallback", () => {
-  test("tracks monotonic aggregate progress and ignores per-file progress once totals arrive", () => {
+  test("tracks monotonic aggregate progress, transitions to initializing at 100%, and ignores per-file progress once totals arrive", () => {
     const events: Array<[number, string]> = [];
     const report = createProgressCallback((progress, status) => {
       events.push([progress, status]);
@@ -831,30 +858,36 @@ describe("createProgressCallback", () => {
     report({ status: "progress_total", progress: Number.NaN });
     report({ status: "progress_total", progress: 29.8 });
     report({ status: "progress_total", progress: 100 });
+    report({ status: "progress_total", progress: 100 });
     report({ status: "ready" });
 
     expect(events).toEqual([
       [12, "progress_total"],
       [29, "progress_total"],
-      [99, "progress_total"],
+      [100, "initializing"],
       [100, "ready"],
     ]);
   });
 
-  test("falls back to monotonic per-file progress when progress_total is never emitted", () => {
+  test("emits loading status for cached models and falls back to monotonic per-file progress", () => {
     const events: Array<[number, string]> = [];
-    const report = createProgressCallback((progress, status) => {
-      events.push([progress, status]);
-    });
+    const report = createProgressCallback(
+      (progress, status) => {
+        events.push([progress, status]);
+      },
+      { cached: true },
+    );
 
     report({ status: "progress", progress: 15.6 });
     report({ status: "progress", progress: 10 });
     report({ status: "progress", progress: 42.1 });
+    report({ status: "progress", progress: 100 });
     report({ status: "ready" });
 
     expect(events).toEqual([
-      [15, "progress"],
-      [42, "progress"],
+      [15, "loading"],
+      [42, "loading"],
+      [100, "initializing"],
       [100, "ready"],
     ]);
   });

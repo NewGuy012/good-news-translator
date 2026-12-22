@@ -15,6 +15,7 @@ import {
   type WebGpuCapabilities,
   type WorkerProgressMessage,
   detectWebGpuCapabilities,
+  isHfModelCached,
   makeProgressReporter,
 } from "./worker-utils.ts";
 
@@ -80,11 +81,19 @@ async function loadModel(
   }
   const label =
     modelId === WHISPER_LARGE_V3_ID ? "Whisper Large-v3" : "Whisper Turbo";
+  const cached = await isHfModelCached(modelId);
   const pipe = await pipeline("automatic-speech-recognition", modelId, {
     device: "webgpu",
     dtype: resolveWhisperDtype(caps),
-    progress_callback: makeProgressReporter(workerScope, "stt", label),
+    progress_callback: makeProgressReporter(workerScope, "stt", label, cached),
   });
+  workerScope.postMessage({
+    type: "progress",
+    task: "stt",
+    label,
+    progress: 100,
+    status: "initializing",
+  } satisfies WorkerProgressMessage);
   // Warm up shaders during preload so the first live utterance doesn't stall.
   await pipe(new Float32Array(8_000), {
     task: "transcribe",
@@ -93,6 +102,13 @@ async function loadModel(
   }).catch(() => {});
   sttPipe = pipe;
   loadedModelId = modelId;
+  workerScope.postMessage({
+    type: "progress",
+    task: "stt",
+    label,
+    progress: 100,
+    status: "ready",
+  } satisfies WorkerProgressMessage);
   return pipe;
 }
 

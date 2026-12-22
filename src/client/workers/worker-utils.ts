@@ -45,6 +45,22 @@ export async function detectWebGpuCapabilities(): Promise<WebGpuCapabilities> {
   return cachedCapabilities;
 }
 
+export async function isHfModelCached(modelId: string): Promise<boolean> {
+  try {
+    if (!("caches" in self)) return false;
+    const cache = await caches.open("transformers-cache");
+    const keys = await cache.keys();
+    const prefix = `https://huggingface.co/${modelId}/resolve/`;
+    return keys.some(
+      (req) =>
+        req.url.startsWith(prefix) &&
+        (req.url.endsWith(".onnx") || req.url.includes(".onnx_data")),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface ProgressCallbackInfo {
   status?: string;
   progress?: number;
@@ -52,9 +68,11 @@ export interface ProgressCallbackInfo {
 
 export function createProgressCallback(
   emit: (progress: number, status: string) => void,
+  options?: { cached?: boolean },
 ): (info: ProgressCallbackInfo) => void {
   let sawTotal = false;
   let lastPercent = -1;
+  let emittedInit = false;
   return (info) => {
     if (!info.status) return;
     if (info.status === "ready") {
@@ -71,10 +89,18 @@ export function createProgressCallback(
     if (typeof info.progress !== "number" || !Number.isFinite(info.progress)) {
       return;
     }
+    if (info.progress >= 100) {
+      if (!emittedInit) {
+        emittedInit = true;
+        lastPercent = 100;
+        emit(100, "initializing");
+      }
+      return;
+    }
     const pct = Math.min(99, Math.max(0, Math.floor(info.progress)));
     if (pct <= lastPercent) return;
     lastPercent = pct;
-    emit(pct, info.status);
+    emit(pct, options?.cached ? "loading" : info.status);
   };
 }
 
@@ -82,14 +108,18 @@ export function makeProgressReporter(
   scope: DedicatedWorkerGlobalScope,
   task: WorkerProgressMessage["task"],
   label?: string,
+  cached?: boolean,
 ) {
-  return createProgressCallback((progress, status) => {
-    scope.postMessage({
-      type: "progress",
-      task,
-      progress,
-      status,
-      ...(label ? { label } : {}),
-    } satisfies WorkerProgressMessage);
-  });
+  return createProgressCallback(
+    (progress, status) => {
+      scope.postMessage({
+        type: "progress",
+        task,
+        progress,
+        status,
+        ...(label ? { label } : {}),
+      } satisfies WorkerProgressMessage);
+    },
+    cached ? { cached: true } : undefined,
+  );
 }

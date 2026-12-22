@@ -39,7 +39,11 @@ export interface Strings {
   ttsBroadcastHint: string;
   ttsVoice: string;
   ttsSpeed: string;
-  downloading: string;
+  preparingModels: string;
+  downloadingModel: (label: string) => string;
+  loadingCachedModel: (label: string) => string;
+  initializingModel: (label: string) => string;
+  modelCacheWarning: string;
   catchUpSkipped: (count: number) => string;
   copyTranscript: string;
   copied: string;
@@ -218,7 +222,12 @@ const EN: Strings = {
     "Natural neural voice streamed from the AV booth — no download needed on your phone.",
   ttsVoice: "Voice",
   ttsSpeed: "Speed",
-  downloading: "Downloading…",
+  preparingModels: "Preparing models…",
+  downloadingModel: (label) => `Downloading ${label}…`,
+  loadingCachedModel: (label) => `Loading ${label} from cache…`,
+  initializingModel: (label) => `Initializing ${label}…`,
+  modelCacheWarning:
+    "Browser storage could not cache AI models (private window, non-HTTPS address, or low disk space). Models may re-download after reload.",
   catchUpSkipped: (n) => `Caught up (skipped ${n})`,
   copyTranscript: "Copy",
   copied: "Copied",
@@ -283,11 +292,11 @@ const EN: Strings = {
   presetLightHint:
     "Whisper Turbo (fp16/q4f16) + Chrome Translator (~1.47 GB). Fastest zero-download translation with live interim previews (no glossary/context).",
   presetModerateHint:
-    "Whisper Turbo (fp16/q4f16) + Liquid AI LFM2.5-1.2B (~2.23 GB). Fast on-device translation with compact glossary & context.",
+    "Whisper Turbo (fp16/q4f16) + Liquid AI LFM2.5-1.2B (~2.23 GB). Fast on-device translation with matched glossary & live previews.",
   presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). Dedicated translation model with glossary, topic & live previews.",
+    "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). Dedicated translation model with matched glossary & live previews.",
   presetIntensiveHint:
-    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.77 GB). Highest theological nuance, full glossary & 8-line context (interim off).",
+    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.77 GB). Highest theological nuance, custom/matched glossary, topic & 8-line context (interim off).",
   chromeTranslatorUnavailableHint:
     "Chrome Translator API requires Chrome 138+ on desktop with Korean/English support. Using Moderate (LFM2.5-1.2B) instead.",
   webGpuRequiredHint:
@@ -408,7 +417,12 @@ const KO: Strings = {
     "방송실에서 생성된 자연스러운 신경망 음성을 스트리밍합니다. 스마트폰 다운로드가 필요 없습니다.",
   ttsVoice: "목소리",
   ttsSpeed: "속도",
-  downloading: "다운로드 중…",
+  preparingModels: "모델 준비 중…",
+  downloadingModel: (label) => `${label} 다운로드 중…`,
+  loadingCachedModel: (label) => `캐시에서 ${label} 불러오는 중…`,
+  initializingModel: (label) => `${label} 초기화 중…`,
+  modelCacheWarning:
+    "브라우저 저장소에 AI 모델을 캐시할 수 없습니다 (시크릿 창, 비HTTPS 주소 또는 저장 공간 부족). 새로고침 시 모델을 다시 다운로드할 수 있습니다.",
   catchUpSkipped: (n) => `실시간 동기화됨 (${n}문장 건너뜀)`,
   copyTranscript: "복사",
   copied: "복사됨",
@@ -474,11 +488,11 @@ const KO: Strings = {
   presetLightHint:
     "Whisper Turbo (fp16/q4f16) + Chrome 번역기 (~1.47 GB). 추가 다운로드 없이 가장 빠름, 임시 자막 지원 (용어집/문맥 미적용).",
   presetModerateHint:
-    "Whisper Turbo (fp16/q4f16) + Liquid AI LFM2.5-1.2B (~2.23 GB). 빠른 온디바이스 번역, 핵심 용어집·문맥 지원.",
+    "Whisper Turbo (fp16/q4f16) + Liquid AI LFM2.5-1.2B (~2.23 GB). 빠른 온디바이스 번역, 맞춤 용어집·실시간 임시 자막 지원.",
   presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). 전용 번역 모델, 용어집·주제·실시간 임시 자막 지원.",
+    "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). 전용 번역 모델, 맞춤 용어집·실시간 임시 자막 지원.",
   presetIntensiveHint:
-    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.77 GB). 신학 용어·문맥 최고 품질, 전체 용어집·8문장 문맥 (임시 자막 꺼짐).",
+    "Whisper Large-v3 + Qwen3-4B-Instruct (~4.77 GB). 신학 용어·문맥 최고 품질, 용어집·주제·8문장 문맥 (임시 자막 꺼짐).",
   chromeTranslatorUnavailableHint:
     "Chrome 번역기 API는 한국어/영어를 지원하는 데스크톱 Chrome 138+가 필요합니다. 보통(LFM2.5-1.2B) 모델을 대신 사용합니다.",
   webGpuRequiredHint:

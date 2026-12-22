@@ -30,7 +30,7 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 2. Tap a service (**Sunday Service** or **Main Sanctuary**), or type a room code and click **Join**.
 3. Live captions appear automatically. Plug in headphones and tap **Start Listening** in the bottom dock to hear the live translation aloud — no downloads required.
 
-> **Tip:** Use **A- / A+** in the bottom dock for text size, open **Voice & Display** to switch between **Bilingual** and **Translated only**, adjust playback speed (`0.75×–1.5×`), or switch to **Device Voice**. Use the top-bar export button to copy or download the transcript.
+> **Tip:** Use **A- / A+** in the bottom dock for text size, open **Voice & Display** to switch between **Bilingual** and **Translated only**, adjust playback speed (`0.75×–1.5×`), or switch to **Device Voice**. Use the dock export button to copy or download the transcript.
 
 ### Host a Service (AV Booth / Operator)
 

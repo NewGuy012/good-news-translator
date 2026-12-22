@@ -336,59 +336,32 @@ export function buildSermonTranslationMessages(params: {
     `You are a live church sermon interpreter translating from ${srcName} to ${tgtName}.`,
     "Preserve a reverent, natural pastoral tone—not stiff word-for-word literalism and not overly casual slang.",
     "Use faithful theological and biblical terminology and standard book/chapter:verse references (e.g., Ephesians 2:8 / 에베소서 2장 8절).",
+    "Translate every name, title, and key phrase faithfully without omitting details.",
     "Maintain continuity across prayers, Scripture exposition, pronouns, and extended metaphors using any recent context below.",
-    "If the source text has obvious phonetic speech-recognition errors (especially Korean church/Scripture terms or names), silently recover the intended meaning from context and the glossary without inventing unstated ideas.",
-    "Smooth out minor spoken disfluencies or brief code-switching while keeping the speaker's full meaning and reverence.",
-    "Output ONLY the translation text with no explanations, quotation marks, labels, or preamble.",
+    "Never converse, greet back, answer questions, or add commentary. Output ONLY the translation text with no explanations, quotation marks, labels, or preamble.",
   ];
 
-  // Keep system prompt static across turns (topic + topic-matched books + glossary) for LLM KV-cache reuse.
+  // Keep system prompt static across turns (rules + topic) for LLM KV-cache reuse,
+  // and pass only current-line matched glossary terms in the user turn so 4B attention stays sharp.
   if (topic) {
     rules.push(`Today's sermon topic / Scripture: ${topic}`);
   }
-  const entries = parseGlossaryEntries(
-    params.glossary,
-    params.srcLang,
-    params.tgtLang,
-  );
-  const topicBooks = matchBibleBooks(topic, params.srcLang, params.tgtLang);
-  // Put parsed entries first so custom host overrides win over topic-matched Bible books.
-  const systemGlossary = [...entries, ...topicBooks];
-  const seenSystem = new Set<string>();
-  const dedupedSystem = systemGlossary.filter((entry) => {
-    const key = entry.source.toLowerCase();
-    if (seenSystem.has(key)) return false;
-    seenSystem.add(key);
-    return true;
-  });
-  const glossaryText = formatGlossaryLines(dedupedSystem);
-  if (glossaryText) {
-    rules.push(
-      `Church glossary (prefer these exact renderings):\n${glossaryText}`,
-    );
-  }
-
-  const messages: ChatMessage[] = [
-    { role: "system", content: rules.join("\n") },
-  ];
 
   const recent = (params.context ?? [])
     .filter((item) => item.sourceText.trim() && item.translatedText.trim())
     .slice(-MAX_CONTEXT_SEGMENTS);
   const sourceText = params.text.trim();
-  const scanText = [sourceText, ...recent.map((item) => item.sourceText)].join(
-    "\n",
-  );
-  const matchedBooks = matchBibleBooks(
-    scanText,
-    params.srcLang,
-    params.tgtLang,
-  ).filter((entry) => !seenSystem.has(entry.source.toLowerCase()));
+  const matchedTerms = selectMatchedGlossaryTerms({
+    sourceText,
+    srcLang: params.srcLang,
+    tgtLang: params.tgtLang,
+    glossary: params.glossary,
+  });
 
   const userParts: string[] = [];
-  if (matchedBooks.length > 0) {
+  if (matchedTerms.length > 0) {
     userParts.push(
-      `Referenced Scripture books:\n${formatGlossaryLines(matchedBooks)}`,
+      `Preferred glossary terms:\n${formatGlossaryLines(matchedTerms)}`,
     );
   }
   if (recent.length > 0) {
@@ -401,29 +374,55 @@ export function buildSermonTranslationMessages(params: {
       `Recent sermon context for continuity (do not re-translate):\n${history}`,
     );
   }
-  if (userParts.length > 0) {
-    userParts.push(`Translate this next line into ${tgtName}:\n${sourceText}`);
-    messages.push({ role: "user", content: userParts.join("\n\n") });
-  } else {
-    messages.push({ role: "user", content: sourceText });
-  }
+  userParts.push(
+    `Translate this ${srcName} line into ${tgtName}:\n${sourceText}`,
+  );
 
-  return messages;
+  return [
+    { role: "system", content: rules.join("\n") },
+    { role: "user", content: userParts.join("\n\n") },
+  ];
 }
 
 const MAX_COMPACT_TERMS = 16;
-const MAX_HY_MT_CONTEXT = 6;
-const MAX_COMPACT_CONTEXT = 4;
+
+function consumeTerm(
+  haystackLower: string,
+  termLower: string,
+  lang: Lang,
+): string {
+  if (lang !== "en") return haystackLower.replaceAll(termLower, " ");
+  let out = "";
+  let cursor = 0;
+  while (cursor < haystackLower.length) {
+    const idx = haystackLower.indexOf(termLower, cursor);
+    if (idx === -1) {
+      out += haystackLower.slice(cursor);
+      break;
+    }
+    const end = idx + termLower.length;
+    const beforeOk = idx === 0 || !isAsciiWordChar(haystackLower[idx - 1]);
+    const afterOk =
+      end === haystackLower.length || !isAsciiWordChar(haystackLower[end]);
+    if (beforeOk && afterOk) {
+      out += `${haystackLower.slice(cursor, idx)} `;
+      cursor = end;
+    } else {
+      out += haystackLower.slice(cursor, idx + 1);
+      cursor = idx + 1;
+    }
+  }
+  return out;
+}
 
 function selectMatchedGlossaryTerms(params: {
   sourceText: string;
-  priorText: string;
   srcLang: Lang;
   tgtLang: Lang;
   glossary?: string;
 }): GlossaryEntry[] {
   const currentLower = params.sourceText.toLowerCase();
-  const priorLower = params.priorText.toLowerCase();
+  if (!currentLower) return [];
   const entries = parseGlossaryEntries(
     params.glossary,
     params.srcLang,
@@ -439,36 +438,31 @@ function selectMatchedGlossaryTerms(params: {
     params.srcLang,
     params.tgtLang,
   ).filter((entry) => !customKeys.has(entry.source.toLowerCase()));
-  const priorBooks = matchBibleBooks(
-    params.priorText,
-    params.srcLang,
-    params.tgtLang,
-  ).filter((entry) => !customKeys.has(entry.source.toLowerCase()));
 
-  const matchEntries = (haystackLower: string, isCustom: boolean) =>
-    haystackLower
-      ? entries.filter(
-          (entry) =>
-            entry.isCustom === isCustom &&
-            matchesTerm(haystackLower, entry.source, params.srcLang),
-        )
-      : [];
+  const byLongest = (list: GlossaryEntry[]) =>
+    [...list].sort((a, b) => b.source.length - a.source.length);
 
-  // Prioritize current-line matches over prior context, with custom overrides ahead of built-ins.
+  // Match custom overrides, then Bible books, then built-in terms (longest first), consuming
+  // matched spans so shorter substrings like "목사님" don't conflict with "김목사님".
+  const ordered = [
+    ...byLongest(entries.filter((entry) => entry.isCustom)),
+    ...byLongest(currentBooks),
+    ...byLongest(entries.filter((entry) => !entry.isCustom)),
+  ];
   const selected: GlossaryEntry[] = [];
   const seen = new Set<string>();
-  for (const entry of [
-    ...matchEntries(currentLower, true),
-    ...currentBooks,
-    ...matchEntries(currentLower, false),
-    ...matchEntries(priorLower, true),
-    ...priorBooks,
-    ...matchEntries(priorLower, false),
-  ]) {
+  let remaining = currentLower;
+  for (const entry of ordered) {
     const key = entry.source.toLowerCase();
-    if (seen.has(key)) continue;
+    if (
+      seen.has(key) ||
+      !matchesTerm(remaining, entry.source, params.srcLang)
+    ) {
+      continue;
+    }
     seen.add(key);
     selected.push(entry);
+    remaining = consumeTerm(remaining, key, params.srcLang);
     if (selected.length >= MAX_COMPACT_TERMS) break;
   }
   return selected;
@@ -478,21 +472,12 @@ export function buildHyMtPrompt(params: {
   text: string;
   srcLang: Lang;
   tgtLang: Lang;
-  context?: readonly TranslationContextItem[];
   glossary?: string;
-  topic?: string;
 }): string {
   const sourceText = params.text.trim();
-  const topic = normalizeTopic(params.topic);
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
-  const recentSources = (params.context ?? [])
-    .map((item) => item.sourceText.trim())
-    .filter(Boolean)
-    .slice(-MAX_HY_MT_CONTEXT);
-  const priorText = [topic, ...recentSources].filter(Boolean).join("\n");
   const selected = selectMatchedGlossaryTerms({
     sourceText,
-    priorText,
     srcLang: params.srcLang,
     tgtLang: params.tgtLang,
     glossary: params.glossary,
@@ -500,30 +485,15 @@ export function buildHyMtPrompt(params: {
 
   const sections: string[] = [];
   if (selected.length > 0) {
-    const termLines = selected
-      .map((entry) => `${entry.source} 翻译成 ${entry.target}`)
-      .join("\n");
-    sections.push(`参考下面的翻译：\n${termLines}`);
-  }
-
-  const contextLines: string[] = [];
-  if (topic) contextLines.push(`主题：${topic}`);
-  contextLines.push(...recentSources);
-  if (contextLines.length > 0) {
-    sections.push(contextLines.join("\n"));
     sections.push(
-      `参考上面的信息，把下面的文本翻译成${tgtName}，注意不需要翻译上文，也不要额外解释：\n${sourceText}`,
-    );
-  } else if (selected.length > 0) {
-    sections.push(
-      `将以下文本翻译为${tgtName}，注意只需要输出翻译后的结果，不要额外解释：\n${sourceText}`,
-    );
-  } else {
-    sections.push(
-      `Translate the following segment into ${tgtName}, without additional explanation.\n\n${sourceText}`,
+      `Glossary (use these translations when applicable):\n${formatGlossaryLines(selected)}`,
     );
   }
-
+  // Use Tencent's official non-Chinese XX<=>XX template; Chinese prompt templates pull KO->EN
+  // outputs into Chinese, and raw context blocks cause HY-MT1.5-1.8B to re-translate prior lines.
+  sections.push(
+    `Translate the following segment into ${tgtName}, without additional explanation.\n\n${sourceText}`,
+  );
   return sections.join("\n\n");
 }
 
@@ -531,49 +501,32 @@ export function buildCompactSermonMessages(params: {
   text: string;
   srcLang: Lang;
   tgtLang: Lang;
-  context?: readonly TranslationContextItem[];
   glossary?: string;
-  topic?: string;
 }): ChatMessage[] {
   const srcName = SUPPORTED_LANGUAGES[params.srcLang].name;
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
   const sourceText = params.text.trim();
-  const topic = normalizeTopic(params.topic);
-  const recent = (params.context ?? [])
-    .filter((item) => item.sourceText.trim() && item.translatedText.trim())
-    .slice(-MAX_COMPACT_CONTEXT);
-  const priorText = [topic, ...recent.map((item) => item.sourceText)]
-    .filter(Boolean)
-    .join("\n");
   const selected = selectMatchedGlossaryTerms({
     sourceText,
-    priorText,
     srcLang: params.srcLang,
     tgtLang: params.tgtLang,
     glossary: params.glossary,
   });
 
+  // Keep 1.2B stateless with explicit user framing so greetings aren't answered as chat
+  // and topic/prior lines aren't hallucinated or merged into the current translation.
   const sysLines = [
-    `Translate live church sermon speech from ${srcName} to ${tgtName} in a natural, reverent pastoral tone. Output ONLY the translation.`,
+    `You are a ${srcName}-to-${tgtName} sermon translator. Translate the user's ${srcName} text into natural, reverent ${tgtName}. Output ONLY the ${tgtName} translation. Never converse, greet back, answer questions, or add extra sentences.`,
   ];
-  if (topic) sysLines.push(`Topic: ${topic}`);
   if (selected.length > 0) {
-    sysLines.push(`Glossary:\n${formatGlossaryLines(selected)}`);
-  }
-
-  const userParts: string[] = [];
-  if (recent.length > 0) {
-    userParts.push(
-      `Context:\n${recent.map((item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`).join("\n")}`,
+    sysLines.push(
+      `Glossary: ${selected.map((entry) => `${entry.source} = ${entry.target}`).join("; ")}`,
     );
-    userParts.push(`Translate:\n${sourceText}`);
-  } else {
-    userParts.push(sourceText);
   }
 
   return [
     { role: "system", content: sysLines.join("\n") },
-    { role: "user", content: userParts.join("\n\n") },
+    { role: "user", content: `Translate to ${tgtName}:\n${sourceText}` },
   ];
 }
 
