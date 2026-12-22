@@ -4,10 +4,10 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 // Built-in llama-server `--chat-template gemma` drops user content in v1.2.0 for TranslateGemma GGUFs.
-const GEMMA_PASSTHROUGH_TEMPLATE =
+export const GEMMA_PASSTHROUGH_TEMPLATE =
   '{% for message in messages %}{% if message["role"] == "user" %}<start_of_turn>user\n{{ message["content"] }}<end_of_turn>\n{% elif message["role"] == "assistant" %}<start_of_turn>model\n{{ message["content"] }}<end_of_turn>\n{% endif %}{% endfor %}{% if add_generation_prompt %}<start_of_turn>model\n{% endif %}';
 
-const LLM_PRESETS = {
+export const LLM_PRESETS = {
   "gemma4-26b-a4b": {
     repo: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS",
     ctxSize: "8192",
@@ -39,7 +39,54 @@ const LLM_PRESETS = {
     disableThinking: false,
   },
 } as const;
-type LlmPreset = keyof typeof LLM_PRESETS;
+export type LlmPreset = keyof typeof LLM_PRESETS;
+
+export interface LlamaServerArgsOptions {
+  modelPath?: string;
+  hfRepo?: string;
+  port: number;
+  ctxSize: string;
+  chatTemplate?: string | null;
+  disableThinking?: boolean;
+  cacheReuse?: number;
+  kvType?: "f16" | "q8_0" | "q4_0";
+  flashAttn?: "on" | "off" | "auto";
+}
+
+export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
+  const kvType = opts.kvType ?? "q8_0";
+  const cacheReuse = opts.cacheReuse ?? 256;
+  const flashAttn = opts.flashAttn ?? "on";
+  return [
+    ...(opts.modelPath ? ["-m", opts.modelPath] : ["-hf", opts.hfRepo ?? ""]),
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(opts.port),
+    "--no-mmproj",
+    "--jinja",
+    ...(opts.chatTemplate ? ["--chat-template", opts.chatTemplate] : []),
+    ...(opts.disableThinking
+      ? ["--chat-template-kwargs", '{"enable_thinking":false}']
+      : []),
+    "-c",
+    opts.ctxSize,
+    "-np",
+    "1",
+    "-fa",
+    flashAttn,
+    "--cache-reuse",
+    String(cacheReuse),
+    "--cache-type-k",
+    kvType,
+    "--cache-type-v",
+    kvType,
+    "-ngl",
+    "99",
+    "--cors-origins",
+    "localhost",
+  ];
+}
 
 const STT_PRESETS = {
   "cohere-transcribe-2.0": {
@@ -73,43 +120,9 @@ const DEFAULT_CORS_ORIGINS =
 const PROXY_ALLOW_HEADERS = "content-type, authorization";
 const PROXY_ALLOW_METHODS = "GET, POST, OPTIONS";
 
-const rawLlmPreset =
-  process.env.LLM_PRESET?.trim().toLowerCase() || "gemma4-26b-a4b";
-if (!Object.hasOwn(LLM_PRESETS, rawLlmPreset)) {
-  console.error(
-    `Unknown LLM_PRESET "${rawLlmPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
-  );
-  process.exit(1);
-}
-const llmPreset = rawLlmPreset as LlmPreset;
-const selectedLlm = LLM_PRESETS[llmPreset];
+// Top-level CLI validation runs inside main() so callers can import presets/args without side effects.
 
-// Respect explicit WHISPER_MODEL / WHISPER_MODEL_URL env overrides when STT_PRESET is unset.
-const hasWhisperOverride = Boolean(
-  process.env.WHISPER_MODEL?.trim() || process.env.WHISPER_MODEL_URL?.trim(),
-);
-const rawSttPreset =
-  process.env.STT_PRESET?.trim().toLowerCase() ||
-  (hasWhisperOverride ? "whisper-large-v3-turbo" : "cohere-transcribe-2.0");
-if (!Object.hasOwn(STT_PRESETS, rawSttPreset)) {
-  console.error(
-    `Unknown STT_PRESET "${rawSttPreset}". Valid presets: ${Object.keys(STT_PRESETS).join(", ")}.`,
-  );
-  process.exit(1);
-}
-const sttPreset = rawSttPreset as SttPreset;
-const selectedStt = STT_PRESETS[sttPreset];
-
-const llmPort = process.env.LLM_PORT?.trim() || "8080";
-const sttPort = process.env.STT_PORT?.trim() || "8081";
-const llmRepo = process.env.LLM_REPO?.trim() || selectedLlm.repo;
-const llmModelPath = process.env.LLM_MODEL?.trim() || "";
-const sttRepo =
-  process.env.STT_REPO?.trim() ||
-  (selectedStt.engine === "llama" ? selectedStt.repo : "");
-const corsOrigins = process.env.CORS_ORIGINS?.trim() || DEFAULT_CORS_ORIGINS;
-
-function findBinary(name: string): string | null {
+export function findBinary(name: string): string | null {
   const fromPath = Bun.which(name);
   if (fromPath) return fromPath;
   const brewPath = join("/opt/homebrew/bin", name);
@@ -139,37 +152,6 @@ async function ensureDownloaded(
   }
 }
 
-const llamaBin = findBinary("llama-server");
-const whisperBin =
-  selectedStt.engine === "whisper" ? findBinary("whisper-server") : null;
-if (!llamaBin || (selectedStt.engine === "whisper" && !whisperBin)) {
-  const missing = [
-    ...(!llamaBin ? ["llama-server"] : []),
-    ...(selectedStt.engine === "whisper" && !whisperBin
-      ? ["whisper-server"]
-      : []),
-  ];
-  const brewPkgs = [
-    ...(!llamaBin ? ["llama.cpp"] : []),
-    ...(selectedStt.engine === "whisper" && !whisperBin ? ["whisper.cpp"] : []),
-  ];
-  console.error(
-    `Missing ${missing.join(" and ")}. Install with:\n  brew install ${brewPkgs.join(" ")}`,
-  );
-  process.exit(1);
-}
-
-let sttBin: string;
-let sttArgs: string[];
-let sttDisplayModel: string;
-
-const allowedOrigins = new Set(
-  corsOrigins
-    .split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
-    .filter(Boolean),
-);
-
 function parsePort(raw: string, label: string): number {
   const port = Number(raw);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
@@ -179,7 +161,7 @@ function parsePort(raw: string, label: string): number {
   return port;
 }
 
-async function pickFreeLoopbackPorts(count: number): Promise<number[]> {
+export async function pickFreeLoopbackPorts(count: number): Promise<number[]> {
   const probes = Array.from({ length: count }, () =>
     Bun.serve({
       hostname: "127.0.0.1",
@@ -212,7 +194,11 @@ function buildCorsHeaders(origin: string | null): Headers {
 }
 
 // Proxy loopback requests so public HTTPS origins satisfy Chrome's Private/Local Network Access preflight.
-function startCorsProxy(listenPort: number, upstreamPort: number) {
+function startCorsProxy(
+  listenPort: number,
+  upstreamPort: number,
+  allowedOrigins: Set<string>,
+) {
   const upstreamBase = `http://127.0.0.1:${upstreamPort}`;
   return Bun.serve({
     hostname: "127.0.0.1",
@@ -293,170 +279,222 @@ function startCorsProxy(listenPort: number, upstreamPort: number) {
   });
 }
 
-const publicLlmPort = parsePort(llmPort, "LLM_PORT");
-const publicSttPort = parsePort(sttPort, "STT_PORT");
-const [internalLlmPort, internalSttPort] = await pickFreeLoopbackPorts(2);
-
-const llamaArgs = [
-  ...(llmModelPath ? ["-m", llmModelPath] : ["-hf", llmRepo]),
-  "--host",
-  "127.0.0.1",
-  "--port",
-  String(internalLlmPort),
-  "--no-mmproj",
-  "--jinja",
-  ...(selectedLlm.chatTemplate
-    ? ["--chat-template", selectedLlm.chatTemplate]
-    : []),
-  ...(selectedLlm.disableThinking
-    ? ["--chat-template-kwargs", '{"enable_thinking":false}']
-    : []),
-  "-c",
-  selectedLlm.ctxSize,
-  "-np",
-  "1",
-  "-fa",
-  "on",
-  "--cache-reuse",
-  "256",
-  "--cache-type-k",
-  "q8_0",
-  "--cache-type-v",
-  "q8_0",
-  "-ngl",
-  "99",
-  "--cors-origins",
-  "localhost",
-];
-
-if (selectedStt.engine === "whisper") {
-  const whisperModelPath =
-    process.env.WHISPER_MODEL?.trim() || join(CACHE_DIR, selectedStt.file);
-  const whisperModelUrl =
-    process.env.WHISPER_MODEL_URL?.trim() || selectedStt.url;
-  const whisperVadPath = join(CACHE_DIR, WHISPER_VAD_FILE);
-  await Promise.all([
-    ensureDownloaded(whisperModelPath, whisperModelUrl, "Whisper model"),
-    ensureDownloaded(whisperVadPath, WHISPER_VAD_URL, "Silero VAD model"),
-  ]);
-  sttBin = whisperBin!;
-  // Silero VAD with 250 ms speech padding eliminates silence/organ hallucinations in ~7 ms
-  // without clipping initial consonants; -sns -nf -nt suppresses non-speech tags and retry spikes.
-  sttArgs = [
-    "-m",
-    whisperModelPath,
-    "--host",
-    "127.0.0.1",
-    "--port",
-    String(internalSttPort),
-    "--inference-path",
-    "/v1/audio/transcriptions",
-    "--vad",
-    "--vad-model",
-    whisperVadPath,
-    "-vp",
-    "250",
-    "-vt",
-    "0.45",
-    "-sns",
-    "-nf",
-    "-nt",
-  ];
-  sttDisplayModel = whisperModelPath;
-} else {
-  sttBin = llamaBin;
-  // Use deterministic greedy decoding (--temp 0) so /v1/audio/transcriptions doesn't sample at default temp 0.8.
-  sttArgs = [
-    "-hf",
-    sttRepo,
-    "--host",
-    "127.0.0.1",
-    "--port",
-    String(internalSttPort),
-    "-c",
-    selectedStt.ctxSize,
-    "-np",
-    "1",
-    "-fa",
-    "on",
-    "-ngl",
-    "99",
-    "--temp",
-    "0",
-    "--cors-origins",
-    "localhost",
-  ];
-  sttDisplayModel = sttRepo;
-}
-
-const proxies = [
-  startCorsProxy(publicLlmPort, internalLlmPort),
-  startCorsProxy(publicSttPort, internalSttPort),
-];
-
-console.log(
-  `Starting local AI:\n` +
-    `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset})\n` +
-    `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset})\n` +
-    `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
-    `Tip: If your browser blocks or prompts for localhost access, allow "Apps on device" (Site settings) and reload.\n` +
-    `Press Ctrl+C to stop both servers.`,
-);
-
-const children = [
-  Bun.spawn([llamaBin, ...llamaArgs], {
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-  }),
-  Bun.spawn([sttBin, ...sttArgs], {
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-  }),
-];
-
-let stopping = false;
-function stopAll(): void {
-  if (stopping) return;
-  stopping = true;
-  for (const proxy of proxies) {
-    void proxy.stop(true);
+async function main(): Promise<void> {
+  const rawLlmPreset =
+    process.env.LLM_PRESET?.trim().toLowerCase() || "gemma4-26b-a4b";
+  if (!Object.hasOwn(LLM_PRESETS, rawLlmPreset)) {
+    console.error(
+      `Unknown LLM_PRESET "${rawLlmPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
+    );
+    process.exit(1);
   }
-  for (const child of children) {
-    try {
-      child.kill();
-    } catch {
-      // Child may already be exited.
+  const llmPreset = rawLlmPreset as LlmPreset;
+  const selectedLlm = LLM_PRESETS[llmPreset];
+
+  // Respect explicit WHISPER_MODEL / WHISPER_MODEL_URL env overrides when STT_PRESET is unset.
+  const hasWhisperOverride = Boolean(
+    process.env.WHISPER_MODEL?.trim() || process.env.WHISPER_MODEL_URL?.trim(),
+  );
+  const rawSttPreset =
+    process.env.STT_PRESET?.trim().toLowerCase() ||
+    (hasWhisperOverride ? "whisper-large-v3-turbo" : "cohere-transcribe-2.0");
+  if (!Object.hasOwn(STT_PRESETS, rawSttPreset)) {
+    console.error(
+      `Unknown STT_PRESET "${rawSttPreset}". Valid presets: ${Object.keys(STT_PRESETS).join(", ")}.`,
+    );
+    process.exit(1);
+  }
+  const sttPreset = rawSttPreset as SttPreset;
+  const selectedStt = STT_PRESETS[sttPreset];
+
+  const llmPort = process.env.LLM_PORT?.trim() || "8080";
+  const sttPort = process.env.STT_PORT?.trim() || "8081";
+  const llmRepo = process.env.LLM_REPO?.trim() || selectedLlm.repo;
+  const llmModelPath = process.env.LLM_MODEL?.trim() || "";
+  const sttRepo =
+    process.env.STT_REPO?.trim() ||
+    (selectedStt.engine === "llama" ? selectedStt.repo : "");
+  const corsOrigins = process.env.CORS_ORIGINS?.trim() || DEFAULT_CORS_ORIGINS;
+
+  const llamaBin = findBinary("llama-server");
+  const whisperBin =
+    selectedStt.engine === "whisper" ? findBinary("whisper-server") : null;
+  if (!llamaBin || (selectedStt.engine === "whisper" && !whisperBin)) {
+    const missing = [
+      ...(!llamaBin ? ["llama-server"] : []),
+      ...(selectedStt.engine === "whisper" && !whisperBin
+        ? ["whisper-server"]
+        : []),
+    ];
+    const brewPkgs = [
+      ...(!llamaBin ? ["llama.cpp"] : []),
+      ...(selectedStt.engine === "whisper" && !whisperBin
+        ? ["whisper.cpp"]
+        : []),
+    ];
+    console.error(
+      `Missing ${missing.join(" and ")}. Install with:\n  brew install ${brewPkgs.join(" ")}`,
+    );
+    process.exit(1);
+  }
+
+  let sttBin: string;
+  let sttArgs: string[];
+  let sttDisplayModel: string;
+
+  const allowedOrigins = new Set(
+    corsOrigins
+      .split(",")
+      .map((origin) => origin.trim().replace(/\/+$/, ""))
+      .filter(Boolean),
+  );
+
+  const publicLlmPort = parsePort(llmPort, "LLM_PORT");
+  const publicSttPort = parsePort(sttPort, "STT_PORT");
+  const [internalLlmPort, internalSttPort] = await pickFreeLoopbackPorts(2);
+
+  const llamaArgs = buildLlamaServerArgs({
+    modelPath: llmModelPath || undefined,
+    hfRepo: llmRepo,
+    port: internalLlmPort,
+    ctxSize: selectedLlm.ctxSize,
+    chatTemplate: selectedLlm.chatTemplate,
+    disableThinking: selectedLlm.disableThinking,
+  });
+
+  if (selectedStt.engine === "whisper") {
+    const whisperModelPath =
+      process.env.WHISPER_MODEL?.trim() || join(CACHE_DIR, selectedStt.file);
+    const whisperModelUrl =
+      process.env.WHISPER_MODEL_URL?.trim() || selectedStt.url;
+    const whisperVadPath = join(CACHE_DIR, WHISPER_VAD_FILE);
+    await Promise.all([
+      ensureDownloaded(whisperModelPath, whisperModelUrl, "Whisper model"),
+      ensureDownloaded(whisperVadPath, WHISPER_VAD_URL, "Silero VAD model"),
+    ]);
+    sttBin = whisperBin!;
+    // Silero VAD with 250 ms speech padding eliminates silence/organ hallucinations in ~7 ms
+    // without clipping initial consonants; -sns -nf -nt suppresses non-speech tags and retry spikes.
+    sttArgs = [
+      "-m",
+      whisperModelPath,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(internalSttPort),
+      "--inference-path",
+      "/v1/audio/transcriptions",
+      "--vad",
+      "--vad-model",
+      whisperVadPath,
+      "-vp",
+      "250",
+      "-vt",
+      "0.45",
+      "-sns",
+      "-nf",
+      "-nt",
+    ];
+    sttDisplayModel = whisperModelPath;
+  } else {
+    sttBin = llamaBin;
+    // Use deterministic greedy decoding (--temp 0) so /v1/audio/transcriptions doesn't sample at default temp 0.8.
+    sttArgs = [
+      "-hf",
+      sttRepo,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(internalSttPort),
+      "-c",
+      selectedStt.ctxSize,
+      "-np",
+      "1",
+      "-fa",
+      "on",
+      "-ngl",
+      "99",
+      "--temp",
+      "0",
+      "--cors-origins",
+      "localhost",
+    ];
+    sttDisplayModel = sttRepo;
+  }
+
+  const proxies = [
+    startCorsProxy(publicLlmPort, internalLlmPort, allowedOrigins),
+    startCorsProxy(publicSttPort, internalSttPort, allowedOrigins),
+  ];
+
+  console.log(
+    `Starting local AI:\n` +
+      `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset})\n` +
+      `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset})\n` +
+      `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
+      `Tip: If your browser blocks or prompts for localhost access, allow "Apps on device" (Site settings) and reload.\n` +
+      `Press Ctrl+C to stop both servers.`,
+  );
+
+  const children = [
+    Bun.spawn([llamaBin, ...llamaArgs], {
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    }),
+    Bun.spawn([sttBin, ...sttArgs], {
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    }),
+  ];
+
+  let stopping = false;
+  function stopAll(): void {
+    if (stopping) return;
+    stopping = true;
+    for (const proxy of proxies) {
+      void proxy.stop(true);
+    }
+    for (const child of children) {
+      try {
+        child.kill();
+      } catch {
+        // Child may already be exited.
+      }
     }
   }
+
+  process.on("SIGINT", () => {
+    stopAll();
+    process.exit(130);
+  });
+  process.on("SIGTERM", () => {
+    stopAll();
+    process.exit(143);
+  });
+
+  const first = await Promise.race(
+    children.map((child, idx) =>
+      child.exited.then((code) => ({
+        name:
+          idx === 0
+            ? "llama-server (LLM)"
+            : selectedStt.engine === "whisper"
+              ? "whisper-server (STT)"
+              : "llama-server (STT)",
+        code,
+      })),
+    ),
+  );
+  if (!stopping) {
+    console.error(`${first.name} exited with code ${first.code}. Stopping…`);
+    stopAll();
+  }
+  await Promise.allSettled(children.map((child) => child.exited));
+  process.exit(first.code);
 }
 
-process.on("SIGINT", () => {
-  stopAll();
-  process.exit(130);
-});
-process.on("SIGTERM", () => {
-  stopAll();
-  process.exit(143);
-});
-
-const first = await Promise.race(
-  children.map((child, idx) =>
-    child.exited.then((code) => ({
-      name:
-        idx === 0
-          ? "llama-server (LLM)"
-          : selectedStt.engine === "whisper"
-            ? "whisper-server (STT)"
-            : "llama-server (STT)",
-      code,
-    })),
-  ),
-);
-if (!stopping) {
-  console.error(`${first.name} exited with code ${first.code}. Stopping…`);
-  stopAll();
+if (import.meta.main) {
+  await main();
 }
-await Promise.allSettled(children.map((child) => child.exited));
-process.exit(first.code);
