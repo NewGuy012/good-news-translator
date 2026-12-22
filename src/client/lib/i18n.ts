@@ -58,6 +58,8 @@ export interface Strings {
   transcriptTitle: string;
   hostConsoleTitle: string;
   hostSetupBackLabel: string;
+  navRooms: string;
+  newRoom: string;
   hostRoomDetailsTitle: string;
   hostedRoomsTitle: string;
   noActiveRooms: string;
@@ -191,7 +193,7 @@ const EN: Strings = {
   codeJoinLabel: "Or enter Room ID manually",
   roomCodePlaceholder: "Enter Room ID",
   joinButton: "Join",
-  navHome: "Home",
+  navHome: "Join",
   navHost: "Host",
   presetRoomLabels: {
     sunday: "Sunday Service",
@@ -244,7 +246,9 @@ const EN: Strings = {
   noTranscriptYet: "Translated lines will appear here as they are spoken.",
   transcriptTitle: "Transcript",
   hostConsoleTitle: "AV Booth",
-  hostSetupBackLabel: "Back to AV Booth",
+  hostSetupBackLabel: "Back to rooms",
+  navRooms: "Rooms",
+  newRoom: "New room",
   hostRoomDetailsTitle: "Room Details",
   hostedRoomsTitle: "Active Rooms",
   noActiveRooms: "No active rooms.",
@@ -391,7 +395,7 @@ const KO: Strings = {
   codeJoinLabel: "또는 방 코드 직접 입력",
   roomCodePlaceholder: "방 코드 입력",
   joinButton: "참여",
-  navHome: "홈",
+  navHome: "참여",
   navHost: "송출",
   presetRoomLabels: {
     sunday: "주일 예배",
@@ -444,7 +448,9 @@ const KO: Strings = {
   noTranscriptYet: "설교가 시작되면 번역된 자막이 여기에 표시됩니다.",
   transcriptTitle: "자막 기록",
   hostConsoleTitle: "방송실 콘솔",
-  hostSetupBackLabel: "방송실 콘솔로 돌아가기",
+  hostSetupBackLabel: "방 목록으로 돌아가기",
+  navRooms: "방",
+  newRoom: "새 방",
   hostRoomDetailsTitle: "방 정보",
   hostedRoomsTitle: "운영 중인 방",
   noActiveRooms: "운영 중인 방이 없습니다.",

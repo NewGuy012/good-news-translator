@@ -510,7 +510,7 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
     browserPreset: "moderate",
     rawAudio: false,
     voiceEnabled: true,
-    voiceId: "M3",
+    voiceId: "M2",
     sermonTopic: "",
     glossary: "",
     localSttUrl: "http://localhost:8081/v1",
@@ -572,6 +572,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     try {
       expect(loadHostAiSettings().browserPreset).toBe("moderate");
       expect(loadHostAiSettings().localLlmPreset).toBe("qwen3-4b");
+      expect(loadHostAiSettings().voiceId).toBe("M2");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
@@ -679,7 +680,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
 
     try {
       const pipeline = new HostSpeechPipeline({
-        getSettings: () => makeSettings({ voiceEnabled: true, voiceId: "M3" }),
+        getSettings: () => makeSettings({ voiceEnabled: true, voiceId: "M2" }),
         onPublish: (seg) => {
           publishedId = seg.id;
           events.push(`text:${seg.translatedText}`);

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import {
   DEFAULT_ROOM_ID,
   PRESET_ROOMS,
@@ -87,9 +87,7 @@ export function App() {
     Record<string, RoomStatus>
   >({});
   const [showInfo, setShowInfo] = useState(false);
-  const [hostSettingsOpen, setHostSettingsOpen] = useState(false);
   const [hostShowSetup, setHostShowSetup] = useState(true);
-  const closeHostSettings = useCallback(() => setHostSettingsOpen(false), []);
 
   const strings = getStrings(uiLang);
 
@@ -120,7 +118,6 @@ export function App() {
 
   useEffect(() => {
     if (route.kind !== "host") {
-      setHostSettingsOpen(false);
       setHostShowSetup(true);
     }
   }, [route.kind]);
@@ -323,8 +320,9 @@ export function App() {
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="M3 10.5 12 3l9 7.5" />
-                <path d="M5 9.5V19a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
+                <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+                <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z" />
+                <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3Z" />
               </svg>
               <span>{strings.navHome}</span>
             </button>
@@ -361,35 +359,7 @@ export function App() {
             </button>
           </nav>
 
-          <div className="header-actions">
-            {utilityActions}
-            {route.kind === "host" ? (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={strings.hostSettingsTitle}
-                title={strings.hostSettingsTitle}
-                aria-haspopup="dialog"
-                aria-expanded={hostSettingsOpen}
-                onClick={() => setHostSettingsOpen(true)}
-              >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="3" />
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-                </svg>
-              </button>
-            ) : null}
-          </div>
+          <div className="header-actions">{utilityActions}</div>
         </header>
       ) : null}
 
@@ -409,8 +379,6 @@ export function App() {
               history.replaceState(null, "", `/host/${roomId}`);
               setRoute({ kind: "host", roomId });
             }}
-            settingsOpen={hostSettingsOpen}
-            onCloseSettings={closeHostSettings}
             showSetup={hostShowSetup}
             onShowSetupChange={setHostShowSetup}
           />

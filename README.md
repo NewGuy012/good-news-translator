@@ -37,7 +37,7 @@ Good News Translator turns live spoken sermons into real-time captions and natur
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome or Edge on your AV booth computer (Apple Silicon Mac recommended) and switch to **Host**.
 2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Host passcode**, and click **Start Service**.
 3. Click **Share QR** to display or print the QR code for your congregation.
-4. Click the **Settings** icon in the top-right header to open the **Audio**, **AI**, and **Glossary** tabs (choose a microphone and **Broadcast Voice**, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**), then click **Start Mic**.
+4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone and **Broadcast Voice**, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 
 > **Tip:** In **Browser** mode, the AI models download and initialize automatically on the booth computer when you click **Start Service** (and stay cached for future services).
 

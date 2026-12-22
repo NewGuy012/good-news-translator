@@ -540,7 +540,7 @@ async function handleMessage(req: TtsRequest): Promise<void> {
     switch (req.type) {
       case "load":
         await ensureEngine();
-        await loadVoiceStyle(req.voice ?? "M3");
+        await loadVoiceStyle(req.voice ?? "M2");
         workerScope.postMessage({
           id: req.id,
           ok: true,

@@ -14,7 +14,7 @@ flowchart LR
     Pipeline["Concurrent 3-Stage Host Pipeline"]
     STT["stt.worker (Whisper Turbo fp16/q4f16 / Large-v3)"]
     MT["Chrome Translator / translate.worker (LFM2.5 / HY-MT / Qwen3)"]
-    TTS["tts.worker (Supertonic 3 · M3 default)"]
+    TTS["tts.worker (Supertonic 3 · M2 default)"]
     Mic --> Vad --> Pipeline
     Pipeline --> STT --> MT --> TTS
   end
@@ -71,23 +71,23 @@ Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blo
 | **Interim text** | Enabled (preemptible)                   | Enabled (preemptible)                   | Enabled (preemptible)                   | Disabled                                   | Enabled (single in-flight, non-latching)                           |
 
 - **Captions before audio:** Translation publishes text JSON immediately with a generated `segmentId`, then enqueues synthesis on `ttsQueue` (cap 2, drops oldest if behind).
-- **Audio format (`GNTA`):** Browser Supertonic 3 (default **M3** male) outputs 44.1 kHz mono PCM, downsampled 2:1 to 22.05 kHz and encoded as 4-bit IMA-ADPCM (~11 KB/s, ~55 KB per 5 s sentence). Phones decode in <1 ms to a WAV `Blob` with `preservesPitch = true` and `+0.15×` catch-up when queued. Local Server TTS wraps MP3/MP4 in the same `GNTA` envelope.
+- **Audio format (`GNTA`):** Browser Supertonic 3 (default **M2** male) outputs 44.1 kHz mono PCM, downsampled 2:1 to 22.05 kHz and encoded as 4-bit IMA-ADPCM (~11 KB/s, ~55 KB per 5 s sentence). Phones decode in <1 ms to a WAV `Blob` with `preservesPitch = true` and `+0.15×` catch-up when queued. Local Server TTS wraps MP3/MP4 in the same `GNTA` envelope.
 - **Sermon context:** All **66 Bible books** (KO ↔ EN) and **65 pastoral/theological terms** are built in. The `system` prompt stays static across turns (topic + topic-matched books + glossary) for KV-cache reuse; referenced Scripture and up to **8 recent bilingual segments** ride in the `user` message. Whole-word matching avoids false positives (e.g., `"facts"` vs `"Acts"`).
 - **Auto-fallback:** If any Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU / Supertonic 3 with a banner and **Retry** button.
 - **Local Server helper:** `bun run local-ai` starts `whisper-server` + `llama-server` (default `Qwen3-4B-Instruct`; pass `LLM_PRESET=translategemma-4b` and select **TranslateGemma 3 4B** in Settings → AI to test TranslateGemma with its sermon prompt and 4-segment context window).
 
 ## 4. Routes & Limits
 
-| Surface        | Route / Endpoint            | Purpose                                                              |
-| -------------- | --------------------------- | -------------------------------------------------------------------- |
-| Landing & Join | `/`                         | Preset service buttons and manual room-code entry                    |
-| Listener view  | `/r/:roomId`                | Zero-AI captions, wake lock, export, broadcast or device voice TTS   |
-| Host console   | `/host`, `/host/:roomId`    | Room/passcode, booth studio, QR sharing, and tabbed Settings drawer  |
-| Health check   | `GET /api/health`           | Returns `{ ok: true }`                                               |
-| Claim room     | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                      |
-| Room status    | `GET /api/rooms/:roomId`    | Hosted, live, listener, and segment status (`x-host-token` optional) |
-| Delete room    | `DELETE /api/rooms/:roomId` | Host-authenticated room deletion                                     |
-| Live relay     | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                       |
+| Surface        | Route / Endpoint            | Purpose                                                                |
+| -------------- | --------------------------- | ---------------------------------------------------------------------- |
+| Landing & Join | `/`                         | Preset service buttons and manual room-code entry                      |
+| Listener view  | `/r/:roomId`                | Zero-AI captions, wake lock, export, broadcast or device voice TTS     |
+| Host console   | `/host`, `/host/:roomId`    | Chat-style rooms sidebar, far-left Audio/AI/Glossary rail, studio & QR |
+| Health check   | `GET /api/health`           | Returns `{ ok: true }`                                                 |
+| Claim room     | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                        |
+| Room status    | `GET /api/rooms/:roomId`    | Hosted, live, listener, and segment status (`x-host-token` optional)   |
+| Delete room    | `DELETE /api/rooms/:roomId` | Host-authenticated room deletion                                       |
+| Live relay     | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                         |
 
 - **Payload limits:** `16 KB` text WS frame, `512 KB` binary `GNTA` frame, `2,000` chars text/glossary, `200` chars sermon topic, `4 KB` claim body, `128` chars passcode.
 - **Caching & headers:** Build code-splits `HostView` out of the listener bundle, emits content-hashed workers/chunks, and versions `gnt-shell-<hash>` in `sw.js` (precaching only `/`, `manifest.webmanifest`, and `icon.svg`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `Referrer-Policy: no-referrer`, and `X-Content-Type-Options: nosniff`.
