@@ -98,7 +98,7 @@ const HOST_SIDEBAR_MIN_WIDTH = 220;
 const HOST_SIDEBAR_MAX_WIDTH = 520;
 const HOST_MAIN_MIN_WIDTH = 320;
 const DEFAULT_HOST_FONT_SCALE = 1.1;
-const DEFAULT_HOST_PASSCODE = "1234";
+const DEFAULT_HOST_PASSCODE = "8491";
 
 function clampSidebarWidth(
   width: number,
