@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   PreTrainedModel,
   PretrainedConfig,
@@ -9,10 +9,8 @@ import {
 import {
   VadChunker,
   type VadChunkerOptions,
-  applyHighPass85Hz,
   cleanTranscriptText,
   isIncompleteClause,
-  normalizeAudioForStt,
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../src/shared/ai.ts";
@@ -22,11 +20,13 @@ import {
   DEFAULT_CACHE_DIR,
   type PromptMode,
   SAMPLE_RATE,
+  applyHighPass85Hz,
   applyTieredSanctuaryAcoustics,
   buildPromptForMode,
   fmtPct,
   makeOrganChord,
   maybePostCorrect,
+  normalizeAudioForStt,
   prepareDataset,
   readWavSamples,
   scoreErrorRate,
@@ -337,6 +337,12 @@ type VadRunner = (inputs: Record<string, Tensor>) => Promise<{
   state?: Tensor;
 }>;
 
+function disposeTensor(
+  tensor: { dispose?: () => void } | null | undefined,
+): void {
+  if (typeof tensor?.dispose === "function") tensor.dispose();
+}
+
 async function scoreStreamWithSilero(
   vad: VadRunner,
   pcm: Float32Array,
@@ -350,28 +356,41 @@ async function scoreStreamWithSilero(
   const context = new Float32Array(CONTEXT_SAMPLES);
   const scored: Array<{ frame: Float32Array; rms: number; prob: number }> = [];
 
-  for (let i = 0; i + FRAME_SAMPLES <= pcm.length; i += FRAME_SAMPLES) {
-    const frame = pcm.slice(i, i + FRAME_SAMPLES);
-    let sumSq = 0;
-    for (let k = 0; k < frame.length; k++) sumSq += frame[k] * frame[k];
-    const rms = Math.sqrt(sumSq / frame.length);
+  try {
+    for (let i = 0; i + FRAME_SAMPLES <= pcm.length; i += FRAME_SAMPLES) {
+      const frame = pcm.slice(i, i + FRAME_SAMPLES);
+      let sumSq = 0;
+      for (let k = 0; k < frame.length; k++) sumSq += frame[k] * frame[k];
+      const rms = Math.sqrt(sumSq / frame.length);
 
-    const windowSamples = new Float32Array(CONTEXT_SAMPLES + frame.length);
-    windowSamples.set(context, 0);
-    windowSamples.set(frame, CONTEXT_SAMPLES);
-    context.set(frame.subarray(frame.length - CONTEXT_SAMPLES));
+      const windowSamples = new Float32Array(CONTEXT_SAMPLES + frame.length);
+      windowSamples.set(context, 0);
+      windowSamples.set(frame, CONTEXT_SAMPLES);
+      context.set(frame.subarray(frame.length - CONTEXT_SAMPLES));
 
-    const input = new Tensor("float32", windowSamples, [
-      1,
-      windowSamples.length,
-    ]);
-    const outputs = await vad({ input, state, sr: srTensor });
-    const nextState = outputs.stateN ?? outputs.state;
-    if (nextState) state = nextState;
-    const prob = Number(outputs.output.data[0] ?? 0);
-    scored.push({ frame, rms, prob });
+      const input = new Tensor("float32", windowSamples, [
+        1,
+        windowSamples.length,
+      ]);
+      try {
+        const outputs = await vad({ input, state, sr: srTensor });
+        const nextState = outputs.stateN ?? outputs.state;
+        if (nextState && nextState !== state) {
+          disposeTensor(state);
+          state = nextState;
+        }
+        const prob = Number(outputs.output.data[0] ?? 0);
+        disposeTensor(outputs.output);
+        scored.push({ frame, rms, prob });
+      } finally {
+        disposeTensor(input);
+      }
+    }
+    return scored;
+  } finally {
+    disposeTensor(state);
+    disposeTensor(srTensor);
   }
-  return scored;
 }
 
 async function transcribeChunk(
@@ -577,8 +596,7 @@ async function main(): Promise<void> {
   }
 
   if (args.outPath) {
-    const dir = args.outPath.slice(0, args.outPath.lastIndexOf("/"));
-    if (dir) await mkdir(dir, { recursive: true });
+    await mkdir(dirname(args.outPath), { recursive: true });
     await Bun.write(
       args.outPath,
       `${JSON.stringify({ preset: args.preset, promptMode: args.promptMode, hpf: args.hpf, normalize: args.normalize, postCorrect: args.postCorrect, results: allResults }, null, 2)}\n`,

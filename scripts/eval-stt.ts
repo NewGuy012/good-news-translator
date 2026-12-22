@@ -1,35 +1,27 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
-  applyHighPass85Hz,
   buildSermonTranslationMessages,
-  cleanTranscriptText,
-  normalizeAudioForStt,
   validateLocalBaseUrl,
 } from "../src/shared/ai.ts";
-import { encodeWavMono } from "../src/shared/audio-codec.ts";
+import { percentile } from "./eval-metrics.ts";
 import {
   type AudioSample,
   DEFAULT_CACHE_DIR,
   type EvalResultItem,
   type Profile,
   type PromptMode,
-  SAMPLE_RATE,
   SERMON_GLOSSARY,
   SERMON_TOPIC,
   type SuiteFilter,
   buildPromptForMode,
   buildSummary,
-  hasSentenceEndingPunct,
   loadCustomDir,
-  matchExpectedTerm,
-  maybePostCorrect,
-  percentile,
+  loadPreparedWavBytes,
   prepareDataset,
   printSummary,
-  readWavSamples,
   runCompare,
-  scoreErrorRate,
+  scoreEvalSample,
 } from "./eval-stt-lib.ts";
 
 function parseArgs(argv: string[]) {
@@ -135,20 +127,6 @@ async function detectServerModel(
       { cause: err },
     );
   }
-}
-
-async function prepareWavBytes(
-  sample: AudioSample,
-  hpf: boolean,
-  normalize: boolean,
-): Promise<ArrayBuffer> {
-  if (!hpf && !normalize) {
-    return Bun.file(sample.wavPath).arrayBuffer();
-  }
-  let pcm = await readWavSamples(sample.wavPath);
-  if (hpf) pcm = applyHighPass85Hz(pcm, SAMPLE_RATE);
-  if (normalize) pcm = normalizeAudioForStt(pcm);
-  return encodeWavMono(pcm, SAMPLE_RATE);
 }
 
 async function runContentionProbe(
@@ -265,7 +243,11 @@ async function main(): Promise<void> {
   const transcribe = async (sample: AudioSample, prompt: string) => {
     let wavBytes = wavCache.get(sample.id);
     if (!wavBytes) {
-      wavBytes = await prepareWavBytes(sample, args.hpf, args.normalize);
+      wavBytes = await loadPreparedWavBytes(
+        sample.wavPath,
+        args.hpf,
+        args.normalize,
+      );
       wavCache.set(sample.id, wavBytes);
     }
     const form = new FormData();
@@ -332,60 +314,11 @@ async function main(): Promise<void> {
     }
     const latencyMs =
       args.runs > 1 ? percentile(runLatencies, 50) : runLatencies[0];
-
-    const cleanedBase = cleanTranscriptText(rawText, sample.lang);
-    const cleanedText = maybePostCorrect(
-      cleanedBase,
-      sample.lang,
-      args.postCorrect,
-    );
-
-    if (sample.suite === "sermon" && cleanedText) {
-      recentSource = cleanedText;
+    const item = scoreEvalSample(sample, rawText, latencyMs, args.postCorrect);
+    if (sample.suite === "sermon" && item.cleanedText) {
+      recentSource = item.cleanedText;
     }
-
-    const termsMatched: string[] = [];
-    const termsMissed: string[] = [];
-    for (const spec of sample.expectedTerms ?? []) {
-      if (matchExpectedTerm(cleanedText, spec, sample.lang)) {
-        termsMatched.push(spec);
-      } else {
-        termsMissed.push(spec);
-      }
-    }
-
-    const expectEmpty = sample.expectEmpty === true;
-    const scored = expectEmpty
-      ? null
-      : scoreErrorRate(sample.reference, cleanedText, sample.lang);
-
-    results.push({
-      id: sample.id,
-      suite: sample.suite,
-      tag: sample.tag,
-      lang: sample.lang,
-      durationSec: sample.durationSec,
-      reference: sample.reference,
-      rawText,
-      cleanedText,
-      latencyMs,
-      rtfx: sample.durationSec / Math.max(0.001, latencyMs / 1000),
-      errorRate: scored ? scored.rate : null,
-      edits: scored ? scored.edits : 0,
-      subs: scored ? scored.subs : 0,
-      dels: scored ? scored.dels : 0,
-      ins: scored ? scored.ins : 0,
-      refUnits: scored ? scored.refUnits : 0,
-      hasPunct: hasSentenceEndingPunct(cleanedText),
-      refHasPunct: hasSentenceEndingPunct(sample.reference),
-      termsMatched,
-      termsMissed,
-      termCategory: sample.termCategory,
-      acousticTier: sample.acousticTier,
-      expectEmpty,
-      rawClean: expectEmpty ? rawText === "" : cleanedText !== "",
-      appClean: expectEmpty ? cleanedText === "" : cleanedText !== "",
-    });
+    results.push(item);
   }
 
   let contention:

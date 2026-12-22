@@ -1036,7 +1036,8 @@ async function applyJudgeToSummaries(
     for (const t of targets) {
       const items = buildJudgeItems(t.summary, args.judgeSplit);
       const selfJudged =
-        t.summary.model.toLowerCase().includes(judgeModel.toLowerCase()) ||
+        (Boolean(judgeModel) &&
+          t.summary.model.toLowerCase().includes(judgeModel.toLowerCase())) ||
         (Boolean(args.judgePreset) && t.summary.preset === args.judgePreset);
       console.error(
         `[judge] Scoring ${t.summary.label} (${items.length} items) using ${judgeModel}...`,

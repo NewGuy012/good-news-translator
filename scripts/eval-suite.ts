@@ -42,7 +42,7 @@ export interface EvalArc {
   items: readonly EvalItem[];
 }
 
-export interface SovCase {
+interface SovCase {
   id: string;
   lang: Lang;
   parts: readonly string[];

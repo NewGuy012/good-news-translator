@@ -5,16 +5,19 @@ import { basename, extname, join } from "node:path";
 import {
   applyConservativeSttCorrections,
   buildSermonSttPrompt,
+  cleanTranscriptText,
 } from "../src/shared/ai.ts";
 import { encodeWavMono } from "../src/shared/audio-codec.ts";
 import type { Lang } from "../src/shared/protocol.ts";
+import { percentile } from "./eval-metrics.ts";
+import { findBinary } from "./local-ai.ts";
 
 export type SuiteFilter =
   "all" | "sermon" | "noisy" | "real" | "edge" | "long" | "custom";
 export type Profile = "fast" | "full";
 export type PromptMode =
   "app" | "none" | "tail" | "glossary-only" | "compact-tail-first" | "prose";
-export type AcousticTier = "moderate" | "harsh" | "organ";
+type AcousticTier = "moderate" | "harsh" | "organ";
 
 export interface AudioSample {
   id: string;
@@ -60,7 +63,7 @@ export interface EvalResultItem {
   appClean: boolean;
 }
 
-export interface ErrorBreakdown {
+interface ErrorBreakdown {
   rate: number | null;
   edits: number;
   subs: number;
@@ -145,7 +148,7 @@ interface SermonLine {
   fast?: boolean;
 }
 
-export const MANIFEST_VERSION = 2;
+const MANIFEST_VERSION = 2;
 export const SAMPLE_RATE = 16_000;
 export const DEFAULT_CACHE_DIR = join(
   homedir(),
@@ -158,7 +161,7 @@ export const SERMON_TOPIC =
 export const SERMON_GLOSSARY =
   "김목사님 = Pastor Kim\n은혜교회 = Grace Church\n새생명침례교회 = New Life Baptist Church\n정현우 담임목사님 = Senior Pastor Hyunwoo Jung\n스바냐 = Zephaniah\n하박국 = Habakkuk";
 
-export const SERMON_LINES: readonly SermonLine[] = [
+const SERMON_LINES: readonly SermonLine[] = [
   // Original 20 KO sermon lines
   {
     id: "ko-01",
@@ -828,16 +831,6 @@ const ZEROTH_NUMBER_PATTERN =
 const EN_NUMBER_WORD_PATTERN =
   /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)\b/i;
 
-export function findBinary(name: string): string | null {
-  const fromPath = Bun.which(name);
-  if (fromPath) return fromPath;
-  for (const dir of ["/opt/homebrew/bin", "/usr/bin", "/usr/local/bin"]) {
-    const full = join(dir, name);
-    if (existsSync(full)) return full;
-  }
-  return null;
-}
-
 async function runProcess(cmd: string[]): Promise<void> {
   const proc = Bun.spawn(cmd, { stdout: "ignore", stderr: "pipe" });
   const code = await proc.exited;
@@ -849,10 +842,7 @@ async function runProcess(cmd: string[]): Promise<void> {
   }
 }
 
-export async function convertToWav16k(
-  inPath: string,
-  outPath: string,
-): Promise<void> {
+async function convertToWav16k(inPath: string, outPath: string): Promise<void> {
   const afconvert = findBinary("afconvert");
   if (afconvert) {
     await runProcess([
@@ -932,9 +922,12 @@ export async function synthesizeSpeechWav(
     if (say) {
       const aiff = `${outWavPath}.tmp.aiff`;
       const fallbackVoice = lang === "ko" ? "Yuna" : "Samantha";
-      await runProcess([say, "-v", fallbackVoice, "-o", aiff, text]);
-      await convertToWav16k(aiff, outWavPath);
-      await rm(aiff, { force: true });
+      try {
+        await runProcess([say, "-v", fallbackVoice, "-o", aiff, text]);
+        await convertToWav16k(aiff, outWavPath);
+      } finally {
+        await rm(aiff, { force: true });
+      }
       return;
     }
     throw new Error("Neither uvx (edge-tts) nor macOS say found.");
@@ -972,11 +965,79 @@ export async function readWavSamples(wavPath: string): Promise<Float32Array> {
   return out;
 }
 
-export async function getWavDurationSec(wavPath: string): Promise<number> {
+async function getWavDurationSec(wavPath: string): Promise<number> {
   return (await readWavSamples(wavPath)).length / SAMPLE_RATE;
 }
 
-export function makePrng(seed: number): () => number {
+export function applyHighPass85Hz(
+  pcm: Float32Array,
+  sampleRate = SAMPLE_RATE,
+): Float32Array {
+  // 2nd-order Butterworth HPF matching audio-capture.ts (fc=85 Hz, Q=1/sqrt(2)).
+  const w0 = (2 * Math.PI * 85) / sampleRate;
+  const cos = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * Math.SQRT1_2);
+  const a0 = 1 + alpha;
+  const b0 = (1 + cos) / 2 / a0;
+  const b1 = -(1 + cos) / a0;
+  const b2 = b0;
+  const a1 = (-2 * cos) / a0;
+  const a2 = (1 - alpha) / a0;
+  const out = new Float32Array(pcm.length);
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const x0 = pcm[i];
+    const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1;
+    x1 = x0;
+    y2 = y1;
+    y1 = y0;
+    out[i] = y0;
+  }
+  return out;
+}
+
+export function normalizeAudioForStt(pcm: Float32Array): Float32Array {
+  if (pcm.length === 0) return pcm;
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const v = pcm[i];
+    sumSq += v * v;
+    const av = Math.abs(v);
+    if (av > peak) peak = av;
+  }
+  const rms = Math.sqrt(sumSq / pcm.length);
+  // Leave silence, HVAC floor, and faint organ tails untouched.
+  if (rms < 0.008 || peak < 0.02) return pcm;
+  const targetGain = Math.min(0.09 / rms, 4.0, 0.92 / peak);
+  if (Math.abs(targetGain - 1) < 0.05) return pcm;
+  const out = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) {
+    const s = pcm[i] * targetGain;
+    out[i] = s > 0.98 ? 0.98 : s < -0.98 ? -0.98 : s;
+  }
+  return out;
+}
+
+export async function loadPreparedWavBytes(
+  wavPath: string,
+  hpf: boolean,
+  normalize: boolean,
+): Promise<ArrayBuffer> {
+  if (!hpf && !normalize) {
+    return Bun.file(wavPath).arrayBuffer();
+  }
+  let pcm = await readWavSamples(wavPath);
+  if (hpf) pcm = applyHighPass85Hz(pcm, SAMPLE_RATE);
+  if (normalize) pcm = normalizeAudioForStt(pcm);
+  return encodeWavMono(pcm, SAMPLE_RATE);
+}
+
+function makePrng(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
     state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
@@ -1094,10 +1155,7 @@ export function applyTieredSanctuaryAcoustics(
   return out;
 }
 
-export function makeRoomNoise(
-  durationSec: number,
-  rmsTarget: number,
-): Float32Array {
+function makeRoomNoise(durationSec: number, rmsTarget: number): Float32Array {
   const n = Math.round(durationSec * SAMPLE_RATE);
   const out = new Float32Array(n);
   const rand = makePrng(42);
@@ -1752,11 +1810,11 @@ export function scoreErrorRate(
   };
 }
 
-export function hasSentenceEndingPunct(text: string): boolean {
+function hasSentenceEndingPunct(text: string): boolean {
   return /[.?!。]["'”’)\]]*$/.test(text.trim());
 }
 
-export function matchExpectedTerm(
+function matchExpectedTerm(
   hypothesis: string,
   termSpec: string,
   lang: Lang,
@@ -1769,6 +1827,59 @@ export function matchExpectedTerm(
       ? lower.includes(alt) || compact.includes(alt.replace(/\s+/g, ""))
       : lower.includes(alt),
   );
+}
+
+export function scoreEvalSample(
+  sample: AudioSample,
+  rawText: string,
+  latencyMs: number,
+  postCorrect: boolean,
+): EvalResultItem {
+  const cleanedText = maybePostCorrect(
+    cleanTranscriptText(rawText, sample.lang),
+    sample.lang,
+    postCorrect,
+  );
+  const termsMatched: string[] = [];
+  const termsMissed: string[] = [];
+  for (const spec of sample.expectedTerms ?? []) {
+    if (matchExpectedTerm(cleanedText, spec, sample.lang)) {
+      termsMatched.push(spec);
+    } else {
+      termsMissed.push(spec);
+    }
+  }
+  const expectEmpty = sample.expectEmpty === true;
+  const scored = expectEmpty
+    ? null
+    : scoreErrorRate(sample.reference, cleanedText, sample.lang);
+  return {
+    id: sample.id,
+    suite: sample.suite,
+    tag: sample.tag,
+    lang: sample.lang,
+    durationSec: sample.durationSec,
+    reference: sample.reference,
+    rawText,
+    cleanedText,
+    latencyMs,
+    rtfx: sample.durationSec / Math.max(0.001, latencyMs / 1000),
+    errorRate: scored ? scored.rate : null,
+    edits: scored ? scored.edits : 0,
+    subs: scored ? scored.subs : 0,
+    dels: scored ? scored.dels : 0,
+    ins: scored ? scored.ins : 0,
+    refUnits: scored ? scored.refUnits : 0,
+    hasPunct: hasSentenceEndingPunct(cleanedText),
+    refHasPunct: hasSentenceEndingPunct(sample.reference),
+    termsMatched,
+    termsMissed,
+    termCategory: sample.termCategory,
+    acousticTier: sample.acousticTier,
+    expectEmpty,
+    rawClean: expectEmpty ? rawText === "" : cleanedText !== "",
+    appClean: expectEmpty ? cleanedText === "" : cleanedText !== "",
+  };
 }
 
 export function buildPromptForMode(
@@ -1813,16 +1924,6 @@ export function maybePostCorrect(
   return enabled
     ? applyConservativeSttCorrections(text, lang, SERMON_GLOSSARY, SERMON_TOPIC)
     : text;
-}
-
-export function percentile(values: number[], p: number): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(
-    sorted.length - 1,
-    Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
-  );
-  return sorted[idx];
 }
 
 function errorBreakdown(items: readonly EvalResultItem[]): ErrorBreakdown {

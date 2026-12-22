@@ -3,29 +3,19 @@ import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  applyHighPass85Hz,
-  cleanTranscriptText,
-  normalizeAudioForStt,
-} from "../src/shared/ai.ts";
-import { encodeWavMono } from "../src/shared/audio-codec.ts";
-import {
   type AudioSample,
   DEFAULT_CACHE_DIR,
   type EvalResultItem,
   type EvalSummary,
   type Profile,
   type PromptMode,
-  SAMPLE_RATE,
   type SuiteFilter,
   buildPromptForMode,
   buildSummary,
-  hasSentenceEndingPunct,
-  matchExpectedTerm,
-  maybePostCorrect,
+  loadPreparedWavBytes,
   prepareDataset,
   printSummary,
-  readWavSamples,
-  scoreErrorRate,
+  scoreEvalSample,
 } from "./eval-stt-lib.ts";
 
 const EDGE_BIN =
@@ -403,15 +393,11 @@ async function main(): Promise<void> {
         const id = decodeURIComponent(url.pathname.slice(5));
         const sample = sampleById.get(id);
         if (!sample) return new Response("Not found", { status: 404 });
-        let bytes: ArrayBuffer;
-        if (!args.hpf && !args.normalize) {
-          bytes = await Bun.file(sample.wavPath).arrayBuffer();
-        } else {
-          let pcm = await readWavSamples(sample.wavPath);
-          if (args.hpf) pcm = applyHighPass85Hz(pcm, SAMPLE_RATE);
-          if (args.normalize) pcm = normalizeAudioForStt(pcm);
-          bytes = encodeWavMono(pcm, SAMPLE_RATE);
-        }
+        const bytes = await loadPreparedWavBytes(
+          sample.wavPath,
+          args.hpf,
+          args.normalize,
+        );
         return new Response(bytes, {
           headers: { "content-type": "audio/wav", ...coopHeaders },
         });
@@ -482,53 +468,9 @@ async function main(): Promise<void> {
   for (const sample of selected) {
     const out = byId.get(sample.id);
     if (!out) continue;
-    const cleanedBase = cleanTranscriptText(out.rawText, sample.lang);
-    const cleanedText = maybePostCorrect(
-      cleanedBase,
-      sample.lang,
-      args.postCorrect,
+    items.push(
+      scoreEvalSample(sample, out.rawText, out.latencyMs, args.postCorrect),
     );
-    const termsMatched: string[] = [];
-    const termsMissed: string[] = [];
-    for (const spec of sample.expectedTerms ?? []) {
-      if (matchExpectedTerm(cleanedText, spec, sample.lang)) {
-        termsMatched.push(spec);
-      } else {
-        termsMissed.push(spec);
-      }
-    }
-    const expectEmpty = sample.expectEmpty === true;
-    const scored = expectEmpty
-      ? null
-      : scoreErrorRate(sample.reference, cleanedText, sample.lang);
-
-    items.push({
-      id: sample.id,
-      suite: sample.suite,
-      tag: sample.tag,
-      lang: sample.lang,
-      durationSec: sample.durationSec,
-      reference: sample.reference,
-      rawText: out.rawText,
-      cleanedText,
-      latencyMs: out.latencyMs,
-      rtfx: sample.durationSec / Math.max(0.001, out.latencyMs / 1000),
-      errorRate: scored ? scored.rate : null,
-      edits: scored ? scored.edits : 0,
-      subs: scored ? scored.subs : 0,
-      dels: scored ? scored.dels : 0,
-      ins: scored ? scored.ins : 0,
-      refUnits: scored ? scored.refUnits : 0,
-      hasPunct: hasSentenceEndingPunct(cleanedText),
-      refHasPunct: hasSentenceEndingPunct(sample.reference),
-      termsMatched,
-      termsMissed,
-      termCategory: sample.termCategory,
-      acousticTier: sample.acousticTier,
-      expectEmpty,
-      rawClean: expectEmpty ? out.rawText === "" : cleanedText !== "",
-      appClean: expectEmpty ? cleanedText === "" : cleanedText !== "",
-    });
   }
 
   const summary: EvalSummary = buildSummary({

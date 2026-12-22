@@ -19,9 +19,9 @@ export const LLM_PRESETS = {
     swaFull: false,
   },
 } as const;
-export type LlmPreset = keyof typeof LLM_PRESETS;
+type LlmPreset = keyof typeof LLM_PRESETS;
 
-export interface LlamaServerArgsOptions {
+interface LlamaServerArgsOptions {
   modelPath?: string;
   hfRepo?: string;
   port: number;
@@ -107,8 +107,11 @@ const PROXY_ALLOW_METHODS = "GET, POST, OPTIONS";
 export function findBinary(name: string): string | null {
   const fromPath = Bun.which(name);
   if (fromPath) return fromPath;
-  const brewPath = join("/opt/homebrew/bin", name);
-  return existsSync(brewPath) ? brewPath : null;
+  for (const dir of ["/opt/homebrew/bin", "/usr/bin", "/usr/local/bin"]) {
+    const full = join(dir, name);
+    if (existsSync(full)) return full;
+  }
+  return null;
 }
 
 async function ensureDownloaded(
@@ -144,21 +147,26 @@ function parsePort(raw: string, label: string): number {
 }
 
 export async function pickFreeLoopbackPorts(count: number): Promise<number[]> {
-  const probes = Array.from({ length: count }, () =>
-    Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response(),
-    }),
-  );
-  const ports = probes.map((probe) => {
-    if (typeof probe.port !== "number") {
-      throw new Error("Could not allocate a free loopback port.");
+  const probes: Array<ReturnType<typeof Bun.serve>> = [];
+  try {
+    for (let i = 0; i < count; i++) {
+      probes.push(
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: () => new Response(),
+        }),
+      );
     }
-    return probe.port;
-  });
-  await Promise.all(probes.map((probe) => probe.stop(true)));
-  return ports;
+    return probes.map((probe) => {
+      if (typeof probe.port !== "number") {
+        throw new Error("Could not allocate a free loopback port.");
+      }
+      return probe.port;
+    });
+  } finally {
+    await Promise.all(probes.map((probe) => probe.stop(true)));
+  }
 }
 
 function buildCorsHeaders(origin: string | null): Headers {
@@ -333,6 +341,12 @@ async function main(): Promise<void> {
 
   const publicLlmPort = parsePort(llmPort, "LLM_PORT");
   const publicSttPort = parsePort(sttPort, "STT_PORT");
+  if (publicLlmPort === publicSttPort) {
+    console.error(
+      `LLM_PORT and STT_PORT cannot both be ${publicLlmPort}. Choose distinct ports.`,
+    );
+    process.exit(1);
+  }
   const [internalLlmPort, internalSttPort] = await pickFreeLoopbackPorts(2);
 
   const llamaArgs = buildLlamaServerArgs({

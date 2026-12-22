@@ -8,7 +8,7 @@ export interface LatencyStats {
   max: number;
 }
 
-export interface ServerTimings {
+interface ServerTimings {
   promptN: number | null;
   cacheN: number | null;
   promptMs: number | null;
@@ -18,7 +18,7 @@ export interface ServerTimings {
   predictedPerSec: number | null;
 }
 
-export interface ItemCheckResult {
+interface ItemCheckResult {
   chrfpp: number;
   glossaryMatched: string[];
   glossaryMissed: string[];
@@ -32,7 +32,7 @@ export interface ItemCheckResult {
   itemPass: boolean;
 }
 
-export interface JudgeScores {
+interface JudgeScores {
   faithfulness: number;
   noHallucination: number;
   register: number;
@@ -161,7 +161,7 @@ export function computeChrFpp(
   return best;
 }
 
-export function isScriptClean(output: string, tgtLang: Lang): boolean {
+function isScriptClean(output: string, tgtLang: Lang): boolean {
   if (!output.trim()) return false;
   if (tgtLang === "en") {
     return !/[\uac00-\ud7af\u3130-\u318f\u4e00-\u9fff\u3040-\u30ff]/.test(
@@ -171,7 +171,7 @@ export function isScriptClean(output: string, tgtLang: Lang): boolean {
   return !/[\u4e00-\u9fff\u3040-\u30ff]/.test(output);
 }
 
-export function isFormatClean(raw: string, output: string): boolean {
+function isFormatClean(raw: string, output: string): boolean {
   if (!output.trim()) return false;
   if (/<think>|<\|channel>/i.test(raw)) return false;
   if (
@@ -196,7 +196,7 @@ export function isFormatClean(raw: string, output: string): boolean {
   return true;
 }
 
-export function isRegisterClean(
+function isRegisterClean(
   output: string,
   item: Pick<EvalItem, "tgtLang" | "requireFormalKo">,
 ): boolean {
@@ -425,7 +425,7 @@ export function parseJudgeResponse(raw: string): JudgeScores | null {
   };
 }
 
-export interface JudgeRequestItem {
+interface JudgeRequestItem {
   id: string;
   srcLang: Lang;
   tgtLang: Lang;

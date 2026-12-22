@@ -14,7 +14,6 @@ import {
   MAX_STT_PROMPT_LENGTH,
   VadChunker,
   applyConservativeSttCorrections,
-  applyHighPass85Hz,
   buildHyMtPrompt,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
@@ -23,7 +22,6 @@ import {
   computeMaxTranslationTokens,
   isIncompleteClause,
   listGlossaryDisplayEntries,
-  normalizeAudioForStt,
   parseCustomGlossary,
   parseGlossaryEntries,
   rankNativeVoices,
@@ -531,20 +529,6 @@ describe("VadChunker sermon timing", () => {
     expect(prompt).toContain("Pastor Kim, New Life Baptist Church");
     expect(prompt).toContain("Ephesians");
     expect(prompt).toContain("Zephaniah");
-  });
-
-  test("conditions audio with 85 Hz HPF and keeps silent floors unboosted", () => {
-    const silence = new Float32Array(1024);
-    expect(normalizeAudioForStt(silence)).toBe(silence);
-    const quiet = new Float32Array(1024);
-    for (let i = 0; i < quiet.length; i++) {
-      quiet[i] = 0.03 * Math.sin((2 * Math.PI * 440 * i) / 16_000);
-    }
-    const leveled = normalizeAudioForStt(quiet);
-    expect(Math.max(...leveled.map(Math.abs))).toBeGreaterThan(0.08);
-    const dcAndTone = new Float32Array(1600).fill(0.5);
-    const hp = applyHighPass85Hz(dcAndTone, 16_000);
-    expect(Math.abs(hp[hp.length - 1])).toBeLessThan(0.02);
   });
 
   test("tolerates 550 ms rhetorical pause and splits on 700 ms silence", () => {

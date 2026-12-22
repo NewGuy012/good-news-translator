@@ -1480,60 +1480,6 @@ export function trimBoundaryOverlap(
   return nextSource.trim();
 }
 
-export function applyHighPass85Hz(
-  pcm: Float32Array,
-  sampleRate = AUDIO_SAMPLE_RATE,
-): Float32Array {
-  // 2nd-order Butterworth HPF matching audio-capture.ts (fc=85 Hz, Q=1/sqrt(2)).
-  const w0 = (2 * Math.PI * 85) / sampleRate;
-  const cos = Math.cos(w0);
-  const alpha = Math.sin(w0) / (2 * Math.SQRT1_2);
-  const a0 = 1 + alpha;
-  const b0 = (1 + cos) / 2 / a0;
-  const b1 = -(1 + cos) / a0;
-  const b2 = b0;
-  const a1 = (-2 * cos) / a0;
-  const a2 = (1 - alpha) / a0;
-  const out = new Float32Array(pcm.length);
-  let x1 = 0;
-  let x2 = 0;
-  let y1 = 0;
-  let y2 = 0;
-  for (let i = 0; i < pcm.length; i++) {
-    const x0 = pcm[i];
-    const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-    x2 = x1;
-    x1 = x0;
-    y2 = y1;
-    y1 = y0;
-    out[i] = y0;
-  }
-  return out;
-}
-
-export function normalizeAudioForStt(pcm: Float32Array): Float32Array {
-  if (pcm.length === 0) return pcm;
-  let sumSq = 0;
-  let peak = 0;
-  for (let i = 0; i < pcm.length; i++) {
-    const v = pcm[i];
-    sumSq += v * v;
-    const av = Math.abs(v);
-    if (av > peak) peak = av;
-  }
-  const rms = Math.sqrt(sumSq / pcm.length);
-  // Leave silence, HVAC floor, and faint organ tails untouched.
-  if (rms < 0.008 || peak < 0.02) return pcm;
-  const targetGain = Math.min(0.09 / rms, 4.0, 0.92 / peak);
-  if (Math.abs(targetGain - 1) < 0.05) return pcm;
-  const out = new Float32Array(pcm.length);
-  for (let i = 0; i < pcm.length; i++) {
-    const s = pcm[i] * targetGain;
-    out[i] = s > 0.98 ? 0.98 : s < -0.98 ? -0.98 : s;
-  }
-  return out;
-}
-
 const KO_BIBLICAL_BLOOD_CUE =
   /(?:예수|주님|그리스도|십자가|흘리|흘려|죄사함|죄 사함|구원|은혜|성찬|어린양|보혈)/;
 const KO_BIBLICAL_REPENT_CUE =

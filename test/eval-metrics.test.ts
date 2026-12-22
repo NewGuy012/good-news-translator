@@ -7,6 +7,10 @@ import {
   summarizeStats,
 } from "../scripts/eval-metrics.ts";
 import {
+  applyHighPass85Hz,
+  normalizeAudioForStt,
+} from "../scripts/eval-stt-lib.ts";
+import {
   ALL_EVAL_ITEMS,
   EVAL_ARCS,
   type EvalItem,
@@ -182,5 +186,19 @@ describe("eval metrics", () => {
         '{"faithfulness":6,"noHallucination":4,"register":5,"fluency":4}',
       ),
     ).toBeNull();
+  });
+
+  test("conditions eval audio with 85 Hz HPF and keeps silent floors unboosted", () => {
+    const silence = new Float32Array(1024);
+    expect(normalizeAudioForStt(silence)).toBe(silence);
+    const quiet = new Float32Array(1024);
+    for (let i = 0; i < quiet.length; i++) {
+      quiet[i] = 0.03 * Math.sin((2 * Math.PI * 440 * i) / 16_000);
+    }
+    const leveled = normalizeAudioForStt(quiet);
+    expect(Math.max(...leveled.map(Math.abs))).toBeGreaterThan(0.08);
+    const dcAndTone = new Float32Array(1600).fill(0.5);
+    const hp = applyHighPass85Hz(dcAndTone, 16_000);
+    expect(Math.abs(hp[hp.length - 1])).toBeLessThan(0.02);
   });
 });
