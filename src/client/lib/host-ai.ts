@@ -2,6 +2,7 @@ import {
   type TranslationContextItem,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
+  buildTranslateGemmaPrompt,
   cleanTranscriptText,
   stripThinkingTags,
   trimBoundaryOverlap,
@@ -32,6 +33,7 @@ import { translateWithChrome } from "./chrome-translator.ts";
 
 export type AiMode = "browser" | "local";
 export type BrowserPreset = "light" | "moderate" | "heavy" | "intensive";
+export type LocalLlmPreset = "qwen3-4b" | "translategemma-4b";
 
 const DEFAULT_VOICE_ID: SupertonicVoiceId = "M3";
 
@@ -61,6 +63,7 @@ export interface HostAiSettings {
   glossary: string;
   localSttUrl: string;
   localSttModel: string;
+  localLlmPreset: LocalLlmPreset;
   localTranslateUrl: string;
   localTranslateModel: string;
   localTtsUrl: string;
@@ -129,6 +132,7 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   glossary: "",
   localSttUrl: "http://localhost:8081/v1",
   localSttModel: "whisper-large-v3",
+  localLlmPreset: "qwen3-4b",
   localTranslateUrl: "http://localhost:8080/v1",
   localTranslateModel: "",
   localTtsUrl: "",
@@ -182,6 +186,10 @@ export function loadHostAiSettings(): HostAiSettings {
         DEFAULT_HOST_AI_SETTINGS.localSttModel,
         128,
       ),
+      localLlmPreset:
+        parsed.localLlmPreset === "translategemma-4b"
+          ? "translategemma-4b"
+          : "qwen3-4b",
       localTranslateUrl: readString(
         parsed.localTranslateUrl,
         DEFAULT_HOST_AI_SETTINGS.localTranslateUrl,
@@ -336,13 +344,27 @@ async function transcribeLocal(params: {
   return typeof data.text === "string" ? data.text.trim() : "";
 }
 
+const strictTranslateGemmaUrls = new Set<string>();
+
+async function postChatCompletion(
+  baseUrl: string,
+  payload: Record<string, unknown>,
+): Promise<Response> {
+  return fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
+  });
+}
+
 async function translateLocal(params: {
   text: string;
   srcLang: Lang;
   tgtLang: Lang;
   context: readonly TranslationContextItem[];
   settings: HostAiSettings;
-}): Promise<string> {
+}): Promise<{ text: string; backendLabel: string }> {
   const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
   if (!baseUrl) {
     throw new Error(
@@ -350,32 +372,85 @@ async function translateLocal(params: {
     );
   }
   const model = params.settings.localTranslateModel.trim();
-  const messages = buildSermonTranslationMessages({
-    text: params.text,
-    srcLang: params.srcLang,
-    tgtLang: params.tgtLang,
-    context: params.context,
-    glossary: params.settings.glossary,
-    topic: params.settings.sermonTopic,
-  });
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+  const useTranslateGemma =
+    params.settings.localLlmPreset === "translategemma-4b" ||
+    /translategemma/i.test(model);
+
+  let res: Response;
+  if (useTranslateGemma) {
+    const strictPayload = {
+      ...(model ? { model } : {}),
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              source_lang_code: params.srcLang,
+              target_lang_code: params.tgtLang,
+              text: params.text.trim(),
+            },
+          ],
+        },
+      ],
+      temperature: 0.1,
+      max_tokens: 512,
+    };
+    if (strictTranslateGemmaUrls.has(baseUrl)) {
+      res = await postChatCompletion(baseUrl, strictPayload);
+    } else {
+      const prompt = buildTranslateGemmaPrompt({
+        text: params.text,
+        srcLang: params.srcLang,
+        tgtLang: params.tgtLang,
+        context: params.context,
+        glossary: params.settings.glossary,
+        topic: params.settings.sermonTopic,
+      });
+      res = await postChatCompletion(baseUrl, {
+        ...(model ? { model } : {}),
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.1,
+        max_tokens: 512,
+      });
+      if (!res.ok && (res.status === 400 || res.status === 500)) {
+        const message = await readErrorMessage(res);
+        // External llama-server --jinja with TranslateGemma's upstream template requires structured content arrays.
+        if (/template|iterable|content|source_lang_code/i.test(message)) {
+          strictTranslateGemmaUrls.add(baseUrl);
+          res = await postChatCompletion(baseUrl, strictPayload);
+        } else {
+          throw new Error(message);
+        }
+      }
+    }
+  } else {
+    const messages = buildSermonTranslationMessages({
+      text: params.text,
+      srcLang: params.srcLang,
+      tgtLang: params.tgtLang,
+      context: params.context,
+      glossary: params.settings.glossary,
+      topic: params.settings.sermonTopic,
+    });
+    res = await postChatCompletion(baseUrl, {
       ...(model ? { model } : {}),
       messages,
       temperature: 0.1,
       max_tokens: 512,
       chat_template_kwargs: { enable_thinking: false },
-    }),
-    signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
-  });
+    });
+  }
+
   if (!res.ok) throw new Error(await readErrorMessage(res));
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: unknown } }>;
   };
   const content = data.choices?.[0]?.message?.content;
-  return typeof content === "string" ? stripThinkingTags(content) : "";
+  return {
+    text: typeof content === "string" ? stripThinkingTags(content) : "",
+    backendLabel: useTranslateGemma ? "TranslateGemma 3 4B" : "Local LLM",
+  };
 }
 
 export async function synthesizeLocalAudio(
@@ -610,15 +685,15 @@ export class HostSpeechPipeline {
     }
     if (settings.mode === "local" && !this.fallbackStages.has("translate")) {
       try {
-        const translated = await translateLocal({
+        const result = await translateLocal({
           text,
           srcLang,
           tgtLang,
           context: this.context,
           settings,
         });
-        if (translated) {
-          return { text: translated, backendLabel: "Local LLM" };
+        if (result.text) {
+          return result;
         }
         throw new Error("Empty translation response.");
       } catch (err) {

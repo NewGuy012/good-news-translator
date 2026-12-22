@@ -1,4 +1,5 @@
 import type { PresetRoomId } from "../../shared/protocol.ts";
+import type { LocalLlmPreset } from "./host-ai.ts";
 
 export type UiLang = "en" | "ko";
 
@@ -110,6 +111,9 @@ export interface Strings {
   webGpuRequiredHint: string;
   localSttUrl: string;
   localSttModel: string;
+  localLlmPresetLabel: string;
+  localLlmPresetQwen3: string;
+  localLlmPresetTranslateGemma: string;
   localTranslateUrl: string;
   localTranslateModel: string;
   localTranslateModelPlaceholder: string;
@@ -118,7 +122,7 @@ export interface Strings {
   localTtsModel: string;
   localTtsVoice: string;
   testConnection: string;
-  localSetupHint: string;
+  localSetupHint: (preset: LocalLlmPreset) => string;
   localStatusChecking: string;
   localStatusReady: string;
   localStatusOffline: string;
@@ -303,6 +307,9 @@ const EN: Strings = {
     "Browser mode requires WebGPU (Chrome/Edge on Mac/PC). Switch to Local Server or use a WebGPU browser.",
   localSttUrl: "Local STT URL",
   localSttModel: "Local STT model",
+  localLlmPresetLabel: "Local LLM",
+  localLlmPresetQwen3: "Qwen3-4B-Instruct (Default)",
+  localLlmPresetTranslateGemma: "TranslateGemma 3 4B",
   localTranslateUrl: "Local LLM URL",
   localTranslateModel: "Local LLM model",
   localTranslateModelPlaceholder: "Blank = auto-use loaded llama-server model",
@@ -311,8 +318,10 @@ const EN: Strings = {
   localTtsModel: "Local TTS model",
   localTtsVoice: "Local TTS voice",
   testConnection: "Test",
-  localSetupHint:
-    "Run bun run local-ai on this computer to start local STT (:8081) and LLM (:8080).",
+  localSetupHint: (preset) =>
+    preset === "translategemma-4b"
+      ? "Run LLM_PRESET=translategemma-4b bun run local-ai on this computer to start local STT (:8081) and TranslateGemma 3 4B (:8080)."
+      : "Run bun run local-ai on this computer to start local STT (:8081) and Qwen3-4B (:8080).",
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusOffline: "Not running",
@@ -499,6 +508,9 @@ const KO: Strings = {
     "브라우저 모드는 WebGPU가 필요합니다 (Mac/PC Chrome·Edge). 로컬 서버로 전환하거나 WebGPU 브라우저를 사용하세요.",
   localSttUrl: "로컬 STT URL",
   localSttModel: "로컬 STT 모델",
+  localLlmPresetLabel: "로컬 LLM",
+  localLlmPresetQwen3: "Qwen3-4B-Instruct (기본)",
+  localLlmPresetTranslateGemma: "TranslateGemma 3 4B",
   localTranslateUrl: "로컬 LLM URL",
   localTranslateModel: "로컬 LLM 모델",
   localTranslateModelPlaceholder: "비워 두면 llama-server 로드 모델 자동 사용",
@@ -507,8 +519,10 @@ const KO: Strings = {
   localTtsModel: "로컬 TTS 모델",
   localTtsVoice: "로컬 TTS 목소리",
   testConnection: "테스트",
-  localSetupHint:
-    "이 컴퓨터에서 bun run local-ai 를 실행하면 로컬 STT(:8081)와 LLM(:8080)이 함께 시작됩니다.",
+  localSetupHint: (preset) =>
+    preset === "translategemma-4b"
+      ? "이 컴퓨터에서 LLM_PRESET=translategemma-4b bun run local-ai 를 실행하면 로컬 STT(:8081)와 TranslateGemma 3 4B(:8080)가 시작됩니다."
+      : "이 컴퓨터에서 bun run local-ai 를 실행하면 로컬 STT(:8081)와 Qwen3-4B(:8080)가 함께 시작됩니다.",
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusOffline: "실행 중 아님",

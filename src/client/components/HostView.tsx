@@ -41,6 +41,7 @@ import {
   type HostAiSettings,
   HostSpeechPipeline,
   type LocalEndpointProbe,
+  type LocalLlmPreset,
   SUPERTONIC_VOICES,
   loadHostAiSettings,
   saveHostAiSettings,
@@ -472,6 +473,7 @@ export function HostView({
     aiSettings.mode,
     aiSettings.localSttUrl,
     aiSettings.localSttModel,
+    aiSettings.localLlmPreset,
     aiSettings.localTranslateUrl,
     aiSettings.localTranslateModel,
     aiSettings.localTtsUrl,
@@ -1618,8 +1620,29 @@ export function HostView({
               </span>
             </div>
           </div>
+          <div className="field-row">
+            <label htmlFor="local-llm-preset">
+              {strings.localLlmPresetLabel}
+            </label>
+            <select
+              id="local-llm-preset"
+              value={aiSettings.localLlmPreset}
+              onChange={(event) =>
+                updateAiSettings({
+                  localLlmPreset: event.target.value as LocalLlmPreset,
+                })
+              }
+            >
+              <option value="qwen3-4b">{strings.localLlmPresetQwen3}</option>
+              <option value="translategemma-4b">
+                {strings.localLlmPresetTranslateGemma}
+              </option>
+            </select>
+          </div>
           <div className="local-actions-row">
-            <p className="hint-text">{strings.localSetupHint}</p>
+            <p className="hint-text">
+              {strings.localSetupHint(aiSettings.localLlmPreset)}
+            </p>
             <button
               type="button"
               className="btn-chip"

@@ -385,6 +385,57 @@ export function buildSermonTranslationMessages(params: {
 }
 
 const MAX_COMPACT_TERMS = 16;
+const MAX_TRANSLATEGEMMA_CONTEXT = 4;
+
+export function buildTranslateGemmaPrompt(params: {
+  text: string;
+  srcLang: Lang;
+  tgtLang: Lang;
+  context?: readonly TranslationContextItem[];
+  glossary?: string;
+  topic?: string;
+}): string {
+  const srcName = SUPPORTED_LANGUAGES[params.srcLang].name;
+  const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
+  const sourceText = params.text.trim();
+  const topic = normalizeTopic(params.topic);
+  const matchedTerms = selectMatchedGlossaryTerms({
+    sourceText,
+    srcLang: params.srcLang,
+    tgtLang: params.tgtLang,
+    glossary: params.glossary,
+  });
+  const recent = (params.context ?? [])
+    .filter((item) => item.sourceText.trim() && item.translatedText.trim())
+    .slice(-MAX_TRANSLATEGEMMA_CONTEXT);
+
+  const blocks = [
+    `You are a professional ${srcName} (${params.srcLang}) to ${tgtName} (${params.tgtLang}) church sermon translator. Your goal is to accurately convey the reverent, natural pastoral tone, honorifics, and theological meaning of the original ${srcName} sermon while adhering to natural ${tgtName} grammar, biblical terminology, and standard Scripture references (e.g., Ephesians 2:8 / 에베소서 2장 8절). Recover omitted ${srcName} subjects or obvious phonetic speech-recognition errors from context when needed without inventing ideas. Produce only the ${tgtName} translation, without any additional explanations, quotation marks, or commentary.`,
+  ];
+  if (topic) {
+    blocks.push(`Sermon topic / Scripture: ${topic}`);
+  }
+  if (matchedTerms.length > 0) {
+    blocks.push(
+      `Preferred glossary terms (use these exact renderings):\n${formatGlossaryLines(matchedTerms)}`,
+    );
+  }
+  if (recent.length > 0) {
+    const history = recent
+      .map(
+        (item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`,
+      )
+      .join("\n");
+    blocks.push(
+      `Recent sermon context for continuity (do not re-translate):\n${history}`,
+    );
+  }
+  // TranslateGemma expects a double blank line right before the source text.
+  blocks.push(
+    `Please translate the following ${srcName} text into ${tgtName}:\n\n\n${sourceText}`,
+  );
+  return blocks.join("\n\n");
+}
 
 function consumeTerm(
   haystackLower: string,

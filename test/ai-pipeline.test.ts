@@ -479,6 +479,7 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
     glossary: "",
     localSttUrl: "http://localhost:8081/v1",
     localSttModel: "whisper-large-v3",
+    localLlmPreset: "qwen3-4b",
     localTranslateUrl: "http://localhost:8080/v1",
     localTranslateModel: "",
     localTtsUrl: "",

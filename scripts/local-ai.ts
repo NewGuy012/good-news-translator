@@ -3,15 +3,38 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-const DEFAULT_LLM_REPO = "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M";
+const LLM_PRESETS = {
+  "qwen3-4b": {
+    repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
+    ctxSize: "8192",
+    chatTemplate: null,
+  },
+  "translategemma-4b": {
+    repo: "mradermacher/translategemma-4b-it-GGUF:Q4_K_M",
+    ctxSize: "2048",
+    chatTemplate: "gemma",
+  },
+} as const;
+type LlmPreset = keyof typeof LLM_PRESETS;
+
 const DEFAULT_WHISPER_FILE = "ggml-large-v3-turbo-q5_0.bin";
 const DEFAULT_WHISPER_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${DEFAULT_WHISPER_FILE}`;
 const DEFAULT_CORS_ORIGINS =
   "https://good-news-translator.juyoung-m-yoo.workers.dev,http://localhost:8787,http://127.0.0.1:8787";
 
+const rawPreset = process.env.LLM_PRESET?.trim().toLowerCase() || "qwen3-4b";
+if (!Object.hasOwn(LLM_PRESETS, rawPreset)) {
+  console.error(
+    `Unknown LLM_PRESET "${rawPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
+  );
+  process.exit(1);
+}
+const llmPreset = rawPreset as LlmPreset;
+const selectedPreset = LLM_PRESETS[llmPreset];
+
 const llmPort = process.env.LLM_PORT?.trim() || "8080";
 const sttPort = process.env.STT_PORT?.trim() || "8081";
-const llmRepo = process.env.LLM_REPO?.trim() || DEFAULT_LLM_REPO;
+const llmRepo = process.env.LLM_REPO?.trim() || selectedPreset.repo;
 const llmModelPath = process.env.LLM_MODEL?.trim() || "";
 const whisperModelPath =
   process.env.WHISPER_MODEL?.trim() ||
@@ -67,9 +90,11 @@ const llamaArgs = [
   "127.0.0.1",
   "--port",
   llmPort,
-  "--jinja",
+  ...(selectedPreset.chatTemplate
+    ? ["--chat-template", selectedPreset.chatTemplate]
+    : ["--jinja"]),
   "-c",
-  "8192",
+  selectedPreset.ctxSize,
   "-ngl",
   "99",
   "--cors-origins",
@@ -89,7 +114,7 @@ const whisperArgs = [
 
 console.log(
   `Starting local AI:\n` +
-    `  LLM: http://localhost:${llmPort}/v1 (${llmModelPath || llmRepo})\n` +
+    `  LLM: http://localhost:${llmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset})\n` +
     `  STT: http://localhost:${sttPort}/v1 (${whisperModelPath})\n` +
     `Press Ctrl+C to stop both servers.`,
 );
