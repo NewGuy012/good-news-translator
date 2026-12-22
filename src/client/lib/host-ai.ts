@@ -8,17 +8,10 @@ import {
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../../shared/ai.ts";
-import {
-  type AudioFrameHeader,
-  downsampleHalf,
-  encodeImaAdpcm,
-  encodeWavMono,
-  packAudioFrame,
-} from "../../shared/audio-codec.ts";
+import { encodeWavMono } from "../../shared/audio-codec.ts";
 import {
   type Direction,
   type Lang,
-  MAX_AUDIO_FRAME_BYTES,
   MAX_CONTEXT_SEGMENTS,
   MAX_GLOSSARY_LENGTH,
   MAX_TEXT_LENGTH,
@@ -27,38 +20,17 @@ import {
 } from "../../shared/protocol.ts";
 import type { WhisperModelId } from "../workers/stt.worker.ts";
 import type { BrowserTranslatorEngine } from "../workers/translate.worker.ts";
-import type { SupertonicVoiceId } from "../workers/tts.worker.ts";
-import { sttClient, translateClient, ttsClient } from "./ai-client.ts";
+import { sttClient, translateClient } from "./ai-client.ts";
 import { translateWithChrome } from "./chrome-translator.ts";
 
 export type AiMode = "browser" | "local";
 export type BrowserPreset = "light" | "moderate" | "heavy" | "intensive";
 export type LocalLlmPreset = "qwen3-4b" | "translategemma-4b";
 
-const DEFAULT_VOICE_ID: SupertonicVoiceId = "M2";
-
-export const SUPERTONIC_VOICES: ReadonlyArray<{
-  id: SupertonicVoiceId;
-  label: string;
-}> = [
-  { id: "M1", label: "M1 — Clear Upbeat Male" },
-  { id: "M2", label: "M2 — Deep Calm Male (Default)" },
-  { id: "M3", label: "M3 — Authoritative Male" },
-  { id: "M4", label: "M4 — Gentle Soft Male" },
-  { id: "M5", label: "M5 — Warm Storytelling Male" },
-  { id: "F1", label: "F1 — Calm Composed Female" },
-  { id: "F2", label: "F2 — Bright Cheerful Female" },
-  { id: "F3", label: "F3 — Clear Announcer Female" },
-  { id: "F4", label: "F4 — Crisp Confident Female" },
-  { id: "F5", label: "F5 — Kind Gentle Female" },
-];
-
 export interface HostAiSettings {
   mode: AiMode;
   browserPreset: BrowserPreset;
   rawAudio: boolean;
-  voiceEnabled: boolean;
-  voiceId: SupertonicVoiceId;
   sermonTopic: string;
   glossary: string;
   localSttUrl: string;
@@ -66,13 +38,10 @@ export interface HostAiSettings {
   localLlmPreset: LocalLlmPreset;
   localTranslateUrl: string;
   localTranslateModel: string;
-  localTtsUrl: string;
-  localTtsModel: string;
-  localTtsVoice: string;
 }
 
 export interface FallbackEvent {
-  stage: "stt" | "translate" | "tts";
+  stage: "stt" | "translate";
   message: string;
   source?: "local" | "chrome";
 }
@@ -80,12 +49,9 @@ export interface FallbackEvent {
 const SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v3";
 const MAX_PENDING_STT = 4;
 const MAX_PENDING_TRANSLATE = 4;
-const MAX_PENDING_TTS = 2;
 const LOCAL_STT_TIMEOUT_MS = 20_000;
 const LOCAL_INTERIM_TIMEOUT_MS = 6_000;
 const LOCAL_TRANSLATE_TIMEOUT_MS = 15_000;
-const LOCAL_TTS_TIMEOUT_MS = 15_000;
-const MAX_LOCAL_AUDIO_PAYLOAD = MAX_AUDIO_FRAME_BYTES - 512;
 
 export const BROWSER_PRESETS: Record<
   BrowserPreset,
@@ -121,8 +87,6 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
   browserPreset: "moderate",
   rawAudio: false,
-  voiceEnabled: true,
-  voiceId: DEFAULT_VOICE_ID,
   sermonTopic: "",
   glossary: "",
   localSttUrl: "http://localhost:8081/v1",
@@ -130,12 +94,7 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   localLlmPreset: "qwen3-4b",
   localTranslateUrl: "http://localhost:8080/v1",
   localTranslateModel: "",
-  localTtsUrl: "",
-  localTtsModel: "",
-  localTtsVoice: "",
 };
-
-const VALID_VOICE_IDS = new Set<string>(SUPERTONIC_VOICES.map((v) => v.id));
 
 function readString(value: unknown, fallback: string, maxLen = 256): string {
   return typeof value === "string" ? value.slice(0, maxLen) : fallback;
@@ -166,10 +125,6 @@ export function loadHostAiSettings(): HostAiSettings {
       mode: parsed.mode === "local" ? "local" : "browser",
       browserPreset: parseBrowserPreset(parsed.browserPreset),
       rawAudio: parsed.rawAudio === true,
-      voiceEnabled: parsed.voiceEnabled !== false,
-      voiceId: VALID_VOICE_IDS.has(String(parsed.voiceId))
-        ? (parsed.voiceId as SupertonicVoiceId)
-        : DEFAULT_VOICE_ID,
       sermonTopic: readString(parsed.sermonTopic, "", MAX_TOPIC_LENGTH),
       glossary: readString(parsed.glossary, "", MAX_GLOSSARY_LENGTH),
       localSttUrl: readString(
@@ -192,20 +147,6 @@ export function loadHostAiSettings(): HostAiSettings {
       localTranslateModel: readString(
         parsed.localTranslateModel,
         DEFAULT_HOST_AI_SETTINGS.localTranslateModel,
-        128,
-      ),
-      localTtsUrl: readString(
-        parsed.localTtsUrl,
-        DEFAULT_HOST_AI_SETTINGS.localTtsUrl,
-      ),
-      localTtsModel: readString(
-        parsed.localTtsModel,
-        DEFAULT_HOST_AI_SETTINGS.localTtsModel,
-        128,
-      ),
-      localTtsVoice: readString(
-        parsed.localTtsVoice,
-        DEFAULT_HOST_AI_SETTINGS.localTtsVoice,
         128,
       ),
     };
@@ -448,64 +389,6 @@ async function translateLocal(params: {
   };
 }
 
-export async function synthesizeLocalAudio(
-  text: string,
-  settings: HostAiSettings,
-): Promise<{ codec: "mp3" | "mp4"; payload: Uint8Array }> {
-  const baseUrl = validateLocalBaseUrl(settings.localTtsUrl);
-  if (!baseUrl) {
-    throw new Error("Invalid local TTS URL (use localhost or https://).");
-  }
-  const model = settings.localTtsModel.trim();
-  const voice = settings.localTtsVoice.trim();
-  const res = await fetch(`${baseUrl}/audio/speech`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      ...(model ? { model } : {}),
-      ...(voice ? { voice } : {}),
-      input: text,
-      response_format: "mp3",
-    }),
-    signal: AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS),
-  });
-  if (!res.ok) throw new Error(await readErrorMessage(res));
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_LOCAL_AUDIO_PAYLOAD) {
-    throw new Error("Local TTS audio clip is empty or exceeds frame limit.");
-  }
-  const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
-  return {
-    codec:
-      contentType.includes("mp4") || contentType.includes("aac")
-        ? "mp4"
-        : "mp3",
-    payload: bytes,
-  };
-}
-
-export async function synthesizeBrowserAudioFrame(
-  segmentId: string,
-  text: string,
-  lang: Lang,
-  voice: SupertonicVoiceId,
-): Promise<ArrayBuffer | null> {
-  const { audio, sampleRate } = await ttsClient.speak(text, lang, voice, 1);
-  if (audio.length === 0) return null;
-  const downsampled = sampleRate >= 40_000 ? downsampleHalf(audio) : audio;
-  const outRate =
-    sampleRate >= 40_000 ? Math.round(sampleRate / 2) : sampleRate;
-  const adpcm = encodeImaAdpcm(downsampled);
-  const header: AudioFrameHeader = {
-    segmentId,
-    lang,
-    codec: "adpcm",
-    sampleRate: outRate,
-    sampleCount: downsampled.length,
-  };
-  return packAudioFrame(header, adpcm);
-}
-
 interface PipelineSegmentResult {
   id: string;
   srcLang: Lang;
@@ -524,7 +407,6 @@ interface PipelineCallbacks {
   }) => void;
   onTranslatingCancel?: () => void;
   onPublish: (segment: PipelineSegmentResult) => void;
-  onPublishAudio?: (frame: ArrayBuffer) => void;
   onFallback: (event: FallbackEvent) => void;
   onError: (message: string) => void;
 }
@@ -575,13 +457,12 @@ class SerialQueue {
 export class HostSpeechPipeline {
   private readonly sttQueue: SerialQueue;
   private readonly translateQueue: SerialQueue;
-  private readonly ttsQueue: SerialQueue;
   private context: TranslationContextItem[] = [];
   private lastSourceText = "";
   private lastSttDirection: Direction | null = null;
   private lastTranslateDirection: Direction | null = null;
   private interimInFlight = false;
-  private fallbackStages = new Set<"stt" | "translate" | "tts" | "chrome">();
+  private fallbackStages = new Set<"stt" | "translate" | "chrome">();
   private readonly callbacks: PipelineCallbacks;
 
   constructor(callbacks: PipelineCallbacks) {
@@ -591,10 +472,9 @@ export class HostSpeechPipeline {
       MAX_PENDING_TRANSLATE,
       callbacks.onError,
     );
-    this.ttsQueue = new SerialQueue(MAX_PENDING_TTS, callbacks.onError);
   }
 
-  clearFallback(stage?: "stt" | "translate" | "tts"): void {
+  clearFallback(stage?: "stt" | "translate"): void {
     if (stage === "translate") {
       this.fallbackStages.delete("translate");
       this.fallbackStages.delete("chrome");
@@ -750,56 +630,6 @@ export class HostSpeechPipeline {
     return { text: result.text, backendLabel: preset.translatorLabel };
   }
 
-  private enqueueTts(
-    segmentId: string,
-    text: string,
-    lang: Lang,
-    isActive: () => boolean,
-  ): void {
-    const onPublishAudio = this.callbacks.onPublishAudio;
-    if (!onPublishAudio) return;
-    this.ttsQueue.enqueue({
-      run: async () => {
-        if (!isActive()) return;
-        const settings = this.callbacks.getSettings();
-        if (!settings.voiceEnabled) return;
-
-        let frame: ArrayBuffer | null = null;
-        const useLocalTts =
-          settings.mode === "local" &&
-          Boolean(settings.localTtsUrl.trim()) &&
-          !this.fallbackStages.has("tts");
-
-        if (useLocalTts) {
-          try {
-            const { codec, payload } = await synthesizeLocalAudio(
-              text,
-              settings,
-            );
-            frame = packAudioFrame({ segmentId, lang, codec }, payload);
-          } catch (err) {
-            this.fallbackStages.add("tts");
-            this.callbacks.onFallback({
-              stage: "tts",
-              message: err instanceof Error ? err.message : String(err),
-            });
-          }
-        }
-        if (!frame && isActive()) {
-          frame = await synthesizeBrowserAudioFrame(
-            segmentId,
-            text,
-            lang,
-            settings.voiceId,
-          );
-        }
-        if (frame && isActive()) {
-          onPublishAudio(frame);
-        }
-      },
-    });
-  }
-
   private async translateAndEmit(
     sourceText: string,
     direction: Direction,
@@ -848,7 +678,6 @@ export class HostSpeechPipeline {
       { sourceText: boundedSource, translatedText: boundedTarget },
     ].slice(-MAX_CONTEXT_SEGMENTS);
 
-    // Publish caption immediately so TTS latency never delays live text.
     this.callbacks.onPublish({
       id: segmentId,
       srcLang,
@@ -857,15 +686,6 @@ export class HostSpeechPipeline {
       translatedText: boundedTarget,
       backendLabel,
     });
-
-    if (settings.voiceEnabled && (boundedTarget || boundedSource)) {
-      this.enqueueTts(
-        segmentId,
-        boundedTarget || boundedSource,
-        boundedTarget ? tgtLang : srcLang,
-        isActive,
-      );
-    }
     return true;
   }
 

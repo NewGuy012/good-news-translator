@@ -1,5 +1,4 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { parseAudioFrame } from "../../shared/audio-codec.ts";
 import {
   MAX_SEGMENTS,
   PRESET_ROOMS,
@@ -8,7 +7,7 @@ import {
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
-import { TtsPlayer, type TtsMode, listNativeVoices } from "../lib/tts.ts";
+import { TtsPlayer, listNativeVoices } from "../lib/tts.ts";
 import { WakeLockController } from "../lib/wake-lock.ts";
 import {
   CloseIcon,
@@ -28,7 +27,6 @@ interface ListenerPrefs {
   bilingual: boolean;
   fontScale: number;
   speed: number;
-  ttsMode: TtsMode;
   nativeVoiceUri: string;
 }
 
@@ -37,7 +35,6 @@ const DEFAULT_PREFS: ListenerPrefs = {
   bilingual: true,
   fontScale: 1.1,
   speed: 1,
-  ttsMode: "broadcast",
   nativeVoiceUri: "",
 };
 
@@ -57,7 +54,6 @@ function loadListenerPrefs(): ListenerPrefs {
         typeof parsed.speed === "number" && Number.isFinite(parsed.speed)
           ? Math.min(1.5, Math.max(0.75, parsed.speed))
           : DEFAULT_PREFS.speed,
-      ttsMode: parsed.ttsMode === "device" ? "device" : "broadcast",
       nativeVoiceUri:
         typeof parsed.nativeVoiceUri === "string" ? parsed.nativeVoiceUri : "",
     };
@@ -91,7 +87,6 @@ export function ListenerView({
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [bilingual, setBilingual] = useState(initialPrefs.bilingual);
   const [fontScale, setFontScale] = useState(initialPrefs.fontScale);
-  const [ttsMode, setTtsMode] = useState<TtsMode>(initialPrefs.ttsMode);
   const [nativeVoices, setNativeVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [nativeVoiceUri, setNativeVoiceUri] = useState(
     initialPrefs.nativeVoiceUri,
@@ -106,18 +101,10 @@ export function ListenerView({
   const ttsRef = useRef<TtsPlayer | null>(null);
   const wakeLockRef = useRef<WakeLockController | null>(null);
   const seenIdsRef = useRef(new Set<string>());
-  const audioEnabledRef = useRef(audioEnabled);
-  const ttsModeRef = useRef(ttsMode);
-  const speedRef = useRef(speed);
-  const nativeVoiceUriRef = useRef(nativeVoiceUri);
-  audioEnabledRef.current = audioEnabled;
-  ttsModeRef.current = ttsMode;
-  speedRef.current = speed;
-  nativeVoiceUriRef.current = nativeVoiceUri;
 
   useEffect(() => {
-    saveListenerPrefs({ bilingual, fontScale, speed, ttsMode, nativeVoiceUri });
-  }, [bilingual, fontScale, speed, ttsMode, nativeVoiceUri]);
+    saveListenerPrefs({ bilingual, fontScale, speed, nativeVoiceUri });
+  }, [bilingual, fontScale, speed, nativeVoiceUri]);
 
   useEffect(() => {
     if (!showSheet) return;
@@ -150,21 +137,6 @@ export function ListenerView({
         setAudioBlocked(true);
         setAudioEnabled(false);
       },
-      onMediaAction: (action) => {
-        if (action === "play") {
-          setAudioBlocked(false);
-          tts.configure({
-            enabled: true,
-            mode: ttsModeRef.current,
-            speed: speedRef.current,
-            nativeVoiceUri: nativeVoiceUriRef.current || null,
-          });
-          setAudioEnabled(true);
-          return;
-        }
-        setAudioBlocked(false);
-        setAudioEnabled(false);
-      },
     });
     const wakeLock = new WakeLockController();
     ttsRef.current = tts;
@@ -182,15 +154,10 @@ export function ListenerView({
   useEffect(() => {
     ttsRef.current?.configure({
       enabled: audioEnabled,
-      mode: ttsMode,
       speed,
       nativeVoiceUri: nativeVoiceUri || null,
     });
-    roomClientRef.current?.send({
-      type: "audio_sub",
-      enabled: audioEnabled && ttsMode === "broadcast",
-    });
-  }, [audioEnabled, ttsMode, speed, nativeVoiceUri]);
+  }, [audioEnabled, speed, nativeVoiceUri]);
 
   useEffect(() => {
     seenIdsRef.current.clear();
@@ -206,18 +173,6 @@ export function ListenerView({
       role: "listener",
       onStateChange: (state) => {
         setConnState(state);
-        if (state === "connected") {
-          client.send({
-            type: "audio_sub",
-            enabled:
-              audioEnabledRef.current && ttsModeRef.current === "broadcast",
-          });
-        }
-      },
-      onBinary: (data) => {
-        const clip = parseAudioFrame(data);
-        if (!clip) return;
-        ttsRef.current?.enqueueBroadcast(clip);
       },
       onMessage: (msg) => {
         switch (msg.type) {
@@ -235,14 +190,12 @@ export function ListenerView({
               setSegments((prev) =>
                 [...prev, msg.segment].slice(-MAX_SEGMENTS),
               );
-              if (ttsModeRef.current === "device") {
-                ttsRef.current?.enqueueText(
-                  msg.segment.translatedText || msg.segment.sourceText,
-                  msg.segment.translatedText
-                    ? msg.segment.tgtLang
-                    : msg.segment.srcLang,
-                );
-              }
+              ttsRef.current?.enqueueText(
+                msg.segment.translatedText || msg.segment.sourceText,
+                msg.segment.translatedText
+                  ? msg.segment.tgtLang
+                  : msg.segment.srcLang,
+              );
             }
             break;
           case "interim":
@@ -282,24 +235,11 @@ export function ListenerView({
     if (next) {
       ttsRef.current?.configure({
         enabled: true,
-        mode: ttsMode,
         speed,
         nativeVoiceUri: nativeVoiceUri || null,
       });
     }
     setAudioEnabled(next);
-  }
-
-  function switchTtsMode(nextMode: TtsMode): void {
-    setTtsMode(nextMode);
-    if (!audioEnabled) return;
-    // Unlock synchronously within the click gesture for iOS Safari.
-    ttsRef.current?.configure({
-      enabled: true,
-      mode: nextMode,
-      speed,
-      nativeVoiceUri: nativeVoiceUri || null,
-    });
   }
 
   function handleReplay(seg: TranscriptSegment): void {
@@ -631,44 +571,6 @@ export function ListenerView({
                     </button>
                   </div>
                 </div>
-              </div>
-
-              <div className="sheet-group">
-                <h3>{strings.liveVoiceSectionTitle}</h3>
-
-                <div className="field-row">
-                  <span className="field-label">{strings.ttsEngine}</span>
-                  <div className="segmented segmented-2">
-                    <button
-                      type="button"
-                      className={
-                        ttsMode === "broadcast"
-                          ? "seg-btn seg-active"
-                          : "seg-btn"
-                      }
-                      aria-pressed={ttsMode === "broadcast"}
-                      onClick={() => switchTtsMode("broadcast")}
-                    >
-                      {strings.ttsBroadcastShort}
-                    </button>
-                    <button
-                      type="button"
-                      className={
-                        ttsMode === "device" ? "seg-btn seg-active" : "seg-btn"
-                      }
-                      aria-pressed={ttsMode === "device"}
-                      onClick={() => switchTtsMode("device")}
-                    >
-                      {strings.ttsDeviceShort}
-                    </button>
-                  </div>
-                </div>
-
-                <p className="hint-text">
-                  {ttsMode === "broadcast"
-                    ? strings.ttsBroadcastHint
-                    : strings.ttsDeviceHint}
-                </p>
               </div>
 
               <div className="sheet-group">

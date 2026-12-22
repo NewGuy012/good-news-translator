@@ -5,7 +5,7 @@ export interface WebGpuCapabilities {
 
 export type WorkerProgressMessage = {
   type: "progress";
-  task: "stt" | "translator" | "tts" | "vad";
+  task: "stt" | "translator" | "vad";
   progress: number;
   status: string;
   label?: string;

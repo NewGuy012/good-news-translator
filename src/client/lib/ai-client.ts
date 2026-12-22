@@ -11,11 +11,6 @@ import type {
   WorkerTranslatorEngine,
 } from "../workers/translate.worker.ts";
 import type {
-  SupertonicVoiceId,
-  TtsRequest,
-  TtsResponse,
-} from "../workers/tts.worker.ts";
-import type {
   WebGpuCapabilities,
   WorkerProgressMessage,
 } from "../workers/worker-utils.ts";
@@ -192,10 +187,6 @@ const translateRpc = new WorkerRpcClient<TranslateRequest, TranslateResponse>(
   () => new Worker(__TRANSLATE_WORKER_URL__, { type: "module" }),
   "Translate",
 );
-const ttsRpc = new WorkerRpcClient<TtsRequest, TtsResponse>(
-  () => new Worker(__TTS_WORKER_URL__, { type: "module" }),
-  "TTS",
-);
 
 function sendTranscribe(
   priority: "high" | "low",
@@ -268,20 +259,5 @@ export const translateClient = {
       ...(options?.context ? { context: [...options.context] } : {}),
       ...(options?.glossary ? { glossary: options.glossary } : {}),
       ...(options?.topic ? { topic: options.topic } : {}),
-    }),
-};
-
-export const ttsClient = {
-  onProgress: (listener: (event: WorkerProgressMessage) => void) =>
-    ttsRpc.onProgress(listener),
-  load: (voice?: SupertonicVoiceId) =>
-    ttsRpc.call<{ ready: boolean }>({ type: "load", voice }),
-  speak: (text: string, lang: Lang, voice: SupertonicVoiceId, speed = 1) =>
-    ttsRpc.call<{ audio: Float32Array; sampleRate: number }>({
-      type: "speak",
-      text,
-      lang,
-      voice,
-      speed,
     }),
 };

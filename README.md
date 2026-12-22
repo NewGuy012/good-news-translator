@@ -4,20 +4,20 @@
 
 # Good News Translator
 
-**Live sermon translation and natural voice audio on every congregant's phone — right in the browser.**
+**Live sermon translation with built-in voice playback on every congregant's phone — right in the browser.**
 
 **[Open the Live App →](https://good-news-translator.juyoung-m-yoo.workers.dev/)**
 
 </div>
 
 > [!NOTE]
-> Speech recognition, translation, and natural voice audio all run **locally in your browser** — no external AI service, API keys, app downloads, or accounts required.
+> Speech recognition and translation run **locally on the booth computer**, and phones read translations aloud with their built-in device voice — no external AI service, API keys, app downloads, or accounts required.
 
 ## Features
 
 - 🌐 **Languages:** Korean ↔ English, built to add more languages easily.
 - 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, **Heavy**, or **Intensive** in **Browser (WebGPU)** mode, or connect your own **Local Server**.
-- 🗣️ **Natural voices:** 10 lifelike male and female voices generated once on the booth computer and streamed to phones, with speed control and a built-in **Device Voice** option.
+- 🗣️ **Device voice playback:** Uses each listener's built-in system voice with selectable voice and speed controls (`0.75×–1.5×`) plus one-tap replay on every line.
 - 📖 **Made for church services:** Built-in glossary of all 66 Bible books and 65 common church terms, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
 - 📱 **Easy sharing & transcripts:** Share a link or printable QR code from the Broadcast screen, and copy or download the transcript anytime.
 
@@ -31,14 +31,14 @@
 2. Tap a service (**Sunday Service** or **Main Sanctuary**), or expand **Or enter Room ID manually**, enter the room ID, and click **Join**.
 3. Live captions appear automatically. Plug in headphones and tap **Start Listening** in the bottom dock to hear the live translation aloud — no downloads required.
 
-> **Tip:** Use **A- / A+** in the bottom dock for text size, open **Voice & Display** to switch between **Bilingual** and **Translated only**, adjust playback speed (`0.75×–1.5×`), or switch to **Device Voice**. Use the dock export button to copy or download the transcript.
+> **Tip:** Use **A- / A+** in the bottom dock for text size, and open **Voice & Display** to switch between **Bilingual** and **Translated only**, choose a voice, or adjust playback speed (`0.75×–1.5×`). Use the dock export button to copy or download the transcript.
 
 ### Broadcast a Service (AV Booth / Operator)
 
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome or Edge on your AV booth computer (Apple Silicon Mac recommended) and switch to **Broadcast**.
 2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Broadcast passcode**, and click **Start Broadcast**.
 3. Click **Share QR** to copy the room link or display/print the QR code for your congregation.
-4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone and **Broadcast Voice**, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
+4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone, pick **Light** / **Moderate** / **Heavy** / **Intensive** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 
 > **Tip:** In **Browser (WebGPU)** mode, AI models download and initialize automatically on the booth computer when you click **Start Broadcast** (and stay cached for future services). To use a local server instead, run `bun run local-ai` (or `LLM_PRESET=translategemma-4b bun run local-ai`).
 

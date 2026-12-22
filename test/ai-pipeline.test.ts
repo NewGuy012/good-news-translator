@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import {
-  sttClient,
-  translateClient,
-  ttsClient,
-} from "../src/client/lib/ai-client.ts";
+import { sttClient, translateClient } from "../src/client/lib/ai-client.ts";
 import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
   type HostAiSettings,
@@ -30,13 +26,7 @@ import {
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../src/shared/ai.ts";
-import {
-  decodeImaAdpcm,
-  downsampleHalf,
-  encodeImaAdpcm,
-  encodeWavMono,
-  parseAudioFrame,
-} from "../src/shared/audio-codec.ts";
+import { encodeWavMono } from "../src/shared/audio-codec.ts";
 
 const FRAME_SAMPLES = 512;
 
@@ -85,33 +75,6 @@ describe("audio codec", () => {
     expect(buf.byteLength).toBe(44 + 10);
     expect(buf.getInt16(44, true)).toBe(-32768);
     expect(buf.getInt16(52, true)).toBe(32767);
-  });
-
-  test("downsamples 2:1 and round-trips a voice-band sine wave through IMA-ADPCM", () => {
-    const srcRate = 44_100;
-    const freq = 440;
-    const src = new Float32Array(2_000);
-    for (let i = 0; i < src.length; i++) {
-      src[i] = 0.5 * Math.sin((2 * Math.PI * freq * i) / srcRate);
-    }
-    const half = downsampleHalf(src);
-    expect(half.length).toBe(1_000);
-
-    const encoded = encodeImaAdpcm(half);
-    expect(encoded.byteLength).toBe(500); // 4:1 compression vs 16-bit PCM
-
-    const decoded = decodeImaAdpcm(encoded, half.length);
-    expect(decoded.length).toBe(half.length);
-
-    let signalPow = 0;
-    let noisePow = 0;
-    for (let i = 0; i < half.length; i++) {
-      const err = half[i] - decoded[i];
-      signalPow += half[i] * half[i];
-      noisePow += err * err;
-    }
-    const snrDb = 10 * Math.log10(signalPow / Math.max(noisePow, 1e-12));
-    expect(snrDb).toBeGreaterThan(25);
   });
 });
 
@@ -509,8 +472,6 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
     mode: "browser",
     browserPreset: "moderate",
     rawAudio: false,
-    voiceEnabled: true,
-    voiceId: "M2",
     sermonTopic: "",
     glossary: "",
     localSttUrl: "http://localhost:8081/v1",
@@ -518,9 +479,6 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
     localLlmPreset: "qwen3-4b",
     localTranslateUrl: "http://localhost:8080/v1",
     localTranslateModel: "",
-    localTtsUrl: "",
-    localTtsModel: "",
-    localTtsVoice: "",
     ...overrides,
   };
 }
@@ -572,7 +530,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     try {
       expect(loadHostAiSettings().browserPreset).toBe("moderate");
       expect(loadHostAiSettings().localLlmPreset).toBe("qwen3-4b");
-      expect(loadHostAiSettings().voiceId).toBe("M2");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
@@ -624,8 +581,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
 
     try {
       const pipeline = new HostSpeechPipeline({
-        getSettings: () =>
-          makeSettings({ browserPreset: "light", voiceEnabled: false }),
+        getSettings: () => makeSettings({ browserPreset: "light" }),
         onTranslating: ({ sourceText }) =>
           events.push(`translating:${sourceText}`),
         onPublish: (seg) =>
@@ -656,63 +612,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       translateSpy.mockRestore();
       if (prevTranslator === undefined) delete g.Translator;
       else g.Translator = prevTranslator;
-    }
-  });
-
-  test("publishes translated captions immediately before async Supertonic 3 TTS audio frame", async () => {
-    const events: string[] = [];
-    let publishedId = "";
-    let resolveTts: (() => void) | null = null;
-
-    const translateSpy = spyOn(translateClient, "translate").mockResolvedValue({
-      text: "Grace and peace to you.",
-    });
-    const ttsSpy = spyOn(ttsClient, "speak").mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveTts = () =>
-            resolve({
-              audio: new Float32Array(2_000).fill(0.1),
-              sampleRate: 44_100,
-            });
-        }),
-    );
-
-    try {
-      const pipeline = new HostSpeechPipeline({
-        getSettings: () => makeSettings({ voiceEnabled: true, voiceId: "M2" }),
-        onPublish: (seg) => {
-          publishedId = seg.id;
-          events.push(`text:${seg.translatedText}`);
-        },
-        onPublishAudio: (frame) => {
-          const parsed = parseAudioFrame(frame);
-          events.push(
-            `audio:${parsed?.header.segmentId}:${parsed?.header.codec}`,
-          );
-        },
-        onFallback: (ev) => {
-          throw new Error(`Unexpected fallback: ${ev.message}`);
-        },
-        onError: (msg) => {
-          throw new Error(msg);
-        },
-      });
-
-      await pipeline.sendManualText("은혜와 평강이 있기를", "ko-en");
-      // Text must already be published while TTS is still pending!
-      expect(events).toEqual(["text:Grace and peace to you."]);
-      expect(resolveTts).not.toBeNull();
-
-      resolveTts!();
-      await new Promise((r) => setTimeout(r, 20));
-      expect(events).toEqual([
-        "text:Grace and peace to you.",
-        `audio:${publishedId}:adpcm`,
-      ]);
-    } finally {
-      translateSpy.mockRestore();
-      ttsSpy.mockRestore();
     }
   });
 
@@ -751,7 +650,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
 
     const published: string[] = [];
     const pipeline = new HostSpeechPipeline({
-      getSettings: () => makeSettings({ mode: "local", voiceEnabled: false }),
+      getSettings: () => makeSettings({ mode: "local" }),
       onPublish: (seg) => published.push(seg.translatedText),
       onFallback: (ev) => {
         throw new Error(`Unexpected fallback: ${ev.message}`);
@@ -806,7 +705,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     ).toEqual({ ok: false, message: "Loading model…" });
 
     const pipeline = new HostSpeechPipeline({
-      getSettings: () => makeSettings({ mode: "local", voiceEnabled: false }),
+      getSettings: () => makeSettings({ mode: "local" }),
       onPublish: () => undefined,
       onFallback: (ev) => {
         throw new Error(`Unexpected fallback: ${ev.message}`);
@@ -870,7 +769,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
           localTranslateUrl: "http://localhost:8091/v1",
           sermonTopic: "에베소서 2장",
           glossary: "은혜 = grace",
-          voiceEnabled: false,
         }),
       onPublish: (seg) =>
         published.push({ text: seg.translatedText, label: seg.backendLabel }),
@@ -902,7 +800,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
           mode: "local",
           localLlmPreset: "translategemma-4b",
           localTranslateUrl: "http://localhost:8092/v1",
-          voiceEnabled: false,
         }),
       onPublish: (seg) =>
         published.push({ text: seg.translatedText, label: seg.backendLabel }),
@@ -945,7 +842,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     ]);
   });
 
-  test("runs enqueueAudio end-to-end, resets seeded context on direction change, and speaks fallback source in srcLang", async () => {
+  test("runs enqueueAudio end-to-end, resets seeded context on direction change, trims overlap, and emits cancel on error", async () => {
     let sttCall = 0;
     const sttSpy = spyOn(sttClient, "transcribe").mockImplementation(() => {
       sttCall += 1;
@@ -963,20 +860,10 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         return Promise.reject(new Error("model busy"));
       },
     );
-    const spokenCalls: Array<{ text: string; lang: string }> = [];
-    const ttsSpy = spyOn(ttsClient, "speak").mockImplementation(
-      (text, lang) => {
-        spokenCalls.push({ text, lang });
-        return Promise.resolve({
-          audio: new Float32Array(1_000).fill(0.1),
-          sampleRate: 22_050,
-        });
-      },
-    );
 
-    let resolveAudio!: () => void;
-    const audioDone = new Promise<void>((r) => {
-      resolveAudio = r;
+    let resolvePublished!: () => void;
+    const publishedDone = new Promise<void>((r) => {
+      resolvePublished = r;
     });
     let resolveErr!: () => void;
     const errDone = new Promise<void>((r) => {
@@ -987,12 +874,11 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
 
     try {
       const pipeline = new HostSpeechPipeline({
-        getSettings: () => makeSettings({ voiceEnabled: true }),
+        getSettings: () => makeSettings(),
         onTranslatingCancel: () => {
           cancelled += 1;
         },
-        onPublish: () => undefined,
-        onPublishAudio: () => resolveAudio(),
+        onPublish: () => resolvePublished(),
         onFallback: (ev) => {
           throw new Error(ev.message);
         },
@@ -1012,13 +898,11 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       ]);
 
       pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
-      await audioDone;
+      await publishedDone;
       expect(seenTranslateInputs[0]).toEqual({
         text: "은혜와 평강",
         ctxLen: 0,
       });
-      // Empty translation falls back to speaking sourceText in srcLang ("ko"), not tgtLang ("en").
-      expect(spokenCalls).toEqual([{ text: "은혜와 평강", lang: "ko" }]);
 
       // Second audio chunk trims overlapping boundary token ("평강") and fires onTranslatingCancel on error.
       pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
@@ -1029,7 +913,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     } finally {
       sttSpy.mockRestore();
       translateSpy.mockRestore();
-      ttsSpy.mockRestore();
     }
   });
 
@@ -1047,7 +930,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
 
     try {
       const pipeline = new HostSpeechPipeline({
-        getSettings: () => makeSettings({ mode: "local", voiceEnabled: false }),
+        getSettings: () => makeSettings({ mode: "local" }),
         onPublish: (seg) => published.push(seg.translatedText),
         onFallback: (ev) => fallbacks.push(ev.stage),
         onError: (msg) => {
@@ -1081,7 +964,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     );
     try {
       const pipeline = new HostSpeechPipeline({
-        getSettings: () => makeSettings({ voiceEnabled: false }),
+        getSettings: () => makeSettings(),
         onPublish: (seg) => published.push(seg.translatedText),
         onFallback: (ev) => {
           throw new Error(ev.message);

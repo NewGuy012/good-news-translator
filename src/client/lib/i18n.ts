@@ -34,11 +34,6 @@ export interface Strings {
   viewTranslatedOnly: string;
   viewBilingual: string;
   audioSettings: string;
-  ttsEngine: string;
-  ttsBroadcastShort: string;
-  ttsDeviceShort: string;
-  ttsBroadcastHint: string;
-  ttsDeviceHint: string;
   ttsPlaybackHint: string;
   ttsVoice: string;
   ttsSpeed: string;
@@ -91,7 +86,6 @@ export interface Strings {
   confirmEndService: string;
   confirmClearTranscript: string;
   displaySectionTitle: string;
-  liveVoiceSectionTitle: string;
   playbackVoiceSectionTitle: string;
   readingModeLabel: string;
   textSizeLabel: string;
@@ -127,22 +121,12 @@ export interface Strings {
   localTranslateUrl: string;
   localTranslateModel: string;
   localTranslateModelPlaceholder: string;
-  localTtsUrl: string;
-  localTtsUrlPlaceholder: string;
-  localTtsModel: string;
-  localTtsVoice: string;
   testConnection: string;
   localSetupHint: (preset: LocalLlmPreset) => string;
   localStatusChecking: string;
   localStatusReady: string;
   localStatusOffline: string;
-  localTtsBrowserDefault: string;
   localAdvancedToggle: string;
-  broadcastVoiceSection: string;
-  broadcastVoiceEnable: string;
-  broadcastVoiceHint: string;
-  testVoice: string;
-  testingVoice: string;
   sermonTopicLabel: string;
   sermonTopicPlaceholder: string;
   glossaryLabel: string;
@@ -153,7 +137,7 @@ export interface Strings {
   glossaryAddText: string;
   glossaryViewTable: string;
   fallbackNotice: (
-    stage: "stt" | "translate" | "tts",
+    stage: "stt" | "translate",
     reason: string,
     source?: "local" | "chrome",
   ) => string;
@@ -213,7 +197,7 @@ const EN: Strings = {
   hostPasscodePlaceholder: "Enter room passcode",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   onDeviceNote:
-    "STT, translation, and Supertonic 3 TTS run locally on the AV booth computer — no cloud API keys or phone downloads needed.",
+    "STT and translation run locally on the AV booth computer, and phones speak live translations using their built-in voice — no cloud API keys or phone downloads needed.",
   liveBadge: "LIVE",
   waitingBadge: "Waiting",
   connectingBadge: "Connecting",
@@ -230,15 +214,8 @@ const EN: Strings = {
   viewTranslatedOnly: "Translated only",
   viewBilingual: "Bilingual",
   audioSettings: "Voice & Display",
-  ttsEngine: "Voice source",
-  ttsBroadcastShort: "Natural Voice",
-  ttsDeviceShort: "Device Voice",
-  ttsBroadcastHint:
-    "Natural neural voice streamed from the AV booth — no download needed on your phone.",
-  ttsDeviceHint:
-    "Uses your phone's built-in voice selected below — no audio streamed from the AV booth.",
   ttsPlaybackHint:
-    "Used when replaying past lines on your phone. Also used for live audio when Device Voice is selected.",
+    "Uses your device's built-in voice for live listening and line replay — no audio download needed.",
   ttsVoice: "Voice",
   ttsSpeed: "Speed",
   preparingModels: "Preparing models…",
@@ -294,8 +271,7 @@ const EN: Strings = {
   confirmEndService: "End the live service and turn off the microphone?",
   confirmClearTranscript: "Clear all transcript lines for this room?",
   displaySectionTitle: "Display",
-  liveVoiceSectionTitle: "Live Voice",
-  playbackVoiceSectionTitle: "Playback Voice",
+  playbackVoiceSectionTitle: "Voice",
   readingModeLabel: "Reading mode",
   textSizeLabel: "Text size",
   decreaseTextSize: "Decrease text size",
@@ -337,10 +313,6 @@ const EN: Strings = {
   localTranslateUrl: "Local LLM URL",
   localTranslateModel: "Local LLM model",
   localTranslateModelPlaceholder: "Blank = auto-use loaded llama-server model",
-  localTtsUrl: "Local TTS URL (optional)",
-  localTtsUrlPlaceholder: "Blank = Browser Supertonic 3 (e.g. :8082/v1)",
-  localTtsModel: "Local TTS model",
-  localTtsVoice: "Local TTS voice",
   testConnection: "Test",
   localSetupHint: (preset) =>
     preset === "translategemma-4b"
@@ -349,14 +321,7 @@ const EN: Strings = {
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusOffline: "Not running",
-  localTtsBrowserDefault: "Browser Supertonic 3",
   localAdvancedToggle: "Advanced",
-  broadcastVoiceSection: "Broadcast Voice (Supertonic 3)",
-  broadcastVoiceEnable: "Stream natural neural voice to phones",
-  broadcastVoiceHint:
-    "Synthesized once on this AV booth computer (~398 MB cached) and streamed as compact audio clips.",
-  testVoice: "Test Voice",
-  testingVoice: "Synthesizing…",
   sermonTopicLabel: "Sermon topic / Scripture (optional)",
   sermonTopicPlaceholder: "e.g. 에베소서 2장 — 구원은 하나님의 은혜",
   glossaryLabel: "Church glossary (names, Scripture, theology)",
@@ -370,7 +335,7 @@ const EN: Strings = {
   fallbackNotice: (stage, reason, source) =>
     source === "chrome"
       ? `Chrome Translator fell back to LFM2.5-1.2B: ${reason}`
-      : `Local ${stage === "stt" ? "speech recognition" : stage === "translate" ? "translation" : "TTS"} fell back to Browser: ${reason}`,
+      : `Local ${stage === "stt" ? "speech recognition" : "translation"} fell back to Browser: ${reason}`,
   retry: "Retry",
   dismiss: "Dismiss",
   direction: "Direction",
@@ -430,7 +395,7 @@ const KO: Strings = {
   hostPasscodePlaceholder: "방 암호 입력",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   onDeviceNote:
-    "음성 인식·번역·Supertonic 3 음성은 방송실 컴퓨터에서 로컬로 실행됩니다. 클라우드 API 키나 성도 기기 다운로드가 필요 없습니다.",
+    "음성 인식·번역은 방송실 컴퓨터에서 로컬로 실행되며, 성도 기기에서는 내장 음성으로 번역을 읽어 줍니다. 클라우드 API 키나 다운로드가 필요 없습니다.",
   liveBadge: "LIVE",
   waitingBadge: "대기 중",
   connectingBadge: "연결 중",
@@ -447,15 +412,8 @@ const KO: Strings = {
   viewTranslatedOnly: "번역만 보기",
   viewBilingual: "원문 함께 보기",
   audioSettings: "음성 및 화면 설정",
-  ttsEngine: "음성 방식",
-  ttsBroadcastShort: "자연스러운 음성",
-  ttsDeviceShort: "기기 음성",
-  ttsBroadcastHint:
-    "방송실에서 생성된 자연스러운 신경망 음성을 스트리밍합니다. 스마트폰 다운로드가 필요 없습니다.",
-  ttsDeviceHint:
-    "방송실 음성을 스트리밍하지 않고 아래에서 선택한 기기 음성을 사용합니다.",
   ttsPlaybackHint:
-    "이전 자막을 다시 들을 때 사용됩니다. 실시간 음성에서 기기 음성을 선택해도 이 목소리가 사용됩니다.",
+    "실시간 듣기와 이전 자막 다시 듣기에 기기 내장 음성을 사용합니다. 추가 다운로드가 필요 없습니다.",
   ttsVoice: "목소리",
   ttsSpeed: "속도",
   preparingModels: "모델 준비 중…",
@@ -512,8 +470,7 @@ const KO: Strings = {
   confirmEndService: "실시간 예배 송출을 종료하고 마이크를 끄시겠습니까?",
   confirmClearTranscript: "이 방의 모든 자막 기록을 지우시겠습니까?",
   displaySectionTitle: "화면",
-  liveVoiceSectionTitle: "실시간 음성",
-  playbackVoiceSectionTitle: "다시 듣기 음성",
+  playbackVoiceSectionTitle: "음성",
   readingModeLabel: "자막 표시",
   textSizeLabel: "글자 크기",
   decreaseTextSize: "글자 크기 줄이기",
@@ -555,10 +512,6 @@ const KO: Strings = {
   localTranslateUrl: "로컬 LLM URL",
   localTranslateModel: "로컬 LLM 모델",
   localTranslateModelPlaceholder: "비워 두면 llama-server 로드 모델 자동 사용",
-  localTtsUrl: "로컬 TTS URL (선택)",
-  localTtsUrlPlaceholder: "비워 두면 브라우저 Supertonic 3 사용 (예: :8082/v1)",
-  localTtsModel: "로컬 TTS 모델",
-  localTtsVoice: "로컬 TTS 목소리",
   testConnection: "테스트",
   localSetupHint: (preset) =>
     preset === "translategemma-4b"
@@ -567,14 +520,7 @@ const KO: Strings = {
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusOffline: "실행 중 아님",
-  localTtsBrowserDefault: "브라우저 Supertonic 3",
   localAdvancedToggle: "고급 설정",
-  broadcastVoiceSection: "송출 음성 (Supertonic 3)",
-  broadcastVoiceEnable: "자연스러운 신경망 음성 스마트폰 스트리밍",
-  broadcastVoiceHint:
-    "방송실 컴퓨터에서 한 번 합성(~398 MB 캐시)해 압축된 음성 클립으로 성도 스마트폰에 전송합니다.",
-  testVoice: "음성 테스트",
-  testingVoice: "합성 중…",
   sermonTopicLabel: "설교 주제 / 성경 본문 (선택)",
   sermonTopicPlaceholder: "예: 에베소서 2장 — 구원은 하나님의 은혜",
   glossaryLabel: "교회 용어집 (이름, 성경, 신학 용어)",
@@ -589,7 +535,7 @@ const KO: Strings = {
   fallbackNotice: (stage, reason, source) =>
     source === "chrome"
       ? `Chrome 번역기 실패로 LFM2.5-1.2B로 자동 전환됨: ${reason}`
-      : `로컬 ${stage === "stt" ? "음성 인식" : stage === "translate" ? "번역" : "음성 합성"} 실패로 브라우저로 자동 전환됨: ${reason}`,
+      : `로컬 ${stage === "stt" ? "음성 인식" : "번역"} 실패로 브라우저로 자동 전환됨: ${reason}`,
   retry: "재시도",
   dismiss: "닫기",
   direction: "번역 방향",

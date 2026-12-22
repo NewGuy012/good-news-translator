@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { packAudioFrame, parseAudioFrame } from "../src/shared/audio-codec.ts";
 import {
   DEFAULT_DIRECTION,
-  MAX_AUDIO_FRAME_BYTES,
   MAX_FRAME_BYTES,
   MAX_ID_LENGTH,
   MAX_TEXT_LENGTH,
@@ -56,12 +54,6 @@ describe("protocol", () => {
     expect(parseClientMessage(JSON.stringify({ type: "ping" }))).toEqual({
       type: "ping",
     });
-    expect(
-      parseClientMessage(JSON.stringify({ type: "audio_sub", enabled: true })),
-    ).toEqual({ type: "audio_sub", enabled: true });
-    expect(
-      parseClientMessage(JSON.stringify({ type: "audio_sub", enabled: "yes" })),
-    ).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: "start" }))).toEqual({
       type: "start",
     });
@@ -165,54 +157,6 @@ describe("protocol", () => {
     ).toBeNull();
     expect(parseClientMessage("not-json")).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: "unknown" }))).toBeNull();
-  });
-
-  test("packs and validates GNTA binary audio frames", () => {
-    const payload = new Uint8Array([0x12, 0x34, 0x56]);
-    const packed = packAudioFrame(
-      {
-        segmentId: "seg-1",
-        lang: "en",
-        codec: "adpcm",
-        sampleRate: 22_050,
-        sampleCount: 6,
-      },
-      payload,
-    );
-    expect(packed).not.toBeNull();
-    const parsed = parseAudioFrame(packed!);
-    expect(parsed?.header).toEqual({
-      segmentId: "seg-1",
-      lang: "en",
-      codec: "adpcm",
-      sampleRate: 22_050,
-      sampleCount: 6,
-    });
-    expect(Array.from(parsed!.payload)).toEqual([0x12, 0x34, 0x56]);
-
-    // Mismatched sampleCount rejected.
-    const badCount = packAudioFrame(
-      {
-        segmentId: "seg-1",
-        lang: "en",
-        codec: "adpcm",
-        sampleRate: 22_050,
-        sampleCount: 100,
-      },
-      payload,
-    );
-    expect(parseAudioFrame(badCount!)).toBeNull();
-
-    // Oversized rejected.
-    expect(
-      packAudioFrame(
-        { segmentId: "seg-1", lang: "en", codec: "mp3" },
-        new Uint8Array(MAX_AUDIO_FRAME_BYTES),
-      ),
-    ).toBeNull();
-
-    // Bad magic rejected.
-    expect(parseAudioFrame(new ArrayBuffer(16))).toBeNull();
   });
 
   test("exports bilingual transcripts as txt and markdown", () => {

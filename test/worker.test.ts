@@ -1,8 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { encodeImaAdpcm, packAudioFrame } from "../src/shared/audio-codec.ts";
 import {
-  MAX_AUDIO_FRAME_BYTES,
   MAX_SEGMENTS,
   PING_FRAME,
   PONG_FRAME,
@@ -685,7 +683,7 @@ describe("TranslationRoom Durable Object", () => {
     expect(afterExpiryMeta.count).toBe(0);
     expect(getAlarm()).toBeNull();
   });
-  test("relays valid host binary GNTA audio only to subscribed listeners without persisting to SQLite", async () => {
+  test("rejects binary WebSocket frames without persisting to SQLite", async () => {
     activeHarness = createRoomHarness();
     const { room, db, connect } = activeHarness;
     const tokenA = await hashHostToken("sunday", "pass-a");
@@ -698,68 +696,30 @@ describe("TranslationRoom Durable Object", () => {
       }),
     );
     const host = await connect("host", tokenA);
-    const subListener = await connect("listener");
-    const captionsOnly = await connect("listener");
-    if (!host.ws || !subListener.ws || !captionsOnly.ws) return;
+    const listener = await connect("listener");
+    if (!host.ws || !listener.ws) return;
 
-    await room.webSocketMessage(
-      subListener.ws as unknown as WebSocket,
-      JSON.stringify({ type: "audio_sub", enabled: true }),
-    );
-    expect(subListener.ws.attachment).toEqual({
-      role: "listener",
-      audioSub: true,
-    });
-
-    const pcm = new Float32Array([0, 0.25, 0.5, 0.25, 0, -0.25]);
-    const frame = packAudioFrame(
-      {
-        segmentId: "seg-audio-1",
-        lang: "en",
-        codec: "adpcm",
-        sampleRate: 22_050,
-        sampleCount: pcm.length,
-      },
-      encodeImaAdpcm(pcm),
-    )!;
-
-    // Listener cannot send binary frames.
-    await room.webSocketMessage(subListener.ws as unknown as WebSocket, frame);
-    expect(JSON.parse(subListener.ws.sent.at(-1) as string)).toMatchObject({
-      type: "error",
-      code: "read_only",
-    });
-
-    // Host malformed or oversized binary frame is rejected.
     await room.webSocketMessage(
       host.ws as unknown as WebSocket,
       new ArrayBuffer(12),
     );
     expect(JSON.parse(host.ws.sent.at(-1) as string)).toMatchObject({
       type: "error",
-      code: "invalid_audio",
-    });
-    await room.webSocketMessage(
-      host.ws as unknown as WebSocket,
-      new ArrayBuffer(MAX_AUDIO_FRAME_BYTES + 1),
-    );
-    expect(JSON.parse(host.ws.sent.at(-1) as string)).toMatchObject({
-      type: "error",
-      code: "invalid_audio",
+      code: "invalid_message",
     });
 
-    const subBefore = subListener.ws.sent.length;
-    const capBefore = captionsOnly.ws.sent.length;
-    await room.webSocketMessage(host.ws as unknown as WebSocket, frame);
-    expect(subListener.ws.sent.length).toBe(subBefore + 1);
-    expect(subListener.ws.sent.at(-1)).toBe(frame);
-    expect(captionsOnly.ws.sent.length).toBe(capBefore);
+    await room.webSocketMessage(
+      listener.ws as unknown as WebSocket,
+      new ArrayBuffer(12),
+    );
+    expect(JSON.parse(listener.ws.sent.at(-1) as string)).toMatchObject({
+      type: "error",
+      code: "invalid_message",
+    });
 
     const segCount = db
       .query("SELECT COUNT(*) as count FROM segments")
-      .get() as {
-      count: number;
-    };
+      .get() as { count: number };
     expect(segCount.count).toBe(0);
   });
 

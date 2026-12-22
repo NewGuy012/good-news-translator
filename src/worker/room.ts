@@ -1,5 +1,4 @@
 import { DurableObject } from "cloudflare:workers";
-import { isValidAudioFrame } from "../shared/audio-codec.ts";
 import {
   MAX_SEGMENTS,
   PING_FRAME,
@@ -29,7 +28,6 @@ export interface WorkerEnv extends Env {
 
 interface SocketAttachment {
   role: Role;
-  audioSub?: boolean;
 }
 
 const AUTH_PROTOCOL_PREFIX = "auth.";
@@ -388,9 +386,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server, [role]);
-    const attachment: SocketAttachment =
-      role === "listener" ? { role, audioSub: false } : { role };
-    server.serializeAttachment(attachment);
+    server.serializeAttachment({ role } satisfies SocketAttachment);
 
     const listenerCount = this.countListeners();
     const snapshot: ServerMessage = {
@@ -422,33 +418,11 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const attachment = ws.deserializeAttachment() as SocketAttachment | null;
 
     if (typeof message !== "string") {
-      if (attachment?.role !== "host") {
-        this.sendError(
-          ws,
-          "read_only",
-          "Only the host may broadcast audio to this room.",
-        );
-        return;
-      }
-      if (!isValidAudioFrame(message)) {
-        this.sendError(
-          ws,
-          "invalid_audio",
-          "Malformed or oversized audio frame.",
-        );
-        return;
-      }
-      // Transient relay: never persist audio to SQLite; send only to subscribed listeners.
-      for (const listener of this.ctx.getWebSockets("listener")) {
-        const meta =
-          listener.deserializeAttachment() as SocketAttachment | null;
-        if (!meta?.audioSub) continue;
-        try {
-          listener.send(message);
-        } catch {
-          // Socket may already be closing during hibernation wake-up.
-        }
-      }
+      this.sendError(
+        ws,
+        "invalid_message",
+        "Binary messages are not supported.",
+      );
       return;
     }
     const msg = parseClientMessage(message);
@@ -458,15 +432,6 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
     if (msg.type === "ping") {
       ws.send(JSON.stringify({ type: "pong" } satisfies ServerMessage));
-      return;
-    }
-    if (msg.type === "audio_sub") {
-      if (attachment?.role === "listener") {
-        ws.serializeAttachment({
-          role: "listener",
-          audioSub: msg.enabled,
-        } satisfies SocketAttachment);
-      }
       return;
     }
 

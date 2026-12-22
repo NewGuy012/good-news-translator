@@ -4,7 +4,6 @@ import {
   cleanTranscriptText,
   parseGlossaryEntries,
 } from "../../shared/ai.ts";
-import { parseAudioFrame } from "../../shared/audio-codec.ts";
 import {
   DEFAULT_DIRECTION,
   DEFAULT_ROOM_ID,
@@ -26,7 +25,7 @@ import {
   normalizeRoomId,
   resolveDirection,
 } from "../../shared/protocol.ts";
-import { sttClient, translateClient, ttsClient } from "../lib/ai-client.ts";
+import { sttClient, translateClient } from "../lib/ai-client.ts";
 import {
   type AudioInputDevice,
   VadAudioCapture,
@@ -46,18 +45,13 @@ import {
   HostSpeechPipeline,
   type LocalEndpointProbe,
   type LocalLlmPreset,
-  SUPERTONIC_VOICES,
   loadHostAiSettings,
   saveHostAiSettings,
   shouldEnableInterim,
-  synthesizeBrowserAudioFrame,
-  synthesizeLocalAudio,
   testLocalEndpoint,
 } from "../lib/host-ai.ts";
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
-import { clipToAudioBlob } from "../lib/tts.ts";
-import type { SupertonicVoiceId } from "../workers/tts.worker.ts";
 import type { WorkerProgressMessage } from "../workers/worker-utils.ts";
 import { QrCode } from "./QrCode.tsx";
 import {
@@ -186,20 +180,6 @@ async function fetchRoomStatus(
   }
 }
 
-function playPreviewBlob(blob: Blob): Promise<void> {
-  const url = URL.createObjectURL(blob);
-  const audio = new Audio(url);
-  return new Promise((resolve) => {
-    const done = () => {
-      URL.revokeObjectURL(url);
-      resolve();
-    };
-    audio.onended = done;
-    audio.onerror = done;
-    void audio.play().catch(done);
-  });
-}
-
 export function HostView({
   initialRoomId,
   strings,
@@ -236,14 +216,13 @@ export function HostView({
     boolean | null
   >(null);
   const [localTestStatus, setLocalTestStatus] = useState<{
-    target: "stt" | "translate" | "tts";
+    target: "stt" | "translate";
     ok: boolean;
     message: string;
   } | null>(null);
   const [localProbe, setLocalProbe] = useState<{
     stt?: LocalEndpointProbe;
     translate?: LocalEndpointProbe;
-    tts?: LocalEndpointProbe;
   }>({});
   const [probingLocal, setProbingLocal] = useState(false);
 
@@ -261,7 +240,6 @@ export function HostView({
   const [activeBackendLabel, setActiveBackendLabel] = useState<string | null>(
     null,
   );
-  const [testingVoice, setTestingVoice] = useState(false);
 
   const [showQr, setShowQr] = useState(false);
   const [activeNav, setActiveNav] = useState<HostNavSection>("rooms");
@@ -339,9 +317,6 @@ export function HostView({
           setInterim(null);
           setError(stringsRef.current.offlineError);
         }
-      },
-      onPublishAudio: (frame) => {
-        roomClientRef.current?.sendBinary(frame);
       },
       onFallback: (event) => setFallbackNotice(event),
       onError: (message) => {
@@ -467,19 +442,15 @@ export function HostView({
 
   const probeLocalEndpoints = useCallback(async (): Promise<void> => {
     const gen = ++localProbeGenRef.current;
-    const { localSttUrl, localTranslateUrl, localTtsUrl } =
-      aiSettingsRef.current;
+    const { localSttUrl, localTranslateUrl } = aiSettingsRef.current;
     setProbingLocal(true);
     try {
-      const [stt, translate, tts] = await Promise.all([
+      const [stt, translate] = await Promise.all([
         testLocalEndpoint(localSttUrl, { allowHealthFallback: true }),
         testLocalEndpoint(localTranslateUrl),
-        localTtsUrl.trim()
-          ? testLocalEndpoint(localTtsUrl)
-          : Promise.resolve(undefined),
       ]);
       if (gen !== localProbeGenRef.current) return;
-      setLocalProbe({ stt, translate, ...(tts ? { tts } : {}) });
+      setLocalProbe({ stt, translate });
     } finally {
       if (gen === localProbeGenRef.current) {
         setProbingLocal(false);
@@ -506,7 +477,6 @@ export function HostView({
     aiSettings.mode,
     aiSettings.localSttUrl,
     aiSettings.localTranslateUrl,
-    aiSettings.localTtsUrl,
     probeLocalEndpoints,
   ]);
 
@@ -520,9 +490,6 @@ export function HostView({
     aiSettings.localLlmPreset,
     aiSettings.localTranslateUrl,
     aiSettings.localTranslateModel,
-    aiSettings.localTtsUrl,
-    aiSettings.localTtsModel,
-    aiSettings.localTtsVoice,
   ]);
 
   useEffect(() => {
@@ -760,20 +727,16 @@ export function HostView({
         event.label ??
         (event.task === "stt"
           ? "Whisper"
-          : event.task === "tts"
-            ? "Supertonic 3"
-            : event.task === "vad"
-              ? "Silero VAD"
-              : "Translator");
+          : event.task === "vad"
+            ? "Silero VAD"
+            : "Translator");
       reportModelPhase(label, event.progress, event.status);
     };
     const u1 = sttClient.onProgress(onProgress);
     const u2 = translateClient.onProgress(onProgress);
-    const u3 = ttsClient.onProgress(onProgress);
     return () => {
       u1();
       u2();
-      u3();
       if (preloadTimerRef.current !== null) {
         window.clearTimeout(preloadTimerRef.current);
         preloadTimerRef.current = null;
@@ -786,20 +749,13 @@ export function HostView({
     settings: HostAiSettings,
     key: string | null,
   ): boolean {
-    const preset = settings.browserPreset;
-    return (
-      key === `${preset}:${settings.voiceEnabled ? "tts" : "no-tts"}` ||
-      (!settings.voiceEnabled && key === `${preset}:tts`)
-    );
+    return key === settings.browserPreset;
   }
 
   const modelsReady = isPreloadedFor(aiSettings, preloadedKey);
 
   function disposeBrowserTranslator(): void {
-    if (
-      preloadedKeyRef.current &&
-      !preloadedKeyRef.current.startsWith("light:")
-    ) {
+    if (preloadedKeyRef.current && preloadedKeyRef.current !== "light") {
       preloadedKeyRef.current = null;
       setPreloadedKey(null);
     }
@@ -870,13 +826,8 @@ export function HostView({
       } else {
         await translateClient.load(preset.translatorEngine);
       }
-      const includeTts = aiSettingsRef.current.voiceEnabled;
-      if (includeTts) {
-        await ttsClient.load(aiSettingsRef.current.voiceId);
-      }
-      const key = `${presetKey}:${includeTts ? "tts" : "no-tts"}`;
-      preloadedKeyRef.current = key;
-      setPreloadedKey(key);
+      preloadedKeyRef.current = presetKey;
+      setPreloadedKey(presetKey);
       if (aiSettingsRef.current.browserPreset === presetKey) {
         setActiveBackendLabel(loadedLabel);
       }
@@ -891,54 +842,9 @@ export function HostView({
     }
   }
 
-  async function handleTestVoice(): Promise<void> {
-    if (testingVoice) return;
-    setError(null);
-    setTestingVoice(true);
-    try {
-      const { tgtLang } = resolveDirection(directionRef.current);
-      const sample =
-        tgtLang === "ko"
-          ? "안녕하세요. 하나님께서 주시는 은혜와 평강이 함께하시기를 축복합니다."
-          : "Grace and peace to you from God our Father and the Lord Jesus Christ.";
-      const settings = aiSettingsRef.current;
-      if (settings.mode === "local" && settings.localTtsUrl.trim()) {
-        const { codec, payload } = await synthesizeLocalAudio(sample, settings);
-        const blob = clipToAudioBlob({
-          header: { segmentId: "preview", lang: tgtLang, codec },
-          payload,
-        });
-        if (blob) await playPreviewBlob(blob);
-        return;
-      }
-      ensurePersistentStorage();
-      const frame = await synthesizeBrowserAudioFrame(
-        "preview",
-        sample,
-        tgtLang,
-        settings.voiceId,
-      );
-      if (!frame) return;
-      const clip = parseAudioFrame(frame);
-      if (!clip) return;
-      const blob = clipToAudioBlob(clip);
-      if (blob) await playPreviewBlob(blob);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setTestingVoice(false);
-    }
-  }
-
-  async function handleTestLocal(
-    target: "stt" | "translate" | "tts",
-  ): Promise<void> {
+  async function handleTestLocal(target: "stt" | "translate"): Promise<void> {
     const url =
-      target === "stt"
-        ? aiSettings.localSttUrl
-        : target === "translate"
-          ? aiSettings.localTranslateUrl
-          : aiSettings.localTtsUrl;
+      target === "stt" ? aiSettings.localSttUrl : aiSettings.localTranslateUrl;
     setLocalTestStatus({ target, ok: true, message: "…" });
     const result = await testLocalEndpoint(url, {
       allowHealthFallback: target === "stt",
@@ -1471,54 +1377,6 @@ export function HostView({
         </label>
         <p className="hint-text">{strings.rawAudioHint}</p>
       </section>
-
-      <section className="sheet-group">
-        <h3>{strings.broadcastVoiceSection}</h3>
-        <label className="switch-row" htmlFor="voice-enabled-toggle">
-          <span>{strings.broadcastVoiceEnable}</span>
-          <input
-            id="voice-enabled-toggle"
-            type="checkbox"
-            checked={aiSettings.voiceEnabled}
-            onChange={(event) =>
-              updateAiSettings({ voiceEnabled: event.target.checked })
-            }
-          />
-        </label>
-        {aiSettings.voiceEnabled ? (
-          <>
-            <div className="field-row">
-              <label htmlFor="voice-select">{strings.ttsVoice}</label>
-              <div className="input-with-btn">
-                <select
-                  id="voice-select"
-                  value={aiSettings.voiceId}
-                  onChange={(event) =>
-                    updateAiSettings({
-                      voiceId: event.target.value as SupertonicVoiceId,
-                    })
-                  }
-                >
-                  {SUPERTONIC_VOICES.map((voice) => (
-                    <option key={voice.id} value={voice.id}>
-                      {voice.label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn-chip"
-                  disabled={testingVoice}
-                  onClick={() => void handleTestVoice()}
-                >
-                  {testingVoice ? strings.testingVoice : strings.testVoice}
-                </button>
-              </div>
-            </div>
-            <p className="hint-text">{strings.broadcastVoiceHint}</p>
-          </>
-        ) : null}
-      </section>
     </>
   );
 
@@ -1666,23 +1524,6 @@ export function HostView({
                 {formatLocalStatus(localProbe.translate)}
               </span>
             </div>
-            <div className="local-status-row">
-              <span className="local-status-label">
-                <span
-                  className={
-                    !aiSettings.localTtsUrl.trim() || localProbe.tts?.ok
-                      ? "status-dot status-dot-live"
-                      : "status-dot status-dot-idle"
-                  }
-                />
-                TTS
-              </span>
-              <span className="local-status-value">
-                {aiSettings.localTtsUrl.trim()
-                  ? formatLocalStatus(localProbe.tts)
-                  : strings.localTtsBrowserDefault}
-              </span>
-            </div>
           </div>
           <div className="field-row">
             <label htmlFor="local-llm-preset">
@@ -1798,71 +1639,9 @@ export function HostView({
                   autoCorrect="off"
                 />
               </div>
-              <div className="field-row">
-                <label htmlFor="local-tts-url">{strings.localTtsUrl}</label>
-                <div className="input-with-btn">
-                  <input
-                    id="local-tts-url"
-                    type="text"
-                    value={aiSettings.localTtsUrl}
-                    placeholder={strings.localTtsUrlPlaceholder}
-                    onChange={(event) =>
-                      updateAiSettings({ localTtsUrl: event.target.value })
-                    }
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                  />
-                  <button
-                    type="button"
-                    className="btn-chip"
-                    disabled={!aiSettings.localTtsUrl.trim()}
-                    onClick={() => void handleTestLocal("tts")}
-                  >
-                    {strings.testConnection}
-                  </button>
-                </div>
-              </div>
-              {aiSettings.localTtsUrl.trim() ? (
-                <>
-                  <div className="field-row">
-                    <label htmlFor="local-tts-model">
-                      {strings.localTtsModel}
-                    </label>
-                    <input
-                      id="local-tts-model"
-                      type="text"
-                      value={aiSettings.localTtsModel}
-                      onChange={(event) =>
-                        updateAiSettings({ localTtsModel: event.target.value })
-                      }
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                    />
-                  </div>
-                  <div className="field-row">
-                    <label htmlFor="local-tts-voice">
-                      {strings.localTtsVoice}
-                    </label>
-                    <input
-                      id="local-tts-voice"
-                      type="text"
-                      value={aiSettings.localTtsVoice}
-                      onChange={(event) =>
-                        updateAiSettings({ localTtsVoice: event.target.value })
-                      }
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                    />
-                  </div>
-                </>
-              ) : null}
               {localTestStatus ? (
                 <p className={localTestStatus.ok ? "hint-text" : "error-text"}>
-                  {localTestStatus.target === "stt"
-                    ? "STT: "
-                    : localTestStatus.target === "tts"
-                      ? "TTS: "
-                      : "LLM: "}
+                  {localTestStatus.target === "stt" ? "STT: " : "LLM: "}
                   {localTestStatus.message}
                 </p>
               ) : null}

@@ -3,7 +3,7 @@ import {
   type ConnectionState,
   RoomClient,
 } from "../src/client/lib/room-client.ts";
-import { TtsPlayer } from "../src/client/lib/tts.ts";
+import { TtsPlayer, splitSpeechChunks } from "../src/client/lib/tts.ts";
 import { PING_FRAME } from "../src/shared/protocol.ts";
 
 class FakeEventTarget {
@@ -27,23 +27,14 @@ class FakeEventTarget {
   }
 }
 
-interface FakeAudioInstance {
-  src: string;
-  preload: string;
-  defaultPlaybackRate: number;
-  playbackRate: number;
-  preservesPitch: boolean;
-  webkitPreservesPitch: boolean;
-  ended: boolean;
-  paused: boolean;
-  onended: (() => void) | null;
-  onerror: (() => void) | null;
-  onabort: (() => void) | null;
-  onpause: (() => void) | null;
-  playCount: number;
-  pause(): void;
-  removeAttribute(name: string): void;
-  play(): Promise<void>;
+interface FakeUtterance {
+  text: string;
+  lang: string;
+  rate: number;
+  volume: number;
+  voice: unknown;
+  onend: (() => void) | null;
+  onerror: ((event?: { error?: string }) => void) | null;
 }
 
 const savedGlobals = {
@@ -51,13 +42,9 @@ const savedGlobals = {
   document: globalThis.document,
   navigator: globalThis.navigator,
   location: globalThis.location,
-  Audio: globalThis.Audio,
-  MediaMetadata: globalThis.MediaMetadata,
   WebSocket: globalThis.WebSocket,
   fetch: globalThis.fetch,
   SpeechSynthesisUtterance: globalThis.SpeechSynthesisUtterance,
-  createObjectURLDesc: Object.getOwnPropertyDescriptor(URL, "createObjectURL"),
-  revokeObjectURLDesc: Object.getOwnPropertyDescriptor(URL, "revokeObjectURL"),
   clearTimeout: globalThis.clearTimeout,
   clearInterval: globalThis.clearInterval,
 };
@@ -68,8 +55,6 @@ function restoreGlobals(): void {
     "document",
     "navigator",
     "location",
-    "Audio",
-    "MediaMetadata",
     "WebSocket",
     "fetch",
     "clearTimeout",
@@ -83,317 +68,250 @@ function restoreGlobals(): void {
       value: savedGlobals[key],
     });
   }
-  if (savedGlobals.createObjectURLDesc) {
-    Object.defineProperty(
-      URL,
-      "createObjectURL",
-      savedGlobals.createObjectURLDesc,
-    );
-  }
-  if (savedGlobals.revokeObjectURLDesc) {
-    Object.defineProperty(
-      URL,
-      "revokeObjectURL",
-      savedGlobals.revokeObjectURLDesc,
-    );
-  }
 }
 
 afterEach(restoreGlobals);
 
-function makeClip(segmentId: string) {
-  return {
-    header: {
-      segmentId,
-      lang: "en" as const,
-      codec: "mp3" as const,
-    },
-    payload: new Uint8Array([1, 2, 3, 4]),
-  };
-}
-
-function setupAudioEnv(
-  playImpl: (el: FakeAudioInstance) => Promise<void> = () => Promise.resolve(),
-) {
-  const audios: FakeAudioInstance[] = [];
-  const handlers = new Map<string, (() => void) | null>();
-  const mediaSession = {
-    metadata: null as unknown,
-    playbackState: "none",
-    setActionHandler: (action: string, handler: (() => void) | null) => {
-      handlers.set(action, handler);
-    },
-  };
+function setupSpeechEnv() {
+  const spoken: FakeUtterance[] = [];
+  const events: string[] = [];
+  const timers = new Map<
+    number,
+    { fn: () => void; interval: boolean; ms: number }
+  >();
   let nextTimer = 1;
-  const fakeWindow = {
-    setTimeout: (fn: () => void, ms: number) => {
-      void fn;
-      void ms;
-      return nextTimer++;
+
+  const speechSynthesis = {
+    paused: false,
+    getVoices: () => [],
+    resume: () => {
+      events.push("resume");
+      speechSynthesis.paused = false;
     },
-    clearTimeout: () => {},
+    cancel: () => {
+      events.push("cancel");
+    },
+    speak: (u: FakeUtterance) => {
+      events.push(`speak:${u.text}`);
+      spoken.push(u);
+    },
   };
 
+  const fakeWindow = {
+    speechSynthesis,
+    setTimeout: (fn: () => void, ms: number) => {
+      const id = nextTimer++;
+      timers.set(id, { fn, interval: false, ms });
+      return id;
+    },
+    clearTimeout: (id: number) => {
+      timers.delete(id);
+    },
+    setInterval: (fn: () => void, ms: number) => {
+      const id = nextTimer++;
+      timers.set(id, { fn, interval: true, ms });
+      return id;
+    },
+    clearInterval: (id: number) => {
+      timers.delete(id);
+    },
+  };
+
+  Object.defineProperty(globalThis, "clearTimeout", {
+    configurable: true,
+    writable: true,
+    value: fakeWindow.clearTimeout,
+  });
+  Object.defineProperty(globalThis, "clearInterval", {
+    configurable: true,
+    writable: true,
+    value: fakeWindow.clearInterval,
+  });
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     writable: true,
     value: fakeWindow,
   });
-  Object.defineProperty(globalThis, "navigator", {
+  Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
     configurable: true,
     writable: true,
-    value: { mediaSession },
-  });
-  Object.defineProperty(globalThis, "MediaMetadata", {
-    configurable: true,
-    writable: true,
-    value: class {
-      title: string;
-      artist: string;
-      constructor(init: { title: string; artist: string }) {
-        this.title = init.title;
-        this.artist = init.artist;
+    value: class implements FakeUtterance {
+      text: string;
+      lang = "";
+      rate = 1;
+      volume = 1;
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: ((event?: { error?: string }) => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
       }
     },
   });
-  Object.defineProperty(globalThis, "Audio", {
-    configurable: true,
-    writable: true,
-    value: class implements FakeAudioInstance {
-      src = "";
-      preload = "";
-      defaultPlaybackRate = 1;
-      playbackRate = 1;
-      preservesPitch = false;
-      webkitPreservesPitch = false;
-      ended = false;
-      paused = false;
-      onended: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      onabort: (() => void) | null = null;
-      onpause: (() => void) | null = null;
-      playCount = 0;
-      constructor() {
-        audios.push(this);
-      }
-      pause(): void {
-        this.paused = true;
-      }
-      removeAttribute(name: string): void {
-        if (name === "src") this.src = "";
-      }
-      play(): Promise<void> {
-        this.playCount += 1;
-        return playImpl(this);
-      }
-    },
-  });
-  URL.createObjectURL = () => `blob:test-${audios.length}`;
-  URL.revokeObjectURL = () => {};
 
-  return { audios, mediaSession, handlers };
+  const fireNextTimeout = () => {
+    for (const [id, entry] of timers) {
+      if (entry.interval) continue;
+      timers.delete(id);
+      entry.fn();
+      return entry.ms;
+    }
+    return null;
+  };
+  const fireIntervals = () => {
+    for (const entry of Array.from(timers.values())) {
+      if (entry.interval) entry.fn();
+    }
+  };
+  const flushMicrotasks = async (turns = 6) => {
+    for (let i = 0; i < turns; i++) await Promise.resolve();
+  };
+
+  return {
+    spoken,
+    events,
+    speechSynthesis,
+    fireNextTimeout,
+    fireIntervals,
+    flushMicrotasks,
+  };
 }
 
-describe("TtsPlayer mobile hardening", () => {
-  test("sets defaultPlaybackRate and playbackRate with catch-up boost, tracks skipped backlog, and resets on stop", async () => {
-    const { audios, mediaSession, handlers } = setupAudioEnv();
+describe("TtsPlayer device voice hardening", () => {
+  test("splits long lines into short sentence/clause chunks without breaking short lines", () => {
+    expect(splitSpeechChunks("Grace and peace to you.")).toEqual([
+      "Grace and peace to you.",
+    ]);
+    const longSentence =
+      "We were most joyfully delighted when we saw the star, and when we entered the house we saw the child with his mother Mary, and we bowed down and worshiped him together.";
+    const chunks = splitSpeechChunks(longSentence, 120);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(120);
+    }
+    expect(chunks.join(" ")).toBe(longSentence);
+  });
+
+  test("unlocks speech, boosts catch-up speed, tracks backlog overflow past 6, and resets on stop", async () => {
+    const env = setupSpeechEnv();
     const skipped: number[] = [];
-    const actions: string[] = [];
     const player = new TtsPlayer({
       onSkipChange: (count) => skipped.push(count),
-      onMediaAction: (action) => actions.push(action),
     });
 
-    player.configure({
-      enabled: true,
-      mode: "broadcast",
-      speed: 1.2,
-      nativeVoiceUri: null,
-    });
-    const el = audios[0];
-    expect(el.defaultPlaybackRate).toBe(1.2);
-    expect(el.playbackRate).toBe(1.2);
-    expect(el.preservesPitch).toBe(true);
-    expect(el.webkitPreservesPitch).toBe(true);
+    player.configure({ enabled: true, speed: 1.2, nativeVoiceUri: null });
+    // Priming utterance unlocks iOS Safari inside gesture.
+    expect(env.spoken).toHaveLength(1);
+    expect(env.spoken[0].volume).toBe(0);
+    env.spoken[0].onend?.();
 
-    // Enqueue 5 clips: first starts playing immediately, 4 remain -> 1 dropped (MAX_BACKLOG=3).
-    for (let i = 1; i <= 5; i++) player.enqueueBroadcast(makeClip(`s-${i}`));
+    // Enqueue 8 lines: line 1 starts immediately at base rate, 7 remain -> line 2 dropped (MAX_BACKLOG=6).
+    for (let i = 1; i <= 8; i++) player.enqueueText(`Line ${i}`, "en");
     expect(skipped).toEqual([1]);
-    expect(mediaSession.playbackState).toBe("playing");
+    expect(env.spoken[1].text).toBe("Line 1");
+    expect(env.spoken[1].rate).toBe(1.2);
 
-    // Advance to clip 2 while 2 clips remain queued (>= CATCH_UP_THRESHOLD) -> +0.15x boost.
-    el.ended = true;
-    el.onended?.();
-    await Promise.resolve();
-    expect(el.defaultPlaybackRate).toBeCloseTo(1.35, 5);
-    expect(el.playbackRate).toBeCloseTo(1.35, 5);
-
-    handlers.get("pause")?.();
-    expect(actions).toEqual(["pause"]);
+    // Finish line 1 and verify line 3 plays at boosted catch-up rate (5 queued >= CATCH_UP_THRESHOLD).
+    env.spoken[1].onend?.();
+    await env.flushMicrotasks();
+    expect(env.spoken[2].text).toBe("Line 3");
+    expect(env.spoken[2].rate).toBeCloseTo(1.35, 5);
 
     player.stop();
     expect(skipped.at(-1)).toBe(0);
-    expect(mediaSession.playbackState).toBe("none");
-    expect(handlers.get("play")).toBeNull();
   });
 
-  test("un-wedges playback and reports blocked on unexpected pause and NotAllowedError", async () => {
-    let failNotAllowed = false;
-    const { audios, mediaSession } = setupAudioEnv((el) => {
-      if (failNotAllowed && !el.src.startsWith("data:")) {
-        return Promise.reject(
-          Object.assign(new Error("blocked"), { name: "NotAllowedError" }),
-        );
-      }
-      return Promise.resolve();
-    });
+  test("waits for cancel settle before speaking again, resumes paused synthesis, and surfaces not-allowed", async () => {
+    const env = setupSpeechEnv();
     let blockedCount = 0;
     const player = new TtsPlayer({
       onPlaybackBlocked: () => {
         blockedCount += 1;
       },
     });
-    player.configure({
-      enabled: true,
-      mode: "broadcast",
-      speed: 1,
-      nativeVoiceUri: null,
-    });
-    const el = audios[0];
-    player.enqueueBroadcast(makeClip("s-1"));
-    player.enqueueBroadcast(makeClip("s-2"));
-    const playsBeforePause = el.playCount;
+    player.configure({ enabled: true, speed: 1, nativeVoiceUri: null });
+    env.spoken[0].onend?.();
 
-    // Simulate OS interruption (AirPods disconnect / incoming call).
-    el.ended = false;
-    el.onpause?.();
-    await Promise.resolve();
+    // Line 1 stalls mid-utterance: resume poll unpauses it.
+    player.enqueueText("First line", "en");
+    env.speechSynthesis.paused = true;
+    env.fireIntervals();
+    expect(env.events).toContain("resume");
+
+    // Watchdog cancels stuck line 1 and queues line 2 only after settle delay.
+    player.enqueueText("Second line", "en");
+    const countBeforeWatchdog = env.spoken.length;
+    env.fireNextTimeout();
+    await env.flushMicrotasks();
+    expect(env.events.at(-1)).toBe("cancel");
+    expect(env.spoken).toHaveLength(countBeforeWatchdog);
+
+    // Firing the settle timer now speaks line 2 cleanly.
+    const settleMs = env.fireNextTimeout();
+    expect(settleMs).toBeGreaterThan(0);
+    await env.flushMicrotasks();
+    expect(env.spoken.at(-1)?.text).toBe("Second line");
+
+    // not-allowed error reports blocked and stops queue.
+    env.spoken.at(-1)?.onerror?.({ error: "not-allowed" });
+    await env.flushMicrotasks();
     expect(blockedCount).toBe(1);
-    expect(mediaSession.playbackState).toBe("paused");
-    expect(el.playCount).toBe(playsBeforePause);
-
-    // Resume and hit NotAllowedError from autoplay policy.
-    failNotAllowed = true;
-    player.configure({
-      enabled: true,
-      mode: "broadcast",
-      speed: 1,
-      nativeVoiceUri: null,
-    });
-    player.enqueueBroadcast(makeClip("s-3"));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(blockedCount).toBe(2);
-    expect(mediaSession.playbackState).toBe("paused");
   });
 
-  test("speakNow replays with speechSynthesis even when disabled, supersedes prior replay, and pauses live audio without firing blocked", async () => {
-    const { audios } = setupAudioEnv();
-    const spoken: Array<{
-      text: string;
-      lang: string;
-      rate: number;
-      onend: (() => void) | null;
-      onerror: (() => void) | null;
-    }> = [];
-    const speechSynthesis = {
-      paused: false,
-      getVoices: () => [],
-      resume: () => {},
-      cancel: () => {},
-      speak: (u: {
-        text: string;
-        lang: string;
-        rate: number;
-        onend: (() => void) | null;
-        onerror: (() => void) | null;
-      }) => {
-        spoken.push(u);
-      },
-    };
-    Object.defineProperty(globalThis, "window", {
-      configurable: true,
-      writable: true,
-      value: { ...globalThis.window, speechSynthesis },
-    });
-    Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
-      configurable: true,
-      writable: true,
-      value: class {
-        text: string;
-        lang = "";
-        rate = 1;
-        voice: unknown = null;
-        onend: (() => void) | null = null;
-        onerror: (() => void) | null = null;
-        constructor(text: string) {
-          this.text = text;
-        }
-      },
-    });
-
-    let blockedCount = 0;
-    const player = new TtsPlayer({
-      onPlaybackBlocked: () => {
-        blockedCount += 1;
-      },
-    });
-    player.configure({
-      enabled: false,
-      mode: "broadcast",
-      speed: 1.25,
-      nativeVoiceUri: null,
-    });
+  test("speakNow replays even when disabled, supersedes prior replay, and preserves queued live lines", async () => {
+    const env = setupSpeechEnv();
+    const player = new TtsPlayer();
+    player.configure({ enabled: false, speed: 1.25, nativeVoiceUri: null });
 
     const done: string[] = [];
     player.speakNow("First line", "en", () => done.push("first"));
-    expect(spoken).toHaveLength(1);
-    expect(spoken[0].lang).toBe("en-US");
-    expect(spoken[0].rate).toBe(1.25);
+    expect(env.spoken).toHaveLength(1);
+    expect(env.spoken[0].lang).toBe("en-US");
+    expect(env.spoken[0].rate).toBe(1.25);
 
-    // Supersede first replay with second replay.
+    // Supersede first replay with Korean replay; settle timer gates immediate speak().
     player.speakNow("안녕하세요", "ko", () => done.push("second"));
-    await Promise.resolve();
-    expect(spoken).toHaveLength(2);
-    expect(spoken[1].lang).toBe("ko-KR");
+    await env.flushMicrotasks();
     expect(done).toEqual(["first"]);
-
-    spoken[1].onend?.();
-    await Promise.resolve();
+    env.fireNextTimeout();
+    await env.flushMicrotasks();
+    expect(env.spoken[1].text).toBe("안녕하세요");
+    expect(env.spoken[1].lang).toBe("ko-KR");
+    env.spoken[1].onend?.();
+    await env.flushMicrotasks();
     expect(done).toEqual(["first", "second"]);
 
-    // Replay during live broadcast pauses audio element without firing blocked, then resumes queued clip.
-    player.configure({
-      enabled: true,
-      mode: "broadcast",
-      speed: 1,
-      nativeVoiceUri: null,
-    });
-    player.enqueueBroadcast(makeClip("live-1"));
-    const el = audios[0];
-    const playsBeforeReplay = el.playCount;
+    // Replay during live playback interrupts active line and resumes queued live lines afterward.
+    player.configure({ enabled: true, speed: 1, nativeVoiceUri: null });
+    env.spoken.at(-1)?.onend?.();
+    player.enqueueText("Live 1", "en");
+    player.enqueueText("Live 2", "en");
+    env.fireNextTimeout();
+    await env.flushMicrotasks();
+    const live1 = env.spoken.at(-1)!;
+    expect(live1.text).toBe("Live 1");
 
     player.speakNow("Replay line", "en", () => done.push("replay"));
-    expect(el.paused).toBe(true);
-    expect(blockedCount).toBe(0);
+    env.fireNextTimeout();
+    await env.flushMicrotasks();
+    const replay = env.spoken.at(-1)!;
+    expect(replay.text).toBe("Replay line");
 
-    player.enqueueBroadcast(makeClip("live-2"));
-    expect(el.playCount).toBe(playsBeforeReplay);
-
-    spoken[2].onend?.();
-    await Promise.resolve();
+    replay.onend?.();
+    await env.flushMicrotasks();
+    env.fireNextTimeout();
+    await env.flushMicrotasks();
     expect(done).toEqual(["first", "second", "replay"]);
-    expect(el.playCount).toBe(playsBeforeReplay + 1);
+    expect(env.spoken.at(-1)?.text).toBe("Live 2");
   });
 });
 
 interface FakeWs extends FakeEventTarget {
   readyState: number;
-  sent: Array<string | ArrayBuffer>;
+  sent: string[];
   closeCalls: Array<{ code?: number; reason?: string }>;
-  binaryType: string;
   throwOnSend: boolean;
-  send(data: string | ArrayBuffer): void;
+  send(data: string): void;
   close(code?: number, reason?: string): void;
 }
 
@@ -460,15 +378,14 @@ function setupWsEnv() {
     static readonly CLOSING = 2;
     static readonly CLOSED = 3;
     readyState = 0;
-    sent: Array<string | ArrayBuffer> = [];
+    sent: string[] = [];
     closeCalls: Array<{ code?: number; reason?: string }> = [];
-    binaryType = "blob";
     throwOnSend = false;
     constructor() {
       super();
       sockets.push(this);
     }
-    send(data: string | ArrayBuffer): void {
+    send(data: string): void {
       if (this.throwOnSend) throw new Error("socket send failed");
       this.sent.push(data);
     }
@@ -609,7 +526,7 @@ describe("RoomClient mobile reconnect and liveness", () => {
     env.emitOnline();
     expect(env.sockets).toHaveLength(2);
 
-    // send() and sendBinary() return false without throwing when ws.send throws.
+    // send() returns false without throwing when ws.send throws.
     const listener = new RoomClient({
       roomId: "sunday",
       role: "listener",
@@ -619,8 +536,7 @@ describe("RoomClient mobile reconnect and liveness", () => {
     const ws = env.sockets[2];
     ws.open();
     ws.throwOnSend = true;
-    expect(listener.send({ type: "audio_sub", enabled: true })).toBe(false);
-    expect(listener.sendBinary(new ArrayBuffer(4))).toBe(false);
+    expect(listener.send({ type: "start" })).toBe(false);
     listener.close();
     hostClient.close();
   });

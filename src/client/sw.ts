@@ -3,7 +3,7 @@
 const CACHE_PREFIX = "gnt-shell-";
 const CACHE_NAME = __SW_CACHE_NAME__;
 const HASHED_ASSET_PATTERN =
-  /^\/(?:app(?:-chunk)?|stt\.worker|translate\.worker|tts\.worker|vad\.worker|pcm-worklet|chunk)-[a-z0-9]+\.(?:js|css)$/;
+  /^\/(?:app(?:-chunk)?|stt\.worker|translate\.worker|vad\.worker|pcm-worklet|chunk)-[a-z0-9]+\.(?:js|css)$/;
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
 
 const sw = self as unknown as ServiceWorkerGlobalScope;

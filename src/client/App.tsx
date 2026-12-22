@@ -687,19 +687,6 @@ export function App() {
                         <td>Silero</td>
                         <td>MIT</td>
                       </tr>
-                      <tr>
-                        <td>
-                          <a
-                            href="https://huggingface.co/Supertone/supertonic-3"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            Supertonic 3
-                          </a>
-                        </td>
-                        <td>Supertone</td>
-                        <td>OpenRAIL-M</td>
-                      </tr>
                     </tbody>
                   </table>
                 </div>
