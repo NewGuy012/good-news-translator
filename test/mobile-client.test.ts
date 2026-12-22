@@ -54,6 +54,7 @@ const savedGlobals = {
   Audio: globalThis.Audio,
   MediaMetadata: globalThis.MediaMetadata,
   WebSocket: globalThis.WebSocket,
+  fetch: globalThis.fetch,
   SpeechSynthesisUtterance: globalThis.SpeechSynthesisUtterance,
   createObjectURLDesc: Object.getOwnPropertyDescriptor(URL, "createObjectURL"),
   revokeObjectURLDesc: Object.getOwnPropertyDescriptor(URL, "revokeObjectURL"),
@@ -70,6 +71,7 @@ function restoreGlobals(): void {
     "Audio",
     "MediaMetadata",
     "WebSocket",
+    "fetch",
     "clearTimeout",
     "clearInterval",
     "SpeechSynthesisUtterance",
@@ -387,10 +389,11 @@ describe("TtsPlayer mobile hardening", () => {
 
 interface FakeWs extends FakeEventTarget {
   readyState: number;
-  sent: string[];
+  sent: Array<string | ArrayBuffer>;
   closeCalls: Array<{ code?: number; reason?: string }>;
   binaryType: string;
-  send(data: string): void;
+  throwOnSend: boolean;
+  send(data: string | ArrayBuffer): void;
   close(code?: number, reason?: string): void;
 }
 
@@ -457,14 +460,16 @@ function setupWsEnv() {
     static readonly CLOSING = 2;
     static readonly CLOSED = 3;
     readyState = 0;
-    sent: string[] = [];
+    sent: Array<string | ArrayBuffer> = [];
     closeCalls: Array<{ code?: number; reason?: string }> = [];
     binaryType = "blob";
+    throwOnSend = false;
     constructor() {
       super();
       sockets.push(this);
     }
-    send(data: string): void {
+    send(data: string | ArrayBuffer): void {
+      if (this.throwOnSend) throw new Error("socket send failed");
       this.sent.push(data);
     }
     close(code?: number, reason?: string): void {
@@ -553,5 +558,70 @@ describe("RoomClient mobile reconnect and liveness", () => {
     expect(env.sockets).toHaveLength(3);
 
     client.close();
+  });
+
+  test("guards host auth probe against concurrent wake races and handles send errors safely", async () => {
+    const env = setupWsEnv();
+    let resolveHealth!: (res: Response) => void;
+    let healthCalls = 0;
+    globalThis.fetch = (() => {
+      healthCalls += 1;
+      return new Promise<Response>((resolve) => {
+        resolveHealth = resolve;
+      });
+    }) as unknown as typeof fetch;
+
+    const states: ConnectionState[] = [];
+    let authFailures = 0;
+    const hostClient = new RoomClient({
+      roomId: "sunday",
+      role: "host",
+      hostTokenHash: "token-hash",
+      onMessage: () => {},
+      onStateChange: (state) => states.push(state),
+      onAuthFailure: () => {
+        authFailures += 1;
+      },
+    });
+
+    // First failed handshake schedules retry; second triggers /api/health probe.
+    env.sockets[0].readyState = 3;
+    env.sockets[0].emit("close", { code: 1006, reason: "" });
+    expect(env.fireNext(false)).toBe(true);
+    expect(env.sockets).toHaveLength(2);
+
+    env.sockets[1].readyState = 3;
+    env.sockets[1].emit("close", { code: 1006, reason: "" });
+    expect(healthCalls).toBe(1);
+
+    // Concurrent wake events during active probe must not open a parallel socket.
+    env.setVisibility("visible");
+    env.emitOnline();
+    expect(env.sockets).toHaveLength(2);
+
+    resolveHealth(new Response("ok", { status: 200 }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(authFailures).toBe(1);
+    expect(states.at(-1)).toBe("closed");
+
+    // Listeners were detached on auth failure; subsequent wake does nothing.
+    env.emitOnline();
+    expect(env.sockets).toHaveLength(2);
+
+    // send() and sendBinary() return false without throwing when ws.send throws.
+    const listener = new RoomClient({
+      roomId: "sunday",
+      role: "listener",
+      onMessage: () => {},
+      onStateChange: () => {},
+    });
+    const ws = env.sockets[2];
+    ws.open();
+    ws.throwOnSend = true;
+    expect(listener.send({ type: "audio_sub", enabled: true })).toBe(false);
+    expect(listener.sendBinary(new ArrayBuffer(4))).toBe(false);
+    listener.close();
+    hostClient.close();
   });
 });

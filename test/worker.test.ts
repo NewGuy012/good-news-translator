@@ -677,6 +677,11 @@ describe("TranslationRoom Durable Object", () => {
       )
     ).json();
     expect(expiredStatus).toMatchObject({ hosted: false, isHost: false });
+    const afterExpiryMeta = db
+      .query("SELECT COUNT(*) as count FROM meta")
+      .get() as { count: number };
+    expect(afterExpiryMeta.count).toBe(0);
+    expect(getAlarm()).toBeNull();
   });
   test("relays valid host binary GNTA audio only to subscribed listeners without persisting to SQLite", async () => {
     activeHarness = createRoomHarness();

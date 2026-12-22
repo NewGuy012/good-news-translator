@@ -20,7 +20,7 @@ flowchart LR
   end
 
   subgraph Local["Optional Local Server (localhost)"]
-    LocalAI["llama-server (:8080/v1) · whisper-server (:8081/v1) · TTS (:8082/v1)"]
+    LocalAI["llama-server (:8080/v1 · Qwen3-4B / TranslateGemma 3 4B) · whisper-server (:8081/v1) · TTS (:8082/v1)"]
   end
 
   subgraph Edge["Cloudflare Edge (Free Tier)"]
@@ -63,17 +63,18 @@ Each room ID (for example `sunday`) maps to one `TranslationRoom` SQLite Durable
 
 Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blocks the others:
 
-| Stage            | Light (Chrome)                          | Moderate — Default (Liquid AI)          | Heavy (HY-MT1.5)                        | Intensive (Qwen3-4B)                       | Local Server (Optional)                     |
-| ---------------- | --------------------------------------- | --------------------------------------- | --------------------------------------- | ------------------------------------------ | ------------------------------------------- |
-| **STT**          | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Large-v3 (`fp16`/`q4f16`, ~1.9 GB) | `POST :8081/v1/audio/transcriptions`        |
-| **Translation**  | Chrome Translator API (0 MB, desktop)   | LFM2.5-1.2B-Instruct (`q4f16`, ~760 MB) | HY-MT1.5-1.8B (`q4f16`, ~1.23 GB)       | Qwen3-4B-Instruct-2507 (`q4f16`, ~2.89 GB) | `POST :8080/v1/chat/completions`            |
-| **Neural TTS**   | Supertonic 3 (~398 MB)                  | Supertonic 3 (~398 MB)                  | Supertonic 3 (~398 MB)                  | Supertonic 3 (~398 MB)                     | Optional `POST :8082/v1/audio/speech` (MP3) |
-| **Interim text** | Enabled (preemptible)                   | Enabled (preemptible)                   | Enabled (preemptible)                   | Disabled                                   | Enabled (single in-flight, non-latching)    |
+| Stage            | Light (Chrome)                          | Moderate — Default (Liquid AI)          | Heavy (HY-MT1.5)                        | Intensive (Qwen3-4B)                       | Local Server (Optional)                                            |
+| ---------------- | --------------------------------------- | --------------------------------------- | --------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------ |
+| **STT**          | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Turbo (`fp16`/`q4f16`, ~1.5 GB) | Whisper Large-v3 (`fp16`/`q4f16`, ~1.9 GB) | `POST :8081/v1/audio/transcriptions`                               |
+| **Translation**  | Chrome Translator API (0 MB, desktop)   | LFM2.5-1.2B-Instruct (`q4f16`, ~760 MB) | HY-MT1.5-1.8B (`q4f16`, ~1.23 GB)       | Qwen3-4B-Instruct-2507 (`q4f16`, ~2.89 GB) | `POST :8080/v1/chat/completions` (Qwen3-4B or TranslateGemma 3 4B) |
+| **Neural TTS**   | Supertonic 3 (~398 MB)                  | Supertonic 3 (~398 MB)                  | Supertonic 3 (~398 MB)                  | Supertonic 3 (~398 MB)                     | Optional `POST :8082/v1/audio/speech` (MP3)                        |
+| **Interim text** | Enabled (preemptible)                   | Enabled (preemptible)                   | Enabled (preemptible)                   | Disabled                                   | Enabled (single in-flight, non-latching)                           |
 
 - **Captions before audio:** Translation publishes text JSON immediately with a generated `segmentId`, then enqueues synthesis on `ttsQueue` (cap 2, drops oldest if behind).
 - **Audio format (`GNTA`):** Browser Supertonic 3 (default **M3** male) outputs 44.1 kHz mono PCM, downsampled 2:1 to 22.05 kHz and encoded as 4-bit IMA-ADPCM (~11 KB/s, ~55 KB per 5 s sentence). Phones decode in <1 ms to a WAV `Blob` with `preservesPitch = true` and `+0.15×` catch-up when queued. Local Server TTS wraps MP3/MP4 in the same `GNTA` envelope.
 - **Sermon context:** All **66 Bible books** (KO ↔ EN) and **65 pastoral/theological terms** are built in. The `system` prompt stays static across turns (topic + topic-matched books + glossary) for KV-cache reuse; referenced Scripture and up to **8 recent bilingual segments** ride in the `user` message. Whole-word matching avoids false positives (e.g., `"facts"` vs `"Acts"`).
 - **Auto-fallback:** If any Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU / Supertonic 3 with a banner and **Retry** button.
+- **Local Server helper:** `bun run local-ai` starts `whisper-server` + `llama-server` (default `Qwen3-4B-Instruct`; pass `LLM_PRESET=translategemma-4b` and select **TranslateGemma 3 4B** in Settings → AI to test TranslateGemma with its sermon prompt and 4-segment context window).
 
 ## 4. Routes & Limits
 
@@ -100,7 +101,7 @@ Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blo
 | `src/client/workers/` | `stt.worker.ts`, `translate.worker.ts`, `tts.worker.ts` (Supertonic 3), `vad.worker.ts`, `pcm-worklet.ts`  |
 | `src/worker/`         | Worker router (`index.ts`) and `TranslationRoom` SQLite DO (`room.ts`)                                     |
 | `src/shared/`         | Protocol (`protocol.ts`), `audio-codec.ts` (WAV/IMA-ADPCM/`GNTA`), `VadChunker`/glossary/prompts (`ai.ts`) |
-| `scripts/`            | Pure Bun build (`build.ts`) and local watch server (`dev.ts`)                                              |
+| `scripts/`            | Pure Bun build (`build.ts`), local watch server (`dev.ts`), and local AI runner (`local-ai.ts`)            |
 | `test/`               | Protocol, codec, glossary, pipeline, room state, and Worker/DO tests (`bun test`)                          |
 | `public/`             | Icons, PWA `manifest.webmanifest`, and `_headers`                                                          |
 
@@ -117,10 +118,11 @@ Dedicated Web Workers run STT, translation, and TTS concurrently so no stage blo
 | [`LFM2.5-1.2B-Instruct-ONNX`](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-ONNX)                                                                                          | Liquid AI                      | **LFM Open License v1.0**             |
 | [`HY-MT1.5-1.8B-ONNX`](https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX)                                                                                                  | Tencent / `onnx-community`     | **Tencent Hunyuan Community License** |
 | [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX)                                                                                | Alibaba / `onnx-community`     | Apache-2.0                            |
+| [`TranslateGemma 3 4B (GGUF)`](https://huggingface.co/mradermacher/translategemma-4b-it-GGUF) _(Optional Local Server)_                                                           | Google / `mradermacher`        | **Gemma Terms of Use**                |
 | [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                                  | Silero Team / `onnx-community` | MIT                                   |
 | [`supertonic-3`](https://huggingface.co/Supertone/supertonic-3)                                                                                                                   | Supertone                      | **OpenRAIL-M**                        |
 
-> Optional phone **Device Voice** fallback (`speechSynthesis`) follows browser/OS terms. `LFM2.5-1.2B-Instruct` uses LFM Open License v1.0 (free for non-profits and organizations under \$10M annual revenue). `HY-MT1.5-1.8B` is licensed under the Tencent Hunyuan Community License. `supertonic-3` is released under OpenRAIL-M responsible-use terms.
+> Optional phone **Device Voice** fallback (`speechSynthesis`) follows browser/OS terms. `LFM2.5-1.2B-Instruct` uses LFM Open License v1.0 (free for non-profits and organizations under \$10M annual revenue). `HY-MT1.5-1.8B` is licensed under the Tencent Hunyuan Community License. `TranslateGemma 3 4B` is subject to the Gemma Terms of Use. `supertonic-3` is released under OpenRAIL-M responsible-use terms.
 
 ### Open-Source Software
 

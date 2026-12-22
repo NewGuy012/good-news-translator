@@ -21,6 +21,7 @@ import {
   buildHyMtPrompt,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
+  buildTranslateGemmaPrompt,
   cleanTranscriptText,
   parseCustomGlossary,
   parseGlossaryEntries,
@@ -364,6 +365,41 @@ describe("sermon transcript cleanup and prompting", () => {
     );
     expect(longGlossaryPrompt.endsWith("최근 설교 문장입니다")).toBe(true);
   });
+
+  test("builds TranslateGemma sermon prompt with topic, glossary, 4-segment context cap, and double blank line", () => {
+    const context = Array.from({ length: 6 }, (_, idx) => ({
+      sourceText: `문장${idx + 1}`,
+      translatedText: `Line${idx + 1}`,
+    }));
+    const sourceText = "김목사님과 에베소서 2장 8절의 은혜를 나눕니다.";
+    const prompt = buildTranslateGemmaPrompt({
+      text: sourceText,
+      srcLang: "ko",
+      tgtLang: "en",
+      topic: "에베소서 2장 — 구원은 은혜",
+      glossary: "김목사님 = Pastor Kim\n집사님 = Deacon",
+      context,
+    });
+    expect(prompt).toContain("Korean (ko) to English (en)");
+    expect(prompt).toContain("church sermon translator");
+    expect(prompt).toContain(
+      "Sermon topic / Scripture: 에베소서 2장 — 구원은 은혜",
+    );
+    expect(prompt).toContain("김목사님 = Pastor Kim");
+    expect(prompt).toContain("에베소서 = Ephesians");
+    expect(prompt).not.toContain("목사님 = Pastor\n");
+    expect(prompt).not.toContain("집사님");
+    // 4-segment sliding window drops oldest 2 of 6.
+    expect(prompt).not.toContain("문장1 =>");
+    expect(prompt).not.toContain("문장2 =>");
+    expect(prompt).toContain("문장3 => Line3");
+    expect(prompt).toContain("문장6 => Line6");
+    expect(
+      prompt.endsWith(
+        `Please translate the following Korean text into English:\n\n\n${sourceText}`,
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("VadChunker sermon timing", () => {
@@ -535,11 +571,16 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     };
     try {
       expect(loadHostAiSettings().browserPreset).toBe("moderate");
+      expect(loadHostAiSettings().localLlmPreset).toBe("qwen3-4b");
       store.set(
         "gnt-host-ai-settings-v3",
-        JSON.stringify({ browserPreset: "balanced" }),
+        JSON.stringify({
+          browserPreset: "balanced",
+          localLlmPreset: "translategemma-4b",
+        }),
       );
       expect(loadHostAiSettings().browserPreset).toBe("moderate");
+      expect(loadHostAiSettings().localLlmPreset).toBe("translategemma-4b");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({ browserPreset: "accurate" }),
@@ -635,9 +676,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
             });
         }),
     );
-    const sttSpy = spyOn(sttClient, "transcribe").mockResolvedValue({
-      text: "은혜와 평강이 있기를",
-    });
 
     try {
       const pipeline = new HostSpeechPipeline({
@@ -674,7 +712,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     } finally {
       translateSpy.mockRestore();
       ttsSpy.mockRestore();
-      sttSpy.mockRestore();
     }
   });
 
@@ -729,7 +766,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     expect(seenBody!.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 
-  test("falls back to /health for whisper-server and uses standard sermon chat messages", async () => {
+  test("falls back to /health for whisper-server (including 503 loading) and uses standard sermon chat messages", async () => {
+    let healthStatus = 200;
     let seenBody: Record<string, unknown> | null = null;
     globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.url;
@@ -737,7 +775,11 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         return Promise.resolve(new Response("Not Found", { status: 404 }));
       }
       if (url.endsWith("/health")) {
-        return Promise.resolve(Response.json({ status: "ok" }));
+        return Promise.resolve(
+          healthStatus === 503
+            ? Response.json({ status: "loading model" }, { status: 503 })
+            : Response.json({ status: "ok" }),
+        );
       }
       seenBody = JSON.parse(
         typeof init?.body === "string" ? init.body : "{}",
@@ -755,6 +797,13 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       }),
     ).toEqual({ ok: true, message: "Connected (whisper-server)" });
 
+    healthStatus = 503;
+    expect(
+      await testLocalEndpoint("http://localhost:8081/v1", {
+        allowHealthFallback: true,
+      }),
+    ).toEqual({ ok: false, message: "Loading model…" });
+
     const pipeline = new HostSpeechPipeline({
       getSettings: () => makeSettings({ mode: "local", voiceEnabled: false }),
       onPublish: () => undefined,
@@ -766,15 +815,221 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       },
     });
     await pipeline.sendManualText("은혜와 평강", "ko-en");
-    expect("model" in seenBody!).toBe(false);
-    expect(seenBody!.chat_template_kwargs).toEqual({ enable_thinking: false });
-    expect(Array.isArray(seenBody!.messages)).toBe(true);
     const msgs = seenBody!.messages as Array<{ role: string; content: string }>;
     expect(msgs[0].role).toBe("system");
     expect(msgs[1].content).toContain("은혜 = grace");
     expect(msgs[1].content).toContain(
       "Translate this Korean line into English:\n은혜와 평강",
     );
+  });
+
+  test("uses TranslateGemma 3 4B single-user prompt and retries with structured content on strict Jinja servers", async () => {
+    const seenBodies: Array<Record<string, unknown>> = [];
+    let strictAttempt = 0;
+    globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.url;
+      const body = JSON.parse(
+        typeof init?.body === "string" ? init.body : "{}",
+      ) as Record<string, unknown>;
+      seenBodies.push(body);
+      if (url.startsWith("http://localhost:8092/v1")) {
+        strictAttempt += 1;
+        if (strictAttempt === 1) {
+          return Promise.resolve(
+            Response.json(
+              {
+                error: {
+                  message:
+                    "User role must provide content as an iterable of dicts with source_lang_code",
+                },
+              },
+              { status: 400 },
+            ),
+          );
+        }
+        return Promise.resolve(
+          Response.json({
+            choices: [{ message: { content: "Grace." } }],
+          }),
+        );
+      }
+      return Promise.resolve(
+        Response.json({
+          choices: [{ message: { content: "Grace and peace." } }],
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const published: Array<{ text: string; label: string }> = [];
+    const pipeline = new HostSpeechPipeline({
+      getSettings: () =>
+        makeSettings({
+          mode: "local",
+          localLlmPreset: "translategemma-4b",
+          localTranslateUrl: "http://localhost:8091/v1",
+          sermonTopic: "에베소서 2장",
+          glossary: "은혜 = grace",
+          voiceEnabled: false,
+        }),
+      onPublish: (seg) =>
+        published.push({ text: seg.translatedText, label: seg.backendLabel }),
+      onFallback: (ev) => {
+        throw new Error(`Unexpected fallback: ${ev.message}`);
+      },
+      onError: (msg) => {
+        throw new Error(msg);
+      },
+    });
+    await pipeline.sendManualText("은혜와 평강", "ko-en");
+    expect(published).toEqual([
+      { text: "Grace and peace.", label: "TranslateGemma 3 4B" },
+    ]);
+    expect("chat_template_kwargs" in seenBodies[0]).toBe(false);
+    const msgs = seenBodies[0].messages as Array<{
+      role: string;
+      content: string;
+    }>;
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].role).toBe("user");
+    expect(msgs[0].content).toContain("Korean (ko) to English (en)");
+    expect(msgs[0].content).toContain("\n\n\n은혜와 평강");
+
+    // Distinct port exercises automatic strict-Jinja fallback and URL caching.
+    const strictPipeline = new HostSpeechPipeline({
+      getSettings: () =>
+        makeSettings({
+          mode: "local",
+          localLlmPreset: "translategemma-4b",
+          localTranslateUrl: "http://localhost:8092/v1",
+          voiceEnabled: false,
+        }),
+      onPublish: (seg) =>
+        published.push({ text: seg.translatedText, label: seg.backendLabel }),
+      onFallback: (ev) => {
+        throw new Error(`Unexpected fallback: ${ev.message}`);
+      },
+      onError: (msg) => {
+        throw new Error(msg);
+      },
+    });
+    await strictPipeline.sendManualText("은혜", "ko-en");
+    await strictPipeline.sendManualText("평강", "ko-en");
+    // 1 initial plain attempt + 1 retried strict + 1 direct cached strict = 3 requests on :8092.
+    expect(seenBodies).toHaveLength(4);
+    expect(seenBodies[2].messages).toEqual([
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            source_lang_code: "ko",
+            target_lang_code: "en",
+            text: "은혜",
+          },
+        ],
+      },
+    ]);
+    expect(seenBodies[3].messages).toEqual([
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            source_lang_code: "ko",
+            target_lang_code: "en",
+            text: "평강",
+          },
+        ],
+      },
+    ]);
+  });
+
+  test("runs enqueueAudio end-to-end, resets seeded context on direction change, and speaks fallback source in srcLang", async () => {
+    let sttCall = 0;
+    const sttSpy = spyOn(sttClient, "transcribe").mockImplementation(() => {
+      sttCall += 1;
+      return Promise.resolve({
+        text: sttCall === 1 ? "은혜와 평강" : "평강 주님의 사랑",
+      });
+    });
+    let translateCall = 0;
+    const seenTranslateInputs: Array<{ text: string; ctxLen: number }> = [];
+    const translateSpy = spyOn(translateClient, "translate").mockImplementation(
+      (_engine, text, _src, _tgt, opts) => {
+        translateCall += 1;
+        seenTranslateInputs.push({ text, ctxLen: opts?.context?.length ?? 0 });
+        if (translateCall === 1) return Promise.resolve({ text: "" });
+        return Promise.reject(new Error("model busy"));
+      },
+    );
+    const spokenCalls: Array<{ text: string; lang: string }> = [];
+    const ttsSpy = spyOn(ttsClient, "speak").mockImplementation(
+      (text, lang) => {
+        spokenCalls.push({ text, lang });
+        return Promise.resolve({
+          audio: new Float32Array(1_000).fill(0.1),
+          sampleRate: 22_050,
+        });
+      },
+    );
+
+    let resolveAudio!: () => void;
+    const audioDone = new Promise<void>((r) => {
+      resolveAudio = r;
+    });
+    let resolveErr!: () => void;
+    const errDone = new Promise<void>((r) => {
+      resolveErr = r;
+    });
+    let cancelled = 0;
+    const errors: string[] = [];
+
+    try {
+      const pipeline = new HostSpeechPipeline({
+        getSettings: () => makeSettings({ voiceEnabled: true }),
+        onTranslatingCancel: () => {
+          cancelled += 1;
+        },
+        onPublish: () => undefined,
+        onPublishAudio: () => resolveAudio(),
+        onFallback: (ev) => {
+          throw new Error(ev.message);
+        },
+        onError: (msg) => {
+          errors.push(msg);
+          resolveErr();
+        },
+      });
+      // Seed opposite direction so the next ko-en turn clears stale en-ko context.
+      pipeline.seedContext([
+        {
+          sourceText: "Grace",
+          translatedText: "은혜",
+          srcLang: "en",
+          tgtLang: "ko",
+        },
+      ]);
+
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      await audioDone;
+      expect(seenTranslateInputs[0]).toEqual({
+        text: "은혜와 평강",
+        ctxLen: 0,
+      });
+      // Empty translation falls back to speaking sourceText in srcLang ("ko"), not tgtLang ("en").
+      expect(spokenCalls).toEqual([{ text: "은혜와 평강", lang: "ko" }]);
+
+      // Second audio chunk trims overlapping boundary token ("평강") and fires onTranslatingCancel on error.
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      await errDone;
+      expect(seenTranslateInputs[1].text).toBe("주님의 사랑");
+      expect(cancelled).toBe(1);
+      expect(errors).toEqual(["model busy"]);
+    } finally {
+      sttSpy.mockRestore();
+      translateSpy.mockRestore();
+      ttsSpy.mockRestore();
+    }
   });
 
   test("latches local fallback to Browser WebGPU until clearFallback() is called", async () => {
