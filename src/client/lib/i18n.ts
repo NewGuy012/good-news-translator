@@ -125,6 +125,8 @@ export interface Strings {
   localStatusChecking: string;
   localStatusReady: string;
   localStatusOffline: string;
+  localStatusBlocked: string;
+  localNetworkBlockedHint: string;
   localAdvancedToggle: string;
   sermonTopicLabel: string;
   sermonTopicPlaceholder: string;
@@ -327,6 +329,9 @@ const EN: Strings = {
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusOffline: "Not running",
+  localStatusBlocked: "Unreachable / blocked",
+  localNetworkBlockedHint:
+    "If local-ai is running, allow Local Network Access in your browser (site icon → Site settings) or CORS, or open http://localhost:8787/host.",
   localAdvancedToggle: "Advanced",
   sermonTopicLabel: "Sermon topic / Scripture (optional)",
   sermonTopicPlaceholder: "e.g. 에베소서 2장 — 구원은 하나님의 은혜",
@@ -533,6 +538,9 @@ const KO: Strings = {
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusOffline: "실행 중 아님",
+  localStatusBlocked: "연결 불가 / 차단됨",
+  localNetworkBlockedHint:
+    "local-ai가 실행 중이라면 브라우저의 로컬 네트워크 접근(주소창 아이콘 → 사이트 설정) 또는 CORS를 허용하거나 http://localhost:8787/host 를 여세요.",
   localAdvancedToggle: "고급 설정",
   sermonTopicLabel: "설교 주제 / 성경 본문 (선택)",
   sermonTopicPlaceholder: "예: 에베소서 2장 — 구원은 하나님의 은혜",

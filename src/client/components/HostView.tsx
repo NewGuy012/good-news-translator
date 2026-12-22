@@ -908,7 +908,12 @@ export function HostView({
         : strings.localStatusReady;
     }
     if (probe.message === "Loading model…") return probe.message;
-    return strings.localStatusOffline;
+    if (probe.blocked) {
+      return location.protocol === "https:"
+        ? strings.localStatusBlocked
+        : strings.localStatusOffline;
+    }
+    return probe.message || strings.localStatusOffline;
   }
 
   async function startMic(): Promise<void> {
@@ -1562,6 +1567,10 @@ export function HostView({
               </span>
             </div>
           </div>
+          {location.protocol === "https:" &&
+          (localProbe.stt?.blocked || localProbe.translate?.blocked) ? (
+            <p className="hint-text">{strings.localNetworkBlockedHint}</p>
+          ) : null}
           <div className="field-row">
             <label htmlFor="local-llm-preset">
               {strings.localLlmPresetLabel}

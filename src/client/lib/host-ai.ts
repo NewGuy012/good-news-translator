@@ -204,6 +204,7 @@ export interface LocalEndpointProbe {
   ok: boolean;
   message: string;
   detectedModel?: string;
+  blocked?: boolean;
 }
 
 export async function testLocalEndpoint(
@@ -265,8 +266,9 @@ export async function testLocalEndpoint(
   } catch {
     return {
       ok: false,
+      blocked: true,
       message:
-        "Unreachable or blocked by CORS. Enable CORS headers on your local server.",
+        "Unreachable or blocked by browser (allow Local Network Access / CORS).",
     };
   }
 }
