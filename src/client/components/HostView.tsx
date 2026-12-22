@@ -2222,6 +2222,9 @@ export function HostView({
                   {monogram}
                   {room.live ? <span className="room-avatar-dot" /> : null}
                 </span>
+                {room.live ? (
+                  <span className="sr-only">{strings.liveBadge}</span>
+                ) : null}
                 <span className="sidebar-room-heading">
                   <strong className="sidebar-room-name">
                     {presetLabel ?? `/${room.roomId}`}
@@ -2240,27 +2243,20 @@ export function HostView({
                   ) : null}
                 </span>
               </span>
-              <span className="sidebar-room-meta">
-                <span
-                  className={
-                    room.live
-                      ? "sidebar-room-pill sidebar-room-pill-live"
-                      : "sidebar-room-pill"
-                  }
-                >
-                  {room.live ? strings.liveBadge : strings.waitingBadge}
+              {!room.live || !room.isHost ? (
+                <span className="sidebar-room-meta">
+                  {!room.live ? (
+                    <span className="sidebar-room-pill">
+                      {strings.waitingBadge}
+                    </span>
+                  ) : null}
+                  {!room.isHost ? (
+                    <span className="sidebar-room-pill">
+                      {strings.roomPasscodeRequired}
+                    </span>
+                  ) : null}
                 </span>
-                {isCurrent ? (
-                  <span className="sidebar-room-pill sidebar-room-pill-current">
-                    {strings.roomCurrent}
-                  </span>
-                ) : null}
-                <span className="sidebar-room-pill">
-                  {room.isHost
-                    ? strings.roomUnlocked
-                    : strings.roomPasscodeRequired}
-                </span>
-              </span>
+              ) : null}
               <span className="sidebar-room-stats">
                 <span>{strings.listenersCount(room.listenerCount)}</span>
                 {room.segmentCount > 0 ? (
