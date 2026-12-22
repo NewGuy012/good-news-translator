@@ -755,9 +755,14 @@ describe("TranslationRoom Durable Object", () => {
         translatedText: "Grace",
       }),
     );
+    // Non-expired alarm with no host connected reschedules from lastActivityAt (not now).
+    const halfTtlAgo = Date.now() - Math.floor(ROOM_TTL_MS / 2);
     host.ws.close(1000, "done");
-    backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
+    backdateActivity(halfTtlAgo);
+    await room.alarm();
+    expect(activeHarness.getAlarm()).toBe(halfTtlAgo + ROOM_TTL_MS);
 
+    backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
     await room.alarm();
     const afterMeta = db.query("SELECT COUNT(*) as count FROM meta").get() as {
       count: number;
@@ -870,5 +875,18 @@ describe("TranslationRoom Durable Object", () => {
     const status = await statusRes.json<{ live: boolean; isHost: boolean }>();
     expect(status.live).toBe(false);
     expect(status.isHost).toBe(true);
+
+    // Host attachment without tokenHash must never bypass verification.
+    const hostB = await connect("host", tokenB);
+    if (!hostB.ws) return;
+    hostB.ws.serializeAttachment({ role: "host" });
+    await room.webSocketMessage(
+      hostB.ws as unknown as WebSocket,
+      JSON.stringify({ type: "start" }),
+    );
+    expect(JSON.parse(hostB.ws.sent.at(-1) as string)).toMatchObject({
+      type: "error",
+      code: "unauthorized",
+    });
   });
 });

@@ -119,6 +119,9 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(trimBoundaryOverlap("하나님 나라", "하나님나라의 은혜")).toBe(
       "의 은혜",
     );
+    expect(trimBoundaryOverlap("하나님 나라,", "하나님나라의 은혜")).toBe(
+      "의 은혜",
+    );
     expect(trimBoundaryOverlap("grace", "grace")).toBe("grace");
   });
 
@@ -411,6 +414,17 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(longGlossaryPrompt).toContain("로마서 강해.");
     expect(longGlossaryPrompt).toContain("성경용어0");
     expect(longGlossaryPrompt.endsWith(".")).toBe(true);
+
+    // Long topic + recent tail drops older tail before term budgeting so custom names stay in prompt.
+    const longTopicPrompt = buildSermonSttPrompt(
+      "ko",
+      "김목사님 = Pastor Kim\n은혜교회 = Grace Church",
+      "오늘 우리가 함께 나눌 본문은 에베소서 2장 8절에서 9절 말씀입니다.",
+      "에베소서 2장 8절에서 10절 — 허물과 죄로 죽었던 우리를 크신 사랑과 긍휼로 그리스도와 함께 살리신 하나님의 은혜와 믿음으로 받는 구원의 선물에 대한 주일 예배 강해 설교입니다",
+    );
+    expect(longTopicPrompt.length).toBeLessThanOrEqual(MAX_STT_PROMPT_LENGTH);
+    expect(longTopicPrompt).toContain("김목사님, 은혜교회");
+    expect(longTopicPrompt.endsWith(".")).toBe(true);
   });
 
   test("builds TranslateGemma sermon prompt with topic, glossary, 1-segment context cap, and double blank line", () => {

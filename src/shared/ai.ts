@@ -1142,37 +1142,48 @@ export function buildSermonSttPrompt(
   const topicSentence = includeRawTopic
     ? ensureSentencePunctuation(normalizedTopic)
     : "";
-  const fixedPrefix = [tail, topicSentence].filter(Boolean).join(" ");
-  // Reserve space for trailing period and separator space.
-  const termBudget = Math.max(
-    0,
-    MAX_STT_PROMPT_LENGTH - fixedPrefix.length - (fixedPrefix ? 2 : 1),
-  );
-
-  let termsText = "";
-  const seen = new Set<string>();
   const topicLower = includeRawTopic ? normalizedTopic.toLowerCase() : "";
-  if (topicLower) seen.add(topicLower);
-  for (const term of orderedTerms) {
-    const key = term.toLowerCase();
-    if (!key || seen.has(key) || (topicLower && topicLower.includes(key))) {
-      continue;
+  const fitTerms = (budget: number): string => {
+    let out = "";
+    const seen = new Set<string>();
+    if (topicLower) seen.add(topicLower);
+    for (const term of orderedTerms) {
+      const key = term.toLowerCase();
+      if (!key || seen.has(key) || (topicLower && topicLower.includes(key))) {
+        continue;
+      }
+      seen.add(key);
+      const candidate = out ? `${out}, ${term}` : term;
+      if (candidate.length > budget) break;
+      out = candidate;
     }
-    seen.add(key);
-    const candidate = termsText ? `${termsText}, ${term}` : term;
-    if (candidate.length > termBudget) break;
-    termsText = candidate;
+    return out;
+  };
+
+  let prefix = [tail, topicSentence].filter(Boolean).join(" ");
+  // Reserve space for trailing period and separator space.
+  let termBudget = Math.max(
+    0,
+    MAX_STT_PROMPT_LENGTH - prefix.length - (prefix ? 2 : 1),
+  );
+  let termsText = fitTerms(termBudget);
+  // If topic + tail crowds out terms, drop older tail before term budgeting.
+  if (
+    tail &&
+    topicSentence &&
+    (prefix.length > MAX_STT_PROMPT_LENGTH || (!termsText && termBudget < 24))
+  ) {
+    prefix = topicSentence.slice(0, MAX_STT_PROMPT_LENGTH).trim();
+    termBudget = Math.max(
+      0,
+      MAX_STT_PROMPT_LENGTH - prefix.length - (prefix ? 2 : 1),
+    );
+    termsText = fitTerms(termBudget);
   }
 
   const termsSentence = termsText ? `${termsText}.` : "";
-  const full = [fixedPrefix, termsSentence].filter(Boolean).join(" ").trim();
+  const full = [prefix, termsSentence].filter(Boolean).join(" ").trim();
   if (full.length <= MAX_STT_PROMPT_LENGTH) return full;
-  // If topic + tail alone exceeded budget, prioritize topic + custom terms over older tail.
-  const noTail = [topicSentence, termsSentence]
-    .filter(Boolean)
-    .join(" ")
-    .trim();
-  if (noTail) return noTail.slice(0, MAX_STT_PROMPT_LENGTH).trim();
   return full.slice(-MAX_STT_PROMPT_LENGTH).trim();
 }
 
@@ -1444,7 +1455,10 @@ export function trimBoundaryOverlap(
     }
   }
   if (HANGUL_PATTERN.test(prevSource) && HANGUL_PATTERN.test(nextSource)) {
-    const prevCompact = prevSource.replace(/\s+/g, "").toLowerCase();
+    const prevCompact = prevSource
+      .replace(/[\s,.!?;:'"“”‘’]+$/u, "")
+      .replace(/\s+/g, "")
+      .toLowerCase();
     const nextTrimmed = nextSource.trim();
     let nextCompact = "";
     const nextOrigEndIdx: number[] = [];

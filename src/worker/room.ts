@@ -460,11 +460,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 
     const now = Date.now();
     const meta = this.readMeta();
-    if (
-      !meta.hostTokenHash ||
-      (attachment.tokenHash !== undefined &&
-        !verifyHostToken(meta, attachment.tokenHash))
-    ) {
+    if (!verifyHostToken(meta, attachment.tokenHash ?? null)) {
       this.sendError(ws, "unauthorized", "Host session is no longer active.");
       try {
         ws.close(4001, "Host session expired");
@@ -577,7 +573,11 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       return;
     }
     if (meta.hostTokenHash !== null) {
-      await this.scheduleCleanup(Math.max(meta.lastActivityAt, now), true);
+      const baseMs =
+        hostCount > 0
+          ? Math.max(meta.lastActivityAt, now)
+          : meta.lastActivityAt;
+      await this.scheduleCleanup(baseMs, true);
     }
   }
 }
