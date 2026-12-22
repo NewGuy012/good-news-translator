@@ -20,18 +20,6 @@ const LLM_PRESETS = {
     chatTemplate: null,
     disableThinking: false,
   },
-  "exaone35-7.8b": {
-    repo: "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct-GGUF:Q4_K_M",
-    ctxSize: "8192",
-    chatTemplate: null,
-    disableThinking: false,
-  },
-  "kanana15-8b": {
-    repo: "mradermacher/kanana-1.5-8b-instruct-2505-i1-GGUF:i1-Q4_K_M",
-    ctxSize: "8192",
-    chatTemplate: null,
-    disableThinking: false,
-  },
   "qwen35-9b": {
     repo: "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
     ctxSize: "8192",

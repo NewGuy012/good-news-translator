@@ -31,8 +31,6 @@ export type LocalLlmPreset =
   | "translategemma-12b"
   | "gemma4-26b-a4b"
   | "qwen35-9b"
-  | "exaone35-7.8b"
-  | "kanana15-8b"
   | "qwen3-4b"
   | "translategemma-4b";
 
@@ -42,8 +40,6 @@ export const LOCAL_LLM_PRESETS: Record<
 > = {
   "gemma4-26b-a4b": { label: "Gemma 4 26B-A4B" },
   "qwen3-4b": { label: "Qwen3-4B" },
-  "exaone35-7.8b": { label: "EXAONE 3.5 7.8B" },
-  "kanana15-8b": { label: "Kanana 1.5 8B" },
   "qwen35-9b": { label: "Qwen 3.5 9B" },
   "translategemma-12b": {
     label: "TranslateGemma 3 12B",

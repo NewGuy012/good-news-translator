@@ -312,8 +312,6 @@ const EN: Strings = {
   localLlmPresetLabels: {
     "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac (Default, Best)",
     "qwen3-4b": "Qwen3-4B-Instruct — 8–16 GB (Fastest)",
-    "exaone35-7.8b": "EXAONE 3.5 7.8B (KO Specialist, NC) — 16 GB+ Mac",
-    "kanana15-8b": "Kanana 1.5 8B (KO Specialist) — 16 GB+ Mac",
     "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
     "translategemma-12b": "TranslateGemma 3 12B — 16 GB+ Mac",
     "translategemma-4b": "TranslateGemma 3 4B — 8 GB Laptop",
@@ -521,8 +519,6 @@ const KO: Strings = {
   localLlmPresetLabels: {
     "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac (기본, 최고)",
     "qwen3-4b": "Qwen3-4B-Instruct — 8–16 GB (가장 빠름)",
-    "exaone35-7.8b": "EXAONE 3.5 7.8B (한영 특화, 비상업) — 16 GB+ Mac",
-    "kanana15-8b": "Kanana 1.5 8B (한영 특화) — 16 GB+ Mac",
     "qwen35-9b": "Qwen 3.5 9B — 16 GB+ Mac",
     "translategemma-12b": "TranslateGemma 3 12B — 16 GB+ Mac",
     "translategemma-4b": "TranslateGemma 3 4B — 8 GB 노트북",

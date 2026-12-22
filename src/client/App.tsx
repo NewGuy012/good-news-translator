@@ -105,18 +105,6 @@ const MODEL_CREDITS: readonly CreditEntry[] = [
     href: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF",
   },
   {
-    name: "EXAONE 3.5 7.8B",
-    creator: "LG AI Research",
-    license: "EXAONE 1.1 - NC",
-    href: "https://huggingface.co/LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct-GGUF",
-  },
-  {
-    name: "Kanana 1.5 8B",
-    creator: "Kakao",
-    license: "Apache-2.0",
-    href: "https://huggingface.co/mradermacher/kanana-1.5-8b-instruct-2505-i1-GGUF",
-  },
-  {
     name: "Silero VAD",
     creator: "Silero",
     license: "MIT",
