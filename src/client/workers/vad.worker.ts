@@ -1,6 +1,11 @@
 /// <reference lib="webworker" />
 
-import { AutoModel, Tensor, env } from "@huggingface/transformers";
+import {
+  PreTrainedModel,
+  PretrainedConfig,
+  Tensor,
+  env,
+} from "@huggingface/transformers";
 import {
   type WorkerProgressMessage,
   disposeTensor,
@@ -26,7 +31,7 @@ export type VadResponse =
   | { id: number; ok: true; data: unknown }
   | { id: number; ok: false; error: string };
 
-type SileroModel = Awaited<ReturnType<typeof AutoModel.from_pretrained>>;
+type SileroModel = Awaited<ReturnType<typeof PreTrainedModel.from_pretrained>>;
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 const srTensor = new Tensor(
@@ -51,7 +56,9 @@ function ensureModel(): Promise<SileroModel> {
   if (loadPromise) return loadPromise;
   const next = isHfModelCached(SILERO_VAD_MODEL_ID)
     .then((cached) =>
-      AutoModel.from_pretrained(SILERO_VAD_MODEL_ID, {
+      // onnx-community/silero-vad lacks config.json; supply PretrainedConfig to avoid 404 fallback to RMS VAD.
+      PreTrainedModel.from_pretrained(SILERO_VAD_MODEL_ID, {
+        config: new PretrainedConfig({ model_type: "custom" }),
         dtype: "fp32",
         device: "wasm",
         progress_callback: makeProgressReporter(

@@ -1106,9 +1106,21 @@ export function buildSermonSttPrompt(
 ): string {
   const tgtLang: Lang = srcLang === "ko" ? "en" : "ko";
   const normalizedTopic = normalizeTopic(topic);
-  const topicBooks = matchBibleBooks(normalizedTopic, srcLang, tgtLang).map(
-    (entry) => entry.source,
-  );
+  // Avoid leaking raw Hangul topic prose into English Whisper prompts (wastes BPE tokens);
+  // instead translate any Bible book mentioned in the topic into srcLang.
+  const includeRawTopic =
+    Boolean(normalizedTopic) &&
+    (srcLang === "ko" || !HANGUL_PATTERN.test(normalizedTopic));
+  const topicBooks = [
+    ...matchBibleBooks(normalizedTopic, srcLang, tgtLang).map(
+      (entry) => entry.source,
+    ),
+    ...(srcLang === "en" && HANGUL_PATTERN.test(normalizedTopic)
+      ? matchBibleBooks(normalizedTopic, "ko", "en").map(
+          (entry) => entry.target,
+        )
+      : []),
+  ];
   const customTerms = parseCustomGlossary(glossary).map((entry) => {
     if (!entry.target) return entry.source;
     const srcHasHangul = HANGUL_PATTERN.test(entry.source);
@@ -1125,9 +1137,9 @@ export function buildSermonSttPrompt(
   // while sentence-ending periods keep Whisper outputting punctuated captions.
   const orderedTerms = [...customTerms, ...topicBooks, ...priorityTerms];
   const tail = ensureSentencePunctuation(
-    sliceWordBoundaryTail(recentSource ?? "", 68),
+    sliceWordBoundaryTail(recentSource ?? "", 56),
   );
-  const topicSentence = normalizedTopic
+  const topicSentence = includeRawTopic
     ? ensureSentencePunctuation(normalizedTopic)
     : "";
   const fixedPrefix = [tail, topicSentence].filter(Boolean).join(" ");
@@ -1139,10 +1151,11 @@ export function buildSermonSttPrompt(
 
   let termsText = "";
   const seen = new Set<string>();
-  if (normalizedTopic) seen.add(normalizedTopic.toLowerCase());
+  const topicLower = includeRawTopic ? normalizedTopic.toLowerCase() : "";
+  if (topicLower) seen.add(topicLower);
   for (const term of orderedTerms) {
     const key = term.toLowerCase();
-    if (!key || seen.has(key) || normalizedTopic.toLowerCase().includes(key)) {
+    if (!key || seen.has(key) || (topicLower && topicLower.includes(key))) {
       continue;
     }
     seen.add(key);
@@ -1382,6 +1395,11 @@ export function cleanTranscriptText(text: string, lang: Lang): string {
     return "";
   }
 
+  // Drop exact "the end" organ/silence hallucinations without touching sentences containing "to the end".
+  if (lang === "en" && normalized === "the end") {
+    return "";
+  }
+
   // Only drop boilerplate silence hallucinations, never ordinary gratitude like "Amen" or "감사합니다".
   for (const phrase of SUPPORTED_LANGUAGES[lang].hallucinations) {
     const p = phrase.toLowerCase();
@@ -1508,6 +1526,17 @@ const KO_BIBLICAL_REPENT_CUE =
   /(?:죄|주님|하나님|예수|기도|돌아가|돌이키|용서|진심으로|구원|심판|은혜|회개|거듭)/;
 const KO_FINANCIAL_CUE =
   /(?:감사|보고|장부|회계사|재무|예산|결산|법인|세무|회계처리|회계학|기업|분식|회사)/;
+const KO_CHURCH_FELLOWSHIP_CUE =
+  /(?:구역|모여|점심|성도|예배|교회|친교|교제|기도 제목|기도제목|중보)/;
+const KO_TEXTBOOK_CUE =
+  /(?:책|수업|강의|학교|학습|시험문제|과목|출판|저자|학원|학생|교과서)/;
+const KO_UNAMBIGUOUS_BOOK_FIXES: ReadonlyArray<
+  readonly [canonical: string, pattern: RegExp]
+> = [
+  ["데살로니가전서", /대살로니가\s*전서/g],
+  ["데살로니가후서", /대살로니가\s*후서/g],
+  ["예레미야애가", /예레미야\s*에가/g],
+];
 const KO_TOPIC_GATED_BOOK_VARIANTS: ReadonlyArray<
   readonly [canonical: string, pattern: RegExp]
 > = [
@@ -1558,6 +1587,16 @@ export function applyConservativeSttCorrections(
     ) {
       out = out.replaceAll("회계", "회개");
     }
+    if (
+      out.includes("교재") &&
+      !KO_TEXTBOOK_CUE.test(out) &&
+      KO_CHURCH_FELLOWSHIP_CUE.test(out)
+    ) {
+      out = out.replaceAll("교재", "교제");
+    }
+    for (const [canonical, pattern] of KO_UNAMBIGUOUS_BOOK_FIXES) {
+      out = out.replace(pattern, canonical);
+    }
     for (const [canonical, pattern] of KO_TOPIC_GATED_BOOK_VARIANTS) {
       if (domainHint.includes(canonical)) {
         out = out.replace(pattern, canonical);
@@ -1587,7 +1626,7 @@ const TRAILING_SILENCE_FRAMES = 5; // ~160 ms natural tail after last voiced fra
 const MIN_UTTERANCE_SAMPLES = AUDIO_SAMPLE_RATE * 0.45;
 const MIN_VOICED_FRAMES = 6; // ~192 ms actual speech
 const MIN_VOICED_RATIO = 0.2;
-const SILENCE_HANG_FRAMES = Math.round(900 / VAD_FRAME_MS); // ~896 ms rhetorical pause tolerance
+const SILENCE_HANG_FRAMES = Math.round(700 / VAD_FRAME_MS); // ~704 ms (shaves ~192 ms vs 900 ms; SOV buffer stitches longer pauses)
 const SOFT_MAX_FRAMES = Math.round(8_000 / VAD_FRAME_MS); // ~8.0 s Korean clause completion
 const SOFT_PAUSE_FRAMES = Math.round(350 / VAD_FRAME_MS); // ~352 ms breath pause
 const HARD_MAX_FRAMES = Math.round(16_000 / VAD_FRAME_MS); // ~16 s safety cap

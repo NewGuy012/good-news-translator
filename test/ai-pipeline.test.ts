@@ -13,6 +13,8 @@ import {
   CORE_BIBLICAL_GLOSSARY,
   MAX_STT_PROMPT_LENGTH,
   VadChunker,
+  applyConservativeSttCorrections,
+  applyHighPass85Hz,
   buildHyMtPrompt,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
@@ -21,6 +23,7 @@ import {
   computeMaxTranslationTokens,
   isIncompleteClause,
   listGlossaryDisplayEntries,
+  normalizeAudioForStt,
   parseCustomGlossary,
   parseGlossaryEntries,
   rankNativeVoices,
@@ -91,6 +94,10 @@ describe("sermon transcript cleanup and prompting", () => {
     ).toBe("");
     expect(cleanTranscriptText("嗯。", "ko")).toBe("");
     expect(cleanTranscriptText("Thanks for watching!", "en")).toBe("");
+    expect(cleanTranscriptText("The End", "en")).toBe("");
+    expect(cleanTranscriptText("Faithful to the end.", "en")).toBe(
+      "Faithful to the end.",
+    );
     expect(cleanTranscriptText("[음악] (박수)", "ko")).toBe("");
     expect(cleanTranscriptText("은혜 은혜 은혜 은혜 은혜", "ko")).toBe("");
     expect(cleanTranscriptText("아멘!", "ko")).toBe("아멘!");
@@ -451,20 +458,95 @@ describe("VadChunker sermon timing", () => {
     expect(events.filter((e) => e.type === "utterance")).toHaveLength(0);
   });
 
-  test("tolerates 700 ms rhetorical pause and splits on 900 ms silence", () => {
+  test("applies conservative biblical/topic-gated STT corrections without rewriting general speech", () => {
+    expect(
+      applyConservativeSttCorrections(
+        "예수님의 보열로 죄사함을 받았습니다.",
+        "ko",
+      ),
+    ).toBe("예수님의 보혈로 죄사함을 받았습니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "이제 진심으로 회계하고 주님께 돌아가야 합니다.",
+        "ko",
+      ),
+    ).toBe("이제 진심으로 회개하고 주님께 돌아가야 합니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "대살로니가전서 5장과 예레미야에가 3장을 읽겠습니다.",
+        "ko",
+      ),
+    ).toBe("데살로니가전서 5장과 예레미야애가 3장을 읽겠습니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "구역별로 모여 교재를 나누겠습니다.",
+        "ko",
+      ),
+    ).toBe("구역별로 모여 교제를 나누겠습니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "스바니아 3장 17절 말씀입니다.",
+        "ko",
+        "",
+        "스바냐 3장",
+      ),
+    ).toBe("스바냐 3장 17절 말씀입니다.");
+    // Must never touch financial, textbook, or ungated general speech.
+    expect(
+      applyConservativeSttCorrections(
+        "회계 감사 보고서와 기업 재무 장부를 검토했습니다.",
+        "ko",
+      ),
+    ).toBe("회계 감사 보고서와 기업 재무 장부를 검토했습니다.");
+    expect(
+      applyConservativeSttCorrections("학교 수업 교재를 준비했습니다.", "ko"),
+    ).toBe("학교 수업 교재를 준비했습니다.");
+    expect(
+      applyConservativeSttCorrections("스바니아 여행을 다녀왔습니다.", "ko"),
+    ).toBe("스바니아 여행을 다녀왔습니다.");
+  });
+
+  test("excludes Hangul topic prose from English STT prompts while keeping matched Bible books", () => {
+    const prompt = buildSermonSttPrompt(
+      "en",
+      "김목사님 = Pastor Kim\n새생명침례교회 = New Life Baptist Church",
+      "Let us open our Bibles to Romans 8:28.",
+      "에베소서 2장 — 구원은 은혜 (스바냐 3장)",
+    );
+    expect(prompt).not.toMatch(/[가-힣]/);
+    expect(prompt).toContain("Pastor Kim, New Life Baptist Church");
+    expect(prompt).toContain("Ephesians");
+    expect(prompt).toContain("Zephaniah");
+  });
+
+  test("conditions audio with 85 Hz HPF and keeps silent floors unboosted", () => {
+    const silence = new Float32Array(1024);
+    expect(normalizeAudioForStt(silence)).toBe(silence);
+    const quiet = new Float32Array(1024);
+    for (let i = 0; i < quiet.length; i++) {
+      quiet[i] = 0.03 * Math.sin((2 * Math.PI * 440 * i) / 16_000);
+    }
+    const leveled = normalizeAudioForStt(quiet);
+    expect(Math.max(...leveled.map(Math.abs))).toBeGreaterThan(0.08);
+    const dcAndTone = new Float32Array(1600).fill(0.5);
+    const hp = applyHighPass85Hz(dcAndTone, 16_000);
+    expect(Math.abs(hp[hp.length - 1])).toBeLessThan(0.02);
+  });
+
+  test("tolerates 550 ms rhetorical pause and splits on 700 ms silence", () => {
     const chunker = new VadChunker({ enableInterim: false });
     const utterances = [];
     for (let i = 0; i < 10; i++) {
       utterances.push(...chunker.push(makeFrame(0.2), 0.2, 0.9));
     }
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 17; i++) {
       utterances.push(...chunker.push(makeFrame(0.001), 0.001, 0.05));
     }
     expect(utterances).toHaveLength(0);
     for (let i = 0; i < 10; i++) {
       utterances.push(...chunker.push(makeFrame(0.2), 0.2, 0.9));
     }
-    for (let i = 0; i < 29; i++) {
+    for (let i = 0; i < 22; i++) {
       utterances.push(...chunker.push(makeFrame(0.001), 0.001, 0.05));
     }
     expect(utterances.filter((e) => e.type === "utterance")).toHaveLength(1);

@@ -1343,10 +1343,10 @@ export async function prepareDataset(
     });
   }
 
-  // 3. Real human speech (115 clips with clean human-verified transcripts).
+  // 3. Real human speech (clean human-verified transcripts: Zeroth-KO, KSS, LibriSpeech, People's Speech).
   // Stride across splits for speaker diversity; use KSS + People's Speech instead of noisy auto-transcribed Minds14.
   console.log(
-    "  [3/5] Downloading 115 real human clips (45 Zeroth-KO + 20 KSS + 40 LibriSpeech + 10 People's Speech)…",
+    "  [3/5] Downloading real human clips (Zeroth-KO + KSS + LibriSpeech + People's Speech)…",
   );
   const [
     zerothA,
@@ -1356,8 +1356,10 @@ export async function prepareDataset(
     kssB,
     lsCleanA,
     lsCleanB,
+    lsCleanC,
     lsOtherA,
     lsOtherB,
+    lsOtherC,
     psA,
   ] = await Promise.all([
     fetchHfRows("Bingsu/zeroth-korean", "default", "test", 0, 60),
@@ -1365,10 +1367,12 @@ export async function prepareDataset(
     fetchHfRows("Bingsu/zeroth-korean", "default", "test", 350, 60),
     fetchHfRows("Bingsu/KSS_Dataset", "default", "train", 0, 35),
     fetchHfRows("Bingsu/KSS_Dataset", "default", "train", 600, 35),
-    fetchHfRows("openslr/librispeech_asr", "clean", "test", 0, 40),
-    fetchHfRows("openslr/librispeech_asr", "clean", "test", 1100, 40),
-    fetchHfRows("openslr/librispeech_asr", "other", "test", 0, 40),
-    fetchHfRows("openslr/librispeech_asr", "other", "test", 1400, 40),
+    fetchHfRows("openslr/librispeech_asr", "clean", "test", 0, 60),
+    fetchHfRows("openslr/librispeech_asr", "clean", "test", 750, 60),
+    fetchHfRows("openslr/librispeech_asr", "clean", "test", 1600, 60),
+    fetchHfRows("openslr/librispeech_asr", "other", "test", 0, 60),
+    fetchHfRows("openslr/librispeech_asr", "other", "test", 900, 60),
+    fetchHfRows("openslr/librispeech_asr", "other", "test", 1900, 60),
     fetchHfRows("MLCommons/peoples_speech", "clean", "test", 0, 60),
   ]);
 
@@ -1462,10 +1466,12 @@ export async function prepareDataset(
       });
     }
   };
-  pushLibri(lsCleanA, "librispeech-clean", "real-en-c", 10);
-  pushLibri(lsCleanB, "librispeech-clean", "real-en-c", 20);
-  pushLibri(lsOtherA, "librispeech-other", "real-en-o", 10);
-  pushLibri(lsOtherB, "librispeech-other", "real-en-o", 20);
+  pushLibri(lsCleanA, "librispeech-clean", "real-en-c", 7);
+  pushLibri(lsCleanB, "librispeech-clean", "real-en-c", 14);
+  pushLibri(lsCleanC, "librispeech-clean", "real-en-c", 20);
+  pushLibri(lsOtherA, "librispeech-other", "real-en-o", 7);
+  pushLibri(lsOtherB, "librispeech-other", "real-en-o", 14);
+  pushLibri(lsOtherC, "librispeech-other", "real-en-o", 20);
 
   for (const r of psA) {
     if (realJobs.filter((j) => j.tag === "peoples-speech").length >= 10) {

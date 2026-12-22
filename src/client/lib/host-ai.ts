@@ -1,5 +1,6 @@
 import {
   type TranslationContextItem,
+  applyConservativeSttCorrections,
   buildSermonSttPrompt,
   buildSermonTranslationMessages,
   buildTranslateGemmaPrompt,
@@ -101,7 +102,7 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   sermonTopic: "",
   glossary: "",
   localSttUrl: "http://localhost:8081/v1",
-  localSttModel: "whisper-large-v3",
+  localSttModel: "cohere-transcribe-2.0",
   localLlmPreset: "gemma4-26b-a4b",
   localTranslateUrl: "http://localhost:8080/v1",
   localTranslateModel: "",
@@ -821,7 +822,12 @@ export class HostSpeechPipeline {
         const { srcLang, tgtLang } = resolveDirection(direction);
         const raw = await this.runStt(audio, direction, settings);
         if (!isActive()) return;
-        const cleaned = cleanTranscriptText(raw, srcLang);
+        const cleaned = applyConservativeSttCorrections(
+          cleanTranscriptText(raw, srcLang),
+          srcLang,
+          settings.glossary,
+          settings.sermonTopic,
+        );
         if (!cleaned) {
           if (flushed) this.flushPendingClause();
           return;

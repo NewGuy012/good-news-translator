@@ -93,9 +93,9 @@ function parseArgs(argv: string[]) {
   };
 }
 
-function buildBrowserHarnessSource(): string {
+function buildBrowserHarnessSource(transformersEntry: string): string {
   return `
-import { env, pipeline } from "@huggingface/transformers";
+import { env, pipeline } from ${JSON.stringify(transformersEntry)};
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -208,11 +208,17 @@ async function run() {
     });
     const loadMs = performance.now() - tLoad0;
     const isWhisper = cfg.modelId.toLowerCase().includes("whisper");
+    const isLiteWhisper = cfg.modelId.toLowerCase().includes("lite-whisper");
+    if (isLiteWhisper && asr.model?.generation_config) {
+      asr.model.generation_config.is_multilingual = true;
+    }
 
     await log("Model loaded in " + (loadMs / 1000).toFixed(1) + "s. Warming up...");
     const tWarm0 = performance.now();
     await asr(new Float32Array(8000), {
-      ...(isWhisper ? { task: "transcribe", language: "korean" } : { language: "ko" }),
+      ...(isWhisper
+        ? { task: "transcribe", language: "korean", ...(isLiteWhisper ? { is_multilingual: true } : {}) }
+        : { language: "ko" }),
       max_new_tokens: 4,
     }).catch(() => {});
     const warmupMs = performance.now() - tWarm0;
@@ -230,13 +236,21 @@ async function run() {
         if (prompted !== null) {
           rawText = prompted;
         } else {
-          const out = await asr(audio, { task: "transcribe", language: item.lang === "ko" ? "korean" : "english" });
+          const out = await asr(audio, {
+            task: "transcribe",
+            language: item.lang === "ko" ? "korean" : "english",
+            ...(isLiteWhisper ? { is_multilingual: true } : {}),
+          });
           rawText = (Array.isArray(out) ? out.map((x) => x.text || "").join(" ") : out?.text || "").trim();
         }
       } else {
         const opts = isWhisper
-          ? { task: "transcribe", language: item.lang === "ko" ? "korean" : "english" }
-          : { language: item.lang };
+          ? {
+              task: "transcribe",
+              language: item.lang === "ko" ? "korean" : "english",
+              ...(isLiteWhisper ? { is_multilingual: true } : {}),
+            }
+          : { language: item.lang, max_new_tokens: 256 };
         const out = await asr(audio, opts);
         rawText = (Array.isArray(out) ? out.map((x) => x.text || "").join(" ") : out?.text || "").trim();
       }
@@ -296,7 +310,15 @@ async function main(): Promise<void> {
   await mkdir(tmpDir, { recursive: true });
   await mkdir(PROFILE_DIR, { recursive: true });
   const entryPath = join(tmpDir, "runner.js");
-  await Bun.write(entryPath, buildBrowserHarnessSource());
+  const transformersEntry = join(
+    process.cwd(),
+    "node_modules",
+    "@huggingface",
+    "transformers",
+    "dist",
+    "transformers.web.js",
+  );
+  await Bun.write(entryPath, buildBrowserHarnessSource(transformersEntry));
   const built = await Bun.build({
     entrypoints: [entryPath],
     target: "browser",

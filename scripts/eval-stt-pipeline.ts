@@ -1,7 +1,11 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { AutoModel, PretrainedConfig, Tensor } from "@huggingface/transformers";
+import {
+  PreTrainedModel,
+  PretrainedConfig,
+  Tensor,
+} from "@huggingface/transformers";
 import {
   VadChunker,
   type VadChunkerOptions,
@@ -71,7 +75,7 @@ function parseArgs(argv: string[]) {
   let hpf = true;
   let normalize = false;
   let postCorrect = false;
-  let hangList = [900];
+  let hangList = [700];
   let speechStartProb = 0.5;
   let speechContProb = 0.35;
   let preRollFrames = 12;
@@ -412,7 +416,7 @@ async function main(): Promise<void> {
   console.log("Preparing continuous sermon streams & loading Silero VAD…");
   const streams = await prepareStreams(args.cacheDir);
   // PretrainedConfig avoids the 404 on onnx-community/silero-vad's missing config.json.
-  const vad = (await AutoModel.from_pretrained(VAD_MODEL_ID, {
+  const vad = (await PreTrainedModel.from_pretrained(VAD_MODEL_ID, {
     config: new PretrainedConfig({ model_type: "custom" }),
     dtype: "fp32",
   })) as unknown as VadRunner;
