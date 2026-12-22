@@ -6,6 +6,7 @@ import {
   type HostAiSettings,
   HostSpeechPipeline,
   loadHostAiSettings,
+  saveHostAiSettings,
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
 import {
@@ -588,7 +589,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     }
   });
 
-  test("migrates legacy balanced/accurate browser presets and defaults local preset to gemma4-26b-a4b", () => {
+  test("resets browser and local presets to defaults on load and omits them on save", () => {
     const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
     const store = new Map<string, string>();
     (globalThis as { localStorage?: Storage }).localStorage = {
@@ -609,26 +610,33 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
-          browserPreset: "balanced",
+          mode: "local",
+          browserPreset: "heavy",
           localLlmPreset: "translategemma-4b",
+          sermonTopic: "Romans 10",
         }),
       );
-      expect(loadHostAiSettings().browserPreset).toBe("moderate");
-      expect(loadHostAiSettings().localLlmPreset).toBe("translategemma-4b");
-      store.set(
-        "gnt-host-ai-settings-v3",
-        JSON.stringify({
-          browserPreset: "accurate",
-          localLlmPreset: "qwen3-4b",
-        }),
-      );
-      expect(loadHostAiSettings().browserPreset).toBe("heavy");
-      expect(loadHostAiSettings().localLlmPreset).toBe("qwen3-4b");
-      store.set(
-        "gnt-host-ai-settings-v3",
-        JSON.stringify({ localLlmPreset: "unknown-model" }),
-      );
-      expect(loadHostAiSettings().localLlmPreset).toBe("gemma4-26b-a4b");
+      const loaded = loadHostAiSettings();
+      expect(loaded.mode).toBe("local");
+      expect(loaded.sermonTopic).toBe("Romans 10");
+      expect(loaded.browserPreset).toBe("moderate");
+      expect(loaded.localLlmPreset).toBe("gemma4-26b-a4b");
+
+      saveHostAiSettings({
+        ...loaded,
+        browserPreset: "intensive",
+        localLlmPreset: "qwen3-4b",
+      });
+      const saved = JSON.parse(store.get("gnt-host-ai-settings-v3")!) as Record<
+        string,
+        unknown
+      >;
+      expect(saved.mode).toBe("local");
+      expect("browserPreset" in saved).toBe(false);
+      expect("localLlmPreset" in saved).toBe(false);
+      const reloaded = loadHostAiSettings();
+      expect(reloaded.browserPreset).toBe("moderate");
+      expect(reloaded.localLlmPreset).toBe("gemma4-26b-a4b");
     } finally {
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }

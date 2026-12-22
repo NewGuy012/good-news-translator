@@ -291,7 +291,7 @@ const EN: Strings = {
   aiModeLocal: "Local Server",
   browserPresetLabel: "Quality preset",
   presetLight: "Light",
-  presetModerate: "Moderate",
+  presetModerate: "Moderate (Default)",
   presetHeavy: "Heavy",
   presetIntensive: "Intensive",
   presetLightHint:
@@ -500,7 +500,7 @@ const KO: Strings = {
   aiModeLocal: "로컬 서버",
   browserPresetLabel: "품질 프리셋",
   presetLight: "경량",
-  presetModerate: "보통",
+  presetModerate: "보통 (기본)",
   presetHeavy: "정밀",
   presetIntensive: "최고",
   presetLightHint:

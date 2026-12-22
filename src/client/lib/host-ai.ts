@@ -136,22 +136,6 @@ function readString(value: unknown, fallback: string, maxLen = 256): string {
   return typeof value === "string" ? value.slice(0, maxLen) : fallback;
 }
 
-function parseBrowserPreset(raw: unknown): BrowserPreset {
-  switch (raw) {
-    case "light":
-    case "moderate":
-    case "heavy":
-    case "intensive":
-      return raw;
-    case "balanced":
-      return "moderate";
-    case "accurate":
-      return "heavy";
-    default:
-      return "moderate";
-  }
-}
-
 export function loadHostAiSettings(): HostAiSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -159,7 +143,8 @@ export function loadHostAiSettings(): HostAiSettings {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     return {
       mode: parsed.mode === "local" ? "local" : "browser",
-      browserPreset: parseBrowserPreset(parsed.browserPreset),
+      // Always reset preset picks to defaults on reload.
+      browserPreset: DEFAULT_HOST_AI_SETTINGS.browserPreset,
       rawAudio: parsed.rawAudio === true,
       sermonTopic: readString(parsed.sermonTopic, "", MAX_TOPIC_LENGTH),
       glossary: readString(parsed.glossary, "", MAX_GLOSSARY_LENGTH),
@@ -172,11 +157,7 @@ export function loadHostAiSettings(): HostAiSettings {
         DEFAULT_HOST_AI_SETTINGS.localSttModel,
         128,
       ),
-      localLlmPreset:
-        typeof parsed.localLlmPreset === "string" &&
-        Object.hasOwn(LOCAL_LLM_PRESETS, parsed.localLlmPreset)
-          ? (parsed.localLlmPreset as LocalLlmPreset)
-          : DEFAULT_HOST_AI_SETTINGS.localLlmPreset,
+      localLlmPreset: DEFAULT_HOST_AI_SETTINGS.localLlmPreset,
       localTranslateUrl: readString(
         parsed.localTranslateUrl,
         DEFAULT_HOST_AI_SETTINGS.localTranslateUrl,
@@ -194,7 +175,12 @@ export function loadHostAiSettings(): HostAiSettings {
 
 export function saveHostAiSettings(settings: HostAiSettings): void {
   try {
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    const {
+      browserPreset: _browserPreset,
+      localLlmPreset: _localLlmPreset,
+      ...persisted
+    } = settings;
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
   } catch {
     // Ignore storage write errors.
   }
