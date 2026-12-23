@@ -47,20 +47,20 @@ Audio capture applies an 85 Hz high-pass filter (plus a 7.2 kHz anti-aliasing lo
 
 Dedicated Web Workers run STT and translation concurrently:
 
-| Stage            | Light (Chrome)               | Moderate                 | Heavy — Default                   | Local Server (Optional)              |
-| ---------------- | ---------------------------- | ------------------------ | --------------------------------- | ------------------------------------ |
-| **STT**          | Whisper Turbo (~1.47 GB)     | Whisper Turbo (~1.47 GB) | Whisper Turbo (~1.47 GB)          | `POST :8081/v1/audio/transcriptions` |
-| **Translation**  | Chrome Translator API (0 MB) | HY-MT1.5-1.8B (~1.23 GB) | Qwen3-4B-Instruct-2507 (~2.89 GB) | `POST :8080/v1/chat/completions`     |
-| **Interim text** | On (preemptible)             | On (preemptible)         | On (preemptible)                  | On (single in-flight)                |
+| Stage            | Browser WebGPU (Default)          | Local Server (Optional)              |
+| ---------------- | --------------------------------- | ------------------------------------ |
+| **STT**          | Whisper Turbo (~1.47 GB)          | `POST :8081/v1/audio/transcriptions` |
+| **Translation**  | Qwen3-4B-Instruct-2507 (~2.89 GB) | `POST :8080/v1/chat/completions`     |
+| **Interim text** | On (preemptible)                  | On (single in-flight)                |
 
-_WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f16` is available (else `q4`); `HY-MT1.5` and `Qwen3-4B` use `q4f16` (else `q4`).
+_WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f16` is available (else `q4`); `Qwen3-4B` uses `q4f16` (else `q4`). (~4.19 GB cached in browser storage after download.)
 
 - **Korean SOV clause buffering:** Incomplete Korean fragments ending on particles, connectives, or modifiers are held briefly (up to `2` chunks / `160` chars, `1.8 s` timer) in the `Listening…` interim slot until the verb arrives, or flushed on mic stop / direction switch.
 - **Queuing & playback:** `SerialQueue` caps pending work at 4 STT and 4 translate jobs (dropping oldest when behind). Phones use native `speechSynthesis` (preferring Enhanced/Premium/Neural/Natural/Siri/Google voices) with ≤160-char chunking, retained utterance refs, 60 ms cancel settle delay, 5 s `resume()` checks, a 6-line backlog cap, and `+0.15×` catch-up boost at 2+ queued (max `1.5×`).
 - **Sermon context & glossary:** Includes all **66 Bible books** (KO ↔ EN) and **114 church terms** (spacing-tolerant Korean matching, plural/possessive English matching), plus custom terms and overrides.
   - **STT prompting & cleanup:** Whisper receives a 180-char punctuated prompt (fits inside WebGPU's 160-token and `whisper.cpp`'s 224-token caps): ~56-char recent tail, language-matched topic (Hangul topic prose skipped in `en` mode), custom terms, topic-matched Bible books, and biblical homophones. Cohere Transcribe 2.0 ignores `prompt`. All backends pass through `cleanTranscriptText` and context/topic-gated `applyConservativeSttCorrections`.
-  - **Translation prompts:** Context-aware LLMs (`Gemma 4 26B-A4B`, `Qwen3-4B`) keep rules and background sermon topic static in `system` for KV-cache reuse, passing the **1 most recent bilingual segment** plus up to 16 matched current-line terms (longest-first) in `user`. `HY-MT1.5-1.8B` stays stateless with Tencent's English `XX<=>XX` template and up to 16 matched terms. Output length is bounded dynamically (`computeMaxTranslationTokens`, 64–384 tokens).
-- **Automatic fallback:** If Chrome Translator is unavailable or fails, `Light` falls back to **HY-MT1.5-1.8B**. If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
+  - **Translation prompts:** Context-aware LLMs (`Gemma 4 26B-A4B`, `Qwen3-4B`) keep rules and background sermon topic static in `system` for KV-cache reuse, passing the **1 most recent bilingual segment** plus up to 16 matched current-line terms (longest-first) in `user`. Output length is bounded dynamically (`computeMaxTranslationTokens`, 64–384 tokens).
+- **Automatic fallback:** If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
 
 ### Local Server Helper (`bun run local-ai`)
 
@@ -102,7 +102,7 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 | Path                  | Responsibility                                                                                                               |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `QrCode`, `TranscriptFeed`, `sw.ts`)                         |
-| `src/client/lib/`     | Worker RPC, audio/VAD capture, Chrome Translator, pipeline, WS client, TTS, wake lock, i18n                                  |
+| `src/client/lib/`     | Worker RPC, audio/VAD capture, pipeline, WS client, TTS, wake lock, i18n                                                     |
 | `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                                            |
 | `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                                                   |
 | `src/shared/`         | Protocol, `audio-codec` (WAV), `ai` (VAD/glossary/prompts), `room-state`                                                     |
@@ -116,17 +116,15 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 
 ### AI Models (Booth Host Only)
 
-| Model                                                                                                                                                                     | Creator / Port                         | License                               |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------- |
-| [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) / `whisper-large-v3` _(Local Server)_                                            | OpenAI / `onnx-community` / `ggml`     | MIT / Apache-2.0                      |
-| [`Cohere Transcribe 2.0 / Nano (GGUF)`](https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF) _(Local Server)_                                                      | Cohere Labs / `ggml-org`               | Apache-2.0                            |
-| [Chrome Translator API](https://developer.chrome.com/docs/ai/translator-api)                                                                                              | Google                                 | Chrome Built-in AI                    |
-| [`HY-MT1.5-1.8B-ONNX`](https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX)                                                                                          | Tencent / `onnx-community`             | **Tencent Hunyuan Community License** |
-| [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX) / [`GGUF`](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) | Alibaba / `onnx-community` / `unsloth` | Apache-2.0                            |
-| [`Gemma 4 26B-A4B (GGUF)`](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) _(Local Server)_                                                                       | Google / `unsloth`                     | Apache-2.0                            |
-| [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                          | Silero Team / `onnx-community`         | MIT                                   |
+| Model                                                                                                                                                                     | Creator / Port                         | License          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ---------------- |
+| [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) / `whisper-large-v3` _(Local Server)_                                            | OpenAI / `onnx-community` / `ggml`     | MIT / Apache-2.0 |
+| [`Cohere Transcribe 2.0 / Nano (GGUF)`](https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF) _(Local Server)_                                                      | Cohere Labs / `ggml-org`               | Apache-2.0       |
+| [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX) / [`GGUF`](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) | Alibaba / `onnx-community` / `unsloth` | Apache-2.0       |
+| [`Gemma 4 26B-A4B (GGUF)`](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) _(Local Server)_                                                                       | Google / `unsloth`                     | Apache-2.0       |
+| [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                          | Silero Team / `onnx-community`         | MIT              |
 
-> Phone **Device Voice** (`speechSynthesis`) follows browser/OS terms. `HY-MT1.5-1.8B` uses the Tencent Hunyuan Community License.
+> Phone **Device Voice** (`speechSynthesis`) follows browser/OS terms.
 
 ### Open-Source Software
 

@@ -61,10 +61,6 @@ export class WorkerRpcClient<
     return () => this.listeners.delete(listener);
   }
 
-  get hasWorker(): boolean {
-    return this.worker !== null;
-  }
-
   notify(payload: unknown): void {
     if (!this.worker) return;
     try {
@@ -238,10 +234,6 @@ export const translateClient = {
     translateRpc.onProgress(listener),
   load: (engine: WorkerTranslatorEngine) =>
     translateRpc.call<{ ready: boolean }>({ type: "load", engine }),
-  dispose: () =>
-    translateRpc.hasWorker
-      ? translateRpc.call<{ disposed: boolean }>({ type: "dispose" })
-      : Promise.resolve({ disposed: true }),
   translate: (
     engine: WorkerTranslatorEngine,
     text: string,

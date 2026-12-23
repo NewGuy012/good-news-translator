@@ -16,7 +16,7 @@
 ## Features
 
 - 🌐 **Languages:** Korean ↔ English, built to add more languages easily.
-- 🎙️ **Simple booth presets:** Choose **Light**, **Moderate**, or **Heavy** in **Browser (WebGPU)** mode, or connect your own **Local Server**.
+- 🎙️ **Simple booth setup:** Run zero-setup **Browser (WebGPU)** mode (`Default`: Whisper Turbo + Qwen3-4B), or connect your own **Local Server**.
 - 🗣️ **Device voice playback:** Uses each listener's built-in system voice with selectable voice and speed controls (`0.75×–1.5×`) plus one-tap replay on every line.
 - 📖 **Made for church services:** Built-in glossary of all 66 Bible books and 110+ common church terms, Korean clause-completion buffering, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
 - 📱 **Easy sharing & transcripts:** Share a link or printable QR code from either the Broadcast or Listener screen, and copy or download the transcript anytime.
@@ -38,7 +38,7 @@
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome or Edge on your AV booth computer (Apple Silicon Mac recommended) and switch to **Broadcast**.
 2. Choose a room (**Sunday Service**, **Main Sanctuary**, or your own **Room ID**), enter a **Broadcast passcode**, and click **Start Broadcast**.
 3. Click the **Share QR** icon to copy the room link or display/print the QR code for your congregation.
-4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone, pick **Light** / **Moderate** / **Heavy** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
+4. Use the **Audio**, **AI**, and **Glossary** icons on the left rail to configure your microphone, choose **Browser (WebGPU)** or **Local Server**, and optionally add today's **Sermon topic / Scripture**; then click **Start Mic**.
 
 > **Tip:** In browser mode, AI models download automatically when you click **Start Broadcast** and stay saved on the booth computer for future services. For optional **Local Server** setup and model options, see [Architecture & Licensing](./docs/architecture.md).
 

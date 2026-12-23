@@ -7,7 +7,6 @@ import {
 } from "@huggingface/transformers";
 import {
   type TranslationContextItem,
-  buildHyMtPrompt,
   buildSermonTranslationMessages,
   computeMaxTranslationTokens,
   stripThinkingTags,
@@ -23,12 +22,10 @@ import {
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-export type WorkerTranslatorEngine = "hymt" | "qwen3";
-export type BrowserTranslatorEngine = "chrome" | WorkerTranslatorEngine;
+export type WorkerTranslatorEngine = "qwen3";
 
 export type TranslateRequest =
   | { id: number; type: "load"; engine: WorkerTranslatorEngine }
-  | { id: number; type: "dispose" }
   | {
       id: number;
       type: "translate";
@@ -50,10 +47,6 @@ const ENGINE_CONFIG: Record<
   WorkerTranslatorEngine,
   { modelId: string; label: string }
 > = {
-  hymt: {
-    modelId: "onnx-community/HY-MT1.5-1.8B-ONNX",
-    label: "HY-MT1.5",
-  },
   qwen3: {
     modelId: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
     label: "Qwen3-4B",
@@ -67,20 +60,9 @@ let loadedEngine: WorkerTranslatorEngine | null = null;
 let loadPromise: Promise<TextGenerationPipeline> | null = null;
 let loadingEngine: WorkerTranslatorEngine | null = null;
 
-async function disposeActiveModel(): Promise<void> {
-  if (!activePipe) return;
-  const previous = activePipe;
-  activePipe = null;
-  loadedEngine = null;
-  await previous.dispose().catch(() => {});
-}
-
 async function loadModel(
   engine: WorkerTranslatorEngine,
 ): Promise<TextGenerationPipeline> {
-  if (activePipe && loadedEngine !== engine) {
-    await disposeActiveModel();
-  }
   const caps = await detectWebGpuCapabilities();
   if (!caps.webgpu) {
     throw new Error(
@@ -189,43 +171,19 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
         });
         return;
 
-      case "dispose":
-        if (loadPromise) await loadPromise.catch(() => {});
-        await disposeActiveModel();
-        workerScope.postMessage({
-          id: req.id,
-          ok: true,
-          data: { disposed: true },
-        });
-        return;
-
       case "translate": {
         const pipe = await ensureModel(req.engine);
-        const messages =
-          req.engine === "qwen3"
-            ? buildSermonTranslationMessages({
-                text: req.text,
-                srcLang: req.srcLang,
-                tgtLang: req.tgtLang,
-                context: req.context,
-                glossary: req.glossary,
-                topic: req.topic,
-              })
-            : [
-                {
-                  role: "user" as const,
-                  content: buildHyMtPrompt({
-                    text: req.text,
-                    srcLang: req.srcLang,
-                    tgtLang: req.tgtLang,
-                    glossary: req.glossary,
-                  }),
-                },
-              ];
+        const messages = buildSermonTranslationMessages({
+          text: req.text,
+          srcLang: req.srcLang,
+          tgtLang: req.tgtLang,
+          context: req.context,
+          glossary: req.glossary,
+          topic: req.topic,
+        });
         const output = await pipe(messages, {
           max_new_tokens: computeMaxTranslationTokens(req.text, req.tgtLang),
           do_sample: false,
-          ...(req.engine === "hymt" ? { repetition_penalty: 1.05 } : {}),
           return_full_text: false,
         });
         workerScope.postMessage({

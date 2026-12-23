@@ -75,18 +75,6 @@ const MODEL_CREDITS: readonly CreditEntry[] = [
     href: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF",
   },
   {
-    name: "Chrome Translator API",
-    creator: "Google",
-    license: "Chrome Built-in AI",
-    href: "https://developer.chrome.com/docs/ai/translator-api",
-  },
-  {
-    name: "HY-MT1.5-1.8B",
-    creator: "Tencent",
-    license: "Hunyuan Community",
-    href: "https://huggingface.co/onnx-community/HY-MT1.5-1.8B-ONNX",
-  },
-  {
     name: "Qwen3-4B-Instruct",
     creator: "Alibaba",
     license: "Apache-2.0",

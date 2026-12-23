@@ -269,7 +269,7 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(enMsg[1].content).toContain("testimony = 간증");
     expect(enMsg[1].content).toContain("prayer = 기도");
 
-    // Short sermon intro verified across Moderate (HY-MT1.5) and Heavy/Local (Qwen3/etc.).
+    // Short sermon intro verified across sermon prompts and benchmark-only HY-MT1.5 prompts.
     const sermonIntroKo = [
       "안녕하세요",
       "오늘 주일 예배에 오신 성도님들께 하나님 아버지와 주 예수 그리스도의 은혜와 평강이 함께하시기를 축복합니다.",
@@ -657,7 +657,7 @@ afterEach(() => {
 function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
   return {
     mode: "browser",
-    browserPreset: "moderate",
+    browserPreset: "default",
     rawAudio: false,
     sermonTopic: "",
     glossary: "",
@@ -836,13 +836,13 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       length: 0,
     };
     try {
-      expect(loadHostAiSettings().browserPreset).toBe("heavy");
+      expect(loadHostAiSettings().browserPreset).toBe("default");
       expect(loadHostAiSettings().localLlmPreset).toBe("gemma4-26b-a4b");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
           mode: "local",
-          browserPreset: "moderate",
+          browserPreset: "heavy",
           localLlmPreset: "translategemma-4b",
           sermonTopic: "Romans 10",
         }),
@@ -850,12 +850,12 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       const loaded = loadHostAiSettings();
       expect(loaded.mode).toBe("local");
       expect(loaded.sermonTopic).toBe("Romans 10");
-      expect(loaded.browserPreset).toBe("heavy");
+      expect(loaded.browserPreset).toBe("default");
       expect(loaded.localLlmPreset).toBe("gemma4-26b-a4b");
 
       saveHostAiSettings({
         ...loaded,
-        browserPreset: "light",
+        browserPreset: "default",
         localLlmPreset: "qwen3-4b",
       });
       const saved = JSON.parse(store.get("gnt-host-ai-settings-v3")!) as Record<
@@ -866,67 +866,10 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       expect("browserPreset" in saved).toBe(false);
       expect("localLlmPreset" in saved).toBe(false);
       const reloaded = loadHostAiSettings();
-      expect(reloaded.browserPreset).toBe("heavy");
+      expect(reloaded.browserPreset).toBe("default");
       expect(reloaded.localLlmPreset).toBe("gemma4-26b-a4b");
     } finally {
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
-    }
-  });
-
-  test("uses Chrome Translator for Light tier, emits onTranslating, and falls back to Moderate (hymt) on error", async () => {
-    const g = globalThis as { Translator?: unknown };
-    const prevTranslator = g.Translator;
-    let shouldFail = false;
-    g.Translator = {
-      availability: () => Promise.resolve("available"),
-      create: () =>
-        Promise.resolve({
-          translate: (input: string) =>
-            shouldFail
-              ? Promise.reject(new Error("Pack missing"))
-              : Promise.resolve(`Chrome: ${input}`),
-        }),
-    };
-    const translateSpy = spyOn(translateClient, "translate").mockResolvedValue({
-      text: "HY-MT fallback",
-    });
-    const events: string[] = [];
-    const fallbacks: string[] = [];
-
-    try {
-      const pipeline = new HostSpeechPipeline({
-        getSettings: () => makeSettings({ browserPreset: "light" }),
-        onTranslating: ({ sourceText }) =>
-          events.push(`translating:${sourceText}`),
-        onPublish: (seg) =>
-          events.push(`publish:${seg.backendLabel}:${seg.translatedText}`),
-        onFallback: (ev) =>
-          fallbacks.push(`${ev.source ?? "local"}:${ev.stage}`),
-        onError: (msg) => {
-          throw new Error(msg);
-        },
-      });
-
-      await pipeline.sendManualText("은혜", "ko-en");
-      expect(events).toEqual([
-        "translating:은혜",
-        "publish:Chrome Translator:Chrome: 은혜",
-      ]);
-      expect(translateSpy).not.toHaveBeenCalled();
-
-      shouldFail = true;
-      await pipeline.sendManualText("평강", "ko-en");
-      expect(fallbacks).toEqual(["chrome:translate"]);
-      expect(events.slice(-2)).toEqual([
-        "translating:평강",
-        "publish:HY-MT1.5:HY-MT fallback",
-      ]);
-      expect(translateSpy).toHaveBeenCalledTimes(1);
-      expect(translateSpy.mock.calls[0]?.[0]).toBe("hymt");
-    } finally {
-      translateSpy.mockRestore();
-      if (prevTranslator === undefined) delete g.Translator;
-      else g.Translator = prevTranslator;
     }
   });
 

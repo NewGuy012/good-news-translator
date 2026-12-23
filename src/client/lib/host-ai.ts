@@ -23,12 +23,11 @@ import {
   resolveDirection,
 } from "../../shared/protocol.ts";
 import type { WhisperModelId } from "../workers/stt.worker.ts";
-import type { BrowserTranslatorEngine } from "../workers/translate.worker.ts";
+import type { WorkerTranslatorEngine } from "../workers/translate.worker.ts";
 import { sttClient, translateClient } from "./ai-client.ts";
-import { translateWithChrome } from "./chrome-translator.ts";
 
 export type AiMode = "browser" | "local";
-export type BrowserPreset = "light" | "moderate" | "heavy";
+export type BrowserPreset = "default";
 export type LocalLlmPreset = "gemma4-26b-a4b" | "qwen3-4b";
 
 export const LOCAL_LLM_PRESETS: Record<LocalLlmPreset, { label: string }> = {
@@ -56,7 +55,6 @@ export interface HostAiSettings {
 export interface FallbackEvent {
   stage: "stt" | "translate";
   message: string;
-  source?: "local" | "chrome";
 }
 
 const SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v3";
@@ -74,21 +72,11 @@ export const BROWSER_PRESETS: Record<
   BrowserPreset,
   {
     whisperModel: WhisperModelId;
-    translatorEngine: BrowserTranslatorEngine;
+    translatorEngine: WorkerTranslatorEngine;
     translatorLabel: string;
   }
 > = {
-  light: {
-    whisperModel: "onnx-community/whisper-large-v3-turbo",
-    translatorEngine: "chrome",
-    translatorLabel: "Chrome Translator",
-  },
-  moderate: {
-    whisperModel: "onnx-community/whisper-large-v3-turbo",
-    translatorEngine: "hymt",
-    translatorLabel: "HY-MT1.5",
-  },
-  heavy: {
+  default: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
     translatorEngine: "qwen3",
     translatorLabel: "Qwen3-4B",
@@ -97,7 +85,7 @@ export const BROWSER_PRESETS: Record<
 
 const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
-  browserPreset: "heavy",
+  browserPreset: "default",
   rawAudio: false,
   sermonTopic: "",
   glossary: "",
@@ -481,7 +469,7 @@ export class HostSpeechPipeline {
   private readonly maxBufferedChunks: number;
   private readonly maxBufferedChars: number;
   private interimInFlight = false;
-  private fallbackStages = new Set<"stt" | "translate" | "chrome">();
+  private fallbackStages = new Set<"stt" | "translate">();
   private readonly strictTranslateGemmaUrls = new Set<string>();
   private readonly callbacks: PipelineCallbacks;
 
@@ -546,7 +534,6 @@ export class HostSpeechPipeline {
   clearFallback(stage?: "stt" | "translate"): void {
     if (stage === "translate") {
       this.fallbackStages.delete("translate");
-      this.fallbackStages.delete("chrome");
       this.strictTranslateGemmaUrls.clear();
     } else if (stage) {
       this.fallbackStages.delete(stage);
@@ -649,47 +636,12 @@ export class HostSpeechPipeline {
         this.fallbackStages.add("translate");
         this.callbacks.onFallback({
           stage: "translate",
-          source: "local",
           message: err instanceof Error ? err.message : String(err),
         });
       }
     }
 
     const preset = BROWSER_PRESETS[settings.browserPreset];
-    if (preset.translatorEngine === "chrome") {
-      if (!this.fallbackStages.has("chrome")) {
-        try {
-          const translated = await translateWithChrome(text, srcLang, tgtLang);
-          if (translated) {
-            return { text: translated, backendLabel: preset.translatorLabel };
-          }
-          throw new Error("Empty translation response.");
-        } catch (err) {
-          this.fallbackStages.add("chrome");
-          this.callbacks.onFallback({
-            stage: "translate",
-            source: "chrome",
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-      const fallback = await translateClient.translate(
-        "hymt",
-        text,
-        srcLang,
-        tgtLang,
-        {
-          context: this.context,
-          glossary: settings.glossary,
-          topic: settings.sermonTopic,
-        },
-      );
-      return {
-        text: fallback.text,
-        backendLabel: BROWSER_PRESETS.moderate.translatorLabel,
-      };
-    }
-
     const result = await translateClient.translate(
       preset.translatorEngine,
       text,

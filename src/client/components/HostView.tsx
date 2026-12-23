@@ -41,10 +41,6 @@ import {
   preloadVad,
 } from "../lib/audio-capture.ts";
 import {
-  checkAnyChromeTranslatorPair,
-  warmChromeTranslator,
-} from "../lib/chrome-translator.ts";
-import {
   type AiMode,
   BROWSER_PRESETS,
   type BrowserPreset,
@@ -328,9 +324,6 @@ export function HostView({
   const [aiSettings, setAiSettings] =
     useState<HostAiSettings>(loadHostAiSettings);
   const [webgpuAvailable, setWebgpuAvailable] = useState<boolean | null>(null);
-  const [chromeTranslatorAvailable, setChromeTranslatorAvailable] = useState<
-    boolean | null
-  >(null);
   const [localTestStatus, setLocalTestStatus] = useState<{
     target: "stt" | "translate";
     ok: boolean;
@@ -403,7 +396,6 @@ export function HostView({
   } | null>(null);
   const preloadingRef = useRef(false);
   const preloadedKeyRef = useRef<string | null>(null);
-  const preloadGenRef = useRef(0);
   const localProbeGenRef = useRef(0);
   const preloadTimerRef = useRef<number | null>(null);
   const pendingPreloadStatusRef = useRef<{
@@ -661,9 +653,6 @@ export function HostView({
       .catch(() => {
         if (!cancelled) setWebgpuAvailable(false);
       });
-    void checkAnyChromeTranslatorPair().then((available) => {
-      if (!cancelled) setChromeTranslatorAvailable(available);
-    });
     return () => {
       cancelled = true;
     };
@@ -896,16 +885,6 @@ export function HostView({
 
   const modelsReady = isPreloadedFor(aiSettings, preloadedKey);
 
-  function disposeBrowserTranslator(): void {
-    preloadGenRef.current += 1;
-    if (preloadedKeyRef.current && preloadedKeyRef.current !== "light") {
-      preloadedKeyRef.current = null;
-      setPreloadedKey(null);
-    }
-    setActiveBackendLabel(null);
-    void translateClient.dispose().catch(() => {});
-  }
-
   async function preloadModels(): Promise<void> {
     const settings = aiSettingsRef.current;
     if (
@@ -918,19 +897,6 @@ export function HostView({
     }
     const presetKey = settings.browserPreset;
     const preset = BROWSER_PRESETS[presetKey];
-    const { srcLang, tgtLang } = resolveDirection(directionRef.current);
-    // Kick off Chrome Translator synchronously before any await so user activation is preserved.
-    const chromeWarm =
-      preset.translatorEngine === "chrome" &&
-      chromeTranslatorAvailable !== false
-        ? warmChromeTranslator(srcLang, tgtLang, (percent) =>
-            reportModelPhase(preset.translatorLabel, percent, "progress"),
-          )
-        : null;
-    if (chromeWarm) {
-      disposeBrowserTranslator();
-    }
-    const preloadGen = preloadGenRef.current;
     ensurePersistentStorage();
     preloadingRef.current = true;
     updatePreloadStatus(
@@ -942,40 +908,11 @@ export function HostView({
         reportModelPhase("Silero VAD", percent, status),
       );
       await sttClient.load(preset.whisperModel);
-      let loadedLabel = preset.translatorLabel;
-      if (preset.translatorEngine === "chrome") {
-        let chromeReady = false;
-        if (chromeWarm) {
-          try {
-            await chromeWarm;
-            chromeReady = true;
-          } catch (err) {
-            setFallbackNotice({
-              stage: "translate",
-              source: "chrome",
-              message: err instanceof Error ? err.message : String(err),
-            });
-          }
-        } else {
-          setFallbackNotice({
-            stage: "translate",
-            source: "chrome",
-            message: strings.chromeTranslatorUnavailableHint,
-          });
-        }
-        if (!chromeReady) {
-          await translateClient.load("hymt");
-          loadedLabel = BROWSER_PRESETS.moderate.translatorLabel;
-        }
-      } else {
-        await translateClient.load(preset.translatorEngine);
-      }
-      if (preloadGen === preloadGenRef.current) {
-        preloadedKeyRef.current = presetKey;
-        setPreloadedKey(presetKey);
-        if (aiSettingsRef.current.browserPreset === presetKey) {
-          setActiveBackendLabel(loadedLabel);
-        }
+      await translateClient.load(preset.translatorEngine);
+      preloadedKeyRef.current = presetKey;
+      setPreloadedKey(presetKey);
+      if (aiSettingsRef.current.browserPreset === presetKey) {
+        setActiveBackendLabel(preset.translatorLabel);
       }
     } catch (err) {
       // Workers may have disposed the previous preset before failing.
@@ -1024,14 +961,6 @@ export function HostView({
     startingMicRef.current = true;
     const gen = ++micGenRef.current;
     setError(null);
-    if (
-      aiSettingsRef.current.mode === "browser" &&
-      aiSettingsRef.current.browserPreset === "light" &&
-      chromeTranslatorAvailable !== false
-    ) {
-      const { srcLang, tgtLang } = resolveDirection(directionRef.current);
-      void warmChromeTranslator(srcLang, tgtLang).catch(() => {});
-    }
 
     let capture: VadAudioCapture | null = null;
     try {
@@ -1423,14 +1352,6 @@ export function HostView({
       pipelineRef.current?.flushPendingClause();
     }
     setDirection(nextDir);
-    if (
-      aiSettingsRef.current.mode === "browser" &&
-      aiSettingsRef.current.browserPreset === "light" &&
-      chromeTranslatorAvailable !== false
-    ) {
-      const { srcLang, tgtLang } = resolveDirection(nextDir);
-      void warmChromeTranslator(srcLang, tgtLang).catch(() => {});
-    }
   }
 
   const { srcLang: dirSrc, tgtLang: dirTgt } = resolveDirection(direction);
@@ -1602,11 +1523,9 @@ export function HostView({
             <span className="field-label">{strings.browserPresetLabel}</span>
             <div className="segmented preset-grid">
               {(
-                [
-                  ["light", strings.presetLight],
-                  ["moderate", strings.presetModerate],
-                  ["heavy", strings.presetHeavy],
-                ] as Array<[BrowserPreset, string]>
+                [["default", strings.presetDefault]] as Array<
+                  [BrowserPreset, string]
+                >
               ).map(([preset, label]) => (
                 <button
                   key={preset}
@@ -1617,40 +1536,15 @@ export function HostView({
                       : "seg-btn"
                   }
                   aria-pressed={aiSettings.browserPreset === preset}
-                  disabled={
-                    micActive ||
-                    (preset === "light" && chromeTranslatorAvailable === false)
-                  }
-                  onClick={() => {
-                    pipelineRef.current?.clearFallback("translate");
-                    setFallbackNotice((prev) =>
-                      prev?.source === "chrome" ? null : prev,
-                    );
-                    updateAiSettings({ browserPreset: preset });
-                    if (preset === "light") {
-                      // Invoke synchronously inside click handler to preserve Chrome user activation.
-                      void warmChromeTranslator(dirSrc, dirTgt).catch(() => {});
-                      disposeBrowserTranslator();
-                    }
-                  }}
+                  disabled={micActive}
+                  onClick={() => updateAiSettings({ browserPreset: preset })}
                 >
                   {label}
                 </button>
               ))}
             </div>
           </div>
-          <p className="hint-text">
-            {aiSettings.browserPreset === "light"
-              ? strings.presetLightHint
-              : aiSettings.browserPreset === "moderate"
-                ? strings.presetModerateHint
-                : strings.presetHeavyHint}
-          </p>
-          {chromeTranslatorAvailable === false ? (
-            <p className="hint-text">
-              {strings.chromeTranslatorUnavailableHint}
-            </p>
-          ) : null}
+          <p className="hint-text">{strings.presetDefaultHint}</p>
           {webgpuAvailable === false ? (
             <p className="error-text">{strings.webGpuRequiredHint}</p>
           ) : null}
@@ -2500,7 +2394,6 @@ export function HostView({
             {strings.fallbackNotice(
               fallbackNotice.stage,
               fallbackNotice.message,
-              fallbackNotice.source,
             )}
           </span>
           <div className="banner-actions">

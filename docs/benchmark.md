@@ -8,16 +8,14 @@ Live benchmarks measured on an **Apple M5 Pro (24 GB unified memory)** with `lla
 
 Pick a setup based on your booth computer and setup preference:
 
-| Setup                                  | Preset (STT + Translation)                                 | Speed (per line)            | Quality         | RAM / Download | Best For                                                      |
-| -------------------------------------- | ---------------------------------------------------------- | --------------------------- | --------------- | -------------- | ------------------------------------------------------------- |
-| **Local Server (Default)**             | `cohere-transcribe-2.0` + `gemma4-26b-a4b`                 | **~0.21 s + ~0.50 s**       | Best            | ~17.3 GB RAM   | 24 GB Apple Silicon Mac — noisy sanctuaries & sermon KO↔EN    |
-| **Local Server (Fast / 8–16 GB)**      | `cohere-transcribe-2.0-nano` + `qwen3-4b`                  | **~0.08 s + ~0.35–0.41 s**¹ | Very good       | ~4.0 GB RAM    | 8–16 GB laptops or lowest end-to-end latency                  |
-| **Local Server (Custom-Glossary STT)** | `whisper-large-v3-turbo` (`q8_0` + VAD) + `gemma4-26b-a4b` | **~0.32 s + ~0.50 s**       | Very good       | ~15.9 GB RAM   | Churches needing prompt biasing for unusual local names       |
-| **Browser WebGPU (Default)**           | `Heavy` (`Whisper Turbo` + `Qwen3-4B`)                     | **~0.69 s STT** + MT        | Best in browser | ~4.36 GB DL    | Zero server setup with topic, glossary & 1-line context       |
-| **Browser WebGPU (Fast)**              | `Moderate` (`Whisper Turbo` + `HY-MT1.5-1.8B`)             | **~0.69 s STT** + fast MT   | Good            | ~2.70 GB DL    | Lower-memory laptops; fast dedicated MT with matched glossary |
-| **Browser WebGPU (Zero-DL MT)**        | `Light` (`Whisper Turbo` + `Chrome Translator`)            | **~0.69 s STT** + built-in  | Basic           | ~1.47 GB DL    | Desktop Chrome 138+ with built-in AI (STT download only)      |
+| Setup                                  | Preset (STT + Translation)                                 | Speed (per line)            | Quality   | RAM / Download | Best For                                                   |
+| -------------------------------------- | ---------------------------------------------------------- | --------------------------- | --------- | -------------- | ---------------------------------------------------------- |
+| **Local Server (Default)**             | `cohere-transcribe-2.0` + `gemma4-26b-a4b`                 | **~0.21 s + ~0.50 s**       | Best      | ~17.3 GB RAM   | 24 GB Apple Silicon Mac — noisy sanctuaries & sermon KO↔EN |
+| **Local Server (Fast / 8–16 GB)**      | `cohere-transcribe-2.0-nano` + `qwen3-4b`                  | **~0.08 s + ~0.35–0.41 s**¹ | Very good | ~4.0 GB RAM    | 8–16 GB laptops or lowest end-to-end latency               |
+| **Local Server (Custom-Glossary STT)** | `whisper-large-v3-turbo` (`q8_0` + VAD) + `gemma4-26b-a4b` | **~0.32 s + ~0.50 s**       | Very good | ~15.9 GB RAM   | Churches needing prompt biasing for unusual local names    |
+| **Browser WebGPU (Default)**           | `Whisper Turbo` + `Qwen3-4B`                               | **~0.69 s + ~1.14 s**       | Very good | ~4.19 GB cache | Zero server setup with topic, glossary & 1-line context    |
 
-_Browser download totals include `onnx-community/whisper-large-v3-turbo` (~1.47 GB). WebGPU translation quality follows the same weights and prompts as Local Server (`Qwen3-4B` / `HY-MT1.5-1.8B`); WebGPU translation timings were not measured separately. ¹ `Qwen3-4B` ran `349 ms` cool / `410 ms` sustained._
+_Browser totals include `onnx-community/whisper-large-v3-turbo` (~1.47 GB) + `onnx-community/Qwen3-4B-Instruct-2507-ONNX` (~2.89 GB), measured at **4,193 MB** (~4.09 GiB) cached in Edge on M5 Pro. ¹ `Qwen3-4B` Local Server ran `349 ms` cool / `410 ms` sustained._
 
 ## Test Suites
 
@@ -107,7 +105,7 @@ Suite: **48 Dev + 48 unseen Holdout** (**67 KO→EN, 29 EN→KO**). All tuned `v
 | **`Gemma 4 26B-A4B`** (`UD-IQ4_XS`, 13.6 GB) _(Def.)_ | `sermon` |    3 | 594 → **497 ms** (-16%)      | 491 ms | **789** | 864 ms  | 204 → **110** | 385 ms | 52→**68%** | 59.0      |       72.7 | **97.9%** |  **73.2** | **100.0%** | **99.6%** | **100.0%** | **100.0%** | **100.0%** |
 | **`Qwen3-4B`** (`Q4_K_M`, 2.50 GB) _(Fast)_           | `sermon` |    3 | 389 → **410 ms**¹ (349 cool) | 411 ms | **618** | 871 ms  | 110 → **98**  | 311 ms | 58→**68%** | 74.0¹     |       62.9 |     93.8% |      56.2 |      91.0% |     96.6% |      99.3% | **100.0%** | **100.0%** |
 | `Qwen 3.5 9B` (`Q4_K_M`, _removed_)                   | `sermon` |    2 | 732 → 738 ms                 | 727 ms | 1082    | 2112 ms | 258 → 217     | 520 ms | 53→62%     | 42.6      |       64.9 |     87.5% |      64.4 |      89.6% |     93.2% |      99.0% | **100.0%** | **100.0%** |
-| **`HY-MT1.5-1.8B`** (`Q4_K_M`, Browser `Moderate`)    | `hymt`   |    3 | 202 → **199 ms**             | 194 ms | **321** | 446 ms  | 33 → **17**   | 181 ms | 19→**71%** | **142.3** |       56.4 |     70.8% |      53.1 |      68.8% |     85.8% |      97.9% | **100.0%** | **100.0%** |
+| **`HY-MT1.5-1.8B`** (`Q4_K_M`, _benchmark-only_)      | `hymt`   |    3 | 202 → **199 ms**             | 194 ms | **321** | 446 ms  | 33 → **17**   | 181 ms | 19→**71%** | **142.3** |       56.4 |     70.8% |      53.1 |      68.8% |     85.8% |      97.9% | **100.0%** | **100.0%** |
 | `TranslateGemma 3 4B` (`Q4_K_M`, _removed_)           | `tg`     |    3 | 468 → **370 ms** (-21%)      | 362 ms | **591** | 702 ms  | 154 → **51**  | 316 ms | 1→**73%**  | 73.6      |       53.9 |     73.6% |      54.2 |      84.0% |     91.9% | **100.0%** |      99.3% |      93.1% |
 | `TranslateGemma 3 12B` (`i1-Q4_K_M`, _removed_)       | `tg`     |    2 | 1260 → **973 ms** (-23%)     | 972 ms | 1528    | 1993 ms | 507 → **176** | 791 ms | 1→**66%**  | 29.7      |       62.4 |     90.6% |      62.4 |      87.5% |     96.0% | **100.0%** |      99.0% | **100.0%** |
 | `LFM2.5-24B-A2B` (`Q4_K_M`, _excluded_)               | `sermon` |    1 | 2198 ms _(budget=0)_         | 1759   | 3945    | 4188 ms | 303 ms        | 1893   | 28%        | 108.4     |       25.7 |     18.8% |      28.2 |      25.0% |     70.3% |      88.5% |      95.8% | **100.0%** |
@@ -157,12 +155,41 @@ Suite: **48 Dev + 48 unseen Holdout** (**67 KO→EN, 29 EN→KO**). All tuned `v
 | `Qwen3-4B`            | `gemma4-26b-a4b`            |  no   |  48 |         4.19 |             4.85 |     4.02 |    4.50 |     4.39 |
 | `Qwen3-4B`            | `qwen35-9b`                 |  no   |  48 |         4.21 |             4.81 |     4.29 |    4.65 |     4.49 |
 
+### Browser WebGPU (`Default`: `Whisper Turbo` + `Qwen3-4B`, Edge 159, M5 Pro, `shader-f16=true`, 96 Items)
+
+Measured with **both** `onnx-community/whisper-large-v3-turbo` (`fp16` encoder + `q4f16` decoder) and `onnx-community/Qwen3-4B-Instruct-2507-ONNX` (`q4f16`) resident simultaneously in two Web Workers inside **Microsoft Edge 159** (`metal-3`, `maxBufferSize: 4 GiB`).
+
+- **Cold load & storage:** `135.5 s` total download + load + warmup (`43.7 s` + `0.7 s` warmup for Whisper Turbo; `90.0 s` + `1.1 s` warmup for `Qwen3-4B`); **4,193 MB** (~4.09 GiB) cached (Edge origin quota auto-expanded `10.0 → 14.1 GiB`). **0 crashes / 0 `device.lost`** across 9 solo STT clips, all 96 MT items, and 8 concurrent overlap rounds.
+- **Solo STT (with `Qwen3-4B` resident):** `637–818 ms` steady on 3.4–8.5 s clips (`1,117 ms` on `long-ko-01` 20.7 s; `1,280 ms` on first clip including shader compile).
+- **First real translation (after `"Hi"` warmup):** `1,693 ms` (`1,046 ms` TTFT, `37.1 tok/s`).
+
+| Slice (`Qwen3-4B q4f16`, WebGPU) |   n |   Mean ms | p50 ms | p95 ms | max ms |  TTFT mean | Decode mean |    tok/s | chrF++ |  Det-Pass |     Gloss | Hall-Free |   Reg (KO) |
+| -------------------------------- | --: | --------: | -----: | -----: | -----: | ---------: | ----------: | -------: | -----: | --------: | --------: | --------: | ---------: |
+| **Overall**                      |  96 | **1,142** |  1,106 |  1,575 |  1,711 | **672 ms** |      471 ms | **49.7** |   58.7 | **91.7%** | **95.8%** |     99.0% | **100.0%** |
+| Dev                              |  48 |     1,130 |  1,056 |  1,622 |  1,711 |     684 ms |      445 ms |     49.6 |   61.2 |     91.7% |     94.7% |    100.0% |     100.0% |
+| Holdout                          |  48 |     1,155 |  1,157 |  1,450 |  1,682 |     659 ms |      496 ms |     49.7 |   56.3 |     91.7% |     96.9% |     97.9% |     100.0% |
+| KO→EN                            |  67 |     1,116 |  1,086 |  1,501 |  1,711 |     704 ms |      413 ms |     49.4 |   66.0 |     89.6% |     94.5% |     98.5% |          — |
+| EN→KO                            |  29 |     1,202 |  1,196 |  1,622 |  1,682 |     598 ms |      604 ms |     50.2 |   41.9 |     96.6% |     98.8% |    100.0% |     100.0% |
+
+_Quality matches Local Server `Qwen3-4B Q4_K_M` (`56.3` vs `56.2` Holdout `chrF++`, `91.7%` vs `91.0%` Holdout pass, `100%` script/format clean; 8 failures total: `ko-17`, `ho-acts-08`, `dev-ko-05`, `dev-ko-09`, `dev-ko-15`, `ho-acts-05`, `ho-acts-07`, `ho-en-04`). Decode runs at **~67%** of Metal speed (`49.7` vs `74–80 tok/s`), while **59% of latency (`672 / 1,142 ms`) is prefill/TTFT** because Transformers.js re-prefills the static system prompt without KV-cache reuse (vs `98 ms` in `llama-server`). End-to-end pause-to-caption is **~2.5–3.1 s** (`~0.7 s` VAD + `~0.65–0.8 s` STT + `~1.1–1.6 s` MT) vs **~1.4 s** on Local Server Default._
+
+#### Concurrent STT + MT Contention (`Whisper Turbo` + `Qwen3-4B`, Same GPU)
+
+| Overlap Scenario                           | Solo STT → Concurrent STT                | Solo MT → Concurrent MT                                     | Concurrent Wall |
+| ------------------------------------------ | ---------------------------------------- | ----------------------------------------------------------- | --------------: |
+| KO 2 s interim + long MT (`ko-02`)         | `1,280*` → `1,143 ms`                    | `994` → **`1,221 ms`** (`+23%`, `31.3 tok/s`)               |        1,221 ms |
+| KO full 7.3 s + long MT (`ko-02`)          | `1,280*` → **`1,327 ms`**                | `994` → **`1,250 ms`** (`+26%`, `29.5 tok/s`)               |        1,327 ms |
+| EN 2 s interim + short MT (`dev-ko-01/02`) | `652` → **`1,034–1,050 ms`** (`+59–61%`) | `545–561` → **`941–955 ms`** (`+70–73%`, `11.6–14.7 tok/s`) |  1,034–1,050 ms |
+| EN full 4.2 s + short MT (`dev-ko-01/02`)  | `652` → **`1,077–1,080 ms`** (`+65–66%`) | `545–561` → **`958–984 ms`** (`+71–76%`, `13.8–14.2 tok/s`) |  1,077–1,080 ms |
+
+_\*`ko-01` solo (`1,280 ms`) was the first STT clip and included first-clip shader compilation; steady 5–7 s KO clips ran `692–722 ms` solo._
+
 ### Key Translation Findings & Preset Status
 
 - **`--swa-full` cut prefill 46–67%:** Prevented sliding-window prefix eviction in `llama-server`, raising KV-cache hits from `1% → 73%` (`TranslateGemma 3 4B`), `1% → 66%` (`TranslateGemma 3 12B`), and `52% → 68%` (`Gemma 4 26B-A4B`, `594 → 497 ms`).
 - **Best runtime knobs:** `MAX_CONTEXT_SEGMENTS = 1` beat `0` and `2`; `temperature = 0.15` beat `0.0`; `q8_0` KV cache beat `q4_0` and `f16`; disabling `cache_prompt` regressed latency `+33%` to `+54%`; `computeMaxTranslationTokens` matched fixed `384` with zero truncations.
 - **Code fixes retained:** EN→KO reverse-swap collision (`"God the Father"` → `"하나님 아버지"`, `"Holy Spirit"` → `"성령"`), plural/possessive English glossary matching (`findEnglishTermSpan`), `-지라도`/`-하여` SOV connectives (`22/24 → 24/24`), and `stripThinkingTags` / strict-Jinja TranslateGemma fallback.
-- **Active presets & optional LoRA note:** Local Server exposes `gemma4-26b-a4b` (default) and `qwen3-4b` (fast); `translategemma-4b`, `translategemma-12b`, and `qwen35-9b` remain benchmark/judge-only in `scripts/eval-translation.ts`, and `LFM2.5-24B-A2B` is excluded. `Qwen3-4B` trails `Gemma 4 26B-A4B` by `−17.0 chrF++` on Holdout KO→EN (`HY-MT1.5-1.8B` trails sharply on EN→KO at `51.7%` pass and `85.8%` glossary) — see optional LoRA plans in [Roadmap Priority 3](./roadmap.md#priority-3--optional-custom-lora-fine-tuning-qwen3-4b).
+- **Active presets & optional LoRA note:** Browser WebGPU now ships a single `Default` preset (`Whisper Turbo` + `Qwen3-4B`); `Light` (Chrome Translator) and `Moderate` (`HY-MT1.5-1.8B`) were removed after the M5 Pro WebGPU dry run confirmed `Default` is stable and keeps up with live sermon cadence. Local Server exposes `gemma4-26b-a4b` (default) and `qwen3-4b` (fast); `hymt-1.8b`, `translategemma-4b`, `translategemma-12b`, and `qwen35-9b` remain benchmark/judge-only in `scripts/eval-translation.ts`, and `LFM2.5-24B-A2B` is excluded. `Qwen3-4B` trails `Gemma 4 26B-A4B` by `−17.0 chrF++` on Holdout KO→EN (`HY-MT1.5-1.8B` trails sharply on EN→KO at `51.7%` pass and `85.8%` glossary) — see optional LoRA plans in [Roadmap Priority 3](./roadmap.md#priority-3--optional-custom-lora-fine-tuning-qwen3-4b).
 
 ---
 

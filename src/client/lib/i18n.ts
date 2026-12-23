@@ -102,13 +102,8 @@ export interface Strings {
   aiModeBrowser: string;
   aiModeLocal: string;
   browserPresetLabel: string;
-  presetLight: string;
-  presetModerate: string;
-  presetHeavy: string;
-  presetLightHint: string;
-  presetModerateHint: string;
-  presetHeavyHint: string;
-  chromeTranslatorUnavailableHint: string;
+  presetDefault: string;
+  presetDefaultHint: string;
   webGpuRequiredHint: string;
   localSttUrl: string;
   localSttModel: string;
@@ -134,11 +129,7 @@ export interface Strings {
   glossaryColTranslation: string;
   glossaryAddText: string;
   glossaryViewTable: string;
-  fallbackNotice: (
-    stage: "stt" | "translate",
-    reason: string,
-    source?: "local" | "chrome",
-  ) => string;
+  fallbackNotice: (stage: "stt" | "translate", reason: string) => string;
   retry: string;
   dismiss: string;
   direction: string;
@@ -286,17 +277,9 @@ const EN: Strings = {
   aiModeBrowser: "Browser (WebGPU)",
   aiModeLocal: "Local Server",
   browserPresetLabel: "Quality preset",
-  presetLight: "Light",
-  presetModerate: "Moderate",
-  presetHeavy: "Heavy (Default)",
-  presetLightHint:
-    "Whisper Turbo (fp16/q4f16) + Chrome Translator (~1.47 GB). Fastest zero-download translation with live interim previews (no glossary/context).",
-  presetModerateHint:
-    "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). Fast dedicated translation model with matched glossary & live previews.",
-  presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). Best browser KO→EN accuracy with sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
-  chromeTranslatorUnavailableHint:
-    "Chrome Translator API requires Chrome 138+ on desktop with Korean/English support. Using Moderate (HY-MT1.5-1.8B) instead.",
+  presetDefault: "Default",
+  presetDefaultHint:
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB DL, ~4.19 GB cached). Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
   webGpuRequiredHint:
     "Browser mode requires WebGPU (Chrome/Edge on Mac/PC). Switch to Local Server or use a WebGPU browser.",
   localSttUrl: "Local STT URL",
@@ -331,10 +314,8 @@ const EN: Strings = {
   glossaryColTranslation: "Translation",
   glossaryAddText: "Add terms",
   glossaryViewTable: "Table",
-  fallbackNotice: (stage, reason, source) =>
-    source === "chrome"
-      ? `Chrome Translator fell back to HY-MT1.5-1.8B: ${reason}`
-      : `Local ${stage === "stt" ? "speech recognition" : "translation"} fell back to Browser: ${reason}`,
+  fallbackNotice: (stage, reason) =>
+    `Local ${stage === "stt" ? "speech recognition" : "translation"} fell back to Browser: ${reason}`,
   retry: "Retry",
   dismiss: "Dismiss",
   direction: "Direction",
@@ -486,17 +467,9 @@ const KO: Strings = {
   aiModeBrowser: "브라우저 (WebGPU)",
   aiModeLocal: "로컬 서버",
   browserPresetLabel: "품질 프리셋",
-  presetLight: "경량",
-  presetModerate: "보통",
-  presetHeavy: "정밀 (기본)",
-  presetLightHint:
-    "Whisper Turbo (fp16/q4f16) + Chrome 번역기 (~1.47 GB). 추가 다운로드 없이 가장 빠름, 임시 자막 지원 (용어집/문맥 미적용).",
-  presetModerateHint:
-    "Whisper Turbo (fp16/q4f16) + HY-MT1.5-1.8B (~2.70 GB). 빠른 전용 번역 모델, 맞춤 용어집·실시간 임시 자막 지원.",
-  presetHeavyHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB). 브라우저 최고 한영 품질 — 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
-  chromeTranslatorUnavailableHint:
-    "Chrome 번역기 API는 한국어/영어를 지원하는 데스크톱 Chrome 138+가 필요합니다. 보통(HY-MT1.5-1.8B) 모델을 대신 사용합니다.",
+  presetDefault: "기본",
+  presetDefaultHint:
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB 다운로드, ~4.19 GB 캐시). 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
   webGpuRequiredHint:
     "브라우저 모드는 WebGPU가 필요합니다 (Mac/PC Chrome·Edge). 로컬 서버로 전환하거나 WebGPU 브라우저를 사용하세요.",
   localSttUrl: "로컬 STT URL",
@@ -532,10 +505,8 @@ const KO: Strings = {
   glossaryColTranslation: "번역",
   glossaryAddText: "용어 추가",
   glossaryViewTable: "표로 보기",
-  fallbackNotice: (stage, reason, source) =>
-    source === "chrome"
-      ? `Chrome 번역기 실패로 HY-MT1.5-1.8B로 자동 전환됨: ${reason}`
-      : `로컬 ${stage === "stt" ? "음성 인식" : "번역"} 실패로 브라우저로 자동 전환됨: ${reason}`,
+  fallbackNotice: (stage, reason) =>
+    `로컬 ${stage === "stt" ? "음성 인식" : "번역"} 실패로 브라우저로 자동 전환됨: ${reason}`,
   retry: "재시도",
   dismiss: "닫기",
   direction: "번역 방향",

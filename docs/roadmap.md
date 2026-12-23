@@ -6,12 +6,13 @@ Planned upgrades ordered by priority — from near-term improvements that help e
 
 ## Overview
 
-| Priority | Upgrade                                                      | Mode              | Waiting On                                                                    | Rollout Scope                                              |
-| -------- | ------------------------------------------------------------ | ----------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| **P1**   | Faster, smaller Browser STT (`Cohere Transcribe 2.0`)        | Browser (WebGPU)  | `@huggingface/transformers@4.4.0` stable with `cohere_asr_v2`                 | Replace Whisper Turbo default (keep Whisper if needed)     |
-| **P2**   | Stronger Browser translation (`Heavy` & `Light`)             | Browser (WebGPU)  | New compatible 3B–4B / small-MoE ONNX models; Chrome Translator KO↔EN updates | Upgrade `Qwen3-4B` / `HY-MT1.5` or `Light` after eval pass |
-| **P3**   | Custom KO→EN LoRA fine-tuning (`Qwen3-4B`)                   | Local / (Browser) | Need + approval + 500–2,000+ disjoint sermon pairs                            | Optional `--lora` adapter for 8–16 GB laptops              |
-| **P4**   | Higher-capacity Local Server models (`Mac Studio` Max/Ultra) | Local Server      | Mac Studio hardware upgrade (36–512 GB unified memory)                        | Higher-precision `Gemma 4`, `31B` dense, or `122B` MoE     |
+| Priority | Upgrade                                                      | Mode               | Waiting On                                                                   | Rollout Scope                                             |
+| -------- | ------------------------------------------------------------ | ------------------ | ---------------------------------------------------------------------------- | --------------------------------------------------------- |
+| **P1**   | Faster, smaller Browser STT (`Cohere Transcribe 2.0`)        | Browser (WebGPU)   | `@huggingface/transformers@4.4.0` stable with `cohere_asr_v2`                | Replace Whisper Turbo default (keep Whisper if needed)    |
+| **P2**   | Stronger Browser translation (`Default`)                     | Browser (WebGPU)   | New compatible 3B–4B / small-MoE ONNX models; Transformers.js KV-cache reuse | Upgrade `Qwen3-4B` or cut prefill TTFT after eval pass    |
+| **P3**   | Custom KO→EN LoRA fine-tuning (`Qwen3-4B`)                   | Local / (Browser)  | Need + approval + 500–2,000+ disjoint sermon pairs                           | Optional `--lora` adapter for 8–16 GB laptops             |
+| **P4**   | Higher-capacity Local Server models (`Mac Studio` Max/Ultra) | Local Server       | Mac Studio hardware upgrade (36–512 GB unified memory)                       | Higher-precision `Gemma 4`, `31B` dense, or `122B` MoE    |
+| **P5**   | Offline / Local-LAN relay mode (no internet)                 | Local Server / LAN | Need for offline sanctuaries                                                 | Optional `Bun.serve` relay, offline `-m` paths, QR origin |
 
 ---
 
@@ -37,22 +38,21 @@ Direct Microsoft Edge WebGPU testing on M5 Pro (`bun run eval-stt-webgpu`, `shad
 
 ---
 
-## Priority 2 — Watch & Evaluate: Better Browser Translation (`Heavy` & `Light`)
+## Priority 2 — Watch & Evaluate: Better Browser Translation (`Default`)
 
-**Why it matters:** Browser mode shares Chromium/WebGPU buffer limits regardless of host RAM, so quality gains must fit inside a **~4 GB** total budget. Once P1 frees ~1.1 GB via Cohere Nano, `Heavy` gains more room for a stronger translator.
+**Why it matters:** Browser mode shares Chromium/WebGPU buffer limits regardless of host RAM, so quality gains must fit inside a **~4 GB** total budget. Once P1 frees ~1.1 GB via Cohere Nano, `Default` gains more room for a stronger translator. Also, Edge WebGPU profiling showed `672 ms` of `1,142 ms` (`59%`) goes to prompt prefill/TTFT (no KV-cache reuse in Transformers.js `pipeline`).
 
-| Tier    | Candidate                                                          | Size (`q4f16`) | Waiting On                                                                                                                               |
-| ------- | ------------------------------------------------------------------ | -------------: | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `Heavy` | Next-gen 3B–4B / small-MoE ONNX (`Qwen3.5` / `Gemma 4` successors) |      ~2–3.5 GB | New compatible ONNX export that passes the **96-item** anti-hallucination and glossary suite (`Gemma 4 E4B` failed Ps 23:2-3 expansion). |
-| `Light` | Chrome Built-in Translator API                                     |           0 MB | Chrome KO↔EN pack quality improvements (still offers no custom glossary or sermon-context steering).                                     |
+| Tier      | Candidate                                                          | Size (`q4f16`) | Waiting On                                                                                                                               |
+| --------- | ------------------------------------------------------------------ | -------------: | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `Default` | Next-gen 3B–4B / small-MoE ONNX (`Qwen3.5` / `Gemma 4` successors) |      ~2–3.5 GB | New compatible ONNX export that passes the **96-item** anti-hallucination and glossary suite (`Gemma 4 E4B` failed Ps 23:2-3 expansion). |
 
-- **Potential rollout:** Benchmark candidates against `Qwen3-4B` (~2.89 GB) and `HY-MT1.5-1.8B` (~1.23 GB) on the 96-item suite plus blind cross-judging before changing defaults.
+- **Potential rollout:** Benchmark candidates against `Qwen3-4B` (~2.89 GB) on the 96-item suite plus blind cross-judging before changing defaults.
 
 ---
 
 ## Priority 3 — Optional: Custom LoRA Fine-Tuning (`Qwen3-4B`)
 
-**Status:** Deferred — unnecessary while the booth runs a 24 GB+ Mac (`Gemma 4 26B-A4B` already hits **100.0% unseen Holdout** and **99.6% glossary** at **~0.50 s/line**). Revisit only if 8–16 GB Local Server laptops or Browser `Heavy` need closer-to-`Gemma 4` KO→EN quality.
+**Status:** Deferred — unnecessary while the booth runs a 24 GB+ Mac (`Gemma 4 26B-A4B` already hits **100.0% unseen Holdout** and **99.6% glossary** at **~0.50 s/line**). Revisit only if 8–16 GB Local Server laptops or Browser `Default` need closer-to-`Gemma 4` KO→EN quality.
 
 - **Signal from v3 benchmarks:** `Qwen3-4B` hits **100% EN→KO**, but trails `Gemma 4 26B-A4B` on KO→EN Holdout (**56.2 vs. 73.2 `chrF++`**, **91.0% vs. 100.0% pass**, **4.39/4.49 vs. 4.93/4.96 judge avg**). `Q6_K` and `Q8_0` repeated the same `church-title` (`0%`), `pro-drop` (`83%`), and `stt-noise` (`86%`) errors — confirming 4B capacity limits rather than quantization loss.
 - **Waiting on:** Decision to prioritize 8–16 GB laptops + collecting **500–2,000+ KO→EN** (and light EN→KO) sermon pairs formatted to match live prompts (1-line context + matched glossary), strictly disjoint from the 96-item eval suite.
@@ -102,6 +102,35 @@ bun run eval-translation --spawn --preset gemma4-26b-a4b --hf unsloth/gemma-4-31
 bun run eval-translation --spawn --preset qwen35-9b --hf unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q4_K_XL --label qwen35-122b-q4 --suite all --runs 3 --out /tmp/eval-qwen35-122b-q4.json
 bun run eval-translation --compare /tmp/eval-gemma4-26b-q8.json /tmp/eval-gemma4-31b-q4.json /tmp/eval-qwen35-122b-q4.json
 ```
+
+---
+
+## Priority 5 — Optional: Offline / Local-LAN Relay Mode
+
+**Status:** Optional — normal deployments should keep the Cloudflare Workers + Durable Objects relay (real HTTPS, working Screen Wake Lock, PWA support, built-in QR code, and no Wi-Fi client-isolation issues). Revisit only if a sanctuary lacks reliable internet during services.
+
+**Why it is feasible:** The Worker surface is tiny ([index.ts](../src/worker/index.ts): `/api/health`, `/api/rooms*`, `/ws/:roomId`, and static assets), and the client uses relative URLs against `location.host`. Audio never leaves the booth computer; only short caption JSON frames traverse the relay.
+
+### Hardware & One-Time Prep (Baseline)
+
+- **Booth Mac:** Apple Silicon with **24 GB+ unified memory** for `cohere-transcribe-2.0` + `gemma4-26b-a4b` (~17.3 GB RAM; or **8–16 GB** with `cohere-transcribe-2.0-nano` + `qwen3-4b`, ~4.0 GB RAM), ~25–30 GB free disk, automatic sleep disabled, and a USB audio interface or soundboard aux feed.
+- **Network:** Dedicated Wi-Fi 6/6E router (no WAN required) with **AP / client isolation OFF**, booth Mac wired over Ethernet with a DHCP reservation (e.g. `192.168.10.10`), and macOS Firewall allowing incoming connections on port `8787`.
+- **One-time downloads (while online):** `brew install llama.cpp` (plus `brew install whisper.cpp` for Whisper presets that skip re-downloading once cached in `~/.cache/good-news-translator/`), `bun install --frozen-lockfile && bun run build`, pre-download AI models via `bun run local-ai` (or a local GGUF via `LLM_MODEL`), and open `http://localhost:8787/host` once so the browser caches `onnx-community/silero-vad`.
+- **Today's zero-code LAN run:**
+  ```bash
+  # Terminal 1: Local AI servers (use LLM_MODEL=/path/to/model.gguf + STT_PRESET=whisper-large-v3-turbo for strict offline startup)
+  bun run local-ai
+
+  # Terminal 2: Serve built app + WebSocket relay on the LAN (host uses http://localhost:8787/host)
+  bunx wrangler dev --ip 0.0.0.0 --port 8787
+  ```
+- **Rehearsal & plain-HTTP caveats:** Print two QR codes — Wi-Fi join + `http://<booth-lan-ip>:8787/r/sunday` (the built-in QR uses `location.origin`, which is `localhost:8787` on the host). Test with Airplane Mode + Wi-Fi ON and again with cellular ON (phones may warn _"No Internet Connection"_ and must tap **Stay Connected / Use Without Internet**). WebSockets, captions, and `speechSynthesis` work over plain HTTP; Screen Wake Lock, Service Worker / PWA install, and some share/clipboard APIs require HTTPS.
+
+### Potential Code Improvements
+
+- **Lightweight `Bun.serve` LAN relay:** Replace `wrangler dev` with a small local server reusing `src/shared/protocol.ts` and `src/shared/room-state.ts` (in-memory or `bun:sqlite`) to drop the Wrangler runtime dependency on the booth Mac.
+- **Strict offline model flags:** Add a local `-m` model-path / offline override for Cohere `llama-server` STT presets in [local-ai.ts](../scripts/local-ai.ts) (today `LLM_MODEL` covers the LLM and Whisper skips cached files, while Cohere uses `-hf`), and optionally bundle/serve `silero-vad` locally instead of falling back to RMS VAD when uncached.
+- **QR origin override:** Allow configuring the listener share base URL in [HostView.tsx](../src/client/components/HostView.tsx) so a booth opened at `http://localhost:8787/host` generates a QR code pointing to `http://<booth-lan-ip>:8787/r/<roomId>`.
 
 ---
 
