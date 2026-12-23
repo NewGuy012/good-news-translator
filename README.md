@@ -42,6 +42,16 @@
 
 > **Tip:** In browser mode, AI models download automatically when you click **Start Broadcast** and stay saved on the booth computer for future services. For optional **Local Server** setup and model options, see [Architecture & Licensing](./docs/architecture.md).
 
+#### Recommended Booth Hardware
+
+| Setup                          | Models                                      | Size / RAM     | Recommended Hardware                                                                                  |
+| ------------------------------ | ------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------- |
+| **Browser (WebGPU) — Default** | `Whisper Turbo` + `Qwen3-4B`                | ~4.19 GB cache | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                                                  |
+| **Local Server — Fast**        | `Cohere Transcribe 2.0 Nano` + `Qwen3-4B`   | ~4.0 GB RAM    | 8–16 GB laptop/desktop (`STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=qwen3-4b bun run local-ai`) |
+| **Local Server — Default**     | `Cohere Transcribe 2.0` + `Gemma 4 26B-A4B` | ~17.3 GB RAM   | 24 GB+ Apple Silicon Mac (`bun run local-ai`)                                                         |
+
+> Listener phones run no AI models and require no special hardware. Benchmarks in [docs/benchmark.md](./docs/benchmark.md) were measured on an **Apple M5 Pro (24 GB)**; non-Mac RAM/VRAM figures are estimates.
+
 ## More Details
 
 - **[Architecture & Licensing](./docs/architecture.md)** — How the app works, technical limits, and third-party licenses
