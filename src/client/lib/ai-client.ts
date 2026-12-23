@@ -242,7 +242,9 @@ export const translateClient = {
     options?: {
       context?: readonly TranslationContextItem[];
       glossary?: string;
+      weeklyGlossary?: string;
       topic?: string;
+      notes?: string;
     },
   ) =>
     translateRpc.call<{ text: string }>({
@@ -253,6 +255,10 @@ export const translateClient = {
       tgtLang,
       ...(options?.context ? { context: [...options.context] } : {}),
       ...(options?.glossary ? { glossary: options.glossary } : {}),
+      ...(options?.weeklyGlossary
+        ? { weeklyGlossary: options.weeklyGlossary }
+        : {}),
       ...(options?.topic ? { topic: options.topic } : {}),
+      ...(options?.notes ? { notes: options.notes } : {}),
     }),
 };

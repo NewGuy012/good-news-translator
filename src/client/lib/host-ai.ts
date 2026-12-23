@@ -18,6 +18,7 @@ import {
   type Lang,
   MAX_CONTEXT_SEGMENTS,
   MAX_GLOSSARY_LENGTH,
+  MAX_SERMON_NOTES_LENGTH,
   MAX_TEXT_LENGTH,
   MAX_TOPIC_LENGTH,
   resolveDirection,
@@ -44,6 +45,8 @@ export interface HostAiSettings {
   browserPreset: BrowserPreset;
   rawAudio: boolean;
   sermonTopic: string;
+  sermonNotes: string;
+  weeklyGlossary: string;
   glossary: string;
   localSttUrl: string;
   localSttModel: string;
@@ -88,6 +91,8 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   browserPreset: "default",
   rawAudio: false,
   sermonTopic: "",
+  sermonNotes: "",
+  weeklyGlossary: "",
   glossary: "",
   localSttUrl: "http://localhost:8081/v1",
   localSttModel: "cohere-transcribe-2.0",
@@ -111,6 +116,12 @@ export function loadHostAiSettings(): HostAiSettings {
       browserPreset: DEFAULT_HOST_AI_SETTINGS.browserPreset,
       rawAudio: parsed.rawAudio === true,
       sermonTopic: readString(parsed.sermonTopic, "", MAX_TOPIC_LENGTH),
+      sermonNotes: readString(parsed.sermonNotes, "", MAX_SERMON_NOTES_LENGTH),
+      weeklyGlossary: readString(
+        parsed.weeklyGlossary,
+        "",
+        MAX_GLOSSARY_LENGTH,
+      ),
       glossary: readString(parsed.glossary, "", MAX_GLOSSARY_LENGTH),
       localSttUrl: readString(
         parsed.localSttUrl,
@@ -323,7 +334,9 @@ async function translateLocal(params: {
         tgtLang: params.tgtLang,
         context: params.context,
         glossary: params.settings.glossary,
+        weeklyGlossary: params.settings.weeklyGlossary,
         topic: params.settings.sermonTopic,
+        notes: params.settings.sermonNotes,
       });
       res = await postChatCompletion(baseUrl, {
         ...(model ? { model } : {}),
@@ -349,7 +362,9 @@ async function translateLocal(params: {
       tgtLang: params.tgtLang,
       context: params.context,
       glossary: params.settings.glossary,
+      weeklyGlossary: params.settings.weeklyGlossary,
       topic: params.settings.sermonTopic,
+      notes: params.settings.sermonNotes,
     });
     res = await postChatCompletion(baseUrl, {
       ...(model ? { model } : {}),
@@ -579,6 +594,8 @@ export class HostSpeechPipeline {
       settings.glossary,
       this.lastSourceText,
       settings.sermonTopic,
+      settings.sermonNotes,
+      settings.weeklyGlossary,
     );
 
     if (settings.mode === "local" && !this.fallbackStages.has("stt")) {
@@ -650,7 +667,9 @@ export class HostSpeechPipeline {
       {
         context: this.context,
         glossary: settings.glossary,
+        weeklyGlossary: settings.weeklyGlossary,
         topic: settings.sermonTopic,
+        notes: settings.sermonNotes,
       },
     );
     return { text: result.text, backendLabel: preset.translatorLabel };
@@ -729,6 +748,8 @@ export class HostSpeechPipeline {
       settings.glossary,
       this.lastSourceText,
       settings.sermonTopic,
+      settings.sermonNotes,
+      settings.weeklyGlossary,
     );
     const emit = (rawText: string) => {
       if (!rawText || !isActive()) return;
@@ -795,6 +816,8 @@ export class HostSpeechPipeline {
           srcLang,
           settings.glossary,
           settings.sermonTopic,
+          settings.sermonNotes,
+          settings.weeklyGlossary,
         );
         if (!cleaned) {
           if (flushed) this.flushPendingClause();

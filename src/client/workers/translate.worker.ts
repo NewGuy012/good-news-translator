@@ -35,7 +35,9 @@ export type TranslateRequest =
       tgtLang: Lang;
       context?: TranslationContextItem[];
       glossary?: string;
+      weeklyGlossary?: string;
       topic?: string;
+      notes?: string;
     };
 
 export type TranslateResponse =
@@ -179,7 +181,9 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
           tgtLang: req.tgtLang,
           context: req.context,
           glossary: req.glossary,
+          weeklyGlossary: req.weeklyGlossary,
           topic: req.topic,
+          notes: req.notes,
         });
         const output = await pipe(messages, {
           max_new_tokens: computeMaxTranslationTokens(req.text, req.tgtLang),
