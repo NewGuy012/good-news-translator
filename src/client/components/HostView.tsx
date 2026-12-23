@@ -1588,9 +1588,21 @@ export function HostView({
             <p className="hint-text">{strings.localNetworkBlockedHint}</p>
           ) : null}
           <div className="field-row">
-            <label htmlFor="local-llm-preset">
-              {strings.localLlmPresetLabel}
-            </label>
+            <div className="field-inline">
+              <label htmlFor="local-llm-preset">
+                {strings.localLlmPresetLabel}
+              </label>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={strings.refreshRooms}
+                title={strings.refreshRooms}
+                disabled={probingLocal}
+                onClick={() => void probeLocalEndpoints()}
+              >
+                <RefreshIcon />
+              </button>
+            </div>
             <select
               id="local-llm-preset"
               value={aiSettings.localLlmPreset}
@@ -1608,21 +1620,9 @@ export function HostView({
               ))}
             </select>
           </div>
-          <div className="local-actions-row">
-            <p className="hint-text">
-              {strings.localSetupHint(aiSettings.localLlmPreset)}
-            </p>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={strings.refreshRooms}
-              title={strings.refreshRooms}
-              disabled={probingLocal}
-              onClick={() => void probeLocalEndpoints()}
-            >
-              <RefreshIcon />
-            </button>
-          </div>
+          <p className="hint-text">
+            {strings.localSetupHint(aiSettings.localLlmPreset)}
+          </p>
           <details className="local-advanced">
             <summary>{strings.localAdvancedToggle}</summary>
             <div className="local-advanced-fields">
