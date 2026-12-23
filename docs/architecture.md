@@ -11,8 +11,8 @@ flowchart LR
   subgraph Booth["AV Booth Computer"]
     Mic["Mic / Soundboard (85 Hz HPF)"]
     VAD["Silero VAD + Chunker"]
-    STT["STT (Whisper)"]
-    MT["Translate (Chrome / LLM)"]
+    STT["STT (Whisper Turbo)"]
+    MT["Translate (Qwen3-4B / LLM)"]
     Mic --> VAD --> STT --> MT
   end
 
@@ -47,6 +47,53 @@ Audio capture applies an 85 Hz high-pass filter (plus a 7.2 kHz anti-aliasing lo
 
 Dedicated Web Workers run STT and translation concurrently:
 
+```mermaid
+flowchart TD
+  subgraph Capture["Audio Thread & Main Thread"]
+    Mic["getUserMedia (mono, EC/NS off)"]
+    HPF["85 Hz High-Pass Filter"]
+    LPF["7.2 kHz Low-Pass (if >16 kHz)"]
+    Worklet["pcm-worklet.ts (16 kHz, 32 ms frames + RMS)"]
+    Chunker["VadChunker (RMS fallback if busy/loading)"]
+    Mic --> HPF --> LPF --> Worklet --> Chunker
+  end
+
+  subgraph Workers["Dedicated Web Workers"]
+    VadW["vad.worker.ts (Silero VAD v5 WASM)"]
+    SttW["stt.worker.ts (Whisper Turbo WebGPU)"]
+    MtW["translate.worker.ts (Qwen3-4B WebGPU)"]
+  end
+
+  subgraph Pipeline["HostSpeechPipeline (Main Thread)"]
+    SttQ["STT SerialQueue (cap 4)"]
+    Clean["Clean, Corrections & Overlap Trim"]
+    Clause["KO Clause Buffer (<=2 chunks, 160 chars, 1.8 s)"]
+    MtQ["Translate SerialQueue (cap 4)"]
+    Manual["Manual Text Input"]
+    Emit["Publish Caption / Interim"]
+    SttQ --> Clean --> Clause --> MtQ --> Emit
+    Manual --> MtQ
+  end
+
+  subgraph LocalOpt["Optional Local Server"]
+    LocalStt["POST :8081/v1/audio/transcriptions"]
+    LocalMt["POST :8080/v1/chat/completions"]
+  end
+
+  Chunker -- "512-sample frame (<16 queued)" --> VadW
+  VadW -- "speech prob" --> Chunker
+  Chunker -- "utterance" --> SttQ
+  Chunker -- "interim (~2 s)" --> SttW
+  Chunker -. "interim (single in-flight)" .-> LocalStt
+  SttQ -- "high priority (preempts interim)" --> SttW
+  SttQ -. "local mode" .-> LocalStt
+  LocalStt -. "on error -> fallback" .-> SttW
+  MtQ -- "high priority" --> MtW
+  MtQ -. "local mode" .-> LocalMt
+  LocalMt -. "on error -> fallback" .-> MtW
+  Clause -. "buffered interim" .-> Emit
+```
+
 | Stage            | Browser WebGPU (Default)          | Local Server (Optional)              |
 | ---------------- | --------------------------------- | ------------------------------------ |
 | **STT**          | Whisper Turbo (~1.47 GB)          | `POST :8081/v1/audio/transcriptions` |
@@ -62,9 +109,47 @@ _WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f
   - **Translation prompts:** Context-aware LLMs (`Gemma 4 26B-A4B`, `Qwen3-4B`) keep rules and background sermon topic static in `system` for KV-cache reuse, passing the **1 most recent bilingual segment** plus up to 16 matched current-line terms (longest-first) in `user`. Output length is bounded dynamically (`computeMaxTranslationTokens`, 64–384 tokens).
 - **Automatic fallback:** If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
 
+### VAD Chunking State Machine
+
+`VadChunker` classifies each 32 ms frame using Silero speech probability (`>= 0.50` start, `>= 0.35` continue) or RMS (`>= 0.012`) as fallback until Silero loads or if 16 frames are already queued:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Idle: Unvoiced frame (keep 384 ms pre-roll)
+  Idle --> Speaking: Voiced frame (attach pre-roll)
+  Speaking --> Speaking: Voiced frame (reset silence counter)
+  Speaking --> Speaking: Every ~2 s (emit interim audio)
+  Speaking --> Speaking: Length >= 16 s (split at min RMS in last 1.5 s, keep 448 ms overlap)
+  Speaking --> Idle: Silence >= 700 ms (hang expired)
+  Speaking --> Idle: Length >= 8 s and silence >= 350 ms (soft split)
+  Speaking --> Idle: Stop Mic with flush (emit if valid)
+```
+
+Utterances are emitted only when at least `0.45 s` long with `>= 6` voiced frames and `>= 20%` voiced ratio, trimmed to keep a `160 ms` natural tail. On hang or soft splits, trailing unvoiced frames seed the next `pre-roll` buffer.
+
 ### Local Server Helper (`bun run local-ai`)
 
 Starts local STT (`:8081`) and translation LLM (`:8080`, `q8_0` KV cache, `--cache-reuse 256`, `-c 4096`, `-fa on`, plus `--swa-full` for Gemma 4) behind a loopback CORS / Private Network Access proxy (`CORS_ORIGINS`):
+
+```mermaid
+flowchart LR
+  Browser["Booth Browser (HTTPS or localhost:8787)"]
+
+  subgraph Helper["bun run local-ai (127.0.0.1)"]
+    ProxyStt["CORS + PNA Proxy (:8081)"]
+    ProxyLlm["CORS + PNA Proxy (:8080)"]
+    SttSrv["STT Server (llama-server or whisper-server + Silero VAD)"]
+    LlmSrv["LLM Server (llama-server, -c 4096, q8_0 KV)"]
+    ProxyStt -- "ephemeral port" --> SttSrv
+    ProxyLlm -- "ephemeral port" --> LlmSrv
+  end
+
+  Browser -- "POST /v1/audio/transcriptions" --> ProxyStt
+  Browser -- "POST /v1/chat/completions" --> ProxyLlm
+```
+
+Each proxy validates `Origin` against `CORS_ORIGINS` (or rejects cross-site requests without `Origin`), answers `OPTIONS` with `Access-Control-Allow-Private-Network: true`, strips `Host`/`Origin`/`Accept-Encoding`/`Sec-Fetch-*` before forwarding, and returns `503` JSON while the upstream server is still loading.
 
 | Env Var      | Presets                                                                                                                                                                    | Default                 |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
@@ -81,6 +166,55 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 - **Hibernation & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` at the edge without waking from hibernation. `RoomClient` enforces an 8 s pong timeout (4 s on wake), backs off up to 10 s, stops only on `4000–4999` auth/deletion closes (or host health-probe confirmation), and wakes immediately on `visibilitychange` / `online`.
 - **Persistence & cleanup:** Segments are deduplicated by `id`, capped at **200** per room, and cleared by a DO alarm after **2 hours** of inactivity with no host connected. Binary WebSocket frames are rejected.
 
+### Room Auth, Live Relay & Hibernation
+
+```mermaid
+sequenceDiagram
+  actor Host as Booth Host
+  participant W as Worker
+  participant DO as TranslationRoom DO
+  actor Phone as Listener Phone
+
+  Note over Host,DO: 1. Room Claim & WebSocket Auth
+  Host->>W: POST /api/rooms (roomId?, passcode)
+  W->>DO: POST /claim (SHA-256 tokenHash)
+  DO-->>W: 200 ok (or 403 passcode mismatch)
+  W-->>Host: ok, roomId, tokenHash
+  Host->>W: WS /ws/:roomId?role=host (Sec-WebSocket-Protocol gnt-v1, auth.hash)
+  W->>DO: Forward upgrade + x-room-id
+  DO-->>Host: 101 + snapshot (live, listenerCount, segments)
+  Phone->>W: WS /ws/:roomId (gnt-v1)
+  W->>DO: Forward upgrade + x-room-id
+  DO-->>Phone: 101 + snapshot
+  DO-->>Host: presence (listenerCount, excludes joiner)
+
+  Note over Host,Phone: 2. Live Caption Relay
+  Host->>DO: interim (draft source/translation)
+  DO-->>Phone: interim (not persisted, excludes sender)
+  Host->>DO: publish (id, srcLang, tgtLang, sourceText, translatedText)
+  Note over DO: Dedup by id, insert SQLite, prune seq <= seg.seq - 200
+  DO-->>Phone: segment (+ status live if newly live)
+  DO-->>Host: segment (+ status live if newly live)
+
+  Note over Host,Phone: 3. Hibernation Keepalive (every 25 s)
+  Phone->>DO: ping
+  DO-->>Phone: pong (edge auto-response, stays hibernated)
+  Host->>DO: ping
+  DO-->>Host: pong (edge auto-response, stays hibernated)
+
+  Note over Host,Phone: 4. End or Cleanup
+  alt Host ends broadcast
+    Host->>DO: end
+    DO-->>Host: status (live=false)
+    DO-->>Phone: status (live=false)
+    Note over DO: Schedule 2 h alarm
+  else DELETE /api/rooms/:roomId or 2 h alarm (0 hosts)
+    DO-->>Host: close 4001 (if deleted)
+    Note over DO: Delete meta and segments
+    DO-->>Phone: status (live=false, if live) + cleared
+  end
+```
+
 ## Routes, Limits & Caching
 
 | Surface           | Route / Endpoint            | Purpose                                                                            |
@@ -96,6 +230,24 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 
 - **Limits:** `16 KB` text WS frame, `2,000` chars text/glossary, `200` chars topic, `64` chars ID, `4 KB` claim body, `128` chars passcode, `200` segments, `2 h` idle TTL.
 - **Caching & headers:** `bun run build` code-splits `HostView` out of the listener bundle, outputs content-hashed workers/chunks, and versions `sw.js` as `gnt-shell-<hash>` (precaching `/`, `manifest.webmanifest`, and `icon.svg`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `no-cache` on `/sw.js` and `/index.html`, and immutable 1-year caching on hashed assets.
+
+### Service Worker Caching Strategy
+
+```mermaid
+flowchart LR
+  Req["Fetch Request"]
+  Bypass["Bypass SW -> Network"]
+  Nav["Network-first (fallback cached /)"]
+  Hashed["Cache-first (gnt-shell-hash)"]
+  Unhashed["Network-first (cache fallback)"]
+  Static["Stale-while-revalidate"]
+
+  Req -- "non-GET, cross-origin, /sw.js, /api/*, /ws/*" --> Bypass
+  Req -- "mode: navigate" --> Nav
+  Req -- "hashed JS/CSS & workers" --> Hashed
+  Req -- "unhashed JS/CSS (dev)" --> Unhashed
+  Req -- "icons, manifest, other" --> Static
+```
 
 ## Project Structure
 
