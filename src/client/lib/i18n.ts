@@ -3,6 +3,9 @@ import type { LocalLlmPreset } from "./host-ai.ts";
 
 export type UiLang = "en" | "ko";
 
+export type ModelCreditKey =
+  "whisper-turbo" | "cohere-2" | "qwen3-4b" | "gemma4-26b" | "silero-vad";
+
 export interface Strings {
   appName: string;
   homeSubtitle: string;
@@ -163,7 +166,10 @@ export interface Strings {
   licensesLibrariesHeading: string;
   licensesColName: string;
   licensesColCreator: string;
+  licensesColHardware: string;
   licensesColLicense: string;
+  modelHardwareNote: string;
+  modelHardware: Record<ModelCreditKey, string>;
   footerVerses: readonly string[];
 }
 
@@ -279,7 +285,7 @@ const EN: Strings = {
   browserPresetLabel: "Quality preset",
   presetDefault: "Default",
   presetDefaultHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB DL, ~4.19 GB cached). Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB DL, ~4.19 GB cached). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
   webGpuRequiredHint:
     "Browser mode requires WebGPU (Chrome/Edge on Mac/PC). Switch to Local Server or use a WebGPU browser.",
   localSttUrl: "Local STT URL",
@@ -295,8 +301,8 @@ const EN: Strings = {
   testConnection: "Test",
   localSetupHint: (preset) =>
     preset === "gemma4-26b-a4b"
-      ? "Run bun run local-ai on this computer to start local STT (:8081) and Gemma 4 26B-A4B (:8080)."
-      : `Run LLM_PRESET=${preset} bun run local-ai on this computer to start local STT (:8081) and ${preset} (:8080).`,
+      ? "Recommended: 24 GB+ Apple Silicon Mac (~17.3 GB RAM). Run bun run local-ai on this computer to start Cohere 2.0 STT (:8081) and Gemma 4 26B-A4B (:8080)."
+      : `Recommended: 8–16 GB laptop/desktop (~4.0 GB RAM with Nano STT). Run STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=${preset} bun run local-ai to start local STT (:8081) and Qwen3-4B (:8080).`,
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusOffline: "Not running",
@@ -349,7 +355,17 @@ const EN: Strings = {
   licensesLibrariesHeading: "Open-Source Software",
   licensesColName: "Name",
   licensesColCreator: "Creator",
+  licensesColHardware: "Hardware",
   licensesColLicense: "License",
+  modelHardwareNote:
+    "Booth computer only — listener phones run no AI. Benchmarks measured on Apple M5 Pro (24 GB). Browser Default loads Whisper Turbo + Qwen3-4B together (~4.19 GB cached).",
+  modelHardware: {
+    "whisper-turbo": "16 GB+ · WebGPU",
+    "cohere-2": "24 GB+ (Nano: 8–16 GB)",
+    "qwen3-4b": "8–16 GB local · 16 GB+ WebGPU",
+    "gemma4-26b": "24 GB+ Mac",
+    "silero-vad": "Any CPU (WASM)",
+  },
   footerVerses: [
     "“So faith comes from hearing, and hearing through the word of Christ.” — Romans 10:17",
     "“How beautiful are the feet of those who preach the good news!” — Romans 10:15",
@@ -469,7 +485,7 @@ const KO: Strings = {
   browserPresetLabel: "품질 프리셋",
   presetDefault: "기본",
   presetDefaultHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB 다운로드, ~4.19 GB 캐시). 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB 다운로드, ~4.19 GB 캐시). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
   webGpuRequiredHint:
     "브라우저 모드는 WebGPU가 필요합니다 (Mac/PC Chrome·Edge). 로컬 서버로 전환하거나 WebGPU 브라우저를 사용하세요.",
   localSttUrl: "로컬 STT URL",
@@ -485,8 +501,8 @@ const KO: Strings = {
   testConnection: "테스트",
   localSetupHint: (preset) =>
     preset === "gemma4-26b-a4b"
-      ? "이 컴퓨터에서 bun run local-ai 를 실행하면 로컬 STT(:8081)와 Gemma 4 26B-A4B(:8080)가 시작됩니다."
-      : `이 컴퓨터에서 LLM_PRESET=${preset} bun run local-ai 를 실행하면 로컬 STT(:8081)와 ${preset}(:8080)가 시작됩니다.`,
+      ? "권장 사양: 24 GB+ Apple Silicon Mac (~17.3 GB RAM). 이 컴퓨터에서 bun run local-ai 를 실행하면 Cohere 2.0 STT(:8081)와 Gemma 4 26B-A4B(:8080)가 시작됩니다."
+      : `권장 사양: 8–16 GB 노트북/데스크톱 (Nano STT 기준 ~4.0 GB RAM). STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=${preset} bun run local-ai 를 실행하면 로컬 STT(:8081)와 Qwen3-4B(:8080)가 시작됩니다.`,
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusOffline: "실행 중 아님",
@@ -540,7 +556,17 @@ const KO: Strings = {
   licensesLibrariesHeading: "오픈소스 소프트웨어",
   licensesColName: "이름",
   licensesColCreator: "제작",
+  licensesColHardware: "권장 사양",
   licensesColLicense: "라이선스",
+  modelHardwareNote:
+    "송출 컴퓨터 기준이며 청취자 휴대전화에서는 AI가 실행되지 않습니다. 벤치마크 기준: Apple M5 Pro (24 GB). 브라우저 기본 모드는 Whisper Turbo + Qwen3-4B(~4.19 GB 캐시)를 함께 로드합니다.",
+  modelHardware: {
+    "whisper-turbo": "16 GB+ · WebGPU",
+    "cohere-2": "24 GB+ (Nano: 8–16 GB)",
+    "qwen3-4b": "8–16 GB 로컬 · 16 GB+ WebGPU",
+    "gemma4-26b": "24 GB+ Mac",
+    "silero-vad": "모든 CPU (WASM)",
+  },
   footerVerses: [
     "“그러므로 믿음은 들음에서 나며 들음은 그리스도의 말씀으로 말미암았느니라.” — 로마서 10:17",
     "“아름답도다 좋은 소식을 전하는 자들의 발이여.” — 로마서 10:15",

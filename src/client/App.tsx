@@ -12,6 +12,7 @@ const HostView = lazy(() =>
   import("./components/HostView.tsx").then((m) => ({ default: m.HostView })),
 );
 import {
+  type ModelCreditKey,
   type UiLang,
   getInitialUiLang,
   getStrings,
@@ -61,36 +62,45 @@ interface CreditEntry {
   href?: string;
 }
 
-const MODEL_CREDITS: readonly CreditEntry[] = [
+interface ModelCreditEntry extends CreditEntry {
+  hardwareKey: ModelCreditKey;
+}
+
+const MODEL_CREDITS: readonly ModelCreditEntry[] = [
   {
     name: "Whisper large-v3-turbo",
     creator: "OpenAI",
     license: "MIT / Apache-2.0",
     href: "https://huggingface.co/onnx-community/whisper-large-v3-turbo",
+    hardwareKey: "whisper-turbo",
   },
   {
     name: "Cohere Transcribe 2.0",
     creator: "Cohere Labs",
     license: "Apache-2.0",
     href: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF",
+    hardwareKey: "cohere-2",
   },
   {
     name: "Qwen3-4B-Instruct",
     creator: "Alibaba",
     license: "Apache-2.0",
     href: "https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX",
+    hardwareKey: "qwen3-4b",
   },
   {
     name: "Gemma 4 26B-A4B",
     creator: "Google",
     license: "Apache-2.0",
     href: "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF",
+    hardwareKey: "gemma4-26b",
   },
   {
     name: "Silero VAD",
     creator: "Silero",
     license: "MIT",
     href: "https://huggingface.co/onnx-community/silero-vad",
+    hardwareKey: "silero-vad",
   },
 ];
 
@@ -636,8 +646,6 @@ export function App() {
               <div className="info-panels">
                 {(["models", "libraries"] as const).map((tab) => {
                   const active = infoTab === tab;
-                  const items =
-                    tab === "models" ? MODEL_CREDITS : LIBRARY_CREDITS;
                   return (
                     <div
                       key={tab}
@@ -654,11 +662,24 @@ export function App() {
                           <tr>
                             <th scope="col">{strings.licensesColName}</th>
                             <th scope="col">{strings.licensesColCreator}</th>
+                            {tab === "models" ? (
+                              <th scope="col">{strings.licensesColHardware}</th>
+                            ) : null}
                             <th scope="col">{strings.licensesColLicense}</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {items.map((item) => (
+                          {(tab === "models"
+                            ? MODEL_CREDITS.map((item) => ({
+                                ...item,
+                                hardware:
+                                  strings.modelHardware[item.hardwareKey],
+                              }))
+                            : LIBRARY_CREDITS.map((item) => ({
+                                ...item,
+                                hardware: null,
+                              }))
+                          ).map((item) => (
                             <tr key={item.name}>
                               <td>
                                 {item.href ? (
@@ -674,11 +695,19 @@ export function App() {
                                 )}
                               </td>
                               <td>{item.creator}</td>
+                              {item.hardware !== null ? (
+                                <td>{item.hardware}</td>
+                              ) : null}
                               <td>{item.license}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
+                      {tab === "models" ? (
+                        <p className="hint-text model-hardware-note">
+                          {strings.modelHardwareNote}
+                        </p>
+                      ) : null}
                     </div>
                   );
                 })}

@@ -1798,7 +1798,7 @@ input[type="range"] {
 }
 
 .modal-licenses {
-  max-width: 680px;
+  max-width: 740px;
 }
 
 .modal-licenses .modal-body {
@@ -1936,7 +1936,7 @@ input[type="range"] {
 
 .licenses-table th,
 .licenses-table td {
-  padding: 6px 16px 6px 0;
+  padding: 6px 12px 6px 0;
   text-align: left;
   vertical-align: top;
   overflow-wrap: break-word;
@@ -1987,6 +1987,10 @@ input[type="range"] {
 
 .licenses-table a:hover {
   text-decoration: underline;
+}
+
+.model-hardware-note {
+  margin: 8px 0 0;
 }
 
 /* ---------- Host Console ---------- */
