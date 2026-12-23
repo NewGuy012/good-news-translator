@@ -794,7 +794,7 @@ function matchBibleBooks(
     ...(srcLang === "ko" && tgtLang === "en"
       ? KO_BIBLE_BOOK_ALIASES.map((pair) => pairToEntry(pair, false, "books"))
       : swap
-        ? EN_BIBLE_BOOK_ALIASES.map((pair) => pairToEntry(pair, true, "books"))
+        ? EN_BIBLE_BOOK_ALIASES.map((pair) => pairToEntry(pair, false, "books"))
         : []),
   ];
   for (const entry of candidates) {

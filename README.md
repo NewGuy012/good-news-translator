@@ -18,7 +18,7 @@
 - 🌐 **Languages:** Korean ↔ English, built to add more languages easily.
 - 🎙️ **Simple booth setup:** Run zero-setup **Browser (WebGPU)** mode (`Default`: Whisper Turbo + Qwen3-4B), or connect your own **Local Server**.
 - 🗣️ **Device voice playback:** Uses each listener's built-in system voice with selectable voice and speed controls (`0.75×–1.5×`) plus one-tap replay on every line.
-- 📖 **Made for church services:** Built-in glossary of all 66 Bible books and 110+ common church terms, Korean clause-completion buffering, recent-line context for smoother translation, plus your **Sermon topic / Scripture** and custom terms.
+- 📖 **Made for church services:** Built-in KRV/NKRV ↔ NIV/ESV glossary of all 66 Bible books (with spoken aliases) and 380+ church, theological, and biblical terms, Korean clause-completion buffering, recent-line context, **This Service** context (topic, optional notes, weekly terms + 1-click clear), and a searchable **Church Glossary** with `.txt` import/export.
 - 📱 **Easy sharing & transcripts:** Share a link or printable QR code from either the Broadcast or Listener screen, and copy or download the transcript anytime.
 
 ![Good News Translator — Broadcast console and Listener phone view](./docs/screenshot.png)

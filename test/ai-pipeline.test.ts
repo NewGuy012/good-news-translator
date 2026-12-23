@@ -20,6 +20,7 @@ import {
   buildTranslateGemmaPrompt,
   cleanTranscriptText,
   computeMaxTranslationTokens,
+  formatGlossaryFile,
   isIncompleteClause,
   listGlossaryDisplayEntries,
   parseCustomGlossary,
@@ -197,15 +198,22 @@ describe("sermon transcript cleanup and prompting", () => {
       source: "김목사님",
       target: "Pastor Kim",
       isCustom: true,
+      category: "church",
     });
     expect(display[1]).toEqual({
       source: "창세기",
       target: "Book of Genesis",
       isCustom: true,
+      category: "church",
     });
     // Target-less custom Bible book defers to built-in book translation without duplicating keys.
     expect(display.filter((e) => e.source === "에베소서")).toEqual([
-      { source: "에베소서", target: "Ephesians", isCustom: false },
+      {
+        source: "에베소서",
+        target: "Ephesians",
+        isCustom: false,
+        category: "books",
+      },
     ]);
     expect(display.filter((e) => e.source === "창세기")).toHaveLength(1);
 
@@ -470,6 +478,249 @@ describe("VadChunker sermon timing", () => {
     expect(events.filter((e) => e.type === "utterance")).toHaveLength(0);
   });
 
+  test("supports KRV/NKRV <-> NIV/ESV categories, KO->EN-only terms, Korean spacing tolerance, book aliases, ambiguous EN book guards, and weekly precedence", () => {
+    expect(CORE_BIBLICAL_GLOSSARY.length).toBeGreaterThanOrEqual(350);
+
+    // KO->EN-only KRV archaic/idiom/ambiguous-EN terms appear in KO->EN, never reverse into EN->KO.
+    const koMsg = buildSermonTranslationMessages({
+      text: "가라사대 보혜사와 성령의 역사하심으로 푸른 초장과 애굽과 다메섹과 당회를 기억합시다.",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(koMsg[1].content).toContain("가라사대 = said");
+    expect(koMsg[1].content).toContain("보혜사 = Advocate");
+    expect(koMsg[1].content).toContain("푸른 초장 = green pastures");
+    expect(koMsg[1].content).toContain("애굽 = Egypt");
+    expect(koMsg[1].content).toContain("다메섹 = Damascus");
+    expect(koMsg[1].content).toContain("당회 = session");
+
+    const enNoLeak = buildSermonTranslationMessages({
+      text: "We advocate for the poor during the afternoon session with our brother and sister.",
+      srcLang: "en",
+      tgtLang: "ko",
+    });
+    expect(enNoLeak[1].content).not.toContain("보혜사");
+    expect(enNoLeak[1].content).not.toContain("당회");
+    expect(enNoLeak[1].content).not.toContain("형제님");
+    expect(enNoLeak[1].content).not.toContain("자매님");
+
+    // Primary Korean Protestant defaults preserved on EN->KO reverse swap.
+    const enEntries = parseGlossaryEntries("", "en", "ko");
+    expect(enEntries.find((e) => e.source === "baptism")?.target).toBe("세례");
+    expect(enEntries.find((e) => e.source === "small group")?.target).toBe(
+      "구역",
+    );
+    expect(enEntries.find((e) => e.source === "offering")?.target).toBe("헌금");
+    expect(enEntries.find((e) => e.source === "green pastures")?.target).toBe(
+      "푸른 풀밭",
+    );
+    expect(enEntries.find((e) => e.source === "Advent")?.target).toBe("대림절");
+    expect(enEntries.find((e) => e.source === "Pentecost")?.target).toBe(
+      "오순절",
+    );
+
+    // Bidirectional Korean spacing tolerance: "김 목사님" matches and consumes "김목사님" without emitting "목사님".
+    const spacedCompoundMsg = buildSermonTranslationMessages({
+      text: "김 목사님과 안수 집사님께서 죄 사함과 중보 기도를 나누셨습니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: "김목사님 = Pastor Kim",
+    });
+    expect(spacedCompoundMsg[1].content).toContain("김목사님 = Pastor Kim");
+    expect(spacedCompoundMsg[1].content).not.toContain("\n목사님 = Pastor");
+    expect(spacedCompoundMsg[1].content).toContain(
+      "안수집사님 = Ordained Deacon",
+    );
+    expect(spacedCompoundMsg[1].content).not.toContain("\n집사님 = Deacon");
+    expect(spacedCompoundMsg[1].content).toContain(
+      "죄사함 = forgiveness of sins",
+    );
+    expect(spacedCompoundMsg[1].content).toContain(
+      "중보기도 = intercessory prayer",
+    );
+
+    // Spoken Bible book aliases stay outside the strict 66-book display table.
+    const koAliasMsg = buildSermonTranslationMessages({
+      text: "계시록 21장과 아가서 2장, 요한 1서 4장을 보겠습니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(koAliasMsg[1].content).toContain("계시록 = Revelation");
+    expect(koAliasMsg[1].content).toContain("아가서 = Song of Songs");
+    expect(koAliasMsg[1].content).toContain("요한 1서 = 1 John");
+
+    const enAliasMsg = buildSermonTranslationMessages({
+      text: "Let us read Psalm 23, Song of Solomon 2, First Corinthians 13, and 2nd Peter 1.",
+      srcLang: "en",
+      tgtLang: "ko",
+    });
+    expect(enAliasMsg[1].content).toContain("Psalm = 시편");
+    expect(enAliasMsg[1].content).toContain("Song of Solomon = 아가");
+    expect(enAliasMsg[1].content).toContain("First Corinthians = 고린도전서");
+    expect(enAliasMsg[1].content).toContain("2nd Peter = 베드로후서");
+
+    // Ambiguous English book guard skips everyday prose and keeps references/capitalized mid-sentence mentions.
+    const enProse = buildSermonTranslationMessages({
+      text: "Mark my words, he did a good job, and God acts to leave a mark.",
+      srcLang: "en",
+      tgtLang: "ko",
+    });
+    expect(enProse[1].content).not.toContain("Mark = 마가복음");
+    expect(enProse[1].content).not.toContain("Job = 욥기");
+    expect(enProse[1].content).not.toContain("Acts = 사도행전");
+
+    const enRefs = buildSermonTranslationMessages({
+      text: "Acts 1:8, the Gospel of Mark, and We read Proverbs today.",
+      srcLang: "en",
+      tgtLang: "ko",
+    });
+    expect(enRefs[1].content).toContain("Acts = 사도행전");
+    expect(enRefs[1].content).toContain("Mark = 마가복음");
+    expect(enRefs[1].content).toContain("Proverbs = 잠언");
+
+    // Consuming a custom "Job 1:1" override prevents leftover lowercase "good job" from re-matching Job.
+    const enJobOverride = buildSermonTranslationMessages({
+      text: "He did a good job reading Job 1:1.",
+      srcLang: "en",
+      tgtLang: "ko",
+      glossary: "Job 1:1 = 욥기 1장 1절",
+    });
+    expect(enJobOverride[1].content).toContain("Job 1:1 = 욥기 1장 1절");
+    expect(enJobOverride[1].content).not.toContain("Job = 욥기");
+
+    // Weekly > Church > Built-in precedence, # comments ignored, and .txt export round-trip.
+    const exported = formatGlossaryFile("은혜 = favor\n김목사님 = Pastor Kim");
+    expect(exported.startsWith("# ")).toBe(true);
+    expect(parseCustomGlossary(exported)).toEqual([
+      { source: "은혜", target: "favor" },
+      { source: "김목사님", target: "Pastor Kim" },
+    ]);
+    const display = listGlossaryDisplayEntries(
+      "은혜 = favor\n김목사님 = Pastor Kim",
+      "ko",
+      "en",
+      "은혜 = unmerited favor\n정목사님 = Pastor Jung",
+    );
+    expect(display[0]).toEqual({
+      source: "은혜",
+      target: "unmerited favor",
+      isCustom: true,
+      category: "weekly",
+    });
+    expect(display[1]).toEqual({
+      source: "정목사님",
+      target: "Pastor Jung",
+      isCustom: true,
+      category: "weekly",
+    });
+    expect(display[2]).toEqual({
+      source: "김목사님",
+      target: "Pastor Kim",
+      isCustom: true,
+      category: "church",
+    });
+
+    // sermonNotes omitted when blank, included with guard when filled, and books extracted into STT prompt.
+    const withoutNotes = buildSermonTranslationMessages({
+      text: "은혜를 나눕니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+      notes: "   ",
+    });
+    expect(withoutNotes[0].content).not.toContain("Background sermon notes");
+
+    const withNotes = buildSermonTranslationMessages({
+      text: "은혜를 나눕니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+      notes: "1. 애굽 탈출  2. 스바냐 3장 소망",
+      weeklyGlossary: "은혜 = unmerited favor",
+      glossary: "은혜 = favor",
+    });
+    expect(withNotes[0].content).toContain(
+      "Background sermon notes (context only — never copy or add unstated points or verses): 1. 애굽 탈출 2. 스바냐 3장 소망",
+    );
+    expect(withNotes[1].content).toContain("은혜 = unmerited favor");
+    expect(withNotes[1].content).not.toContain("은혜 = favor\n");
+
+    const notesSttPrompt = buildSermonSttPrompt(
+      "en",
+      "김목사님 = Pastor Kim",
+      "",
+      "Sunday message",
+      "Key reading: 스바냐 3장",
+      "정목사님 = Pastor Jung",
+    );
+    expect(notesSttPrompt).not.toMatch(/[가-힣]/);
+    expect(notesSttPrompt).toContain("Pastor Jung, Pastor Kim");
+    expect(notesSttPrompt).toContain("Zephaniah");
+  });
+
+  test("applies expanded conservative biblical/notes-gated STT fixes without rewriting retail or name speech", () => {
+    expect(
+      applyConservativeSttCorrections(
+        "성령임과 예수임, 여호아께 할레루야 하늘로야 외칩시다.",
+        "ko",
+      ),
+    ).toBe("성령님과 예수님, 여호와께 할렐루야 할렐루야 외칩시다.");
+    expect(
+      applyConservativeSttCorrections(
+        "빌리보서와 골로세서, 에베소스, 출에굽기를 묵상합니다.",
+        "ko",
+      ),
+    ).toBe("빌립보서와 골로새서, 에베소서, 출애굽기를 묵상합니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "주일 예배에서 십일조와 현금을 드렸습니다.",
+        "ko",
+      ),
+    ).toBe("주일 예배에서 십일조와 헌금을 드렸습니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "여호아는 우리의 목자이시며 진정한 구언과 은애를 베푸십니다.",
+        "ko",
+      ),
+    ).toBe("여호와는 우리의 목자이시며 진정한 구원과 은혜를 베푸십니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "갯세마네 동산에서 기도하셨습니다.",
+        "ko",
+        "",
+        "",
+        "이번 주 핵심 본문: 겟세마네 기도",
+      ),
+    ).toBe("겟세마네 동산에서 기도하셨습니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "Zacheus climbed a tree and we read Deutronomy.",
+        "en",
+        "",
+        "",
+        "Notes: Zacchaeus and Deuteronomy",
+      ),
+    ).toBe("Zacchaeus climbed a tree and we read Deuteronomy.");
+
+    // Negative guards: retail cash, given name 은애, and ungated variants stay untouched.
+    expect(
+      applyConservativeSttCorrections(
+        "예배 후 현금으로 점심을 결제했습니다.",
+        "ko",
+      ),
+    ).toBe("예배 후 현금으로 점심을 결제했습니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "김은애 집사님께 감사드립니다.",
+        "ko",
+        "",
+        "",
+        "하나님의 은혜",
+      ),
+    ).toBe("김은애 집사님께 감사드립니다.");
+    expect(
+      applyConservativeSttCorrections("갯세마네라는 단어입니다.", "ko"),
+    ).toBe("갯세마네라는 단어입니다.");
+  });
+
   test("applies conservative biblical/topic-gated STT corrections without rewriting general speech", () => {
     expect(
       applyConservativeSttCorrections(
@@ -660,6 +911,8 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
     browserPreset: "default",
     rawAudio: false,
     sermonTopic: "",
+    sermonNotes: "",
+    weeklyGlossary: "",
     glossary: "",
     localSttUrl: "http://localhost:8081/v1",
     localSttModel: "whisper-large-v3",
@@ -845,11 +1098,15 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
           browserPreset: "heavy",
           localLlmPreset: "translategemma-4b",
           sermonTopic: "Romans 10",
+          glossary: "은혜교회 = Grace Church",
         }),
       );
       const loaded = loadHostAiSettings();
       expect(loaded.mode).toBe("local");
       expect(loaded.sermonTopic).toBe("Romans 10");
+      expect(loaded.sermonNotes).toBe("");
+      expect(loaded.weeklyGlossary).toBe("");
+      expect(loaded.glossary).toBe("은혜교회 = Grace Church");
       expect(loaded.browserPreset).toBe("default");
       expect(loaded.localLlmPreset).toBe("gemma4-26b-a4b");
 
