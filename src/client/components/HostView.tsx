@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type ChangeEvent as ReactChangeEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -9,8 +10,11 @@ import {
   useState,
 } from "react";
 import {
+  BIBLE_BOOKS_GLOSSARY,
   cleanTranscriptText,
+  formatGlossaryFile,
   listGlossaryDisplayEntries,
+  parseCustomGlossary,
 } from "../../shared/ai.ts";
 import {
   DEFAULT_DIRECTION,
@@ -21,6 +25,7 @@ import {
   MAX_GLOSSARY_LENGTH,
   MAX_PASSCODE_LENGTH,
   MAX_SEGMENTS,
+  MAX_SERMON_NOTES_LENGTH,
   MAX_TEXT_LENGTH,
   MAX_TOPIC_LENGTH,
   PRESET_ROOMS,
@@ -80,6 +85,9 @@ interface AuthSession {
 }
 
 type HostNavSection = "rooms" | "audio" | "ai" | "glossary";
+type GlossaryFilter =
+  "all" | "custom" | "theology" | "worship" | "people" | "books";
+const MAX_GLOSSARY_IMPORT_BYTES = 128_000;
 const HOST_NAV_SECTIONS: readonly HostNavSection[] = [
   "rooms",
   "audio",
@@ -360,6 +368,12 @@ export function HostView({
   const [activeRoomsOpen, setActiveRoomsOpen] = useState(true);
   const [roomSortDesc, setRoomSortDesc] = useState(true);
   const [editingGlossary, setEditingGlossary] = useState(false);
+  const [glossarySearch, setGlossarySearch] = useState("");
+  const [glossaryCategory, setGlossaryCategory] =
+    useState<GlossaryFilter>("all");
+  const [glossaryImportError, setGlossaryImportError] = useState<string | null>(
+    null,
+  );
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
     {},
   );
@@ -385,6 +399,7 @@ export function HostView({
   const roomInputRef = useRef<HTMLInputElement | null>(null);
   const passcodeInputRef = useRef<HTMLInputElement | null>(null);
   const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const glossaryFileInputRef = useRef<HTMLInputElement | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const sidebarDragRef = useRef<{
     pointerId: number;
@@ -1718,108 +1733,335 @@ export function HostView({
     </section>
   );
 
-  const glossaryEntries = useMemo(
-    () => listGlossaryDisplayEntries(aiSettings.glossary, dirSrc, dirTgt),
-    [aiSettings.glossary, dirSrc, dirTgt],
+  const builtInTermCount = useMemo(
+    () =>
+      listGlossaryDisplayEntries("", dirSrc, dirTgt).filter(
+        (entry) => entry.category !== "books",
+      ).length,
+    [dirSrc, dirTgt],
   );
+  const glossaryEntries = useMemo(
+    () =>
+      listGlossaryDisplayEntries(
+        aiSettings.glossary,
+        dirSrc,
+        dirTgt,
+        aiSettings.weeklyGlossary,
+      ),
+    [aiSettings.glossary, aiSettings.weeklyGlossary, dirSrc, dirTgt],
+  );
+  const filteredGlossaryEntries = useMemo(() => {
+    const query = glossarySearch.trim().toLowerCase();
+    return glossaryEntries.filter((entry) => {
+      if (glossaryCategory === "custom" && !entry.isCustom) return false;
+      if (
+        glossaryCategory !== "all" &&
+        glossaryCategory !== "custom" &&
+        entry.category !== glossaryCategory
+      ) {
+        return false;
+      }
+      if (!query) return true;
+      return (
+        entry.source.toLowerCase().includes(query) ||
+        entry.target.toLowerCase().includes(query)
+      );
+    });
+  }, [glossaryCategory, glossaryEntries, glossarySearch]);
+  const hasWeeklyContext = Boolean(
+    aiSettings.sermonTopic.trim() ||
+    aiSettings.sermonNotes.trim() ||
+    aiSettings.weeklyGlossary.trim(),
+  );
+
+  function handleClearWeekly(): void {
+    if (!hasWeeklyContext) return;
+    if (!window.confirm(strings.confirmClearWeekly)) return;
+    updateAiSettings({ sermonTopic: "", sermonNotes: "", weeklyGlossary: "" });
+  }
+
+  function handleExportGlossary(): void {
+    const blob = new Blob([formatGlossaryFile(aiSettings.glossary)], {
+      type: "text/plain;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "church-glossary.txt";
+    link.click();
+    // Defer revoke so iOS Safari finishes reading the Blob URL before it is freed.
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
+  async function handleImportGlossary(
+    event: ReactChangeEvent<HTMLInputElement>,
+  ): Promise<void> {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_GLOSSARY_IMPORT_BYTES) {
+      setGlossaryImportError(strings.glossaryImportEmptyError);
+      return;
+    }
+    const raw = (await file.text()).replace(/\r\n/g, "\n").trim();
+    const candidate =
+      raw.length > MAX_GLOSSARY_LENGTH
+        ? raw
+            .split("\n")
+            .map((line) => line.trim())
+            .filter((line) => line && !line.startsWith("#"))
+            .join("\n")
+            .slice(0, MAX_GLOSSARY_LENGTH)
+        : raw;
+    if (parseCustomGlossary(candidate).length === 0) {
+      setGlossaryImportError(strings.glossaryImportEmptyError);
+      return;
+    }
+    if (
+      aiSettings.glossary.trim() &&
+      !window.confirm(strings.confirmImportGlossary)
+    ) {
+      return;
+    }
+    updateAiSettings({ glossary: candidate });
+    setGlossaryImportError(null);
+  }
+
   const glossaryFields = (
-    <section className="sheet-group">
-      <div className="field-row">
-        <label htmlFor="sermon-topic">{strings.sermonTopicLabel}</label>
-        <input
-          id="sermon-topic"
-          type="text"
-          maxLength={MAX_TOPIC_LENGTH}
-          value={aiSettings.sermonTopic}
-          placeholder={strings.sermonTopicPlaceholder}
-          onChange={(event) =>
-            updateAiSettings({ sermonTopic: event.target.value })
-          }
-        />
-      </div>
-      <div className="field-row">
+    <>
+      <section className="sheet-group">
         <div className="field-inline">
-          {editingGlossary ? (
-            <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
-          ) : (
-            <span className="field-label">{strings.glossaryLabel}</span>
-          )}
+          <h3>{strings.thisServiceHeading}</h3>
           <button
             type="button"
             className="btn-chip glossary-mode-btn"
-            onClick={() => {
-              const next = !editingGlossary;
-              setEditingGlossary(next);
-              if (next) {
-                window.setTimeout(() => glossaryInputRef.current?.focus(), 0);
-              }
-            }}
+            disabled={!hasWeeklyContext}
+            onClick={handleClearWeekly}
           >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              {editingGlossary ? (
-                <>
-                  <rect x="3" y="4" width="18" height="16" rx="2" />
-                  <path d="M3 10h18M12 10v10" />
-                </>
-              ) : (
-                <path d="M12 5v14M5 12h14" />
-              )}
-            </svg>
-            {editingGlossary
-              ? strings.glossaryViewTable
-              : strings.glossaryAddText}
+            {strings.clearWeekly}
           </button>
         </div>
-        {editingGlossary ? (
-          <textarea
-            ref={glossaryInputRef}
-            id="sermon-glossary"
-            rows={4}
-            maxLength={MAX_GLOSSARY_LENGTH}
-            value={aiSettings.glossary}
-            placeholder={strings.glossaryPlaceholder}
+        <div className="field-row">
+          <label htmlFor="sermon-topic">{strings.sermonTopicLabel}</label>
+          <input
+            id="sermon-topic"
+            type="text"
+            maxLength={MAX_TOPIC_LENGTH}
+            value={aiSettings.sermonTopic}
+            placeholder={strings.sermonTopicPlaceholder}
             onChange={(event) =>
-              updateAiSettings({ glossary: event.target.value })
+              updateAiSettings({ sermonTopic: event.target.value })
             }
           />
-        ) : (
-          <div className="glossary-table-wrap">
-            <table className="glossary-table">
-              <thead>
-                <tr>
-                  <th scope="col">{strings.glossaryColTerm}</th>
-                  <th scope="col">{strings.glossaryColTranslation}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {glossaryEntries.map((entry) => (
-                  <tr
-                    key={entry.source.toLowerCase()}
-                    className={
-                      entry.isCustom ? undefined : "glossary-row-builtin"
-                    }
-                  >
-                    <td>{entry.source}</td>
-                    <td>{entry.target || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        </div>
+        <div className="field-row">
+          <div className="field-inline">
+            <label htmlFor="sermon-notes">{strings.sermonNotesLabel}</label>
+            {aiSettings.sermonNotes ? (
+              <span className="hint-text">
+                {aiSettings.sermonNotes.length}/{MAX_SERMON_NOTES_LENGTH}
+              </span>
+            ) : null}
           </div>
-        )}
-      </div>
-      <p className="hint-text">{strings.glossaryStarterHint}</p>
-    </section>
+          <textarea
+            id="sermon-notes"
+            rows={3}
+            maxLength={MAX_SERMON_NOTES_LENGTH}
+            value={aiSettings.sermonNotes}
+            placeholder={strings.sermonNotesPlaceholder}
+            onChange={(event) =>
+              updateAiSettings({ sermonNotes: event.target.value })
+            }
+          />
+        </div>
+        <div className="field-row">
+          <label htmlFor="weekly-glossary">{strings.weeklyGlossaryLabel}</label>
+          <textarea
+            id="weekly-glossary"
+            rows={3}
+            maxLength={MAX_GLOSSARY_LENGTH}
+            value={aiSettings.weeklyGlossary}
+            placeholder={strings.weeklyGlossaryPlaceholder}
+            onChange={(event) =>
+              updateAiSettings({ weeklyGlossary: event.target.value })
+            }
+          />
+        </div>
+      </section>
+
+      <section className="sheet-group">
+        <div className="field-inline">
+          <h3>{strings.churchGlossaryHeading}</h3>
+          <div className="glossary-actions">
+            <input
+              ref={glossaryFileInputRef}
+              type="file"
+              accept=".txt,text/plain"
+              className="sr-only"
+              tabIndex={-1}
+              onChange={(event) => void handleImportGlossary(event)}
+            />
+            <button
+              type="button"
+              className="btn-chip glossary-mode-btn"
+              onClick={() => glossaryFileInputRef.current?.click()}
+            >
+              {strings.glossaryImport}
+            </button>
+            <button
+              type="button"
+              className="btn-chip glossary-mode-btn"
+              onClick={handleExportGlossary}
+            >
+              {strings.glossaryExport}
+            </button>
+            <button
+              type="button"
+              className="btn-chip glossary-mode-btn"
+              onClick={() => {
+                const next = !editingGlossary;
+                setEditingGlossary(next);
+                setGlossaryImportError(null);
+                if (next) {
+                  window.setTimeout(() => glossaryInputRef.current?.focus(), 0);
+                }
+              }}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                {editingGlossary ? (
+                  <>
+                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                    <path d="M3 10h18M12 10v10" />
+                  </>
+                ) : (
+                  <path d="M12 5v14M5 12h14" />
+                )}
+              </svg>
+              {editingGlossary
+                ? strings.glossaryViewTable
+                : strings.glossaryAddText}
+            </button>
+          </div>
+        </div>
+        {glossaryImportError ? (
+          <p className="error-text" role="alert">
+            {glossaryImportError}
+          </p>
+        ) : null}
+        <div className="field-row">
+          {editingGlossary ? (
+            <>
+              <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
+              <textarea
+                ref={glossaryInputRef}
+                id="sermon-glossary"
+                rows={6}
+                maxLength={MAX_GLOSSARY_LENGTH}
+                value={aiSettings.glossary}
+                placeholder={strings.glossaryPlaceholder}
+                onChange={(event) => {
+                  setGlossaryImportError(null);
+                  updateAiSettings({ glossary: event.target.value });
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <div className="glossary-toolbar">
+                <input
+                  type="text"
+                  value={glossarySearch}
+                  aria-label={strings.glossarySearchPlaceholder}
+                  placeholder={strings.glossarySearchPlaceholder}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  onChange={(event) => setGlossarySearch(event.target.value)}
+                />
+                <select
+                  aria-label={strings.glossaryCategoryAll}
+                  value={glossaryCategory}
+                  onChange={(event) =>
+                    setGlossaryCategory(event.target.value as GlossaryFilter)
+                  }
+                >
+                  <option value="all">{strings.glossaryCategoryAll}</option>
+                  <option value="custom">
+                    {strings.glossaryCategoryCustom}
+                  </option>
+                  <option value="theology">
+                    {strings.glossaryCategoryTheology}
+                  </option>
+                  <option value="worship">
+                    {strings.glossaryCategoryWorship}
+                  </option>
+                  <option value="people">
+                    {strings.glossaryCategoryPeople}
+                  </option>
+                  <option value="books">{strings.glossaryCategoryBooks}</option>
+                </select>
+              </div>
+              <div className="glossary-table-wrap">
+                {filteredGlossaryEntries.length === 0 ? (
+                  <p className="hint-text glossary-empty">
+                    {strings.glossaryNoMatches}
+                  </p>
+                ) : (
+                  <table className="glossary-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">{strings.glossaryColTerm}</th>
+                        <th scope="col">{strings.glossaryColTranslation}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredGlossaryEntries.map((entry) => (
+                        <tr
+                          key={entry.source.toLowerCase()}
+                          className={
+                            entry.isCustom ? undefined : "glossary-row-builtin"
+                          }
+                        >
+                          <td>
+                            <span>{entry.source}</span>
+                            {entry.category === "weekly" ? (
+                              <span className="glossary-badge">
+                                {strings.glossaryBadgeWeekly}
+                              </span>
+                            ) : entry.category === "church" ? (
+                              <span className="glossary-badge glossary-badge-church">
+                                {strings.glossaryBadgeChurch}
+                              </span>
+                            ) : null}
+                          </td>
+                          <td>{entry.target || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+        <p className="hint-text">
+          {strings.glossaryStarterHint(
+            builtInTermCount,
+            BIBLE_BOOKS_GLOSSARY.length,
+          )}
+        </p>
+      </section>
+    </>
   );
 
   const hostedRooms = Object.values(roomStatuses)

@@ -3039,8 +3039,57 @@ input[type="range"] {
   }
 }
 
+.glossary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .glossary-mode-btn {
   flex-shrink: 0;
+}
+
+.glossary-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.glossary-toolbar > input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.glossary-toolbar > select {
+  flex: 0 1 140px;
+  min-width: 0;
+}
+
+.glossary-empty {
+  margin: 0;
+  padding: 16px 12px;
+  text-align: center;
+}
+
+.glossary-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.4;
+  vertical-align: middle;
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.glossary-badge-church {
+  color: var(--text-muted);
+  background: var(--surface-subtle);
+  border-color: var(--border);
 }
 
 .glossary-table-wrap {

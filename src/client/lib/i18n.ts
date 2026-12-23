@@ -123,15 +123,37 @@ export interface Strings {
   localStatusBlocked: string;
   localNetworkBlockedHint: string;
   localAdvancedToggle: string;
+  thisServiceHeading: string;
+  clearWeekly: string;
+  confirmClearWeekly: string;
   sermonTopicLabel: string;
   sermonTopicPlaceholder: string;
+  sermonNotesLabel: string;
+  sermonNotesPlaceholder: string;
+  weeklyGlossaryLabel: string;
+  weeklyGlossaryPlaceholder: string;
+  churchGlossaryHeading: string;
   glossaryLabel: string;
   glossaryPlaceholder: string;
-  glossaryStarterHint: string;
+  glossaryStarterHint: (termCount: number, bookCount: number) => string;
   glossaryColTerm: string;
   glossaryColTranslation: string;
   glossaryAddText: string;
   glossaryViewTable: string;
+  glossaryImport: string;
+  glossaryExport: string;
+  confirmImportGlossary: string;
+  glossaryImportEmptyError: string;
+  glossarySearchPlaceholder: string;
+  glossaryNoMatches: string;
+  glossaryCategoryAll: string;
+  glossaryCategoryCustom: string;
+  glossaryCategoryTheology: string;
+  glossaryCategoryWorship: string;
+  glossaryCategoryPeople: string;
+  glossaryCategoryBooks: string;
+  glossaryBadgeWeekly: string;
+  glossaryBadgeChurch: string;
   fallbackNotice: (stage: "stt" | "translate", reason: string) => string;
   retry: string;
   dismiss: string;
@@ -310,16 +332,44 @@ const EN: Strings = {
   localNetworkBlockedHint:
     "If local-ai is running, allow Apps on device (not just Local network) in Site settings (address bar icon), or open http://localhost:8787/host.",
   localAdvancedToggle: "Advanced",
+  thisServiceHeading: "This Service",
+  clearWeekly: "Clear weekly",
+  confirmClearWeekly:
+    "Clear this service's topic, notes, and weekly terms? Your permanent Church Glossary will be kept.",
   sermonTopicLabel: "Sermon topic / Scripture (optional)",
   sermonTopicPlaceholder: "e.g. 에베소서 2장 — 구원은 하나님의 은혜",
-  glossaryLabel: "Names, Scripture, theology",
-  glossaryPlaceholder: "은혜 = grace\n에베소서 = Ephesians\nPastor Kim",
-  glossaryStarterHint:
-    "All 66 Bible books and ~100 pastoral/theological terms are built in automatically. Entries above override or extend them.",
+  sermonNotesLabel: "Sermon notes / outline (optional)",
+  sermonNotesPlaceholder:
+    "Brief background points or key verses (context only — never copied into output)",
+  weeklyGlossaryLabel: "Weekly terms (overrides Church Glossary)",
+  weeklyGlossaryPlaceholder:
+    "정목사님 = Pastor Jung\n사랑의교회 = Sarang Church\n스바냐 = Zephaniah",
+  churchGlossaryHeading: "Church Glossary",
+  glossaryLabel: "Permanent names, church, and preferred renderings",
+  glossaryPlaceholder:
+    "은혜 = grace\n에베소서 = Ephesians\n김목사님 = Pastor Kim",
+  glossaryStarterHint: (termCount, bookCount) =>
+    `All ${bookCount} Bible books (with spoken aliases) and ${termCount} KRV/NKRV ↔ NIV/ESV church terms are built in automatically. Weekly terms override Church Glossary.`,
   glossaryColTerm: "Term",
   glossaryColTranslation: "Translation",
-  glossaryAddText: "Add terms",
+  glossaryAddText: "Edit terms",
   glossaryViewTable: "Table",
+  glossaryImport: "Import",
+  glossaryExport: "Export",
+  confirmImportGlossary:
+    "Replace your permanent Church Glossary with entries from this .txt file?",
+  glossaryImportEmptyError:
+    "No valid glossary entries found in that file (use one 'term = translation' per line).",
+  glossarySearchPlaceholder: "Search terms…",
+  glossaryNoMatches: "No matching terms.",
+  glossaryCategoryAll: "All categories",
+  glossaryCategoryCustom: "Custom",
+  glossaryCategoryTheology: "Theology & Bible",
+  glossaryCategoryWorship: "Worship & Church",
+  glossaryCategoryPeople: "People & Places",
+  glossaryCategoryBooks: "Bible Books",
+  glossaryBadgeWeekly: "Weekly",
+  glossaryBadgeChurch: "Church",
   fallbackNotice: (stage, reason) =>
     `Local ${stage === "stt" ? "speech recognition" : "translation"} fell back to Browser: ${reason}`,
   retry: "Retry",
@@ -510,17 +560,44 @@ const KO: Strings = {
   localNetworkBlockedHint:
     "local-ai가 실행 중이라면 사이트 설정(주소창 아이콘)에서 로컬 네트워크뿐 아니라 기기의 앱(Apps on device)을 허용하거나 http://localhost:8787/host 를 여세요.",
   localAdvancedToggle: "고급 설정",
+  thisServiceHeading: "이번 예배",
+  clearWeekly: "초기화",
+  confirmClearWeekly:
+    "이번 예배의 설교 주제, 메모, 주간 용어를 지우시겠습니까? 교회 기본 용어집은 유지됩니다.",
   sermonTopicLabel: "설교 주제 / 성경 본문 (선택)",
   sermonTopicPlaceholder: "예: 에베소서 2장 — 구원은 하나님의 은혜",
-  glossaryLabel: "이름, 성경, 신학 용어",
+  sermonNotesLabel: "설교 메모 / 개요 (선택)",
+  sermonNotesPlaceholder:
+    "간단한 배경 요점이나 핵심 구절 (참고용이며 원문에 없는 내용은 추가되지 않습니다)",
+  weeklyGlossaryLabel: "이번 주 용어 (교회 용어집보다 우선)",
+  weeklyGlossaryPlaceholder:
+    "정목사님 = Pastor Jung\n사랑의교회 = Sarang Church\n스바냐 = Zephaniah",
+  churchGlossaryHeading: "교회 용어집",
+  glossaryLabel: "고정 이름, 교회명, 선호 번역",
   glossaryPlaceholder:
     "은혜 = grace\n에베소서 = Ephesians\n김목사님 = Pastor Kim",
-  glossaryStarterHint:
-    "성경 66권 및 주요 신학/교회 용어가 자동 포함됩니다. 위 항목은 기본 용어를 덮어쓰거나 추가합니다.",
+  glossaryStarterHint: (termCount, bookCount) =>
+    `성경 ${bookCount}권(약칭 포함) 및 개역한글/개역개정 ↔ NIV/ESV 교회·신학 용어 ${termCount}개가 자동 포함됩니다. 이번 주 용어가 교회 용어집보다 우선합니다.`,
   glossaryColTerm: "용어",
   glossaryColTranslation: "번역",
-  glossaryAddText: "용어 추가",
+  glossaryAddText: "편집",
   glossaryViewTable: "표로 보기",
+  glossaryImport: "가져오기",
+  glossaryExport: "내보내기",
+  confirmImportGlossary:
+    "이 .txt 파일의 내용으로 교회 용어집을 덮어쓰시겠습니까?",
+  glossaryImportEmptyError:
+    "파일에서 유효한 용어를 찾을 수 없습니다 (한 줄에 '용어 = 번역' 형식).",
+  glossarySearchPlaceholder: "용어 검색…",
+  glossaryNoMatches: "일치하는 용어가 없습니다.",
+  glossaryCategoryAll: "전체 분류",
+  glossaryCategoryCustom: "사용자 지정",
+  glossaryCategoryTheology: "신학·성경",
+  glossaryCategoryWorship: "예배·교회",
+  glossaryCategoryPeople: "인물·지명",
+  glossaryCategoryBooks: "성경 66권",
+  glossaryBadgeWeekly: "주간",
+  glossaryBadgeChurch: "교회",
   fallbackNotice: (stage, reason) =>
     `로컬 ${stage === "stt" ? "음성 인식" : "번역"} 실패로 브라우저로 자동 전환됨: ${reason}`,
   retry: "재시도",
