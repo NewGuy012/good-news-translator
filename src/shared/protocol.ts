@@ -62,6 +62,7 @@ export const MAX_ID_LENGTH = 64;
 export const MAX_PASSCODE_LENGTH = 128;
 export const MAX_GLOSSARY_LENGTH = 2_000;
 export const MAX_TOPIC_LENGTH = 200;
+export const MAX_SERMON_NOTES_LENGTH = 600;
 export const MAX_CONTEXT_SEGMENTS = 1;
 export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;

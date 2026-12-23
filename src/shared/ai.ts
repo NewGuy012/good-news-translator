@@ -2,6 +2,7 @@ import {
   type Lang,
   MAX_CONTEXT_SEGMENTS,
   MAX_GLOSSARY_LENGTH,
+  MAX_SERMON_NOTES_LENGTH,
   MAX_TOPIC_LENGTH,
   SUPPORTED_LANGUAGES,
 } from "./protocol.ts";
@@ -63,18 +64,29 @@ export function validateLocalBaseUrl(rawUrl: string): string | null {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
 }
 
-interface GlossaryEntry {
+export type GlossaryCategory =
+  "weekly" | "church" | "theology" | "worship" | "people" | "books";
+
+export interface GlossaryEntry {
   source: string;
   target: string;
   isCustom: boolean;
+  category: GlossaryCategory;
 }
 
-export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
-  readonly [ko: string, en: string]
-> = [
+type GlossaryPair = readonly [ko: string, en: string];
+
+// Order matters for EN->KO reverse swaps (first entry wins on collisions, e.g. "God the Father" -> "하나님 아버지").
+const THEOLOGY_GLOSSARY: ReadonlyArray<GlossaryPair> = [
   ["하나님", "God"],
   ["하나님 아버지", "God the Father"],
   ["여호와", "the LORD"],
+  ["만군의 여호와", "the LORD Almighty"],
+  ["여호와 이레", "The LORD Will Provide"],
+  ["여호와 닛시", "The LORD Is My Banner"],
+  ["여호와 라파", "The LORD Who Heals"],
+  ["여호와 샬롬", "The LORD Is Peace"],
+  ["아바 아버지", "Abba, Father"],
   ["주님", "Lord"],
   ["예수님", "Jesus"],
   ["예수 그리스도", "Jesus Christ"],
@@ -85,12 +97,29 @@ export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
   ["성령님", "Holy Spirit"],
   ["삼위일체", "Trinity"],
   ["독생자", "one and only Son"],
+  ["하나님의 어린양", "Lamb of God"],
+  ["어린양", "Lamb"],
+  ["메시아", "Messiah"],
+  ["임마누엘", "Immanuel"],
+  ["호산나", "Hosanna"],
+  ["마라나타", "Maranatha"],
+  ["창조주", "Creator"],
+  ["전능자", "Almighty"],
+  ["구세주", "Savior"],
+  ["중보자", "Mediator"],
+  ["만왕의 왕", "King of kings"],
+  ["만주의 주", "Lord of lords"],
   ["은혜", "grace"],
   ["구원", "salvation"],
   ["복음", "gospel"],
   ["영생", "eternal life"],
   ["십자가", "cross"],
   ["보혈", "precious blood"],
+  ["속죄", "atonement"],
+  ["대속", "substitutionary atonement"],
+  ["화목제물", "atoning sacrifice"],
+  ["성육신", "incarnation"],
+  ["섭리", "providence"],
   ["부활", "resurrection"],
   ["승천", "ascension"],
   ["재림", "second coming"],
@@ -102,6 +131,10 @@ export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
   ["구속", "redemption"],
   ["언약", "covenant"],
   ["심판", "judgment"],
+  ["최후의 심판", "final judgment"],
+  ["종말", "end times"],
+  ["천년왕국", "millennium"],
+  ["휴거", "rapture"],
   ["멸망", "perish"],
   ["천국", "Kingdom of Heaven"],
   ["하나님 나라", "Kingdom of God"],
@@ -112,7 +145,39 @@ export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
   ["신약", "New Testament"],
   ["복음서", "the Gospels"],
   ["율법", "the Law"],
+  ["십계명", "Ten Commandments"],
+  ["팔복", "Beatitudes"],
+  ["산상수훈", "Sermon on the Mount"],
+  ["지상명령", "Great Commission"],
   ["시편 기자", "the Psalmist"],
+  ["성전", "temple"],
+  ["성막", "tabernacle"],
+  ["지성소", "Most Holy Place"],
+  ["언약궤", "ark of the covenant"],
+  ["제단", "altar"],
+  ["제사", "sacrifice"],
+  ["번제", "burnt offering"],
+  ["유월절", "Passover"],
+  ["안식일", "Sabbath"],
+  ["무교절", "Feast of Unleavened Bread"],
+  ["초막절", "Feast of Tabernacles"],
+  ["오순절", "Pentecost"],
+  ["희년", "Year of Jubilee"],
+  ["할례", "circumcision"],
+  ["탕자", "prodigal son"],
+  ["전신갑주", "full armor of God"],
+  ["진리의 허리띠", "belt of truth"],
+  ["의의 호심경", "breastplate of righteousness"],
+  ["믿음의 방패", "shield of faith"],
+  ["구원의 투구", "helmet of salvation"],
+  ["성령의 검", "sword of the Spirit"],
+  ["성령의 열매", "fruit of the Spirit"],
+  ["성령 충만", "filled with the Holy Spirit"],
+  ["은사", "spiritual gift"],
+  ["방언", "speaking in tongues"],
+  ["기름부음", "anointing"],
+  ["영적 전쟁", "spiritual warfare"],
+  ["표적과 기사", "signs and wonders"],
   ["믿음", "faith"],
   ["소망", "hope"],
   ["사랑", "love"],
@@ -120,72 +185,315 @@ export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<
   ["헌신", "devotion"],
   ["순교", "martyrdom"],
   ["겸손", "humility"],
+  ["거룩함", "holiness"],
+  ["의로움", "righteousness"],
+  ["의인", "the righteous"],
+  ["죄인", "sinner"],
+  ["원죄", "original sin"],
+  ["허물", "transgression"],
+  ["불법", "lawlessness"],
+  ["타락", "corruption"],
+  ["유혹", "temptation"],
+  ["경외", "reverence"],
+  ["경건", "godliness"],
+  ["임재", "presence"],
+  ["하나님과 동행", "walking with God"],
+  ["주님과 동행", "walking with the Lord"],
+  ["인자하심", "unfailing love"],
+  ["신실하심", "faithfulness"],
+  ["오래 참음", "patience"],
+  ["온유", "gentleness"],
+  ["절제", "self-control"],
+  ["자비", "mercy"],
   ["평강", "peace"],
+  ["화평", "peace"],
   ["축복", "blessing"],
   ["시험", "trial"],
   ["연단", "refining"],
   ["우상", "idol"],
-  ["기도", "prayer"],
-  ["대표기도", "congregational prayer"],
-  ["통성기도", "united prayer aloud"],
-  ["중보기도", "intercessory prayer"],
-  ["기도 제목", "prayer request"],
-  ["기도하시겠습니다", "Let us pray"],
-  ["묵상", "meditation"],
-  ["심방", "pastoral visitation"],
-  ["예배", "worship"],
-  ["주일 예배", "Sunday worship service"],
-  ["새벽 기도", "early morning prayer"],
-  ["수요 예배", "Wednesday service"],
-  ["금요 기도회", "Friday prayer meeting"],
-  ["수련회", "retreat"],
-  ["새신자", "newcomer"],
-  ["청년부", "young adult ministry"],
-  ["설교", "sermon"],
-  ["강단", "pulpit"],
-  ["교제", "fellowship"],
-  ["구역", "small group"],
-  ["찬양", "praise"],
-  ["찬송가", "hymn"],
-  ["성가대", "choir"],
-  ["경배", "adoration"],
-  ["교회", "church"],
-  ["성찬식", "Communion service"],
-  ["성찬", "Communion"],
-  ["세례", "baptism"],
-  ["십일조", "tithe"],
-  ["헌금", "offering"],
-  ["봉헌", "offering"],
-  ["축도", "benediction"],
   ["긍휼", "compassion"],
-  ["사도신경", "Apostles' Creed"],
-  ["주기도문", "the Lord's Prayer"],
-  ["간증", "testimony"],
   ["사명", "calling"],
+  ["소명", "calling"],
+  ["파송", "commissioning"],
+  ["신앙고백", "confession of faith"],
+  ["권능", "power"],
+  ["영광", "glory"],
+  ["청지기", "steward"],
+  ["열방", "the nations"],
+  ["땅 끝", "ends of the earth"],
+  ["복음 전파", "preaching the gospel"],
+  ["순례자", "pilgrim"],
+  ["나그네", "sojourner"],
+  ["푸른 풀밭", "green pastures"],
+  ["쉴 만한 물가", "quiet waters"],
+  ["사망의 음침한 골짜기", "valley of the shadow of death"],
+  ["나병", "leprosy"],
+  ["맹인", "blind person"],
   ["제자", "disciple"],
   ["사도", "apostle"],
   ["선지자", "prophet"],
-  ["바리새인", "Pharisee"],
+  ["증인", "witness"],
   ["천사", "angel"],
   ["사탄", "Satan"],
   ["마귀", "the devil"],
-  ["선교", "mission"],
-  ["전도", "evangelism"],
   ["목자", "shepherd"],
   ["광야", "wilderness"],
   ["가나안", "Canaan"],
   ["할렐루야", "Hallelujah"],
   ["아멘", "Amen"],
+];
+
+const WORSHIP_GLOSSARY: ReadonlyArray<GlossaryPair> = [
+  ["기도", "prayer"],
+  ["대표기도", "congregational prayer"],
+  ["통성기도", "united prayer aloud"],
+  ["합심기도", "united prayer"],
+  ["중보기도", "intercessory prayer"],
+  ["금식기도", "fasting prayer"],
+  ["축복기도", "prayer of blessing"],
+  ["안수기도", "prayer with laying on of hands"],
+  ["기도 응답", "answered prayer"],
+  ["기도 제목", "prayer request"],
+  ["기도하시겠습니다", "Let us pray"],
+  ["묵상", "meditation"],
+  ["큐티", "quiet time"],
+  ["심방", "pastoral visitation"],
+  ["대심방", "church-wide pastoral visitation"],
+  ["예배", "worship"],
+  ["주일 예배", "Sunday worship service"],
+  ["새벽 기도", "early morning prayer"],
+  ["특별새벽기도회", "special early morning prayer"],
+  ["특새", "special early morning prayer"],
+  ["수요 예배", "Wednesday service"],
+  ["금요 기도회", "Friday prayer meeting"],
+  ["철야기도회", "all-night prayer meeting"],
+  ["부흥회", "revival meeting"],
+  ["헌신예배", "dedication service"],
+  ["임직식", "ordination service"],
+  ["추도예배", "memorial service"],
+  ["천국환송예배", "homegoing service"],
+  ["수련회", "retreat"],
+  ["성경공부", "Bible study"],
+  ["여름 성경학교", "Vacation Bible School"],
+  ["제자훈련", "discipleship training"],
+  ["양육", "discipleship"],
+  ["새신자", "newcomer"],
+  ["주일학교", "Sunday school"],
+  ["유초등부", "children's ministry"],
+  ["중고등부", "youth group"],
+  ["청년부", "young adult ministry"],
+  ["장년부", "adult ministry"],
+  ["여선교회", "women's ministry"],
+  ["남선교회", "men's ministry"],
+  ["설교", "sermon"],
+  ["강해설교", "expository sermon"],
+  ["강단", "pulpit"],
+  ["본당", "main sanctuary"],
+  ["친교실", "fellowship hall"],
+  ["교육관", "education building"],
+  ["주보", "bulletin"],
+  ["성경 봉독", "Scripture reading"],
+  ["봉독", "Scripture reading"],
+  ["교독문", "responsive reading"],
+  ["송영", "doxology"],
+  ["입례송", "call to worship"],
+  ["특송", "special music"],
+  ["헌금송", "offertory"],
+  ["애찬", "fellowship meal"],
+  ["교제", "fellowship"],
+  ["구역", "small group"],
+  ["구역장", "small group leader"],
+  ["목장 모임", "small group"],
+  ["순모임", "small group"],
+  ["셀 모임", "small group"],
+  ["순장", "small group leader"],
+  ["찬양", "praise"],
+  ["찬송가", "hymn"],
+  ["성가대", "choir"],
+  ["찬양팀", "worship team"],
+  ["찬양 인도자", "worship leader"],
+  ["경배와 찬양", "praise and worship"],
+  ["경배", "adoration"],
+  ["교회", "church"],
+  ["제직회", "deacons' board"],
+  ["공동의회", "congregational meeting"],
+  ["노회", "presbytery"],
+  ["총회", "general assembly"],
+  ["성찬식", "Communion service"],
+  ["성찬", "Communion"],
+  ["세례", "baptism"],
+  ["침례식", "baptism service"],
+  ["침례", "baptism"],
+  ["십일조", "tithe"],
+  ["헌금", "offering"],
+  ["봉헌", "offering"],
+  ["축도", "benediction"],
+  ["사도신경", "Apostles' Creed"],
+  ["주기도문", "the Lord's Prayer"],
+  ["간증", "testimony"],
+  ["선교", "mission"],
+  ["전도", "evangelism"],
+  ["대림절", "Advent"],
+  ["강림절", "Advent"],
+  ["성탄절", "Christmas"],
+  ["사순절", "Lent"],
+  ["종려주일", "Palm Sunday"],
+  ["고난주간", "Passion Week"],
+  ["성금요일", "Good Friday"],
+  ["부활절", "Easter"],
+  ["부활주일", "Resurrection Sunday"],
+  ["성령강림절", "Pentecost"],
+  ["추수감사주일", "Thanksgiving Sunday"],
+  ["추수감사절", "Thanksgiving"],
+  ["맥추감사주일", "Firstfruits Sunday"],
+  ["송구영신예배", "Watchnight service"],
   ["담임목사님", "Senior Pastor"],
+  ["원로목사님", "Pastor Emeritus"],
   ["부목사님", "Associate Pastor"],
+  ["협동목사님", "Cooperating Pastor"],
+  ["교육목사님", "Education Pastor"],
   ["목사님", "Pastor"],
+  ["사모님", "Pastor's wife"],
+  ["선교사님", "Missionary"],
+  ["원로장로님", "Elder Emeritus"],
+  ["시무장로님", "Active Elder"],
   ["장로님", "Elder"],
+  ["명예권사님", "Honorary Deaconess"],
   ["권사님", "Deaconess"],
   ["안수집사님", "Ordained Deacon"],
+  ["서리집사님", "Appointed Deacon"],
   ["집사님", "Deacon"],
+  ["교육전도사님", "Ministry Intern"],
   ["전도사님", "Evangelist"],
+  ["강도사님", "Licensed Preacher"],
+  ["지휘자님", "Choir Director"],
+  ["반주자님", "Accompanist"],
   ["성도 여러분", "brothers and sisters"],
   ["성도님", "believer"],
+];
+
+// Excludes short/ambiguous Korean words (요한, 누가, 마르다, 도마, 실라, 유대, 만나) to avoid false matches.
+const BIBLICAL_PEOPLE_PLACES_GLOSSARY: ReadonlyArray<GlossaryPair> = [
+  ["애굽", "Egypt"],
+  ["앗수르", "Assyria"],
+  ["다메섹", "Damascus"],
+  ["바벨론", "Babylon"],
+  ["예루살렘", "Jerusalem"],
+  ["갈릴리", "Galilee"],
+  ["베들레헴", "Bethlehem"],
+  ["나사렛", "Nazareth"],
+  ["사마리아", "Samaria"],
+  ["선한 사마리아인", "Good Samaritan"],
+  ["사마리아인", "Samaritan"],
+  ["감람산", "Mount of Olives"],
+  ["시내산", "Mount Sinai"],
+  ["겟세마네", "Gethsemane"],
+  ["골고다", "Golgotha"],
+  ["갈보리", "Calvary"],
+  ["요단강", "Jordan River"],
+  ["홍해", "Red Sea"],
+  ["에덴동산", "Garden of Eden"],
+  ["시온", "Zion"],
+  ["안디옥", "Antioch"],
+  ["에베소", "Ephesus"],
+  ["고린도", "Corinth"],
+  ["빌립보", "Philippi"],
+  ["데살로니가", "Thessalonica"],
+  ["가버나움", "Capernaum"],
+  ["엠마오", "Emmaus"],
+  ["니느웨", "Nineveh"],
+  ["소돔", "Sodom"],
+  ["고모라", "Gomorrah"],
+  ["밧모섬", "Patmos"],
+  ["아브라함", "Abraham"],
+  ["이삭", "Isaac"],
+  ["야곱", "Jacob"],
+  ["이스라엘", "Israel"],
+  ["요셉", "Joseph"],
+  ["모세", "Moses"],
+  ["아론", "Aaron"],
+  ["다윗", "David"],
+  ["솔로몬", "Solomon"],
+  ["엘리야", "Elijah"],
+  ["엘리사", "Elisha"],
+  ["노아의 방주", "Noah's ark"],
+  ["아담과 하와", "Adam and Eve"],
+  ["멜기세덱", "Melchizedek"],
+  ["느부갓네살", "Nebuchadnezzar"],
+  ["골리앗", "Goliath"],
+  ["삼손", "Samson"],
+  ["기드온", "Gideon"],
+  ["사울", "Saul"],
+  ["바울", "Paul"],
+  ["베드로", "Peter"],
+  ["세례 요한", "John the Baptist"],
+  ["가룟 유다", "Judas Iscariot"],
+  ["마리아", "Mary"],
+  ["나사로", "Lazarus"],
+  ["삭개오", "Zacchaeus"],
+  ["니고데모", "Nicodemus"],
+  ["고넬료", "Cornelius"],
+  ["바나바", "Barnabas"],
+  ["스데반", "Stephen"],
+  ["디모데", "Timothy"],
+  ["브리스길라", "Priscilla"],
+  ["아굴라", "Aquila"],
+  ["아볼로", "Apollos"],
+  ["빌라도", "Pilate"],
+  ["헤롯", "Herod"],
+  ["대제사장", "high priest"],
+  ["제사장", "priest"],
+  ["바리새인", "Pharisee"],
+  ["사두개인", "Sadducee"],
+  ["서기관", "scribe"],
+  ["율법학자", "teacher of the law"],
+  ["레위인", "Levite"],
+  ["이방인", "Gentile"],
+  ["유대인", "Jew"],
+  ["세리", "tax collector"],
+  ["백부장", "centurion"],
+];
+
+// KO->EN-only KRV archaic forms, Korean pastoral idioms, and terms whose English gloss is ambiguous in EN->KO.
+const KO_TO_EN_ONLY_GLOSSARY: ReadonlyArray<{
+  category: "theology" | "worship";
+  pair: GlossaryPair;
+}> = [
+  { category: "theology", pair: ["보혜사", "Advocate"] },
+  { category: "theology", pair: ["가라사대", "said"] },
+  { category: "theology", pair: ["가로되", "said"] },
+  { category: "theology", pair: ["강퍅", "hardened"] },
+  { category: "theology", pair: ["푸른 초장", "green pastures"] },
+  { category: "theology", pair: ["의의 흉배", "breastplate of righteousness"] },
+  { category: "theology", pair: ["문둥병", "leprosy"] },
+  { category: "theology", pair: ["소경", "blind person"] },
+  { category: "theology", pair: ["앉은뱅이", "lame person"] },
+  { category: "theology", pair: ["역사하심", "mighty work"] },
+  { category: "theology", pair: ["성령의 역사", "work of the Holy Spirit"] },
+  { category: "theology", pair: ["하나님의 역사", "work of God"] },
+  { category: "theology", pair: ["은혜 받다", "be blessed"] },
+  {
+    category: "theology",
+    pair: ["그리스도의 지체", "member of the body of Christ"],
+  },
+  { category: "worship", pair: ["당회", "session"] },
+  { category: "worship", pair: ["형제님", "Brother"] },
+  { category: "worship", pair: ["자매님", "Sister"] },
+];
+
+const CATEGORIZED_CORE_GLOSSARY: ReadonlyArray<{
+  category: Exclude<GlossaryCategory, "weekly" | "church" | "books">;
+  pairs: ReadonlyArray<GlossaryPair>;
+}> = [
+  { category: "theology", pairs: THEOLOGY_GLOSSARY },
+  { category: "worship", pairs: WORSHIP_GLOSSARY },
+  { category: "people", pairs: BIBLICAL_PEOPLE_PLACES_GLOSSARY },
+];
+
+export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<GlossaryPair> = [
+  ...THEOLOGY_GLOSSARY,
+  ...WORSHIP_GLOSSARY,
+  ...BIBLICAL_PEOPLE_PLACES_GLOSSARY,
 ];
 
 export const BIBLE_BOOKS_GLOSSARY: ReadonlyArray<
@@ -259,14 +567,60 @@ export const BIBLE_BOOKS_GLOSSARY: ReadonlyArray<
   ["요한계시록", "Revelation"],
 ];
 
+const KO_BIBLE_BOOK_ALIASES: ReadonlyArray<GlossaryPair> = [
+  ["계시록", "Revelation"],
+  ["아가서", "Song of Songs"],
+  ["요한 1서", "1 John"],
+  ["요한 2서", "2 John"],
+  ["요한 3서", "3 John"],
+];
+
+const NUMBERED_EN_ORDINALS: ReadonlyArray<
+  readonly [digit: string, word: string, abbr: string]
+> = [
+  ["1", "First", "1st"],
+  ["2", "Second", "2nd"],
+  ["3", "Third", "3rd"],
+];
+
+const EN_BIBLE_BOOK_ALIASES: ReadonlyArray<GlossaryPair> = [
+  ["Psalm", "시편"],
+  ["Song of Solomon", "아가"],
+  ...BIBLE_BOOKS_GLOSSARY.flatMap(([ko, en]): GlossaryPair[] => {
+    const match = /^([123]) (.+)$/.exec(en);
+    if (!match) return [];
+    const entry = NUMBERED_EN_ORDINALS.find(([digit]) => digit === match[1]);
+    if (!entry) return [];
+    return [
+      [`${entry[1]} ${match[2]}`, ko],
+      [`${entry[2]} ${match[2]}`, ko],
+    ];
+  }),
+];
+
+const AMBIGUOUS_EN_BIBLE_BOOKS = new Set([
+  "job",
+  "acts",
+  "mark",
+  "judges",
+  "numbers",
+  "ruth",
+  "proverbs",
+  "chronicles",
+  "revelation",
+  "lamentations",
+]);
+
 function pairToEntry(
-  pair: readonly [ko: string, en: string],
+  pair: GlossaryPair,
   swap: boolean,
+  category: GlossaryCategory,
 ): GlossaryEntry {
   return {
     source: swap ? pair[1] : pair[0],
     target: swap ? pair[0] : pair[1],
     isCustom: false,
+    category,
   };
 }
 
@@ -284,9 +638,20 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function buildFlexibleKoPattern(termLower: string): RegExp {
-  const parts = termLower.split(/\s+/).filter(Boolean).map(escapeRegex);
-  return new RegExp(parts.join("\\s*"), "g");
+function shouldAllowFlexibleKoSpacing(termLower: string): boolean {
+  if (/\s/.test(termLower)) return true;
+  return HANGUL_PATTERN.test(termLower) && termLower.length >= 3;
+}
+
+function buildFlexibleKoPattern(termLower: string): RegExp | null {
+  if (/\s/.test(termLower)) {
+    const parts = termLower.split(/\s+/).filter(Boolean).map(escapeRegex);
+    return parts.length > 0 ? new RegExp(parts.join("\\s*"), "g") : null;
+  }
+  if (HANGUL_PATTERN.test(termLower) && termLower.length >= 3) {
+    return new RegExp(Array.from(termLower, escapeRegex).join("\\s*"), "g");
+  }
+  return null;
 }
 
 function findEnglishTermSpan(
@@ -352,8 +717,8 @@ function matchesTerm(haystackLower: string, term: string, lang: Lang): boolean {
   if (!needle) return false;
   if (lang === "ko") {
     if (haystackLower.includes(needle)) return true;
-    // Match multi-word Korean glossary entries even when Whisper omits internal spaces (e.g. "하나님나라").
-    if (/\s/.test(needle)) {
+    // Match Korean phrases/3+ char compounds even when STT drops or inserts spaces (e.g. "하나님나라", "김 목사님").
+    if (shouldAllowFlexibleKoSpacing(needle)) {
       return haystackLower
         .replace(/\s+/g, "")
         .includes(needle.replace(/\s+/g, ""));
@@ -364,18 +729,83 @@ function matchesTerm(haystackLower: string, term: string, lang: Lang): boolean {
   return findEnglishTermSpan(haystackLower, needle) !== null;
 }
 
+const EN_BOOK_BEFORE_CUE =
+  /\b(?:book|gospel|epistle|letter)\s+(?:of|to)\s+(?:the\s+)?$/i;
+const EN_BOOK_AFTER_CUE = /^\s*(?:chapter\s+)?\d+(?::\d+)?\b/i;
+
+function isLikelyEnBibleBookSpan(
+  originalText: string,
+  start: number,
+  end: number,
+  bookLower: string,
+): boolean {
+  if (!AMBIGUOUS_EN_BIBLE_BOOKS.has(bookLower)) return true;
+  const before = originalText.slice(Math.max(0, start - 24), start);
+  if (EN_BOOK_BEFORE_CUE.test(before)) return true;
+  const after = originalText.slice(
+    end,
+    Math.min(originalText.length, end + 24),
+  );
+  if (EN_BOOK_AFTER_CUE.test(after)) return true;
+  const firstChar = originalText[start] ?? "";
+  if (!/[A-Z]/.test(firstChar)) return false;
+  // Reject bare sentence-initial homonyms like "Mark my words" unless cued above.
+  const prevNonSpace = originalText.slice(0, start).trimEnd().at(-1);
+  return Boolean(prevNonSpace && !/[.!?:"“]/.test(prevNonSpace));
+}
+
+function findValidEnBibleBookSpan(
+  originalText: string,
+  bookSource: string,
+): [start: number, end: number] | null {
+  const lower = originalText.toLowerCase();
+  const needle = bookSource.toLowerCase();
+  if (!AMBIGUOUS_EN_BIBLE_BOOKS.has(needle)) {
+    return findEnglishTermSpan(lower, needle);
+  }
+  if (lower.length !== originalText.length) {
+    return findEnglishTermSpan(lower, needle);
+  }
+  let cursor = 0;
+  while (cursor <= lower.length - needle.length) {
+    const span = findEnglishTermSpan(lower, needle, cursor);
+    if (!span) return null;
+    if (isLikelyEnBibleBookSpan(originalText, span[0], span[1], needle)) {
+      return span;
+    }
+    cursor = span[0] + 1;
+  }
+  return null;
+}
+
 function matchBibleBooks(
   text: string,
   srcLang: Lang,
   tgtLang: Lang,
 ): GlossaryEntry[] {
-  const lower = text.trim().toLowerCase();
-  if (!lower) return [];
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const lower = trimmed.toLowerCase();
   const swap = srcLang === "en" && tgtLang === "ko";
   const matched: GlossaryEntry[] = [];
-  for (const pair of BIBLE_BOOKS_GLOSSARY) {
-    const entry = pairToEntry(pair, swap);
-    if (matchesTerm(lower, entry.source, srcLang)) {
+  const seen = new Set<string>();
+  const candidates: GlossaryEntry[] = [
+    ...BIBLE_BOOKS_GLOSSARY.map((pair) => pairToEntry(pair, swap, "books")),
+    ...(srcLang === "ko" && tgtLang === "en"
+      ? KO_BIBLE_BOOK_ALIASES.map((pair) => pairToEntry(pair, false, "books"))
+      : swap
+        ? EN_BIBLE_BOOK_ALIASES.map((pair) => pairToEntry(pair, true, "books"))
+        : []),
+  ];
+  for (const entry of candidates) {
+    const key = entry.source.toLowerCase();
+    if (seen.has(key)) continue;
+    const hit =
+      srcLang === "en"
+        ? findValidEnBibleBookSpan(trimmed, entry.source) !== null
+        : matchesTerm(lower, entry.source, srcLang);
+    if (hit) {
+      seen.add(key);
       matched.push(entry);
     }
   }
@@ -386,6 +816,26 @@ function normalizeTopic(topic?: string): string {
   return (topic ?? "").trim().replace(/\s+/g, " ").slice(0, MAX_TOPIC_LENGTH);
 }
 
+function normalizeNotes(notes?: string): string {
+  return (notes ?? "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .slice(0, MAX_SERMON_NOTES_LENGTH);
+}
+
+export function formatGlossaryFile(customGlossary: string): string {
+  const header = [
+    "# Good News Translator — Church Glossary",
+    "# One entry per line: term = translation (lines starting with # are ignored)",
+  ];
+  const body = customGlossary
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return `${[...header, ...(body.length > 0 ? ["", ...body] : [])].join("\n")}\n`;
+}
+
 export function parseCustomGlossary(
   customGlossary?: string,
 ): Array<{ source: string; target: string }> {
@@ -394,7 +844,7 @@ export function parseCustomGlossary(
   const bySource = new Map<string, { source: string; target: string }>();
   for (const rawLine of bounded.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line) continue;
+    if (!line || line.startsWith("#")) continue;
     const eqIdx = line.indexOf("=");
     if (eqIdx === -1) {
       const key = line.toLowerCase();
@@ -415,21 +865,36 @@ export function parseGlossaryEntries(
   customGlossary?: string,
   srcLang: Lang = "ko",
   tgtLang: Lang = "en",
+  weeklyGlossary?: string,
 ): GlossaryEntry[] {
   const bySource = new Map<string, GlossaryEntry>();
   const swapCore = srcLang === "en" && tgtLang === "ko";
-  for (const pair of CORE_BIBLICAL_GLOSSARY) {
-    const entry = pairToEntry(pair, swapCore);
-    const key = entry.source.toLowerCase();
-    // Preserve primary pastoral rendering on reverse swaps (e.g. "God the Father" -> "하나님 아버지", not "성부").
-    if (swapCore && bySource.has(key)) continue;
-    bySource.set(key, entry);
+  for (const group of CATEGORIZED_CORE_GLOSSARY) {
+    for (const pair of group.pairs) {
+      const entry = pairToEntry(pair, swapCore, group.category);
+      const key = entry.source.toLowerCase();
+      // Preserve primary pastoral rendering on reverse swaps (e.g. "God the Father" -> "하나님 아버지", not "성부").
+      if (swapCore && bySource.has(key)) continue;
+      bySource.set(key, entry);
+    }
+  }
+  if (srcLang === "ko" && tgtLang === "en") {
+    for (const { category, pair } of KO_TO_EN_ONLY_GLOSSARY) {
+      const entry = pairToEntry(pair, false, category);
+      const key = entry.source.toLowerCase();
+      if (!bySource.has(key)) bySource.set(key, entry);
+    }
   }
 
-  for (const { source, target } of parseCustomGlossary(customGlossary)) {
-    const key = source.toLowerCase();
-    if (!target && bySource.has(key)) continue;
-    bySource.set(key, { source, target, isCustom: true });
+  for (const [text, category] of [
+    [customGlossary, "church"],
+    [weeklyGlossary, "weekly"],
+  ] as const) {
+    for (const { source, target } of parseCustomGlossary(text)) {
+      const key = source.toLowerCase();
+      if (!target && bySource.has(key)) continue;
+      bySource.set(key, { source, target, isCustom: true, category });
+    }
   }
   return Array.from(bySource.values());
 }
@@ -438,8 +903,14 @@ export function listGlossaryDisplayEntries(
   customGlossary?: string,
   srcLang: Lang = "ko",
   tgtLang: Lang = "en",
+  weeklyGlossary?: string,
 ): GlossaryEntry[] {
-  const merged = parseGlossaryEntries(customGlossary, srcLang, tgtLang);
+  const merged = parseGlossaryEntries(
+    customGlossary,
+    srcLang,
+    tgtLang,
+    weeklyGlossary,
+  );
   const swap = srcLang === "en" && tgtLang === "ko";
   const byKey = new Map<string, GlossaryEntry>();
   for (const entry of merged) {
@@ -447,7 +918,7 @@ export function listGlossaryDisplayEntries(
   }
   const bibleBooks: GlossaryEntry[] = [];
   for (const pair of BIBLE_BOOKS_GLOSSARY) {
-    const entry = pairToEntry(pair, swap);
+    const entry = pairToEntry(pair, swap, "books");
     const key = entry.source.toLowerCase();
     const existing = byKey.get(key);
     if (!existing || (existing.isCustom && !existing.target)) {
@@ -455,12 +926,15 @@ export function listGlossaryDisplayEntries(
       bibleBooks.push(entry);
     }
   }
-  const custom: GlossaryEntry[] = [];
+  const weekly: GlossaryEntry[] = [];
+  const church: GlossaryEntry[] = [];
   const core: GlossaryEntry[] = [];
   for (const entry of byKey.values()) {
-    (entry.isCustom ? custom : core).push(entry);
+    if (entry.category === "weekly") weekly.push(entry);
+    else if (entry.category === "church") church.push(entry);
+    else core.push(entry);
   }
-  return [...custom, ...core, ...bibleBooks];
+  return [...weekly, ...church, ...core, ...bibleBooks];
 }
 
 function formatGlossaryLines(entries: readonly GlossaryEntry[]): string {
@@ -488,12 +962,15 @@ export function buildSermonTranslationMessages(params: {
   tgtLang: Lang;
   context?: readonly TranslationContextItem[];
   glossary?: string;
+  weeklyGlossary?: string;
   topic?: string;
+  notes?: string;
 }): ChatMessage[] {
   const srcName = SUPPORTED_LANGUAGES[params.srcLang].name;
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
   const topic = normalizeTopic(params.topic);
-  // Keep system prompt static across turns (rules + topic) for LLM KV-cache reuse,
+  const notes = normalizeNotes(params.notes);
+  // Keep system prompt static across turns (rules + topic + optional notes) for LLM KV-cache reuse,
   // keep context tight (1 recent line) for low prefill latency, and put dynamic
   // matched glossary terms right before the target line so attention stays sharp.
   const rules = [
@@ -502,11 +979,11 @@ export function buildSermonTranslationMessages(params: {
   ];
   if (params.srcLang === "ko" && params.tgtLang === "en") {
     rules.push(
-      "Use natural NIV/ESV cadence for Scripture. Recover omitted subjects (God, He, we) from honorifics (-시-, 께서) and context. Romanize Korean surnames accurately with titles (e.g., 김=Kim, 이=Lee, 박=Park, 최=Choi). Silently fix Korean STT homophone/spacing typos from church context (e.g., 보열=precious blood, 회계=repent).",
+      "Use natural NIV/ESV English (recognize KRV/NKRV archaic phrasing like 가라사대, ~하사, 애굽, 다메섹 without archaic thee/thou). Recover omitted subjects (God, He, we) from honorifics (-시-, 께서) and context. Render church idioms naturally (e.g., 역사하시다=work powerfully, not history). Put English title before romanized Korean surnames (김=Kim, 이=Lee, 박=Park, 최=Choi, 정=Jung, 조=Cho, 윤=Yoon, 서=Seo, 강=Kang; e.g., 이 권사님=Deaconess Lee). Silently fix Korean STT homophone/spacing typos from church context (e.g., 보열=precious blood, 회계=repent).",
     );
   } else if (params.srcLang === "en" && params.tgtLang === "ko") {
     rules.push(
-      "Use reverent Korean pastoral speech (하십시오체: -습니다/-십니다, never plain -다; prayerful endings for prayers), pure Korean/Hangul with no Chinese characters, and standard 개역개정 references without extra spaces (e.g., 로마서 8장 28절).",
+      "Use reverent Korean pastoral speech (하십시오체: -습니다/-십니다, never plain -다; prayerful endings for prayers), pure Korean/Hangul with no Chinese characters, and standard 개역개정 (NKRV) terminology and references without extra spaces (e.g., 로마서 8장 28절).",
     );
   }
   rules.push(
@@ -517,6 +994,11 @@ export function buildSermonTranslationMessages(params: {
       `Background sermon topic (never substitute into verses spoken in the line): ${topic}`,
     );
   }
+  if (notes) {
+    rules.push(
+      `Background sermon notes (context only — never copy or add unstated points or verses): ${notes}`,
+    );
+  }
 
   const history = formatRecentContext(params.context, "\n");
   const sourceText = params.text.trim();
@@ -525,6 +1007,7 @@ export function buildSermonTranslationMessages(params: {
     srcLang: params.srcLang,
     tgtLang: params.tgtLang,
     glossary: params.glossary,
+    weeklyGlossary: params.weeklyGlossary,
   });
 
   const userParts: string[] = [];
@@ -572,17 +1055,21 @@ export function buildTranslateGemmaPrompt(params: {
   tgtLang: Lang;
   context?: readonly TranslationContextItem[];
   glossary?: string;
+  weeklyGlossary?: string;
   topic?: string;
+  notes?: string;
 }): string {
   const srcName = SUPPORTED_LANGUAGES[params.srcLang].name;
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
   const sourceText = params.text.trim();
   const topic = normalizeTopic(params.topic);
+  const notes = normalizeNotes(params.notes);
   const matchedTerms = selectMatchedGlossaryTerms({
     sourceText,
     srcLang: params.srcLang,
     tgtLang: params.tgtLang,
     glossary: params.glossary,
+    weeklyGlossary: params.weeklyGlossary,
   });
   const history = formatRecentContext(params.context, " | ");
 
@@ -591,6 +1078,9 @@ export function buildTranslateGemmaPrompt(params: {
   ];
   if (topic) {
     guidance.push(`Topic (background only): ${topic}.`);
+  }
+  if (notes) {
+    guidance.push(`Notes (background only): ${notes}.`);
   }
   if (history) {
     guidance.push(`Context: ${history}.`);
@@ -608,25 +1098,31 @@ export function buildTranslateGemmaPrompt(params: {
 }
 
 function consumeTerm(
-  haystackLower: string,
+  haystack: string,
   termLower: string,
   lang: Lang,
+  preserveLength = false,
 ): string {
+  const blank = (match: string) =>
+    preserveLength ? " ".repeat(match.length) : " ";
   if (lang === "ko") {
-    return /\s/.test(termLower)
-      ? haystackLower.replace(buildFlexibleKoPattern(termLower), " ")
-      : haystackLower.replaceAll(termLower, " ");
+    const pattern = buildFlexibleKoPattern(termLower);
+    return pattern
+      ? haystack.replace(pattern, blank)
+      : haystack.replaceAll(termLower, blank(termLower));
   }
-  if (lang !== "en") return haystackLower.replaceAll(termLower, " ");
+  if (lang !== "en") return haystack.replaceAll(termLower, blank(termLower));
+  const searchLower = haystack.toLowerCase();
+  const aligned = searchLower.length === haystack.length;
   let out = "";
   let cursor = 0;
-  while (cursor < haystackLower.length) {
-    const span = findEnglishTermSpan(haystackLower, termLower, cursor);
+  while (cursor < searchLower.length) {
+    const span = findEnglishTermSpan(searchLower, termLower, cursor);
     if (!span) {
-      out += haystackLower.slice(cursor);
+      out += (aligned ? haystack : searchLower).slice(cursor);
       break;
     }
-    out += `${haystackLower.slice(cursor, span[0])} `;
+    out += `${(aligned ? haystack : searchLower).slice(cursor, span[0])}${preserveLength ? " ".repeat(span[1] - span[0]) : " "}`;
     cursor = span[1];
   }
   return out;
@@ -637,13 +1133,16 @@ function selectMatchedGlossaryTerms(params: {
   srcLang: Lang;
   tgtLang: Lang;
   glossary?: string;
+  weeklyGlossary?: string;
 }): GlossaryEntry[] {
-  const currentLower = params.sourceText.toLowerCase();
+  const currentTrimmed = params.sourceText.trim();
+  const currentLower = currentTrimmed.toLowerCase();
   if (!currentLower) return [];
   const entries = parseGlossaryEntries(
     params.glossary,
     params.srcLang,
     params.tgtLang,
+    params.weeklyGlossary,
   ).filter((entry) => entry.target.length > 0);
   const customKeys = new Set(
     entries
@@ -651,7 +1150,7 @@ function selectMatchedGlossaryTerms(params: {
       .map((entry) => entry.source.toLowerCase()),
   );
   const currentBooks = matchBibleBooks(
-    params.sourceText,
+    currentTrimmed,
     params.srcLang,
     params.tgtLang,
   ).filter((entry) => !customKeys.has(entry.source.toLowerCase()));
@@ -659,27 +1158,32 @@ function selectMatchedGlossaryTerms(params: {
   const byLongest = (list: GlossaryEntry[]) =>
     [...list].sort((a, b) => b.source.length - a.source.length);
 
-  // Match custom overrides, then Bible books, then built-in terms (longest first), consuming
-  // matched spans so shorter substrings like "목사님" don't conflict with "김목사님".
+  // Precedence: weekly overrides > church overrides > Bible books > built-in terms (longest first),
+  // consuming matched spans so shorter substrings like "목사님" don't conflict with "김목사님".
   const ordered = [
-    ...byLongest(entries.filter((entry) => entry.isCustom)),
+    ...byLongest(entries.filter((entry) => entry.category === "weekly")),
+    ...byLongest(entries.filter((entry) => entry.category === "church")),
     ...byLongest(currentBooks),
     ...byLongest(entries.filter((entry) => !entry.isCustom)),
   ];
   const selected: GlossaryEntry[] = [];
   const seen = new Set<string>();
   let remaining = currentLower;
+  let remainingOrig = currentTrimmed;
   for (const entry of ordered) {
     const key = entry.source.toLowerCase();
-    if (
-      seen.has(key) ||
-      !matchesTerm(remaining, entry.source, params.srcLang)
-    ) {
-      continue;
-    }
+    if (seen.has(key)) continue;
+    const hit =
+      params.srcLang === "en" && entry.category === "books"
+        ? findValidEnBibleBookSpan(remainingOrig, entry.source) !== null
+        : matchesTerm(remaining, entry.source, params.srcLang);
+    if (!hit) continue;
     seen.add(key);
     selected.push(entry);
     remaining = consumeTerm(remaining, key, params.srcLang);
+    if (params.srcLang === "en") {
+      remainingOrig = consumeTerm(remainingOrig, key, params.srcLang, true);
+    }
     if (selected.length >= MAX_COMPACT_TERMS) break;
   }
   return selected;
@@ -690,6 +1194,7 @@ export function buildHyMtPrompt(params: {
   srcLang: Lang;
   tgtLang: Lang;
   glossary?: string;
+  weeklyGlossary?: string;
 }): string {
   const sourceText = params.text.trim();
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
@@ -698,6 +1203,7 @@ export function buildHyMtPrompt(params: {
     srcLang: params.srcLang,
     tgtLang: params.tgtLang,
     glossary: params.glossary,
+    weeklyGlossary: params.weeklyGlossary,
   });
 
   const sections: string[] = [];
@@ -1103,32 +1609,45 @@ export function buildSermonSttPrompt(
   glossary?: string,
   recentSource?: string,
   topic?: string,
+  notes?: string,
+  weeklyGlossary?: string,
 ): string {
   const tgtLang: Lang = srcLang === "ko" ? "en" : "ko";
   const normalizedTopic = normalizeTopic(topic);
+  const normalizedNotes = normalizeNotes(notes);
+  const bookHintText = [normalizedTopic, normalizedNotes]
+    .filter(Boolean)
+    .join(" ");
   // Avoid leaking raw Hangul topic prose into English Whisper prompts (wastes BPE tokens);
-  // instead translate any Bible book mentioned in the topic into srcLang.
+  // instead translate any Bible book mentioned in topic or notes into srcLang.
   const includeRawTopic =
     Boolean(normalizedTopic) &&
     (srcLang === "ko" || !HANGUL_PATTERN.test(normalizedTopic));
   const topicBooks = [
-    ...matchBibleBooks(normalizedTopic, srcLang, tgtLang).map(
+    ...matchBibleBooks(bookHintText, srcLang, tgtLang).map(
       (entry) => entry.source,
     ),
-    ...(srcLang === "en" && HANGUL_PATTERN.test(normalizedTopic)
-      ? matchBibleBooks(normalizedTopic, "ko", "en").map(
-          (entry) => entry.target,
-        )
+    ...(srcLang === "en" && HANGUL_PATTERN.test(bookHintText)
+      ? matchBibleBooks(bookHintText, "ko", "en").map((entry) => entry.target)
       : []),
   ];
-  const customTerms = parseCustomGlossary(glossary).map((entry) => {
-    if (!entry.target) return entry.source;
-    const srcHasHangul = HANGUL_PATTERN.test(entry.source);
-    const tgtHasHangul = HANGUL_PATTERN.test(entry.target);
-    if (srcLang === "en" && srcHasHangul && !tgtHasHangul) return entry.target;
-    if (srcLang === "ko" && !srcHasHangul && tgtHasHangul) return entry.target;
-    return entry.source;
-  });
+  const mapCustomTerms = (raw?: string) =>
+    parseCustomGlossary(raw).map((entry) => {
+      if (!entry.target) return entry.source;
+      const srcHasHangul = HANGUL_PATTERN.test(entry.source);
+      const tgtHasHangul = HANGUL_PATTERN.test(entry.target);
+      if (srcLang === "en" && srcHasHangul && !tgtHasHangul) {
+        return entry.target;
+      }
+      if (srcLang === "ko" && !srcHasHangul && tgtHasHangul) {
+        return entry.target;
+      }
+      return entry.source;
+    });
+  const customTerms = [
+    ...mapCustomTerms(weeklyGlossary),
+    ...mapCustomTerms(glossary),
+  ];
   const priorityTerms =
     srcLang === "ko" ? KO_STT_PRIORITY_TERMS : EN_STT_PRIORITY_TERMS;
 
@@ -1490,14 +2009,32 @@ const KO_CHURCH_FELLOWSHIP_CUE =
   /(?:구역|모여|점심|성도|예배|교회|친교|교제|기도 제목|기도제목|중보)/;
 const KO_TEXTBOOK_CUE =
   /(?:책|수업|강의|학교|학습|시험문제|과목|출판|저자|학원|학생|교과서)/;
-const KO_UNAMBIGUOUS_BOOK_FIXES: ReadonlyArray<
+const KO_CHURCH_OFFERING_CUE =
+  /(?:십일조|예배|주일|봉헌|선교|건축|드려|드리|바치|축도|헌금|주머니|바구니)/;
+const KO_RETAIL_BANK_CUE =
+  /(?:결제|카드|할인|영수증|은행|인출|입금|출금|계좌|지폐|동전|부족|만원|원짜리|지갑|atm|물건|구매|가게|현금영수증|현금화)/i;
+const KO_BIBLICAL_SALVATION_CUE =
+  /(?:하나님|예수|주님|은혜|은애|믿음|십자가|복음|영생|죄|목자|여호와|여호아|구원)/;
+const KO_BIBLICAL_GRACE_CUE =
+  /(?:하나님|예수|주님|십자가|구원|구언|믿음|복음|은혜|베푸|충만|부어|여호와|여호아)/;
+const KO_EUNAE_NAME_CUE =
+  /(?:은애\s*(?:씨|양|님|야|집사|권사|성도|자매|목사|선생)|(?:김|이|박|최|정|강|조|윤|장|임|한|오|서|신|권|황|안|송|류|전|홍|고|문|양|손|배|백|허|유|남|심|노|하|곽|성|차|주|우|구|민)\s*은애)/;
+const KO_UNAMBIGUOUS_CHURCH_FIXES: ReadonlyArray<
   readonly [canonical: string, pattern: RegExp]
 > = [
+  ["성령님", /성령임/g],
+  ["예수님", /예수임/g],
+  ["여호와", /여호아/g],
+  ["할렐루야", /할레루야|하늘로야/g],
   ["데살로니가전서", /대살로니가\s*전서/g],
   ["데살로니가후서", /대살로니가\s*후서/g],
   ["예레미야애가", /예레미야\s*에가/g],
+  ["빌립보서", /빌리보서|필립보서/g],
+  ["골로새서", /골로세서|콜로새서/g],
+  ["에베소서", /에베소스/g],
+  ["출애굽기", /출에굽기/g],
 ];
-const KO_TOPIC_GATED_BOOK_VARIANTS: ReadonlyArray<
+const KO_TOPIC_GATED_NAME_VARIANTS: ReadonlyArray<
   readonly [canonical: string, pattern: RegExp]
 > = [
   ["스바냐", /스바니아/g],
@@ -1506,13 +2043,29 @@ const KO_TOPIC_GATED_BOOK_VARIANTS: ReadonlyArray<
   ["오바댜", /오바디아/g],
   ["느헤미야", /네헤미야/g],
   ["말라기", /말라키/g],
+  ["레위기", /래위기/g],
+  ["신명기", /심명기/g],
+  ["에스겔", /에스갤/g],
+  ["빌레몬서", /빌래몬서/g],
+  ["멜기세덱", /멜기세댁/g],
+  ["느부갓네살", /느부갓내살/g],
+  ["겟세마네", /갯세마네|겟세마내/g],
+  ["바리새인", /바리세인/g],
+  ["사두개인", /사두게인/g],
 ];
-const EN_TOPIC_GATED_BOOK_VARIANTS: ReadonlyArray<
+const EN_TOPIC_GATED_NAME_VARIANTS: ReadonlyArray<
   readonly [canonical: string, pattern: RegExp]
 > = [
   ["Zephaniah", /\bzephania\b/gi],
   ["Habakkuk", /\bhabakuk\b|\bhabakkok\b/gi],
   ["Melchizedek", /\bmelchisedec\b|\bmelchizidek\b/gi],
+  ["Deuteronomy", /\bdeutronomy\b|\bdeuteronmy\b/gi],
+  ["Ecclesiastes", /\becclesiates\b|\becclesiasters\b/gi],
+  ["Thessalonians", /\bthesalonians\b/gi],
+  ["Colossians", /\bcolosians\b|\bcollosians\b/gi],
+  ["Gethsemane", /\bgethsemene\b|\bgethsemani\b|\bgetsemane\b/gi],
+  ["Zacchaeus", /\bzacheus\b|\bzaccheus\b/gi],
+  ["Nebuchadnezzar", /\bnebuchadnezar\b|\bnebukadnezzar\b|\bnebuchadnezer\b/gi],
 ];
 
 export function applyConservativeSttCorrections(
@@ -1520,13 +2073,20 @@ export function applyConservativeSttCorrections(
   lang: Lang,
   glossary?: string,
   topic?: string,
+  notes?: string,
+  weeklyGlossary?: string,
 ): string {
   if (!text) return text;
   let out = text;
   const normalizedTopic = normalizeTopic(topic);
-  const customEntries = parseCustomGlossary(glossary);
+  const normalizedNotes = normalizeNotes(notes);
+  const customEntries = [
+    ...parseCustomGlossary(weeklyGlossary),
+    ...parseCustomGlossary(glossary),
+  ];
   const domainHint = [
     normalizedTopic,
+    normalizedNotes,
     ...customEntries.flatMap((e) => [e.source, e.target]),
   ]
     .filter(Boolean)
@@ -1554,10 +2114,30 @@ export function applyConservativeSttCorrections(
     ) {
       out = out.replaceAll("교재", "교제");
     }
-    for (const [canonical, pattern] of KO_UNAMBIGUOUS_BOOK_FIXES) {
+    if (
+      out.includes("현금") &&
+      !KO_RETAIL_BANK_CUE.test(out) &&
+      (KO_CHURCH_OFFERING_CUE.test(out) || domainHint.includes("헌금"))
+    ) {
+      out = out.replaceAll("현금", "헌금");
+    }
+    if (
+      out.includes("구언") &&
+      (KO_BIBLICAL_SALVATION_CUE.test(out) || domainHint.includes("구원"))
+    ) {
+      out = out.replaceAll("구언", "구원");
+    }
+    if (
+      out.includes("은애") &&
+      !KO_EUNAE_NAME_CUE.test(out) &&
+      (KO_BIBLICAL_GRACE_CUE.test(out) || domainHint.includes("은혜"))
+    ) {
+      out = out.replaceAll("은애", "은혜");
+    }
+    for (const [canonical, pattern] of KO_UNAMBIGUOUS_CHURCH_FIXES) {
       out = out.replace(pattern, canonical);
     }
-    for (const [canonical, pattern] of KO_TOPIC_GATED_BOOK_VARIANTS) {
+    for (const [canonical, pattern] of KO_TOPIC_GATED_NAME_VARIANTS) {
       if (domainHint.includes(canonical)) {
         out = out.replace(pattern, canonical);
       }
@@ -1566,7 +2146,7 @@ export function applyConservativeSttCorrections(
   }
 
   if (lang === "en") {
-    for (const [canonical, pattern] of EN_TOPIC_GATED_BOOK_VARIANTS) {
+    for (const [canonical, pattern] of EN_TOPIC_GATED_NAME_VARIANTS) {
       if (domainHintLower.includes(canonical.toLowerCase())) {
         out = out.replace(pattern, canonical);
       }
