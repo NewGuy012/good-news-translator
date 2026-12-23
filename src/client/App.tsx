@@ -645,44 +645,55 @@ export function App() {
                 </button>
               </div>
 
-              <div
-                id={`info-panel-${infoTab}`}
-                role="tabpanel"
-                aria-labelledby={`info-tab-${infoTab}`}
-              >
-                <table className="licenses-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{strings.licensesColName}</th>
-                      <th scope="col">{strings.licensesColCreator}</th>
-                      <th scope="col">{strings.licensesColLicense}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(infoTab === "models"
-                      ? MODEL_CREDITS
-                      : LIBRARY_CREDITS
-                    ).map((item) => (
-                      <tr key={item.name}>
-                        <td>
-                          {item.href ? (
-                            <a
-                              href={item.href}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              {item.name}
-                            </a>
-                          ) : (
-                            item.name
-                          )}
-                        </td>
-                        <td>{item.creator}</td>
-                        <td>{item.license}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="info-panels">
+                {(["models", "libraries"] as const).map((tab) => {
+                  const active = infoTab === tab;
+                  const items =
+                    tab === "models" ? MODEL_CREDITS : LIBRARY_CREDITS;
+                  return (
+                    <div
+                      key={tab}
+                      id={`info-panel-${tab}`}
+                      role="tabpanel"
+                      aria-labelledby={`info-tab-${tab}`}
+                      aria-hidden={!active}
+                      className={
+                        active ? "info-panel" : "info-panel info-panel-inactive"
+                      }
+                    >
+                      <table className="licenses-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">{strings.licensesColName}</th>
+                            <th scope="col">{strings.licensesColCreator}</th>
+                            <th scope="col">{strings.licensesColLicense}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {items.map((item) => (
+                            <tr key={item.name}>
+                              <td>
+                                {item.href ? (
+                                  <a
+                                    href={item.href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                  >
+                                    {item.name}
+                                  </a>
+                                ) : (
+                                  item.name
+                                )}
+                              </td>
+                              <td>{item.creator}</td>
+                              <td>{item.license}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

@@ -460,7 +460,7 @@ input[type="range"] {
   border-radius: 999px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
-  gap: 2px;
+  gap: 4px;
 }
 
 .segmented-2,
@@ -488,15 +488,18 @@ input[type="range"] {
   padding: 0 12px;
   font-size: 0.84rem;
   border-radius: 999px;
+  border-color: var(--border);
   background: transparent;
   color: var(--text-muted);
 }
 
 .seg-btn:hover:not(:disabled):not(.seg-active) {
   color: var(--text);
+  border-color: var(--border-strong);
 }
 
 .seg-active {
+  border-color: transparent;
   background: var(--accent);
   color: var(--accent-on);
   box-shadow: var(--shadow-sm);
@@ -1910,6 +1913,19 @@ input[type="range"] {
   line-height: 1.2;
 }
 
+.info-panels {
+  display: grid;
+}
+
+.info-panel {
+  grid-area: 1 / 1;
+}
+
+.info-panel-inactive {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .licenses-table {
   width: 100%;
   table-layout: auto;
@@ -2162,7 +2178,7 @@ input[type="range"] {
 .host-sidebar-header h2 {
   grid-column: 2;
   margin: 0;
-  font-size: 1.1rem;
+  font-size: 0.84rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   text-align: center;
@@ -2195,22 +2211,37 @@ input[type="range"] {
   padding: 8px 6px 4px;
 }
 
-.host-sidebar-panel .sheet-group h3 {
-  text-align: center;
+.host-sidebar-panel
+  :is(
+    .sheet-group h3,
+    .switch-row,
+    .field-row label,
+    .field-inline label,
+    .field-label,
+    .btn-chip,
+    .seg-btn,
+    input[type="text"],
+    input[type="password"],
+    select,
+    textarea
+  ) {
+  font-size: 0.84rem;
+}
+
+@media (pointer: coarse) {
+  .host-sidebar-panel
+    :is(input[type="text"], input[type="password"], select, textarea) {
+    font-size: 1rem;
+  }
 }
 
 .host-sidebar-panel .seg-btn {
   min-width: 0;
   padding: 4px 8px;
-  font-size: 0.8rem;
   line-height: 1.2;
   white-space: normal;
   text-align: center;
   overflow-wrap: break-word;
-}
-
-.host-sidebar-panel .mode-switch .seg-btn {
-  font-size: 0.78rem;
 }
 
 .host-sidebar-panel .field-inline {
@@ -2226,7 +2257,7 @@ input[type="range"] {
 .host-sidebar-panel .glossary-table th,
 .host-sidebar-panel .glossary-table td {
   padding: 7px 8px;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
 }
 
 .sidebar-section {
@@ -2234,51 +2265,31 @@ input[type="range"] {
 }
 
 .sidebar-section-header {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
   align-items: center;
   gap: 2px;
 }
 
 .sidebar-section-summary {
+  flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
   padding: 7px 10px;
   border: none;
   border-radius: 8px;
   background: transparent;
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--text-muted);
-  text-align: center;
+  text-align: left;
   cursor: pointer;
   list-style: none;
   user-select: none;
   transition:
     background-color 140ms ease,
     color 140ms ease;
-}
-
-.sidebar-section-header > .sidebar-section-summary {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-
-.sidebar-section-header:has(> .sidebar-section-actions)
-  > .sidebar-section-summary {
-  grid-column: 2;
-}
-
-.sidebar-section-actions {
-  grid-column: 3;
-  grid-row: 1;
-  justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
 }
 
 .sidebar-section-summary::-webkit-details-marker {
@@ -2319,7 +2330,7 @@ input[type="range"] {
   padding: 0 12px;
   justify-content: center;
   text-align: center;
-  font-size: 0.78rem;
+  font-size: 0.84rem;
 }
 
 .sidebar-section-body {
@@ -2470,7 +2481,7 @@ input[type="range"] {
 }
 
 .sidebar-room-name {
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 650;
   line-height: 1.25;
   overflow-wrap: anywhere;
@@ -2597,7 +2608,7 @@ input[type="range"] {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
 }
 
 .local-status-label {
@@ -2968,6 +2979,7 @@ input[type="range"] {
 }
 
 .preload-banner {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2978,34 +2990,24 @@ input[type="range"] {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  height: 1.35em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.preload-banner-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preload-banner-percent {
+  flex-shrink: 0;
 }
 
 .preload-row .pill-meta,
 .preload-banner-label {
   font-variant-numeric: tabular-nums;
-}
-
-.preload-toast {
-  position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: calc(48px + env(safe-area-inset-bottom));
-  z-index: 30;
-  width: min(360px, calc(100vw - 32px));
-  background: color-mix(in srgb, var(--warn) 14%, var(--surface-raised));
-  box-shadow: var(--shadow-float);
-  pointer-events: none;
-}
-
-.preload-toast-studio {
-  bottom: calc(112px + env(safe-area-inset-bottom));
-}
-
-@media (max-width: 640px) {
-  .preload-toast {
-    left: max(12px, env(safe-area-inset-left));
-    right: max(12px, env(safe-area-inset-right));
-    width: auto;
-  }
 }
 
 .preload-progress-track {

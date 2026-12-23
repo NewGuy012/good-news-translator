@@ -80,7 +80,6 @@ export interface Strings {
   hostAiShort: string;
   hostGlossaryShort: string;
   audioInputSection: string;
-  aiEngineSection: string;
   hostComposerTitle: string;
   confirmEndService: string;
   confirmClearTranscript: string;
@@ -264,7 +263,6 @@ const EN: Strings = {
   hostAiShort: "AI",
   hostGlossaryShort: "Glossary",
   audioInputSection: "Microphone",
-  aiEngineSection: "AI Engine",
   hostComposerTitle: "Manual Text Broadcast",
   confirmEndService: "End the live service and turn off the microphone?",
   confirmClearTranscript: "Clear all transcript lines for this room?",
@@ -325,7 +323,7 @@ const EN: Strings = {
   localAdvancedToggle: "Advanced",
   sermonTopicLabel: "Sermon topic / Scripture (optional)",
   sermonTopicPlaceholder: "e.g. 에베소서 2장 — 구원은 하나님의 은혜",
-  glossaryLabel: "Church glossary (names, Scripture, theology)",
+  glossaryLabel: "Names, Scripture, theology",
   glossaryPlaceholder: "은혜 = grace\n에베소서 = Ephesians\nPastor Kim",
   glossaryStarterHint:
     "All 66 Bible books and ~100 pastoral/theological terms are built in automatically. Entries above override or extend them.",
@@ -465,7 +463,6 @@ const KO: Strings = {
   hostAiShort: "AI",
   hostGlossaryShort: "용어집",
   audioInputSection: "마이크",
-  aiEngineSection: "AI 엔진",
   hostComposerTitle: "텍스트 직접 전송",
   confirmEndService: "실시간 예배 송출을 종료하고 마이크를 끄시겠습니까?",
   confirmClearTranscript: "이 방의 모든 자막 기록을 지우시겠습니까?",
@@ -526,7 +523,7 @@ const KO: Strings = {
   localAdvancedToggle: "고급 설정",
   sermonTopicLabel: "설교 주제 / 성경 본문 (선택)",
   sermonTopicPlaceholder: "예: 에베소서 2장 — 구원은 하나님의 은혜",
-  glossaryLabel: "교회 용어집 (이름, 성경, 신학 용어)",
+  glossaryLabel: "이름, 성경, 신학 용어",
   glossaryPlaceholder:
     "은혜 = grace\n에베소서 = Ephesians\n김목사님 = Pastor Kim",
   glossaryStarterHint:

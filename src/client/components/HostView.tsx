@@ -1513,22 +1513,22 @@ export function HostView({
 
       <section className="sheet-group">
         <h3>{strings.audioInputSection}</h3>
-        <div className="field-row">
-          <label htmlFor="mic-select">{strings.micLabel}</label>
-          <select
-            id="mic-select"
-            value={selectedDeviceId}
-            disabled={micActive}
-            onChange={(event) => setSelectedDeviceId(event.target.value)}
-          >
-            <option value="">{strings.defaultMic}</option>
-            {devices.map((device) => (
-              <option key={device.deviceId} value={device.deviceId}>
-                {device.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <label className="sr-only" htmlFor="mic-select">
+          {strings.micLabel}
+        </label>
+        <select
+          id="mic-select"
+          value={selectedDeviceId}
+          disabled={micActive}
+          onChange={(event) => setSelectedDeviceId(event.target.value)}
+        >
+          <option value="">{strings.defaultMic}</option>
+          {devices.map((device) => (
+            <option key={device.deviceId} value={device.deviceId}>
+              {device.label}
+            </option>
+          ))}
+        </select>
 
         <label className="switch-row" htmlFor="raw-audio-toggle">
           <span>{strings.rawAudioLabel}</span>
@@ -1549,7 +1549,6 @@ export function HostView({
 
   const aiFields = (
     <section className="sheet-group">
-      <h3>{strings.aiEngineSection}</h3>
       {aiSettings.mode === "browser" &&
       (preloadStatus || modelsReady || activeBackendLabel) ? (
         <div className="preload-row">
@@ -1569,31 +1568,32 @@ export function HostView({
           ) : null}
         </div>
       ) : null}
-      <div className="field-row">
-        <span className="field-label">{strings.aiModeLabel}</span>
-        <div className="segmented mode-switch">
-          {(
-            [
-              ["browser", strings.aiModeBrowser],
-              ["local", strings.aiModeLocal],
-            ] as Array<[AiMode, string]>
-          ).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              className={
-                aiSettings.mode === mode ? "seg-btn seg-active" : "seg-btn"
-              }
-              aria-pressed={aiSettings.mode === mode}
-              onClick={() => {
-                setFallbackNotice(null);
-                updateAiSettings({ mode });
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <div
+        className="segmented mode-switch"
+        role="group"
+        aria-label={strings.aiModeLabel}
+      >
+        {(
+          [
+            ["browser", strings.aiModeBrowser],
+            ["local", strings.aiModeLocal],
+          ] as Array<[AiMode, string]>
+        ).map(([mode, label]) => (
+          <button
+            key={mode}
+            type="button"
+            className={
+              aiSettings.mode === mode ? "seg-btn seg-active" : "seg-btn"
+            }
+            aria-pressed={aiSettings.mode === mode}
+            onClick={() => {
+              setFallbackNotice(null);
+              updateAiSettings({ mode });
+            }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {aiSettings.mode === "browser" ? (
@@ -2376,58 +2376,52 @@ export function HostView({
                     <span className="sidebar-count">{hostedRooms.length}</span>
                   ) : null}
                 </button>
-                {hostedRooms.length > 1 || deletableRoomIds.length > 0 ? (
-                  <div className="sidebar-section-actions">
-                    {hostedRooms.length > 1 ? (
-                      <button
-                        type="button"
-                        className="icon-btn sidebar-sort-btn"
-                        aria-label={
-                          roomSortDesc
-                            ? strings.sortRoomsNewest
-                            : strings.sortRoomsOldest
-                        }
-                        title={
-                          roomSortDesc
-                            ? strings.sortRoomsNewest
-                            : strings.sortRoomsOldest
-                        }
-                        onClick={() => setRoomSortDesc((desc) => !desc)}
-                      >
-                        <svg
-                          width="14"
-                          height="14"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.9"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          {roomSortDesc ? (
-                            <path d="M3 6h12M3 12h8M3 18h4M18 6v12m-3-3 3 3 3-3" />
-                          ) : (
-                            <path d="M3 6h4M3 12h8M3 18h12M18 18V6m-3 3 3-3 3 3" />
-                          )}
-                        </svg>
-                      </button>
-                    ) : null}
-                    {deletableRoomIds.length > 0 ? (
-                      <button
-                        type="button"
-                        className="icon-btn sidebar-delete-all"
-                        aria-label={strings.deleteAllRooms}
-                        title={strings.deleteAllRooms}
-                        disabled={deletingRoomIds.length > 0}
-                        onClick={() =>
-                          void handleDeleteAllRooms(deletableRoomIds)
-                        }
-                      >
-                        <TrashIcon />
-                      </button>
-                    ) : null}
-                  </div>
+                {hostedRooms.length > 1 ? (
+                  <button
+                    type="button"
+                    className="icon-btn sidebar-sort-btn"
+                    aria-label={
+                      roomSortDesc
+                        ? strings.sortRoomsNewest
+                        : strings.sortRoomsOldest
+                    }
+                    title={
+                      roomSortDesc
+                        ? strings.sortRoomsNewest
+                        : strings.sortRoomsOldest
+                    }
+                    onClick={() => setRoomSortDesc((desc) => !desc)}
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      {roomSortDesc ? (
+                        <path d="M3 6h12M3 12h8M3 18h4M18 6v12m-3-3 3 3 3-3" />
+                      ) : (
+                        <path d="M3 6h4M3 12h8M3 18h12M18 18V6m-3 3 3-3 3 3" />
+                      )}
+                    </svg>
+                  </button>
+                ) : null}
+                {deletableRoomIds.length > 0 ? (
+                  <button
+                    type="button"
+                    className="icon-btn sidebar-delete-all"
+                    aria-label={strings.deleteAllRooms}
+                    title={strings.deleteAllRooms}
+                    disabled={deletingRoomIds.length > 0}
+                    onClick={() => void handleDeleteAllRooms(deletableRoomIds)}
+                  >
+                    <TrashIcon />
+                  </button>
                 ) : null}
               </div>
               {activeRoomsOpen ? (
@@ -2538,6 +2532,41 @@ export function HostView({
       {error ? <div className="banner-error no-print">{error}</div> : null}
     </>
   );
+
+  const preloadBanner = preloadStatus ? (
+    <div className="banner-warn preload-banner no-print">
+      <div className="preload-banner-label" role="status">
+        <span className="preload-banner-text">{preloadStatus.label}</span>
+        {preloadStatus.percent !== null ? (
+          <span className="preload-banner-percent">
+            {preloadStatus.percent}%
+          </span>
+        ) : null}
+      </div>
+      <div
+        className="preload-progress-track"
+        role="progressbar"
+        aria-label={preloadStatus.label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={preloadStatus.percent ?? undefined}
+      >
+        <div
+          key={preloadStatus.label}
+          className={
+            preloadStatus.percent === null
+              ? "preload-progress-fill preload-progress-indeterminate"
+              : "preload-progress-fill"
+          }
+          style={
+            preloadStatus.percent !== null
+              ? { width: `${preloadStatus.percent}%` }
+              : undefined
+          }
+        />
+      </div>
+    </div>
+  ) : null;
 
   const layoutClass = [
     "host-lobby-layout",
@@ -2686,6 +2715,8 @@ export function HostView({
               onClear={handleClearTranscript}
             />
 
+            {preloadBanner}
+
             <form
               className="composer-bar no-print"
               onSubmit={(e) => void handleSendText(e)}
@@ -2811,49 +2842,12 @@ export function HostView({
                   </button>
                 </form>
               </section>
+
+              {preloadBanner}
             </div>
           </main>
         )}
       </div>
-
-      {preloadStatus ? (
-        <div
-          className={
-            showingStudio
-              ? "banner-warn preload-banner preload-toast preload-toast-studio no-print"
-              : "banner-warn preload-banner preload-toast no-print"
-          }
-        >
-          <div className="preload-banner-label" role="status">
-            <span>{preloadStatus.label}</span>
-            {preloadStatus.percent !== null ? (
-              <span>{preloadStatus.percent}%</span>
-            ) : null}
-          </div>
-          <div
-            className="preload-progress-track"
-            role="progressbar"
-            aria-label={preloadStatus.label}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={preloadStatus.percent ?? undefined}
-          >
-            <div
-              key={preloadStatus.label}
-              className={
-                preloadStatus.percent === null
-                  ? "preload-progress-fill preload-progress-indeterminate"
-                  : "preload-progress-fill"
-              }
-              style={
-                preloadStatus.percent !== null
-                  ? { width: `${preloadStatus.percent}%` }
-                  : undefined
-              }
-            />
-          </div>
-        </div>
-      ) : null}
 
       {showQr ? (
         <ShareQrModal
