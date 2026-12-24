@@ -644,12 +644,13 @@ function shouldAllowFlexibleKoSpacing(termLower: string): boolean {
 }
 
 function buildFlexibleKoPattern(termLower: string): RegExp | null {
+  const compact = termLower.replace(/\s+/g, "");
+  if (HANGUL_PATTERN.test(compact) && compact.length >= 3) {
+    return new RegExp(Array.from(compact, escapeRegex).join("\\s*"), "g");
+  }
   if (/\s/.test(termLower)) {
     const parts = termLower.split(/\s+/).filter(Boolean).map(escapeRegex);
     return parts.length > 0 ? new RegExp(parts.join("\\s*"), "g") : null;
-  }
-  if (HANGUL_PATTERN.test(termLower) && termLower.length >= 3) {
-    return new RegExp(Array.from(termLower, escapeRegex).join("\\s*"), "g");
   }
   return null;
 }

@@ -184,7 +184,7 @@ function buildCorsHeaders(origin: string | null): Headers {
 }
 
 // Proxy loopback requests so public HTTPS origins satisfy Chrome's Private/Local Network Access preflight.
-function startCorsProxy(
+export function startCorsProxy(
   listenPort: number,
   upstreamPort: number,
   allowedOrigins: Set<string>,
@@ -467,6 +467,12 @@ async function main(): Promise<void> {
   ];
 
   let stopping = false;
+  let signalExitCode: number | null = null;
+  let resolveSignal!: (code: number) => void;
+  const signalPromise = new Promise<number>((resolve) => {
+    resolveSignal = resolve;
+  });
+
   function stopAll(): void {
     if (stopping) return;
     stopping = true;
@@ -482,17 +488,17 @@ async function main(): Promise<void> {
     }
   }
 
-  process.on("SIGINT", () => {
+  const handleSignal = (code: number): void => {
+    if (stopping) process.exit(code);
+    signalExitCode = code;
     stopAll();
-    process.exit(130);
-  });
-  process.on("SIGTERM", () => {
-    stopAll();
-    process.exit(143);
-  });
+    resolveSignal(code);
+  };
+  process.on("SIGINT", () => handleSignal(130));
+  process.on("SIGTERM", () => handleSignal(143));
 
-  const first = await Promise.race(
-    children.map((child, idx) =>
+  const first = await Promise.race([
+    ...children.map((child, idx) =>
       child.exited.then((code) => ({
         name:
           idx === 0
@@ -503,13 +509,17 @@ async function main(): Promise<void> {
         code,
       })),
     ),
-  );
+    signalPromise.then((code) => ({ name: "signal", code })),
+  ]);
   if (!stopping) {
     console.error(`${first.name} exited with code ${first.code}. Stopping…`);
     stopAll();
   }
-  await Promise.allSettled(children.map((child) => child.exited));
-  process.exit(first.code);
+  await Promise.race([
+    Promise.allSettled(children.map((child) => child.exited)),
+    Bun.sleep(3_000),
+  ]);
+  process.exit(signalExitCode ?? first.code);
 }
 
 if (import.meta.main) {

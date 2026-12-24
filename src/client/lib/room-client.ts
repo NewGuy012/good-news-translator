@@ -25,7 +25,6 @@ const HEALTH_PROBE_TIMEOUT_MS = 5_000;
 export class RoomClient {
   private ws: WebSocket | null = null;
   private disposed = false;
-  private everOpened = false;
   private probing = false;
   private retryCount = 0;
   private reconnectTimer: number | null = null;
@@ -156,7 +155,6 @@ export class RoomClient {
 
     ws.addEventListener("open", () => {
       if (this.disposed || this.ws !== ws) return;
-      this.everOpened = true;
       this.retryCount = 0;
       this.options.onStateChange("connected");
       this.pingTimer = window.setInterval(() => {
@@ -198,11 +196,7 @@ export class RoomClient {
         this.options.onAuthFailure?.(event.reason);
         return;
       }
-      if (
-        this.options.role === "host" &&
-        !this.everOpened &&
-        this.retryCount >= 1
-      ) {
+      if (this.options.role === "host" && this.retryCount >= 1) {
         void this.probeAndReconnect();
         return;
       }
@@ -214,17 +208,30 @@ export class RoomClient {
     if (this.probing) return;
     this.probing = true;
     try {
-      const res = await fetch("/api/health", {
-        cache: "no-store",
-        signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
-      });
+      const headers: Record<string, string> = {};
+      if (this.options.hostTokenHash) {
+        headers["x-host-token"] = this.options.hostTokenHash;
+      }
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(this.options.roomId)}`,
+        {
+          cache: "no-store",
+          headers,
+          signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
+        },
+      );
       if (this.disposed || this.ws) return;
       if (res.ok) {
-        this.disposed = true;
-        this.detachWindowListeners();
-        this.options.onStateChange("closed");
-        this.options.onAuthFailure?.("");
-        return;
+        const status = (await res.json().catch(() => null)) as {
+          isHost?: unknown;
+        } | null;
+        if (status?.isHost === false) {
+          this.disposed = true;
+          this.detachWindowListeners();
+          this.options.onStateChange("closed");
+          this.options.onAuthFailure?.("");
+          return;
+        }
       }
     } catch {
       if (this.disposed || this.ws) return;

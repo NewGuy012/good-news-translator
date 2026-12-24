@@ -434,7 +434,7 @@ async function main(): Promise<void> {
   ];
   const browser = Bun.spawn([EDGE_BIN, ...edgeArgs], {
     stdout: "ignore",
-    stderr: "pipe",
+    stderr: "ignore",
   });
 
   const timeoutId = setTimeout(() => {

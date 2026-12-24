@@ -596,6 +596,7 @@ export class HostSpeechPipeline {
   private readonly maxBufferedChunks: number;
   private readonly maxBufferedChars: number;
   private interimInFlight = false;
+  private interimGen = 0;
   private readonly strictTranslateGemmaUrls = new Set<string>();
   private readonly callbacks: PipelineCallbacks;
 
@@ -622,6 +623,7 @@ export class HostSpeechPipeline {
   }
 
   flushPendingClause(): void {
+    this.interimGen += 1;
     this.clearClauseTimer();
     const pending = this.pendingClause;
     this.pendingClause = null;
@@ -658,6 +660,7 @@ export class HostSpeechPipeline {
   }
 
   clearPendingWork(): void {
+    this.interimGen += 1;
     this.clearClauseTimer();
     this.pendingClause = null;
     this.sttQueue.clear();
@@ -687,6 +690,7 @@ export class HostSpeechPipeline {
   }
 
   resetContext(): void {
+    this.interimGen += 1;
     this.clearClauseTimer();
     this.pendingClause = null;
     this.context = [];
@@ -873,8 +877,9 @@ export class HostSpeechPipeline {
       settings.sermonNotes,
       settings.weeklyGlossary,
     );
+    const gen = this.interimGen;
     const emit = (rawText: string) => {
-      if (!rawText || !isActive()) return;
+      if (!rawText || gen !== this.interimGen || !isActive()) return;
       const pending =
         this.pendingClause?.direction === direction
           ? this.pendingClause.text
@@ -918,6 +923,7 @@ export class HostSpeechPipeline {
     isActive: () => boolean,
     flushed = false,
   ): void {
+    this.interimGen += 1;
     this.sttQueue.enqueue({
       run: async () => {
         if (!isActive()) return;

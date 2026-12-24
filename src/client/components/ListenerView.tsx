@@ -371,7 +371,7 @@ export function ListenerView({
             strings={strings}
             variant="listener"
             replayingId={replayingId}
-            onReplay={handleReplay}
+            onReplay={speechSupported ? handleReplay : undefined}
             announceLive={!audioEnabled}
           />
         )}

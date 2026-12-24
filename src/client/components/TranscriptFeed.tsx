@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import {
+  MAX_VALID_TS_MS,
   type Lang,
   type TranscriptSegment,
   formatDirectionLabel,
@@ -397,7 +398,7 @@ function TranscriptExportMenu({
 }
 
 export function formatLocalTime(ts: number): string {
-  if (!Number.isFinite(ts) || ts <= 0) return "";
+  if (!Number.isFinite(ts) || ts <= 0 || ts > MAX_VALID_TS_MS) return "";
   return new Date(ts).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
@@ -655,7 +656,9 @@ export function TranscriptFeed({
                     <div className="segment-meta">
                       <time
                         dateTime={
-                          Number.isFinite(seg.ts) && seg.ts > 0
+                          Number.isFinite(seg.ts) &&
+                          seg.ts > 0 &&
+                          seg.ts <= MAX_VALID_TS_MS
                             ? new Date(seg.ts).toISOString()
                             : undefined
                         }

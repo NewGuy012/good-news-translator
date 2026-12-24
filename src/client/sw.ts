@@ -116,7 +116,11 @@ sw.addEventListener("fetch", (event) => {
           return response;
         })
         .catch(() => cached ?? Response.error());
-      return cached ?? revalidate;
+      if (cached) {
+        event.waitUntil(revalidate);
+        return cached;
+      }
+      return revalidate;
     }),
   );
 });

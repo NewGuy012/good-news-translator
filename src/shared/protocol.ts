@@ -66,7 +66,7 @@ export const MAX_SERMON_NOTES_LENGTH = 600;
 export const MAX_CONTEXT_SEGMENTS = 1;
 export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;
-const MAX_VALID_TS_MS = 8_640_000_000_000_000;
+export const MAX_VALID_TS_MS = 8_640_000_000_000_000;
 
 export const DEFAULT_ROOM_ID = "sunday";
 export const PRESET_ROOMS = ["sunday", "main"] as const;
@@ -312,17 +312,21 @@ export function formatTranscript(
       : "# Good News Translator";
     const lines = segments.map((seg) => {
       const header = `**[${formatClock(seg.ts)}] ${formatDirectionLabel(seg.srcLang, seg.tgtLang)}**`;
-      const quotedSource = seg.sourceText.replace(/\r?\n/g, "\n> ");
-      return `${header}\n${seg.translatedText}\n> ${quotedSource}`;
+      const quotedSource = seg.sourceText
+        ? `\n> ${seg.sourceText.replace(/\r?\n/g, "\n> ")}`
+        : "";
+      return `${header}\n${seg.translatedText}${quotedSource}`;
     });
-    return [title, "", ...lines].join("\n\n").trim() + "\n";
+    return [title, ...lines].join("\n\n").trim() + "\n";
   }
   return (
     segments
-      .map(
-        (seg) =>
-          `[${formatClock(seg.ts)}] (${formatDirectionLabel(seg.srcLang, seg.tgtLang)})\n${seg.translatedText}\n(${seg.sourceText})`,
-      )
+      .map((seg) => {
+        const header = `[${formatClock(seg.ts)}] (${formatDirectionLabel(seg.srcLang, seg.tgtLang)})`;
+        return seg.sourceText
+          ? `${header}\n${seg.translatedText}\n(${seg.sourceText})`
+          : `${header}\n${seg.translatedText}`;
+      })
       .join("\n\n") + (segments.length > 0 ? "\n" : "")
   );
 }

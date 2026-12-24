@@ -145,18 +145,27 @@ export class WorkerRpcClient<
       }
     });
     worker.addEventListener("error", (event) => {
-      worker.terminate();
-      if (this.worker !== worker) return;
-      this.worker = null;
-      this.onCrash?.();
-      this.failAll(event.message || `${this.label} worker crashed.`);
+      this.crashWorker(
+        worker,
+        event.message || `${this.label} worker crashed.`,
+      );
     });
     worker.addEventListener("messageerror", () => {
-      if (this.worker !== worker) return;
-      this.failAll(`${this.label} worker sent an unreadable message.`);
+      this.crashWorker(
+        worker,
+        `${this.label} worker sent an unreadable message.`,
+      );
     });
     this.worker = worker;
     return worker;
+  }
+
+  private crashWorker(worker: Worker, message: string): void {
+    worker.terminate();
+    if (this.worker !== worker) return;
+    this.worker = null;
+    this.onCrash?.();
+    this.failAll(message);
   }
 
   private pump(): void {

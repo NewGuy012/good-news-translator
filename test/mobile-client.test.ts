@@ -646,12 +646,21 @@ describe("RoomClient mobile reconnect and liveness", () => {
 
   test("guards host auth probe against concurrent wake races and handles send errors safely", async () => {
     const env = setupWsEnv();
-    let resolveHealth!: (res: Response) => void;
-    let healthCalls = 0;
-    globalThis.fetch = (() => {
-      healthCalls += 1;
+    let resolveStatus!: (res: Response) => void;
+    const statusRequests: Array<{ url: string; token: string | null }> = [];
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      statusRequests.push({
+        url:
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url,
+        token: headers.get("x-host-token"),
+      });
       return new Promise<Response>((resolve) => {
-        resolveHealth = resolve;
+        resolveStatus = resolve;
       });
     }) as unknown as typeof fetch;
 
@@ -668,7 +677,7 @@ describe("RoomClient mobile reconnect and liveness", () => {
       },
     });
 
-    // First failed handshake schedules retry; second triggers /api/health probe.
+    // First failed handshake schedules retry; second triggers /api/rooms/:roomId auth probe.
     env.sockets[0].readyState = 3;
     env.sockets[0].emit("close", { code: 1006, reason: "" });
     expect(env.fireNext(false)).toBe(true);
@@ -676,14 +685,17 @@ describe("RoomClient mobile reconnect and liveness", () => {
 
     env.sockets[1].readyState = 3;
     env.sockets[1].emit("close", { code: 1006, reason: "" });
-    expect(healthCalls).toBe(1);
+    expect(statusRequests).toEqual([
+      { url: "/api/rooms/sunday", token: "token-hash" },
+    ]);
 
     // Concurrent wake events during active probe must not open a parallel socket.
     env.setVisibility("visible");
     env.emitOnline();
     expect(env.sockets).toHaveLength(2);
 
-    resolveHealth(new Response("ok", { status: 200 }));
+    resolveStatus(Response.json({ isHost: false }, { status: 200 }));
+    await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
     expect(authFailures).toBe(1);
