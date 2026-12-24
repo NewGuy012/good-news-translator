@@ -2196,9 +2196,7 @@ input[type="range"] {
   align-items: center;
   gap: 8px;
   height: 59px;
-  margin: 0 12px;
-  padding: 12px 0 8px;
-  border-bottom: 1px solid var(--border);
+  padding: 12px 12px 8px;
   flex-shrink: 0;
 }
 
@@ -2231,7 +2229,7 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 6px calc(12px + env(safe-area-inset-bottom));
+  padding: 2px 6px calc(12px + env(safe-area-inset-bottom));
 }
 
 .host-sidebar-panel {
@@ -2239,7 +2237,7 @@ input[type="range"] {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
-  padding: 2px 6px 4px;
+  padding: 8px 6px 4px;
 }
 
 .host-sidebar-panel
