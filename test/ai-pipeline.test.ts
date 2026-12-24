@@ -15,7 +15,6 @@ import {
 } from "../src/client/lib/host-ai.ts";
 import {
   BIBLE_BOOKS_GLOSSARY,
-  CORE_BIBLICAL_GLOSSARY,
   MAX_STT_PROMPT_LENGTH,
   VadChunker,
   applyConservativeSttCorrections,
@@ -472,7 +471,11 @@ describe("sermon transcript cleanup and prompting", () => {
   });
 
   test("supports KRV/NKRV <-> NIV/ESV categories, KO->EN-only terms, Korean spacing tolerance, book aliases, ambiguous EN book guards, and weekly precedence", () => {
-    expect(CORE_BIBLICAL_GLOSSARY.length).toBeGreaterThanOrEqual(350);
+    expect(
+      listGlossaryDisplayEntries(undefined, "ko", "en").filter(
+        (e) => e.category !== "books",
+      ).length,
+    ).toBeGreaterThanOrEqual(350);
 
     // KO->EN-only KRV archaic/idiom/ambiguous-EN terms appear in KO->EN, never reverse into EN->KO.
     const koMsg = buildSermonTranslationMessages({
@@ -941,7 +944,6 @@ afterEach(() => {
 function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
   return {
     mode: "browser",
-    browserPreset: "default",
     rawAudio: false,
     sermonTopic: "",
     sermonNotes: "",
@@ -972,7 +974,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     });
     const translatedInputs: string[] = [];
     const translateSpy = spyOn(translateClient, "translate").mockImplementation(
-      (_engine, text) => {
+      (text) => {
         translatedInputs.push(text);
         return Promise.resolve({ text: `EN:${text}` });
       },
@@ -1049,7 +1051,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       Promise.resolve({ text: transcripts[callIdx++] ?? "" }),
     );
     const translateSpy = spyOn(translateClient, "translate").mockImplementation(
-      (_engine, text) => Promise.resolve({ text: `EN:${text}` }),
+      (text) => Promise.resolve({ text: `EN:${text}` }),
     );
     const published: string[] = [];
     let idleCount = 0;
@@ -1106,7 +1108,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     }
   });
 
-  test("resets browser and local presets to defaults on load and omits them on save", () => {
+  test("resets local LLM preset to default on load and omits it on save", () => {
     const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
     const store = new Map<string, string>();
     (globalThis as { localStorage?: Storage }).localStorage = {
@@ -1122,13 +1124,11 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       length: 0,
     };
     try {
-      expect(loadHostAiSettings().browserPreset).toBe("default");
       expect(loadHostAiSettings().localLlmPreset).toBe("gemma4-26b-a4b");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
           mode: "local",
-          browserPreset: "heavy",
           localLlmPreset: "translategemma-4b",
           sermonTopic: "Romans 10",
           glossary: "은혜교회 = Grace Church",
@@ -1140,12 +1140,10 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       expect(loaded.sermonNotes).toBe("");
       expect(loaded.weeklyGlossary).toBe("");
       expect(loaded.glossary).toBe("은혜교회 = Grace Church");
-      expect(loaded.browserPreset).toBe("default");
       expect(loaded.localLlmPreset).toBe("gemma4-26b-a4b");
 
       saveHostAiSettings({
         ...loaded,
-        browserPreset: "default",
         localLlmPreset: "qwen3-4b",
       });
       const saved = JSON.parse(store.get("gnt-host-ai-settings-v3")!) as Record<
@@ -1153,10 +1151,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         unknown
       >;
       expect(saved.mode).toBe("local");
-      expect("browserPreset" in saved).toBe(false);
       expect("localLlmPreset" in saved).toBe(false);
       const reloaded = loadHostAiSettings();
-      expect(reloaded.browserPreset).toBe("default");
       expect(reloaded.localLlmPreset).toBe("gemma4-26b-a4b");
     } finally {
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
@@ -1420,7 +1416,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     let translateCall = 0;
     const seenTranslateInputs: Array<{ text: string; ctxLen: number }> = [];
     const translateSpy = spyOn(translateClient, "translate").mockImplementation(
-      (_engine, text, _src, _tgt, opts) => {
+      (text, _src, _tgt, opts) => {
         translateCall += 1;
         seenTranslateInputs.push({ text, ctxLen: opts?.context?.length ?? 0 });
         if (translateCall === 1) return Promise.resolve({ text: "" });
@@ -1606,7 +1602,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     });
     const seen: string[] = [];
     const translateSpy = spyOn(translateClient, "translate").mockImplementation(
-      async (_engine, text) => {
+      async (text) => {
         seen.push(text);
         if (seen.length === 1) await firstGate;
         return { text: `EN:${text}` };

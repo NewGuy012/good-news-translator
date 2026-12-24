@@ -49,7 +49,7 @@ import {
 } from "../lib/audio-capture.ts";
 import {
   type AiMode,
-  BROWSER_PRESETS,
+  BROWSER_DEFAULT_MODELS,
   type HostAiSettings,
   HostSpeechPipeline,
   LOCAL_LLM_PRESETS,
@@ -839,17 +839,16 @@ export function HostView({
       return;
     }
     let cancelled = false;
-    const preset = BROWSER_PRESETS[aiSettings.browserPreset];
     void Promise.all([
-      isHfModelCached(preset.whisperModel),
-      isHfModelCached(preset.translatorModel),
+      isHfModelCached(BROWSER_DEFAULT_MODELS.whisperModel),
+      isHfModelCached(BROWSER_DEFAULT_MODELS.translatorModel),
     ]).then(([sttCached, translateCached]) => {
       if (!cancelled) setBrowserModelsCached(sttCached && translateCached);
     });
     return () => {
       cancelled = true;
     };
-  }, [aiSettings.browserPreset, browserAllReady]);
+  }, [browserAllReady]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1146,8 +1145,7 @@ export function HostView({
         releaseBrowserWorkers(releaseBrowser);
       }
       if (nextMode === "browser" && browserReadyRef.current.translate) {
-        const preset = BROWSER_PRESETS[nextSettings.browserPreset];
-        setActiveBackendLabel(preset.translatorLabel);
+        setActiveBackendLabel(BROWSER_DEFAULT_MODELS.translatorLabel);
       } else if (nextMode === "local") {
         const model = nextSettings.localTranslateModel.trim();
         setActiveBackendLabel(
@@ -1222,7 +1220,6 @@ export function HostView({
       return;
     }
     const gen = ++preloadGenRef.current;
-    const preset = BROWSER_PRESETS[settings.browserPreset];
     ensurePersistentStorage();
     preloadingRef.current = true;
     setPreloadError(null);
@@ -1238,14 +1235,14 @@ export function HostView({
       });
       if (gen !== preloadGenRef.current) return;
       if (!browserReadyRef.current.stt) {
-        await sttClient.load(preset.whisperModel);
+        await sttClient.load(BROWSER_DEFAULT_MODELS.whisperModel);
         if (gen !== preloadGenRef.current) return;
         const nextReady = { ...browserReadyRef.current, stt: true };
         browserReadyRef.current = nextReady;
         setBrowserReady(nextReady);
       }
       if (!browserReadyRef.current.translate) {
-        await translateClient.load(preset.translatorEngine);
+        await translateClient.load();
         if (gen !== preloadGenRef.current) return;
         const nextReady = { ...browserReadyRef.current, translate: true };
         browserReadyRef.current = nextReady;
@@ -1253,7 +1250,7 @@ export function HostView({
       }
       setBrowserModelsCached(true);
       if (aiSettingsRef.current.mode === "browser") {
-        setActiveBackendLabel(preset.translatorLabel);
+        setActiveBackendLabel(BROWSER_DEFAULT_MODELS.translatorLabel);
       }
     } catch (err) {
       if (gen !== preloadGenRef.current) return;

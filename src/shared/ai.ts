@@ -490,12 +490,6 @@ const CATEGORIZED_CORE_GLOSSARY: ReadonlyArray<{
   { category: "people", pairs: BIBLICAL_PEOPLE_PLACES_GLOSSARY },
 ];
 
-export const CORE_BIBLICAL_GLOSSARY: ReadonlyArray<GlossaryPair> = [
-  ...THEOLOGY_GLOSSARY,
-  ...WORSHIP_GLOSSARY,
-  ...BIBLICAL_PEOPLE_PLACES_GLOSSARY,
-];
-
 export const BIBLE_BOOKS_GLOSSARY: ReadonlyArray<
   readonly [ko: string, en: string]
 > = [

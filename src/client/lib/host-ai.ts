@@ -24,11 +24,9 @@ import {
   resolveDirection,
 } from "../../shared/protocol.ts";
 import type { WhisperModelId } from "../workers/stt.worker.ts";
-import type { WorkerTranslatorEngine } from "../workers/translate.worker.ts";
 import { sttClient, translateClient } from "./ai-client.ts";
 
 export type AiMode = "browser" | "local";
-export type BrowserPreset = "default";
 export type LocalLlmPreset = "gemma4-26b-a4b" | "qwen3-4b";
 
 export const LOCAL_LLM_PRESETS: Record<LocalLlmPreset, { label: string }> = {
@@ -42,7 +40,6 @@ export const LOCAL_LLM_PRESET_IDS = Object.keys(
 
 export interface HostAiSettings {
   mode: AiMode;
-  browserPreset: BrowserPreset;
   rawAudio: boolean;
   sermonTopic: string;
   sermonNotes: string;
@@ -55,12 +52,12 @@ export interface HostAiSettings {
   localTranslateModel: string;
 }
 
-export type LocalEndpointStatus =
+type LocalEndpointStatus =
   "ready" | "loading" | "unreachable" | "invalid-url" | "error";
 
 export type LocalLoadingPhase = "downloading" | "loading";
 
-export type LocalErrorKind =
+type LocalErrorKind =
   "loading" | "unreachable" | "timeout" | "invalid-url" | "empty" | "http";
 
 export interface LocalFailureEvent {
@@ -82,26 +79,18 @@ const DEFAULT_CLAUSE_FLUSH_TIMEOUT_MS = 1_800;
 const DEFAULT_MAX_BUFFERED_CHUNKS = 2;
 const DEFAULT_MAX_BUFFERED_CHARS = 160;
 
-export const BROWSER_PRESETS: Record<
-  BrowserPreset,
-  {
-    whisperModel: WhisperModelId;
-    translatorEngine: WorkerTranslatorEngine;
-    translatorModel: string;
-    translatorLabel: string;
-  }
-> = {
-  default: {
-    whisperModel: "onnx-community/whisper-large-v3-turbo",
-    translatorEngine: "qwen3",
-    translatorModel: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
-    translatorLabel: "Qwen3-4B",
-  },
+export const BROWSER_DEFAULT_MODELS: {
+  readonly whisperModel: WhisperModelId;
+  readonly translatorModel: string;
+  readonly translatorLabel: string;
+} = {
+  whisperModel: "onnx-community/whisper-large-v3-turbo",
+  translatorModel: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
+  translatorLabel: "Qwen3-4B",
 };
 
 const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
-  browserPreset: "default",
   rawAudio: false,
   sermonTopic: "",
   sermonNotes: "",
@@ -125,8 +114,6 @@ export function loadHostAiSettings(): HostAiSettings {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     return {
       mode: parsed.mode === "local" ? "local" : "browser",
-      // Always reset preset picks to defaults on reload.
-      browserPreset: DEFAULT_HOST_AI_SETTINGS.browserPreset,
       rawAudio: parsed.rawAudio === true,
       sermonTopic: readString(parsed.sermonTopic, "", MAX_TOPIC_LENGTH),
       sermonNotes: readString(parsed.sermonNotes, "", MAX_SERMON_NOTES_LENGTH),
@@ -145,6 +132,7 @@ export function loadHostAiSettings(): HostAiSettings {
         DEFAULT_HOST_AI_SETTINGS.localSttModel,
         128,
       ),
+      // Always reset preset picks to defaults on reload.
       localLlmPreset: DEFAULT_HOST_AI_SETTINGS.localLlmPreset,
       localTranslateUrl: readString(
         parsed.localTranslateUrl,
@@ -163,11 +151,7 @@ export function loadHostAiSettings(): HostAiSettings {
 
 export function saveHostAiSettings(settings: HostAiSettings): void {
   try {
-    const {
-      browserPreset: _browserPreset,
-      localLlmPreset: _localLlmPreset,
-      ...persisted
-    } = settings;
+    const { localLlmPreset: _localLlmPreset, ...persisted } = settings;
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
   } catch {
     // Ignore storage write errors.
@@ -745,9 +729,8 @@ export class HostSpeechPipeline {
       }
     }
 
-    const { whisperModel } = BROWSER_PRESETS[settings.browserPreset];
     const { text } = await sttClient.transcribe(
-      whisperModel,
+      BROWSER_DEFAULT_MODELS.whisperModel,
       audio,
       direction,
       prompt,
@@ -784,21 +767,17 @@ export class HostSpeechPipeline {
       }
     }
 
-    const preset = BROWSER_PRESETS[settings.browserPreset];
-    const result = await translateClient.translate(
-      preset.translatorEngine,
-      text,
-      srcLang,
-      tgtLang,
-      {
-        context: this.context,
-        glossary: settings.glossary,
-        weeklyGlossary: settings.weeklyGlossary,
-        topic: settings.sermonTopic,
-        notes: settings.sermonNotes,
-      },
-    );
-    return { text: result.text, backendLabel: preset.translatorLabel };
+    const result = await translateClient.translate(text, srcLang, tgtLang, {
+      context: this.context,
+      glossary: settings.glossary,
+      weeklyGlossary: settings.weeklyGlossary,
+      topic: settings.sermonTopic,
+      notes: settings.sermonNotes,
+    });
+    return {
+      text: result.text,
+      backendLabel: BROWSER_DEFAULT_MODELS.translatorLabel,
+    };
   }
 
   private async translateAndEmit(
@@ -908,9 +887,13 @@ export class HostSpeechPipeline {
       return;
     }
 
-    const { whisperModel } = BROWSER_PRESETS[settings.browserPreset];
     void sttClient
-      .transcribeInterim(whisperModel, audio, direction, prompt)
+      .transcribeInterim(
+        BROWSER_DEFAULT_MODELS.whisperModel,
+        audio,
+        direction,
+        prompt,
+      )
       .then(({ text }) => emit(text))
       .catch(() => {
         // Ignore transient interim errors without interrupting live speech.

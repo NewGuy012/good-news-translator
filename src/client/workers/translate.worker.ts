@@ -22,14 +22,11 @@ import {
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-export type WorkerTranslatorEngine = "qwen3";
-
 export type TranslateRequest =
-  | { id: number; type: "load"; engine: WorkerTranslatorEngine }
+  | { id: number; type: "load" }
   | {
       id: number;
       type: "translate";
-      engine: WorkerTranslatorEngine;
       text: string;
       srcLang: Lang;
       tgtLang: Lang;
@@ -45,48 +42,36 @@ export type TranslateResponse =
   | { id: number; ok: true; data: unknown }
   | { id: number; ok: false; error: string };
 
-const ENGINE_CONFIG: Record<
-  WorkerTranslatorEngine,
-  { modelId: string; label: string }
-> = {
-  qwen3: {
-    modelId: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
-    label: "Qwen3-4B",
-  },
-};
+const QWEN3_MODEL_ID = "onnx-community/Qwen3-4B-Instruct-2507-ONNX";
+const QWEN3_LABEL = "Qwen3-4B";
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
 let activePipe: TextGenerationPipeline | null = null;
-let loadedEngine: WorkerTranslatorEngine | null = null;
 let loadPromise: Promise<TextGenerationPipeline> | null = null;
-let loadingEngine: WorkerTranslatorEngine | null = null;
 
-async function loadModel(
-  engine: WorkerTranslatorEngine,
-): Promise<TextGenerationPipeline> {
+async function loadModel(): Promise<TextGenerationPipeline> {
   const caps = await detectWebGpuCapabilities();
   if (!caps.webgpu) {
     throw new Error(
       "Browser translation requires WebGPU. Use a WebGPU-capable browser or switch to Local Server.",
     );
   }
-  const { modelId, label } = ENGINE_CONFIG[engine];
-  const cached = await isHfModelCached(modelId);
-  const pipe = await pipeline("text-generation", modelId, {
+  const cached = await isHfModelCached(QWEN3_MODEL_ID);
+  const pipe = await pipeline("text-generation", QWEN3_MODEL_ID, {
     device: "webgpu",
     dtype: caps.shaderF16 ? "q4f16" : "q4",
     progress_callback: makeProgressReporter(
       workerScope,
       "translator",
-      label,
+      QWEN3_LABEL,
       cached,
     ),
   });
   workerScope.postMessage({
     type: "progress",
     task: "translator",
-    label,
+    label: QWEN3_LABEL,
     progress: 100,
     status: "initializing",
   } satisfies WorkerProgressMessage);
@@ -97,32 +82,22 @@ async function loadModel(
     return_full_text: false,
   }).catch(() => {});
   activePipe = pipe;
-  loadedEngine = engine;
   workerScope.postMessage({
     type: "progress",
     task: "translator",
-    label,
+    label: QWEN3_LABEL,
     progress: 100,
     status: "ready",
   } satisfies WorkerProgressMessage);
   return pipe;
 }
 
-function ensureModel(
-  engine: WorkerTranslatorEngine,
-): Promise<TextGenerationPipeline> {
-  if (activePipe && loadedEngine === engine) return Promise.resolve(activePipe);
-  if (loadPromise && loadingEngine === engine) return loadPromise;
-  const prior = loadPromise;
-  loadingEngine = engine;
-  const next = (prior ? prior.catch(() => undefined) : Promise.resolve())
-    .then(() => loadModel(engine))
-    .finally(() => {
-      if (loadPromise === next) {
-        loadPromise = null;
-        loadingEngine = null;
-      }
-    });
+function ensureModel(): Promise<TextGenerationPipeline> {
+  if (activePipe) return Promise.resolve(activePipe);
+  if (loadPromise) return loadPromise;
+  const next = loadModel().finally(() => {
+    if (loadPromise === next) loadPromise = null;
+  });
   loadPromise = next;
   return next;
 }
@@ -165,7 +140,7 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
   try {
     switch (req.type) {
       case "load":
-        await ensureModel(req.engine);
+        await ensureModel();
         workerScope.postMessage({
           id: req.id,
           ok: true,
@@ -174,7 +149,7 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
         return;
 
       case "translate": {
-        const pipe = await ensureModel(req.engine);
+        const pipe = await ensureModel();
         const messages = buildSermonTranslationMessages({
           text: req.text,
           srcLang: req.srcLang,

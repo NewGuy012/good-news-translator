@@ -8,7 +8,6 @@ import type {
 import type {
   TranslateRequest,
   TranslateResponse,
-  WorkerTranslatorEngine,
 } from "../workers/translate.worker.ts";
 import type {
   WebGpuCapabilities,
@@ -276,10 +275,8 @@ export const sttClient = {
 export const translateClient = {
   onProgress: (listener: (event: WorkerProgressMessage) => void) =>
     translateRpc.onProgress(listener),
-  load: (engine: WorkerTranslatorEngine) =>
-    translateRpc.call<{ ready: boolean }>({ type: "load", engine }),
+  load: () => translateRpc.call<{ ready: boolean }>({ type: "load" }),
   translate: (
-    engine: WorkerTranslatorEngine,
     text: string,
     srcLang: Lang,
     tgtLang: Lang,
@@ -293,7 +290,6 @@ export const translateClient = {
   ) =>
     translateRpc.call<{ text: string }>({
       type: "translate",
-      engine,
       text,
       srcLang,
       tgtLang,

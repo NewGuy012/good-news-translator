@@ -50,9 +50,7 @@ const WHISPER_MAX_NEW_TOKENS = 224;
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
 let sttPipe: AutomaticSpeechRecognitionPipeline | null = null;
-let loadedModelId: WhisperModelId | null = null;
 let loadPromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
-let loadingModelId: WhisperModelId | null = null;
 
 function resolveWhisperDtype(caps: WebGpuCapabilities) {
   if (!caps.shaderF16) {
@@ -64,12 +62,6 @@ function resolveWhisperDtype(caps: WebGpuCapabilities) {
 async function loadModel(
   modelId: WhisperModelId,
 ): Promise<AutomaticSpeechRecognitionPipeline> {
-  if (sttPipe && loadedModelId !== modelId) {
-    const previous = sttPipe;
-    sttPipe = null;
-    loadedModelId = null;
-    await previous.dispose().catch(() => {});
-  }
   const caps = await detectWebGpuCapabilities();
   if (!caps.webgpu) {
     throw new Error(
@@ -97,7 +89,6 @@ async function loadModel(
     max_new_tokens: 1,
   }).catch(() => {});
   sttPipe = pipe;
-  loadedModelId = modelId;
   workerScope.postMessage({
     type: "progress",
     task: "stt",
@@ -111,18 +102,11 @@ async function loadModel(
 function ensureModel(
   modelId: WhisperModelId,
 ): Promise<AutomaticSpeechRecognitionPipeline> {
-  if (sttPipe && loadedModelId === modelId) return Promise.resolve(sttPipe);
-  if (loadPromise && loadingModelId === modelId) return loadPromise;
-  const prior = loadPromise;
-  loadingModelId = modelId;
-  const next = (prior ? prior.catch(() => undefined) : Promise.resolve())
-    .then(() => loadModel(modelId))
-    .finally(() => {
-      if (loadPromise === next) {
-        loadPromise = null;
-        loadingModelId = null;
-      }
-    });
+  if (sttPipe) return Promise.resolve(sttPipe);
+  if (loadPromise) return loadPromise;
+  const next = loadModel(modelId).finally(() => {
+    if (loadPromise === next) loadPromise = null;
+  });
   loadPromise = next;
   return next;
 }
