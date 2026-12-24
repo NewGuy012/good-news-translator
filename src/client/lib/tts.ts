@@ -404,7 +404,6 @@ export class TtsPlayer {
       );
     }
     this.stop();
-    this.clearPriming(false);
   }
 
   private async drain(): Promise<void> {

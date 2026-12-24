@@ -12,8 +12,10 @@ import {
   resolveDirection,
 } from "../../shared/protocol.ts";
 import {
+  BROWSER_MODELS,
   type WebGpuCapabilities,
   type WorkerProgressMessage,
+  type WorkerRpcResponse,
   detectWebGpuCapabilities,
   disposeTensor,
   isHfModelCached,
@@ -23,24 +25,15 @@ import {
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-export type WhisperModelId = "onnx-community/whisper-large-v3-turbo";
-
 export type SttRequest =
-  | { id: number; type: "capabilities" }
-  | { id: number; type: "load"; modelId: WhisperModelId }
+  | { id: number; type: "load" }
   | {
       id: number;
       type: "transcribe";
-      modelId: WhisperModelId;
       audio: Float32Array;
       direction: Direction;
       prompt?: string;
     };
-
-export type SttResponse =
-  | WorkerProgressMessage
-  | { id: number; ok: true; data: unknown }
-  | { id: number; ok: false; error: string };
 
 const WHISPER_MAX_AUDIO_SAMPLES = 16_000 * 30;
 const WHISPER_MAX_PROMPT_TOKENS = 160;
@@ -59,22 +52,29 @@ function resolveWhisperDtype(caps: WebGpuCapabilities) {
   return { encoder_model: "fp16", decoder_model_merged: "q4f16" } as const;
 }
 
-async function loadModel(
-  modelId: WhisperModelId,
-): Promise<AutomaticSpeechRecognitionPipeline> {
+async function loadModel(): Promise<AutomaticSpeechRecognitionPipeline> {
   const caps = await detectWebGpuCapabilities();
   if (!caps.webgpu) {
     throw new Error(
       "Browser STT requires WebGPU. Use a WebGPU-capable browser or switch to Local Server.",
     );
   }
-  const label = "Whisper Turbo";
-  const cached = await isHfModelCached(modelId);
-  const pipe = await pipeline("automatic-speech-recognition", modelId, {
-    device: "webgpu",
-    dtype: resolveWhisperDtype(caps),
-    progress_callback: makeProgressReporter(workerScope, "stt", label, cached),
-  });
+  const label = BROWSER_MODELS.whisperLabel;
+  const cached = await isHfModelCached(BROWSER_MODELS.whisperModel);
+  const pipe = await pipeline(
+    "automatic-speech-recognition",
+    BROWSER_MODELS.whisperModel,
+    {
+      device: "webgpu",
+      dtype: resolveWhisperDtype(caps),
+      progress_callback: makeProgressReporter(
+        workerScope,
+        "stt",
+        label,
+        cached,
+      ),
+    },
+  );
   workerScope.postMessage({
     type: "progress",
     task: "stt",
@@ -99,12 +99,10 @@ async function loadModel(
   return pipe;
 }
 
-function ensureModel(
-  modelId: WhisperModelId,
-): Promise<AutomaticSpeechRecognitionPipeline> {
+function ensureModel(): Promise<AutomaticSpeechRecognitionPipeline> {
   if (sttPipe) return Promise.resolve(sttPipe);
   if (loadPromise) return loadPromise;
-  const next = loadModel(modelId).finally(() => {
+  const next = loadModel().finally(() => {
     if (loadPromise === next) loadPromise = null;
   });
   loadPromise = next;
@@ -268,16 +266,8 @@ workerScope.addEventListener("message", (event: MessageEvent<SttRequest>) => {
 async function handleMessage(req: SttRequest): Promise<void> {
   try {
     switch (req.type) {
-      case "capabilities":
-        workerScope.postMessage({
-          id: req.id,
-          ok: true,
-          data: await detectWebGpuCapabilities(),
-        });
-        return;
-
       case "load":
-        await ensureModel(req.modelId);
+        await ensureModel();
         workerScope.postMessage({
           id: req.id,
           ok: true,
@@ -286,7 +276,7 @@ async function handleMessage(req: SttRequest): Promise<void> {
         return;
 
       case "transcribe": {
-        const asr = await ensureModel(req.modelId);
+        const asr = await ensureModel();
         const { srcLang } = resolveDirection(req.direction);
         // No BPE repetition penalties: they distort repeated Korean UTF-8 byte prefixes.
         const promptedText = req.prompt
@@ -322,6 +312,6 @@ async function handleMessage(req: SttRequest): Promise<void> {
       id: req.id,
       ok: false,
       error: error instanceof Error ? error.message : String(error),
-    } satisfies SttResponse);
+    } satisfies WorkerRpcResponse);
   }
 }

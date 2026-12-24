@@ -1,5 +1,5 @@
 import { type ChunkEvent, VadChunker } from "../../shared/ai.ts";
-import type { VadRequest, VadResponse } from "../workers/vad.worker.ts";
+import type { VadRequest } from "../workers/vad.worker.ts";
 import { WorkerRpcClient } from "./ai-client.ts";
 
 export interface AudioInputDevice {
@@ -24,13 +24,13 @@ export async function listAudioInputs(): Promise<AudioInputDevice[]> {
 type VadCallRequest = Extract<VadRequest, { id: number }>;
 
 class VadWorkerClient {
-  private readonly rpc: WorkerRpcClient<VadCallRequest, VadResponse>;
+  private readonly rpc: WorkerRpcClient<VadCallRequest>;
   private ready = false;
   private failed = false;
   private loadPromise: Promise<boolean> | null = null;
 
   constructor() {
-    this.rpc = new WorkerRpcClient<VadCallRequest, VadResponse>(
+    this.rpc = new WorkerRpcClient<VadCallRequest>(
       () => new Worker(__VAD_WORKER_URL__, { type: "module" }),
       "VAD",
       () => {

@@ -11,6 +11,19 @@ export type WorkerProgressMessage = {
   label?: string;
 };
 
+export type WorkerRpcResponse =
+  | WorkerProgressMessage
+  | { id: number; ok: true; data: unknown }
+  | { id: number; ok: false; error: string };
+
+export const BROWSER_MODELS = {
+  whisperModel: "onnx-community/whisper-large-v3-turbo",
+  whisperLabel: "Whisper Turbo",
+  translatorModel: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
+  translatorLabel: "Qwen3-4B",
+  vadModel: "onnx-community/silero-vad",
+} as const;
+
 export function disposeTensor(
   tensor: { dispose?: () => void } | null | undefined,
 ): void {

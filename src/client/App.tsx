@@ -9,10 +9,6 @@ import {
 import { ListenerView } from "./components/ListenerView.tsx";
 import { ModalDialog } from "./components/ModalDialog.tsx";
 import { MicIcon } from "./components/TranscriptFeed.tsx";
-
-const HostView = lazy(() =>
-  import("./components/HostView.tsx").then((m) => ({ default: m.HostView })),
-);
 import {
   type ModelCreditKey,
   type UiLang,
@@ -20,6 +16,12 @@ import {
   getStrings,
   saveUiLang,
 } from "./lib/i18n.ts";
+import { fetchRoomStatus } from "./lib/room-client.ts";
+import { readStorage, writeStorage } from "./lib/storage.ts";
+
+const HostView = lazy(() =>
+  import("./components/HostView.tsx").then((m) => ({ default: m.HostView })),
+);
 
 type Route =
   | { kind: "home" }
@@ -136,12 +138,8 @@ function InfoIcon() {
 function getInitialTheme(): Theme {
   const preset = document.documentElement.dataset.theme;
   if (preset === "light" || preset === "dark") return preset;
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === "light" || saved === "dark") return saved;
-  } catch {
-    // Ignore storage restrictions.
-  }
+  const saved = readStorage(THEME_STORAGE_KEY);
+  if (saved === "light" || saved === "dark") return saved;
   return window.matchMedia("(prefers-color-scheme: dark)").matches
     ? "dark"
     : "light";
@@ -155,7 +153,7 @@ export function App() {
   );
 
   const [joinInput, setJoinInput] = useState("");
-  const [joinError, setJoinError] = useState<string | null>(null);
+  const [joinInvalid, setJoinInvalid] = useState(false);
   const [presetStatuses, setPresetStatuses] = useState<
     Record<string, RoomStatus>
   >({});
@@ -195,11 +193,7 @@ export function App() {
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = (event: MediaQueryListEvent) => {
-      try {
-        if (localStorage.getItem(THEME_STORAGE_KEY)) return;
-      } catch {
-        // Ignore storage restrictions.
-      }
+      if (readStorage(THEME_STORAGE_KEY)) return;
       setTheme(event.matches ? "dark" : "light");
     };
     mq.addEventListener("change", onChange);
@@ -222,21 +216,13 @@ export function App() {
 
   useEffect(() => {
     if (route.kind !== "home") return;
-    let cancelled = false;
+    const controller = new AbortController();
     void Promise.all(
-      PRESET_ROOMS.map(async (roomId) => {
-        try {
-          const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
-            cache: "no-store",
-          });
-          if (!res.ok) return null;
-          return (await res.json()) as RoomStatus;
-        } catch {
-          return null;
-        }
-      }),
+      PRESET_ROOMS.map((roomId) =>
+        fetchRoomStatus(roomId, { signal: controller.signal }),
+      ),
     ).then((results) => {
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       const next: Record<string, RoomStatus> = {};
       for (const status of results) {
         if (status) next[status.roomId] = status;
@@ -244,7 +230,7 @@ export function App() {
       setPresetStatuses(next);
     });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [route.kind]);
 
@@ -265,21 +251,17 @@ export function App() {
   function toggleTheme(): void {
     const next: Theme = theme === "dark" ? "light" : "dark";
     setTheme(next);
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {
-      // Ignore storage write errors.
-    }
+    writeStorage(THEME_STORAGE_KEY, next);
   }
 
   function handleJoin(event: React.FormEvent): void {
     event.preventDefault();
     const normalized = normalizeRoomId(joinInput);
     if (!normalized) {
-      setJoinError(strings.invalidRoomError);
+      setJoinInvalid(true);
       return;
     }
-    setJoinError(null);
+    setJoinInvalid(false);
     navigate(`/r/${normalized}`);
   }
 
@@ -525,12 +507,12 @@ export function App() {
                   id="join-room"
                   type="text"
                   aria-label={strings.codeJoinLabel}
-                  aria-invalid={Boolean(joinError)}
-                  aria-describedby={joinError ? "join-room-error" : undefined}
+                  aria-invalid={joinInvalid}
+                  aria-describedby={joinInvalid ? "join-room-error" : undefined}
                   value={joinInput}
                   onChange={(event) => {
                     setJoinInput(event.target.value);
-                    if (joinError) setJoinError(null);
+                    if (joinInvalid) setJoinInvalid(false);
                   }}
                   placeholder={strings.roomCodePlaceholder}
                   autoCapitalize="none"
@@ -546,9 +528,9 @@ export function App() {
                   {strings.joinButton}
                 </button>
               </form>
-              {joinError ? (
+              {joinInvalid ? (
                 <p id="join-room-error" className="error-text" role="alert">
-                  {joinError}
+                  {strings.invalidRoomError}
                 </p>
               ) : null}
             </details>

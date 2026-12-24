@@ -13,7 +13,9 @@ import {
 } from "../../shared/ai.ts";
 import type { Lang } from "../../shared/protocol.ts";
 import {
+  BROWSER_MODELS,
   type WorkerProgressMessage,
+  type WorkerRpcResponse,
   detectWebGpuCapabilities,
   isHfModelCached,
   makeProgressReporter,
@@ -37,14 +39,6 @@ export type TranslateRequest =
       notes?: string;
     };
 
-export type TranslateResponse =
-  | WorkerProgressMessage
-  | { id: number; ok: true; data: unknown }
-  | { id: number; ok: false; error: string };
-
-const QWEN3_MODEL_ID = "onnx-community/Qwen3-4B-Instruct-2507-ONNX";
-const QWEN3_LABEL = "Qwen3-4B";
-
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
 let activePipe: TextGenerationPipeline | null = null;
@@ -57,21 +51,22 @@ async function loadModel(): Promise<TextGenerationPipeline> {
       "Browser translation requires WebGPU. Use a WebGPU-capable browser or switch to Local Server.",
     );
   }
-  const cached = await isHfModelCached(QWEN3_MODEL_ID);
-  const pipe = await pipeline("text-generation", QWEN3_MODEL_ID, {
+  const { translatorModel, translatorLabel } = BROWSER_MODELS;
+  const cached = await isHfModelCached(translatorModel);
+  const pipe = await pipeline("text-generation", translatorModel, {
     device: "webgpu",
     dtype: caps.shaderF16 ? "q4f16" : "q4",
     progress_callback: makeProgressReporter(
       workerScope,
       "translator",
-      QWEN3_LABEL,
+      translatorLabel,
       cached,
     ),
   });
   workerScope.postMessage({
     type: "progress",
     task: "translator",
-    label: QWEN3_LABEL,
+    label: translatorLabel,
     progress: 100,
     status: "initializing",
   } satisfies WorkerProgressMessage);
@@ -85,7 +80,7 @@ async function loadModel(): Promise<TextGenerationPipeline> {
   workerScope.postMessage({
     type: "progress",
     task: "translator",
-    label: QWEN3_LABEL,
+    label: translatorLabel,
     progress: 100,
     status: "ready",
   } satisfies WorkerProgressMessage);
@@ -178,6 +173,6 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
       id: req.id,
       ok: false,
       error: error instanceof Error ? error.message : String(error),
-    } satisfies TranslateResponse);
+    } satisfies WorkerRpcResponse);
   }
 }

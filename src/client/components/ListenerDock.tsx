@@ -165,7 +165,9 @@ export function ListenerDock({
           title={strings.displaySettings}
           aria-haspopup="dialog"
           aria-expanded={openPanel === "display"}
-          aria-controls="dock-panel-display"
+          aria-controls={
+            openPanel === "display" ? "dock-panel-display" : undefined
+          }
           onClick={() => togglePanel("display")}
         >
           Aa
@@ -183,7 +185,7 @@ export function ListenerDock({
           title={strings.audioSettings}
           aria-haspopup="dialog"
           aria-expanded={openPanel === "audio"}
-          aria-controls="dock-panel-audio"
+          aria-controls={openPanel === "audio" ? "dock-panel-audio" : undefined}
           onClick={() => togglePanel("audio")}
         >
           {formatSpeed(speed)}
@@ -202,7 +204,7 @@ export function ListenerDock({
             title={strings.moreActions}
             aria-haspopup="menu"
             aria-expanded={openPanel === "more"}
-            aria-controls="dock-panel-more"
+            aria-controls={openPanel === "more" ? "dock-panel-more" : undefined}
             onClick={() => togglePanel("more")}
           >
             <svg
@@ -382,6 +384,7 @@ export function ListenerDock({
                 max={1.5}
                 step={0.05}
                 value={speed}
+                disabled={!speechSupported}
                 aria-valuetext={`${speed.toFixed(2)}×`}
                 onChange={(event) => onSpeedChange(Number(event.target.value))}
               />
@@ -401,6 +404,7 @@ export function ListenerDock({
                           ? "dock-speed-chip dock-speed-chip-active"
                           : "dock-speed-chip"
                       }
+                      disabled={!speechSupported}
                       aria-pressed={active}
                       onClick={() => onSpeedChange(preset)}
                     >

@@ -1,6 +1,8 @@
 import type { PresetRoomId } from "../../shared/protocol.ts";
 import type { LocalLlmPreset, LocalLoadingPhase } from "./host-ai.ts";
 
+import { readStorage, writeStorage } from "./storage.ts";
+
 export type UiLang = "en" | "ko";
 export type LocalTarget = "both" | "stt" | "translate";
 
@@ -869,21 +871,13 @@ const KO: Strings = {
 const STORAGE_KEY = "gnt-ui-lang";
 
 export function getInitialUiLang(): UiLang {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "en" || saved === "ko") return saved;
-  } catch {
-    // Storage may be unavailable in private contexts.
-  }
+  const saved = readStorage(STORAGE_KEY);
+  if (saved === "en" || saved === "ko") return saved;
   return navigator.language.toLowerCase().startsWith("ko") ? "ko" : "en";
 }
 
 export function saveUiLang(lang: UiLang): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, lang);
-  } catch {
-    // Ignore storage write errors.
-  }
+  writeStorage(STORAGE_KEY, lang);
 }
 
 export function getStrings(lang: UiLang): Strings {

@@ -1,8 +1,10 @@
 import {
+  Fragment,
   type CSSProperties,
   type ChangeEvent as ReactChangeEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -63,9 +65,15 @@ import {
   testLocalEndpoint,
 } from "../lib/host-ai.ts";
 import type { LocalTarget, Strings } from "../lib/i18n.ts";
-import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
+import {
+  type ConnectionState,
+  RoomClient,
+  fetchRoomStatus,
+} from "../lib/room-client.ts";
+import { readStorage, writeStorage } from "../lib/storage.ts";
 import {
   type WorkerProgressMessage,
+  detectWebGpuCapabilities,
   isHfModelCached,
 } from "../workers/worker-utils.ts";
 import { LinkIcon, ShareQrModal } from "./QrCode.tsx";
@@ -159,43 +167,30 @@ function getMaxSidebarWidth(sidebar: HTMLElement | null): number {
 }
 
 function loadHostSidebarWidth(): number | null {
-  try {
-    const raw = Number(localStorage.getItem(HOST_SIDEBAR_WIDTH_STORAGE_KEY));
-    return Number.isFinite(raw) && raw > 0
-      ? clampSidebarWidth(raw, getWindowMaxSidebarWidth())
-      : null;
-  } catch {
-    return null;
-  }
+  const raw = Number(readStorage(HOST_SIDEBAR_WIDTH_STORAGE_KEY));
+  return Number.isFinite(raw) && raw > 0
+    ? clampSidebarWidth(raw, getWindowMaxSidebarWidth())
+    : null;
 }
 
 function saveHostSidebarWidth(width: number | null): void {
-  try {
-    if (width === null) {
-      localStorage.removeItem(HOST_SIDEBAR_WIDTH_STORAGE_KEY);
-    } else {
-      localStorage.setItem(HOST_SIDEBAR_WIDTH_STORAGE_KEY, String(width));
-    }
-  } catch {
-    // Ignore localStorage restrictions.
-  }
+  writeStorage(
+    HOST_SIDEBAR_WIDTH_STORAGE_KEY,
+    width === null ? null : String(width),
+  );
 }
 
 function loadHostFontScale(): number {
-  try {
-    const raw = Number(localStorage.getItem(HOST_FONT_SCALE_STORAGE_KEY));
-    return Number.isFinite(raw) && raw > 0
-      ? clampFontScale(raw)
-      : DEFAULT_HOST_FONT_SCALE;
-  } catch {
-    return DEFAULT_HOST_FONT_SCALE;
-  }
+  const raw = Number(readStorage(HOST_FONT_SCALE_STORAGE_KEY));
+  return Number.isFinite(raw) && raw > 0
+    ? clampFontScale(raw)
+    : DEFAULT_HOST_FONT_SCALE;
 }
 
 function readStoredTokens(): Record<string, string> {
+  const raw = readStorage(HOST_TOKENS_STORAGE_KEY);
+  if (!raw) return {};
   try {
-    const raw = localStorage.getItem(HOST_TOKENS_STORAGE_KEY);
-    if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (
       typeof parsed !== "object" ||
@@ -218,15 +213,10 @@ function readStoredTokens(): Record<string, string> {
 }
 
 function writeStoredTokens(tokens: Record<string, string>): void {
-  try {
-    if (Object.keys(tokens).length === 0) {
-      localStorage.removeItem(HOST_TOKENS_STORAGE_KEY);
-    } else {
-      localStorage.setItem(HOST_TOKENS_STORAGE_KEY, JSON.stringify(tokens));
-    }
-  } catch {
-    // Ignore localStorage restrictions.
-  }
+  writeStorage(
+    HOST_TOKENS_STORAGE_KEY,
+    Object.keys(tokens).length === 0 ? null : JSON.stringify(tokens),
+  );
 }
 
 function readStoredToken(roomId: string): string | null {
@@ -304,26 +294,6 @@ function ChevronIcon() {
   );
 }
 
-async function fetchRoomStatus(
-  roomId: string,
-  tokenHash?: string,
-): Promise<RoomStatus | null> {
-  try {
-    const headers: Record<string, string> = {};
-    if (tokenHash && isHexHash(tokenHash)) {
-      headers["x-host-token"] = tokenHash;
-    }
-    const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
-      cache: "no-store",
-      headers,
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as RoomStatus;
-  } catch {
-    return null;
-  }
-}
-
 export function HostView({
   initialRoomId,
   strings,
@@ -390,9 +360,6 @@ export function HostView({
     percent: number | null;
   } | null>(null);
   const [cacheWarning, setCacheWarning] = useState(false);
-  const [activeBackendLabel, setActiveBackendLabel] = useState<string | null>(
-    null,
-  );
 
   const [showQr, setShowQr] = useState(false);
   const [activeNav, setActiveNav] = useState<HostNavSection>("rooms");
@@ -518,6 +485,44 @@ export function HostView({
     });
   };
 
+  const clearListeningInterim = useCallback((clearLocal = false): void => {
+    if (!hasListeningInterimRef.current) return;
+    hasListeningInterimRef.current = false;
+    if (clearLocal) {
+      setInterim((prev) => (prev?.stage === "listening" ? null : prev));
+    }
+    const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+    roomClientRef.current?.send({
+      type: "interim",
+      srcLang,
+      tgtLang,
+      sourceText: "",
+      translatedText: "",
+    });
+  }, []);
+
+  const stopMic = useCallback(
+    (flush = false): void => {
+      micGenRef.current += 1;
+      vadRef.current?.stop({ flush });
+      vadRef.current = null;
+      if (flush) {
+        const sessionGen = sessionGenRef.current;
+        pipelineRef.current?.enqueueFlush(() => {
+          if (sessionGen !== sessionGenRef.current) return;
+          clearListeningInterim(true);
+        });
+      } else {
+        hasListeningInterimRef.current = false;
+      }
+      setMicActive(false);
+      if (meterFillRef.current) {
+        meterFillRef.current.style.width = "0%";
+      }
+    },
+    [clearListeningInterim],
+  );
+
   if (!pipelineRef.current) {
     pipelineRef.current = new HostSpeechPipeline({
       getSettings: () => aiSettingsRef.current,
@@ -540,7 +545,6 @@ export function HostView({
       },
       onPublish: (result) => {
         setLocalNotice(null);
-        setActiveBackendLabel(result.backendLabel);
         const sent =
           roomClientRef.current?.send({
             type: "publish",
@@ -562,17 +566,7 @@ export function HostView({
           return;
         }
         pipelineRef.current?.clearPendingWork();
-        if (hasListeningInterimRef.current) {
-          hasListeningInterimRef.current = false;
-          const { srcLang, tgtLang } = resolveDirection(directionRef.current);
-          roomClientRef.current?.send({
-            type: "interim",
-            srcLang,
-            tgtLang,
-            sourceText: "",
-            translatedText: "",
-          });
-        }
+        clearListeningInterim();
         setInterim(null);
 
         // If switching to Browser already started, commit immediately so we pause cleanly until Browser loads.
@@ -650,7 +644,7 @@ export function HostView({
           return {
             roomId,
             sentToken,
-            status: await fetchRoomStatus(roomId, sentToken),
+            status: await fetchRoomStatus(roomId, { tokenHash: sentToken }),
           };
         }),
       );
@@ -700,7 +694,7 @@ export function HostView({
     const target = normalizedRoomInput;
     const timer = window.setTimeout(() => {
       const tokenHash = readStoredToken(target) ?? undefined;
-      void fetchRoomStatus(target, tokenHash).then((status) => {
+      void fetchRoomStatus(target, { tokenHash }).then((status) => {
         if (cancelled || !status) return;
         setRoomStatuses((prev) => ({ ...prev, [target]: status }));
       });
@@ -718,11 +712,7 @@ export function HostView({
   function updateFontScale(next: number): void {
     const clamped = clampFontScale(next);
     setFontScale(clamped);
-    try {
-      localStorage.setItem(HOST_FONT_SCALE_STORAGE_KEY, String(clamped));
-    } catch {
-      // Ignore localStorage restrictions.
-    }
+    writeStorage(HOST_FONT_SCALE_STORAGE_KEY, String(clamped));
   }
 
   useEffect(() => {
@@ -869,8 +859,7 @@ export function HostView({
 
   useEffect(() => {
     let cancelled = false;
-    void sttClient
-      .getCapabilities()
+    void detectWebGpuCapabilities()
       .then((caps) => {
         if (!cancelled) setWebgpuAvailable(caps.webgpu);
       })
@@ -1013,7 +1002,7 @@ export function HostView({
       client.close();
       roomClientRef.current = null;
     };
-  }, [authSession]);
+  }, [authSession, stopMic]);
 
   const updatePreloadStatus = useCallback(
     (
@@ -1102,12 +1091,7 @@ export function HostView({
         return;
       }
       const label =
-        event.label ??
-        (event.task === "stt"
-          ? "Whisper"
-          : event.task === "vad"
-            ? "Silero VAD"
-            : "Translator");
+        event.label ?? (event.task === "stt" ? "Whisper" : "Translator");
       reportModelPhase(label, event.progress, event.status);
     };
     const handleWorkerCrash = (stage: "stt" | "translate") => {
@@ -1197,18 +1181,6 @@ export function HostView({
       if (nextMode === "local" && releaseBrowser !== "none") {
         releaseBrowserWorkers(releaseBrowser);
       }
-      if (nextMode === "browser") {
-        setActiveBackendLabel(
-          browserReadyRef.current.translate
-            ? BROWSER_DEFAULT_MODELS.translatorLabel
-            : null,
-        );
-      } else {
-        const model = nextSettings.localTranslateModel.trim();
-        setActiveBackendLabel(
-          model || LOCAL_LLM_PRESETS[nextSettings.localLlmPreset].label,
-        );
-      }
     },
     [releaseBrowserWorkers],
   );
@@ -1292,7 +1264,7 @@ export function HostView({
       });
       if (gen !== preloadGenRef.current) return;
       if (!browserReadyRef.current.stt) {
-        await sttClient.load(BROWSER_DEFAULT_MODELS.whisperModel);
+        await sttClient.load();
         if (gen !== preloadGenRef.current) return;
         const nextReady = { ...browserReadyRef.current, stt: true };
         browserReadyRef.current = nextReady;
@@ -1306,9 +1278,6 @@ export function HostView({
         setBrowserReady(nextReady);
       }
       setBrowserModelsCached(true);
-      if (aiSettingsRef.current.mode === "browser") {
-        setActiveBackendLabel(BROWSER_DEFAULT_MODELS.translatorLabel);
-      }
     } catch (err) {
       if (gen !== preloadGenRef.current) return;
       const reason = err instanceof Error ? err.message : String(err);
@@ -1497,39 +1466,6 @@ export function HostView({
       }
     } finally {
       startingMicRef.current = false;
-    }
-  }
-
-  function stopMic(flush = false): void {
-    micGenRef.current += 1;
-    vadRef.current?.stop({ flush });
-    vadRef.current = null;
-    if (flush) {
-      const sessionGen = sessionGenRef.current;
-      pipelineRef.current?.enqueueFlush(() => {
-        if (
-          sessionGen !== sessionGenRef.current ||
-          !hasListeningInterimRef.current
-        ) {
-          return;
-        }
-        hasListeningInterimRef.current = false;
-        setInterim((prev) => (prev?.stage === "listening" ? null : prev));
-        const { srcLang, tgtLang } = resolveDirection(directionRef.current);
-        roomClientRef.current?.send({
-          type: "interim",
-          srcLang,
-          tgtLang,
-          sourceText: "",
-          translatedText: "",
-        });
-      });
-    } else {
-      hasListeningInterimRef.current = false;
-    }
-    setMicActive(false);
-    if (meterFillRef.current) {
-      meterFillRef.current.style.width = "0%";
     }
   }
 
@@ -1773,30 +1709,14 @@ export function HostView({
     }
   }
 
-  async function handleDeleteRoom(targetRoomId: string): Promise<void> {
-    if (deletingRoomIdsRef.current.size > 0) return;
-    if (!window.confirm(strings.confirmDeleteRoom(targetRoomId))) return;
-    setError(null);
-    deletingRoomIdsRef.current = new Set([targetRoomId]);
-    setDeletingRoomIds([targetRoomId]);
-    try {
-      const err = await deleteRoomRequest(targetRoomId);
-      if (err) setError(err);
-    } finally {
-      deletingRoomIdsRef.current = new Set();
-      setDeletingRoomIds([]);
-    }
-  }
-
-  async function handleDeleteAllRooms(
+  async function deleteRooms(
     targetRoomIds: readonly string[],
+    confirmMessage: string,
   ): Promise<void> {
     if (deletingRoomIdsRef.current.size > 0 || targetRoomIds.length === 0) {
       return;
     }
-    if (!window.confirm(strings.confirmDeleteAllRooms(targetRoomIds.length))) {
-      return;
-    }
+    if (!window.confirm(confirmMessage)) return;
     setError(null);
     deletingRoomIdsRef.current = new Set(targetRoomIds);
     setDeletingRoomIds(targetRoomIds);
@@ -1810,6 +1730,19 @@ export function HostView({
       deletingRoomIdsRef.current = new Set();
       setDeletingRoomIds([]);
     }
+  }
+
+  function handleDeleteRoom(targetRoomId: string): Promise<void> {
+    return deleteRooms([targetRoomId], strings.confirmDeleteRoom(targetRoomId));
+  }
+
+  function handleDeleteAllRooms(
+    targetRoomIds: readonly string[],
+  ): Promise<void> {
+    return deleteRooms(
+      targetRoomIds,
+      strings.confirmDeleteAllRooms(targetRoomIds.length),
+    );
   }
 
   function handleEndService(): void {
@@ -2005,7 +1938,43 @@ export function HostView({
     : strings.preparingModels;
 
   const browserBackendLabel =
-    aiSettings.mode === "browser" ? activeBackendLabel : null;
+    aiSettings.mode === "browser" && browserReady.translate
+      ? BROWSER_DEFAULT_MODELS.translatorLabel
+      : null;
+
+  const localEndpoints = [
+    {
+      target: "stt" as const,
+      shortLabel: "STT",
+      probe: localProbe.stt,
+      urlId: "local-stt-url",
+      urlLabel: strings.localSttUrl,
+      urlValue: aiSettings.localSttUrl,
+      onUrlChange: (value: string) => updateAiSettings({ localSttUrl: value }),
+      modelId: "local-stt-model",
+      modelLabel: strings.localSttModel,
+      modelValue: aiSettings.localSttModel,
+      modelPlaceholder: undefined,
+      onModelChange: (value: string) =>
+        updateAiSettings({ localSttModel: value }),
+    },
+    {
+      target: "translate" as const,
+      shortLabel: "LLM",
+      probe: localProbe.translate,
+      urlId: "local-translate-url",
+      urlLabel: strings.localTranslateUrl,
+      urlValue: aiSettings.localTranslateUrl,
+      onUrlChange: (value: string) =>
+        updateAiSettings({ localTranslateUrl: value }),
+      modelId: "local-translate-model",
+      modelLabel: strings.localTranslateModel,
+      modelValue: aiSettings.localTranslateModel,
+      modelPlaceholder: strings.localTranslateModelPlaceholder,
+      onModelChange: (value: string) =>
+        updateAiSettings({ localTranslateModel: value }),
+    },
+  ];
 
   const aiFields = (
     <>
@@ -2068,38 +2037,24 @@ export function HostView({
         ) : (
           <div className="mode-panel">
             <div className="local-status-list">
-              <div className="local-status-row">
-                <span className="local-status-label">
-                  <span
-                    className={
-                      localProbe.stt?.ok
-                        ? "status-dot status-dot-live"
-                        : "status-dot status-dot-idle"
-                    }
-                    aria-hidden="true"
-                  />
-                  STT
-                </span>
-                <span className="local-status-value">
-                  {formatLocalStatus(localProbe.stt)}
-                </span>
-              </div>
-              <div className="local-status-row">
-                <span className="local-status-label">
-                  <span
-                    className={
-                      localProbe.translate?.ok
-                        ? "status-dot status-dot-live"
-                        : "status-dot status-dot-idle"
-                    }
-                    aria-hidden="true"
-                  />
-                  LLM
-                </span>
-                <span className="local-status-value">
-                  {formatLocalStatus(localProbe.translate)}
-                </span>
-              </div>
+              {localEndpoints.map((ep) => (
+                <div key={ep.target} className="local-status-row">
+                  <span className="local-status-label">
+                    <span
+                      className={
+                        ep.probe?.ok
+                          ? "status-dot status-dot-live"
+                          : "status-dot status-dot-idle"
+                      }
+                      aria-hidden="true"
+                    />
+                    {ep.shortLabel}
+                  </span>
+                  <span className="local-status-value">
+                    {formatLocalStatus(ep.probe)}
+                  </span>
+                </div>
+              ))}
             </div>
             {location.protocol === "https:" &&
             (localProbe.stt?.status === "unreachable" ||
@@ -2166,89 +2121,47 @@ export function HostView({
                 <span>{strings.localAdvancedToggle}</span>
               </summary>
               <div className="local-advanced-fields">
-                <div className="field-row">
-                  <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
-                  <div className="input-with-btn">
-                    <input
-                      id="local-stt-url"
-                      type="text"
-                      inputMode="url"
-                      value={aiSettings.localSttUrl}
-                      onChange={(event) =>
-                        updateAiSettings({ localSttUrl: event.target.value })
-                      }
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                    />
-                    <button
-                      type="button"
-                      className="btn-chip"
-                      onClick={() => void handleTestLocal("stt")}
-                    >
-                      {strings.testConnection}
-                    </button>
-                  </div>
-                </div>
-                <div className="field-row">
-                  <label htmlFor="local-stt-model">
-                    {strings.localSttModel}
-                  </label>
-                  <input
-                    id="local-stt-model"
-                    type="text"
-                    value={aiSettings.localSttModel}
-                    onChange={(event) =>
-                      updateAiSettings({ localSttModel: event.target.value })
-                    }
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                  />
-                </div>
-                <div className="field-row">
-                  <label htmlFor="local-translate-url">
-                    {strings.localTranslateUrl}
-                  </label>
-                  <div className="input-with-btn">
-                    <input
-                      id="local-translate-url"
-                      type="text"
-                      inputMode="url"
-                      value={aiSettings.localTranslateUrl}
-                      onChange={(event) =>
-                        updateAiSettings({
-                          localTranslateUrl: event.target.value,
-                        })
-                      }
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                    />
-                    <button
-                      type="button"
-                      className="btn-chip"
-                      onClick={() => void handleTestLocal("translate")}
-                    >
-                      {strings.testConnection}
-                    </button>
-                  </div>
-                </div>
-                <div className="field-row">
-                  <label htmlFor="local-translate-model">
-                    {strings.localTranslateModel}
-                  </label>
-                  <input
-                    id="local-translate-model"
-                    type="text"
-                    value={aiSettings.localTranslateModel}
-                    placeholder={strings.localTranslateModelPlaceholder}
-                    onChange={(event) =>
-                      updateAiSettings({
-                        localTranslateModel: event.target.value,
-                      })
-                    }
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                  />
-                </div>
+                {localEndpoints.map((ep) => (
+                  <Fragment key={ep.target}>
+                    <div className="field-row">
+                      <label htmlFor={ep.urlId}>{ep.urlLabel}</label>
+                      <div className="input-with-btn">
+                        <input
+                          id={ep.urlId}
+                          type="text"
+                          inputMode="url"
+                          value={ep.urlValue}
+                          onChange={(event) =>
+                            ep.onUrlChange(event.target.value)
+                          }
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                        />
+                        <button
+                          type="button"
+                          className="btn-chip"
+                          onClick={() => void handleTestLocal(ep.target)}
+                        >
+                          {strings.testConnection}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="field-row">
+                      <label htmlFor={ep.modelId}>{ep.modelLabel}</label>
+                      <input
+                        id={ep.modelId}
+                        type="text"
+                        value={ep.modelValue}
+                        placeholder={ep.modelPlaceholder}
+                        onChange={(event) =>
+                          ep.onModelChange(event.target.value)
+                        }
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                      />
+                    </div>
+                  </Fragment>
+                ))}
                 {localTestStatus ? (
                   <p
                     className={localTestStatus.ok ? "hint-text" : "error-text"}
@@ -3250,90 +3163,131 @@ export function HostView({
   const studioReadinessBanner = (() => {
     if (!showingStudio) return null;
 
-    if (pendingMode === "browser") {
-      return (
-        <div className="banner-info banner-stack no-print" role="status">
-          <div className="banner-with-actions">
-            <span>{strings.handoffToBrowserBanner(preloadStatusText)}</span>
-            <div className="banner-actions">
-              <button
-                type="button"
-                className="btn-chip"
-                onClick={cancelPendingMode}
-              >
-                {strings.cancel}
-              </button>
-            </div>
+    const renderBanner = (
+      tone: "info" | "warn" | "error",
+      role: "alert" | "status",
+      text: string,
+      actions?: ReactNode,
+      extra?: ReactNode,
+    ) => {
+      const inner = (
+        <>
+          <span>{text}</span>
+          {actions ? <div className="banner-actions">{actions}</div> : null}
+        </>
+      );
+      if (extra) {
+        return (
+          <div className={`banner-${tone} banner-stack no-print`} role={role}>
+            <div className="banner-with-actions">{inner}</div>
+            {extra}
           </div>
-          {preloadProgressTrack}
+        );
+      }
+      return (
+        <div
+          className={`banner-${tone} banner-with-actions no-print`}
+          role={role}
+        >
+          {inner}
         </div>
+      );
+    };
+
+    const classifyLocalProbe = () => {
+      const sttP = localProbe.stt;
+      const trP = localProbe.translate;
+      if (!sttP && !trP) return { kind: "checking" as const };
+      const sttInvalid = sttP?.status === "invalid-url";
+      const trInvalid = trP?.status === "invalid-url";
+      if (sttInvalid || trInvalid) {
+        return {
+          kind: "invalid-url" as const,
+          target: pickLocalTarget(Boolean(sttInvalid), Boolean(trInvalid)),
+          message: (sttInvalid ? sttP?.message : trP?.message) ?? "",
+        };
+      }
+      if (sttP?.status === "error" || trP?.status === "error") {
+        const stage =
+          sttP?.status === "error" ? ("stt" as const) : ("translate" as const);
+        return {
+          kind: "error" as const,
+          stage,
+          message:
+            (stage === "stt" ? sttP?.message : trP?.message) ?? "HTTP error",
+        };
+      }
+      const sttUnreach = sttP?.status === "unreachable";
+      const trUnreach = trP?.status === "unreachable";
+      if (sttUnreach || trUnreach) {
+        return {
+          kind: "unreachable" as const,
+          target: pickLocalTarget(Boolean(sttUnreach), Boolean(trUnreach)),
+        };
+      }
+      const sttLoad = sttP?.status === "loading" || !sttP?.ok;
+      const trLoad = trP?.status === "loading" || !trP?.ok;
+      const phase =
+        sttP?.loadingPhase === "downloading" ||
+        trP?.loadingPhase === "downloading"
+          ? ("downloading" as const)
+          : ("loading" as const);
+      return {
+        kind: "loading" as const,
+        target: pickLocalTarget(sttLoad, trLoad),
+        phase,
+      };
+    };
+
+    if (pendingMode === "browser") {
+      return renderBanner(
+        "info",
+        "status",
+        strings.handoffToBrowserBanner(preloadStatusText),
+        <button type="button" className="btn-chip" onClick={cancelPendingMode}>
+          {strings.cancel}
+        </button>,
+        preloadProgressTrack,
       );
     }
 
     if (pendingMode === "local") {
-      const sttP = localProbe.stt;
-      const trP = localProbe.translate;
+      const state = classifyLocalProbe();
       let text = strings.handoffToLocalCheckingBanner;
-      let isWarn = false;
+      let tone: "info" | "warn" = "info";
       let checkLabel = strings.checkNow;
-      if (sttP || trP) {
-        const bad =
-          sttP?.status === "invalid-url" || sttP?.status === "error"
-            ? sttP
-            : trP?.status === "invalid-url" || trP?.status === "error"
-              ? trP
-              : null;
-        const sttUnreach = sttP?.status === "unreachable";
-        const trUnreach = trP?.status === "unreachable";
-        const sttLoad = sttP?.status === "loading";
-        const trLoad = trP?.status === "loading";
-        if (bad) {
-          isWarn = true;
-          checkLabel = strings.retry;
-          text = strings.handoffToLocalErrorBanner(bad.message);
-        } else if (sttUnreach || trUnreach) {
-          isWarn = true;
-          checkLabel = strings.retry;
-          text = strings.handoffToLocalUnreachableBanner(
-            pickLocalTarget(Boolean(sttUnreach), Boolean(trUnreach)),
-            isHttps,
-          );
-        } else if (sttLoad || trLoad) {
-          const phase =
-            sttP?.loadingPhase === "downloading" ||
-            trP?.loadingPhase === "downloading"
-              ? "downloading"
-              : "loading";
-          text = strings.handoffToLocalLoadingBanner(
-            pickLocalTarget(Boolean(sttLoad), Boolean(trLoad)),
-            phase,
-          );
-        }
+      if (state.kind === "invalid-url" || state.kind === "error") {
+        tone = "warn";
+        checkLabel = strings.retry;
+        text = strings.handoffToLocalErrorBanner(state.message);
+      } else if (state.kind === "unreachable") {
+        tone = "warn";
+        checkLabel = strings.retry;
+        text = strings.handoffToLocalUnreachableBanner(state.target, isHttps);
+      } else if (state.kind === "loading") {
+        text = strings.handoffToLocalLoadingBanner(state.target, state.phase);
       }
-      return (
-        <div
-          className={`${isWarn ? "banner-warn" : "banner-info"} banner-with-actions no-print`}
-          role="status"
-        >
-          <span>{text}</span>
-          <div className="banner-actions">
-            <button
-              type="button"
-              className="btn-chip"
-              disabled={probingLocal}
-              onClick={() => void probeLocalEndpoints()}
-            >
-              {checkLabel}
-            </button>
-            <button
-              type="button"
-              className="btn-chip"
-              onClick={cancelPendingMode}
-            >
-              {strings.cancel}
-            </button>
-          </div>
-        </div>
+      return renderBanner(
+        tone,
+        "status",
+        text,
+        <>
+          <button
+            type="button"
+            className="btn-chip"
+            disabled={probingLocal}
+            onClick={() => void probeLocalEndpoints()}
+          >
+            {checkLabel}
+          </button>
+          <button
+            type="button"
+            className="btn-chip"
+            onClick={cancelPendingMode}
+          >
+            {strings.cancel}
+          </button>
+        </>,
       );
     }
 
@@ -3343,14 +3297,13 @@ export function HostView({
         role: "alert" | "status",
         text: string,
         actionLabel?: string,
-      ) => (
-        <div
-          className={`banner-${tone} banner-with-actions no-print`}
-          role={role}
-        >
-          <span>{text}</span>
-          {actionLabel || switchToBrowserBtn ? (
-            <div className="banner-actions">
+      ) =>
+        renderBanner(
+          tone,
+          role,
+          text,
+          actionLabel || switchToBrowserBtn ? (
+            <>
               {actionLabel ? (
                 <button
                   type="button"
@@ -3362,10 +3315,9 @@ export function HostView({
                 </button>
               ) : null}
               {switchToBrowserBtn}
-            </div>
-          ) : null}
-        </div>
-      );
+            </>
+          ) : undefined,
+        );
 
       if (localFailure) {
         const text =
@@ -3380,105 +3332,70 @@ export function HostView({
       }
 
       if (!localAllReady) {
-        const sttP = localProbe.stt;
-        const trP = localProbe.translate;
-        if (!sttP && !trP) {
-          return renderLocalBanner(
-            "warn",
-            "status",
-            strings.localCheckingBanner(micActive),
-          );
+        const state = classifyLocalProbe();
+        switch (state.kind) {
+          case "checking":
+            return renderLocalBanner(
+              "warn",
+              "status",
+              strings.localCheckingBanner(micActive),
+            );
+          case "invalid-url":
+            return renderLocalBanner(
+              "error",
+              "alert",
+              strings.localInvalidUrlBanner(state.target, micActive),
+              strings.retry,
+            );
+          case "error":
+            return renderLocalBanner(
+              "error",
+              "alert",
+              strings.localHardErrorBanner(
+                state.stage,
+                state.message,
+                micActive,
+              ),
+              strings.retry,
+            );
+          case "unreachable":
+            return renderLocalBanner(
+              "warn",
+              "alert",
+              strings.localUnreachableBanner(state.target, isHttps, micActive),
+              strings.retry,
+            );
+          case "loading":
+            return renderLocalBanner(
+              "warn",
+              "status",
+              strings.localLoadingBanner(state.target, state.phase, micActive),
+              strings.checkNow,
+            );
         }
-
-        const sttInvalid = sttP?.status === "invalid-url";
-        const trInvalid = trP?.status === "invalid-url";
-        if (sttInvalid || trInvalid) {
-          return renderLocalBanner(
-            "error",
-            "alert",
-            strings.localInvalidUrlBanner(
-              pickLocalTarget(Boolean(sttInvalid), Boolean(trInvalid)),
-              micActive,
-            ),
-            strings.retry,
-          );
-        }
-
-        const errStage =
-          sttP?.status === "error"
-            ? ("stt" as const)
-            : trP?.status === "error"
-              ? ("translate" as const)
-              : null;
-        if (errStage) {
-          const detail =
-            (errStage === "stt" ? sttP?.message : trP?.message) ?? "HTTP error";
-          return renderLocalBanner(
-            "error",
-            "alert",
-            strings.localHardErrorBanner(errStage, detail, micActive),
-            strings.retry,
-          );
-        }
-
-        const sttUnreach = sttP?.status === "unreachable";
-        const trUnreach = trP?.status === "unreachable";
-        if (sttUnreach || trUnreach) {
-          return renderLocalBanner(
-            "warn",
-            "alert",
-            strings.localUnreachableBanner(
-              pickLocalTarget(Boolean(sttUnreach), Boolean(trUnreach)),
-              isHttps,
-              micActive,
-            ),
-            strings.retry,
-          );
-        }
-
-        const sttLoad = sttP?.status === "loading" || !sttP?.ok;
-        const trLoad = trP?.status === "loading" || !trP?.ok;
-        const phase =
-          sttP?.loadingPhase === "downloading" ||
-          trP?.loadingPhase === "downloading"
-            ? "downloading"
-            : "loading";
-        return renderLocalBanner(
-          "warn",
-          "status",
-          strings.localLoadingBanner(
-            pickLocalTarget(sttLoad, trLoad),
-            phase,
-            micActive,
-          ),
-          strings.checkNow,
-        );
       }
 
       if (handoffError) {
-        return (
-          <div
-            className="banner-warn banner-with-actions no-print"
-            role="alert"
-          >
-            <span>{strings.handoffToBrowserFailedBanner(handoffError)}</span>
-            <div className="banner-actions">
-              <button
-                type="button"
-                className="btn-chip"
-                onClick={() => requestModeSwitch("browser")}
-              >
-                {strings.retry}
-              </button>
-              <button
-                type="button"
-                className="btn-chip"
-                onClick={() => setHandoffError(null)}
-              >
-                {strings.dismiss}
-              </button>
-            </div>
-          </div>
+        return renderBanner(
+          "warn",
+          "alert",
+          strings.handoffToBrowserFailedBanner(handoffError),
+          <>
+            <button
+              type="button"
+              className="btn-chip"
+              onClick={() => requestModeSwitch("browser")}
+            >
+              {strings.retry}
+            </button>
+            <button
+              type="button"
+              className="btn-chip"
+              onClick={() => setHandoffError(null)}
+            >
+              {strings.dismiss}
+            </button>
+          </>,
         );
       }
 
@@ -3486,27 +3403,17 @@ export function HostView({
         localNotice &&
         (localNotice.kind === "timeout" || localNotice.kind === "empty")
       ) {
-        return (
-          <div
-            className="banner-warn banner-with-actions no-print"
-            role="alert"
+        return renderBanner(
+          "warn",
+          "alert",
+          strings.localLineSkippedNotice(localNotice.stage, localNotice.kind),
+          <button
+            type="button"
+            className="btn-chip"
+            onClick={() => setLocalNotice(null)}
           >
-            <span>
-              {strings.localLineSkippedNotice(
-                localNotice.stage,
-                localNotice.kind,
-              )}
-            </span>
-            <div className="banner-actions">
-              <button
-                type="button"
-                className="btn-chip"
-                onClick={() => setLocalNotice(null)}
-              >
-                {strings.dismiss}
-              </button>
-            </div>
-          </div>
+            {strings.dismiss}
+          </button>,
         );
       }
 
@@ -3515,50 +3422,44 @@ export function HostView({
 
     // Active mode === "browser"
     if (webgpuAvailable === false) {
-      return (
-        <div className="banner-error banner-with-actions no-print" role="alert">
-          <span>{strings.webGpuRequiredHint}</span>
-          <div className="banner-actions">{switchToLocalBtn}</div>
-        </div>
+      return renderBanner(
+        "error",
+        "alert",
+        strings.webGpuRequiredHint,
+        switchToLocalBtn,
       );
     }
 
     if (preloadError) {
-      return (
-        <div className="banner-error banner-with-actions no-print" role="alert">
-          <span>
-            {strings.browserPreloadErrorBanner(preloadError, micActive)}
-          </span>
-          <div className="banner-actions">
-            <button
-              type="button"
-              className="btn-chip"
-              onClick={() => {
-                setPreloadError(null);
-                void preloadModels();
-              }}
-            >
-              {strings.retry}
-            </button>
-            {switchToLocalBtn}
-          </div>
-        </div>
+      return renderBanner(
+        "error",
+        "alert",
+        strings.browserPreloadErrorBanner(preloadError, micActive),
+        <>
+          <button
+            type="button"
+            className="btn-chip"
+            onClick={() => {
+              setPreloadError(null);
+              void preloadModels();
+            }}
+          >
+            {strings.retry}
+          </button>
+          {switchToLocalBtn}
+        </>,
       );
     }
 
     if (!browserAllReady) {
-      return (
-        <div className="banner-warn banner-stack no-print" role="status">
-          <div className="banner-with-actions">
-            <span>
-              {micActive
-                ? strings.browserMicPausedBanner(preloadStatusText)
-                : preloadStatusText}
-            </span>
-            <div className="banner-actions">{switchToLocalBtn}</div>
-          </div>
-          {preloadProgressTrack}
-        </div>
+      return renderBanner(
+        "warn",
+        "status",
+        micActive
+          ? strings.browserMicPausedBanner(preloadStatusText)
+          : preloadStatusText,
+        switchToLocalBtn,
+        preloadProgressTrack,
       );
     }
 

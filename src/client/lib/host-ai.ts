@@ -23,8 +23,9 @@ import {
   MAX_TOPIC_LENGTH,
   resolveDirection,
 } from "../../shared/protocol.ts";
-import type { WhisperModelId } from "../workers/stt.worker.ts";
+import { BROWSER_MODELS } from "../workers/worker-utils.ts";
 import { sttClient, translateClient } from "./ai-client.ts";
+import { readStorage, writeStorage } from "./storage.ts";
 
 export type AiMode = "browser" | "local";
 export type LocalLlmPreset = "gemma4-26b-a4b" | "qwen3-4b";
@@ -79,15 +80,7 @@ const DEFAULT_CLAUSE_FLUSH_TIMEOUT_MS = 1_800;
 const DEFAULT_MAX_BUFFERED_CHUNKS = 2;
 const DEFAULT_MAX_BUFFERED_CHARS = 160;
 
-export const BROWSER_DEFAULT_MODELS: {
-  readonly whisperModel: WhisperModelId;
-  readonly translatorModel: string;
-  readonly translatorLabel: string;
-} = {
-  whisperModel: "onnx-community/whisper-large-v3-turbo",
-  translatorModel: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
-  translatorLabel: "Qwen3-4B",
-};
+export const BROWSER_DEFAULT_MODELS = BROWSER_MODELS;
 
 const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
@@ -108,9 +101,9 @@ function readString(value: unknown, fallback: string, maxLen = 256): string {
 }
 
 export function loadHostAiSettings(): HostAiSettings {
+  const raw = readStorage(SETTINGS_STORAGE_KEY);
+  if (!raw) return { ...DEFAULT_HOST_AI_SETTINGS };
   try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_HOST_AI_SETTINGS };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     return {
       mode: parsed.mode === "local" ? "local" : "browser",
@@ -150,12 +143,8 @@ export function loadHostAiSettings(): HostAiSettings {
 }
 
 export function saveHostAiSettings(settings: HostAiSettings): void {
-  try {
-    const { localLlmPreset: _localLlmPreset, ...persisted } = settings;
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
-  } catch {
-    // Ignore storage write errors.
-  }
+  const { localLlmPreset: _localLlmPreset, ...persisted } = settings;
+  writeStorage(SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
 }
 
 export interface LocalEndpointProbe {
@@ -729,12 +718,7 @@ export class HostSpeechPipeline {
       }
     }
 
-    const { text } = await sttClient.transcribe(
-      BROWSER_DEFAULT_MODELS.whisperModel,
-      audio,
-      direction,
-      prompt,
-    );
+    const { text } = await sttClient.transcribe(audio, direction, prompt);
     return text;
   }
 
@@ -744,9 +728,6 @@ export class HostSpeechPipeline {
     tgtLang: Lang,
     settings: HostAiSettings,
   ): Promise<{ text: string; backendLabel: string } | null> {
-    if (srcLang === tgtLang) {
-      return { text, backendLabel: "Passthrough" };
-    }
     if (settings.mode === "local") {
       try {
         const result = await translateLocal({
@@ -888,12 +869,7 @@ export class HostSpeechPipeline {
     }
 
     void sttClient
-      .transcribeInterim(
-        BROWSER_DEFAULT_MODELS.whisperModel,
-        audio,
-        direction,
-        prompt,
-      )
+      .transcribeInterim(audio, direction, prompt)
       .then(({ text }) => emit(text))
       .catch(() => {
         // Ignore transient interim errors without interrupting live speech.

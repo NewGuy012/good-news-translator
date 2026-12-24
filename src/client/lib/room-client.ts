@@ -2,8 +2,31 @@ import {
   PING_FRAME,
   WS_PROTOCOL,
   type ClientMessage,
+  type RoomStatus,
   type ServerMessage,
+  isHexHash,
 } from "../../shared/protocol.ts";
+
+export async function fetchRoomStatus(
+  roomId: string,
+  options?: { tokenHash?: string; signal?: AbortSignal },
+): Promise<RoomStatus | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (options?.tokenHash && isHexHash(options.tokenHash)) {
+      headers["x-host-token"] = options.tokenHash;
+    }
+    const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
+      cache: "no-store",
+      headers,
+      signal: options?.signal,
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as RoomStatus;
+  } catch {
+    return null;
+  }
+}
 
 export type ConnectionState =
   "connecting" | "connected" | "reconnecting" | "closed";

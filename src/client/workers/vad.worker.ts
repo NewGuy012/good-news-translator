@@ -7,7 +7,8 @@ import {
   env,
 } from "@huggingface/transformers";
 import {
-  type WorkerProgressMessage,
+  BROWSER_MODELS,
+  type WorkerRpcResponse,
   disposeTensor,
   isHfModelCached,
   makeProgressReporter,
@@ -16,7 +17,6 @@ import {
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-const SILERO_VAD_MODEL_ID = "onnx-community/silero-vad";
 const SAMPLE_RATE = 16_000;
 const CONTEXT_SAMPLES = 64;
 const STATE_SIZE = 2 * 1 * 128;
@@ -25,11 +25,6 @@ export type VadRequest =
   | { id: number; type: "load" }
   | { type: "reset" }
   | { id: number; type: "score"; samples: Float32Array };
-
-export type VadResponse =
-  | WorkerProgressMessage
-  | { id: number; ok: true; data: unknown }
-  | { id: number; ok: false; error: string };
 
 type SileroModel = Awaited<ReturnType<typeof PreTrainedModel.from_pretrained>>;
 
@@ -54,10 +49,10 @@ function resetState(): void {
 function ensureModel(): Promise<SileroModel> {
   if (model) return Promise.resolve(model);
   if (loadPromise) return loadPromise;
-  const next = isHfModelCached(SILERO_VAD_MODEL_ID)
+  const next = isHfModelCached(BROWSER_MODELS.vadModel)
     .then((cached) =>
       // onnx-community/silero-vad lacks config.json; supply PretrainedConfig to avoid 404 fallback to RMS VAD.
-      PreTrainedModel.from_pretrained(SILERO_VAD_MODEL_ID, {
+      PreTrainedModel.from_pretrained(BROWSER_MODELS.vadModel, {
         config: new PretrainedConfig({ model_type: "custom" }),
         dtype: "fp32",
         device: "wasm",
@@ -100,7 +95,7 @@ async function handleMessage(req: VadRequest): Promise<void> {
         id: req.id,
         ok: true,
         data: { ready: true },
-      } satisfies VadResponse);
+      } satisfies WorkerRpcResponse);
       return;
     }
 
@@ -141,12 +136,12 @@ async function handleMessage(req: VadRequest): Promise<void> {
       id: req.id,
       ok: true,
       data: { probability },
-    } satisfies VadResponse);
+    } satisfies WorkerRpcResponse);
   } catch (error) {
     workerScope.postMessage({
       id: req.id,
       ok: false,
       error: error instanceof Error ? error.message : String(error),
-    } satisfies VadResponse);
+    } satisfies WorkerRpcResponse);
   }
 }

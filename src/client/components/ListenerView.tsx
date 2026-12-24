@@ -6,6 +6,7 @@ import {
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
+import { readStorage, writeStorage } from "../lib/storage.ts";
 import { TtsPlayer, listNativeVoices } from "../lib/tts.ts";
 import { WakeLockController } from "../lib/wake-lock.ts";
 import { ListenerDock } from "./ListenerDock.tsx";
@@ -39,9 +40,9 @@ const DEFAULT_PREFS: ListenerPrefs = {
 };
 
 function loadListenerPrefs(): ListenerPrefs {
+  const raw = readStorage(PREFS_STORAGE_KEY);
+  if (!raw) return DEFAULT_PREFS;
   try {
-    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
-    if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<ListenerPrefs>;
     return {
       bilingual: parsed.bilingual !== false,
@@ -63,11 +64,7 @@ function loadListenerPrefs(): ListenerPrefs {
 }
 
 function saveListenerPrefs(prefs: ListenerPrefs): void {
-  try {
-    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // Ignore storage write errors.
-  }
+  writeStorage(PREFS_STORAGE_KEY, JSON.stringify(prefs));
 }
 
 export function ListenerView({
@@ -96,7 +93,6 @@ export function ListenerView({
   const [replayingId, setReplayingId] = useState<string | null>(null);
   const [showQr, setShowQr] = useState(false);
 
-  const roomClientRef = useRef<RoomClient | null>(null);
   const ttsRef = useRef<TtsPlayer | null>(null);
   const wakeLockRef = useRef<WakeLockController | null>(null);
   const seenIdsRef = useRef(new Set<string>());
@@ -192,6 +188,10 @@ export function ListenerView({
             setLive(true);
             if (!seenIdsRef.current.has(msg.segment.id)) {
               seenIdsRef.current.add(msg.segment.id);
+              if (seenIdsRef.current.size > MAX_SEGMENTS * 2) {
+                const oldest = seenIdsRef.current.values().next().value;
+                if (oldest !== undefined) seenIdsRef.current.delete(oldest);
+              }
               setSegments((prev) =>
                 [...prev, msg.segment].slice(-MAX_SEGMENTS),
               );
@@ -228,10 +228,8 @@ export function ListenerView({
         }
       },
     });
-    roomClientRef.current = client;
     return () => {
       client.close();
-      roomClientRef.current = null;
     };
   }, [roomId]);
 

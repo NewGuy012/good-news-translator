@@ -1,17 +1,10 @@
 import type { TranslationContextItem } from "../../shared/ai.ts";
 import type { Direction, Lang } from "../../shared/protocol.ts";
+import type { SttRequest } from "../workers/stt.worker.ts";
+import type { TranslateRequest } from "../workers/translate.worker.ts";
 import type {
-  SttRequest,
-  SttResponse,
-  WhisperModelId,
-} from "../workers/stt.worker.ts";
-import type {
-  TranslateRequest,
-  TranslateResponse,
-} from "../workers/translate.worker.ts";
-import type {
-  WebGpuCapabilities,
   WorkerProgressMessage,
+  WorkerRpcResponse,
 } from "../workers/worker-utils.ts";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
@@ -33,10 +26,7 @@ interface QueuedJob<Req> {
 
 export class WorkerRpcClient<
   Req extends { id: number },
-  Res extends
-    | WorkerProgressMessage
-    | { id: number; ok: true; data: unknown }
-    | { id: number; ok: false; error: string },
+  Res extends WorkerRpcResponse = WorkerRpcResponse,
 > {
   private worker: Worker | null = null;
   private nextId = 1;
@@ -227,18 +217,17 @@ export class WorkerRpcClient<
   }
 }
 
-const sttRpc = new WorkerRpcClient<SttRequest, SttResponse>(
+const sttRpc = new WorkerRpcClient<SttRequest>(
   () => new Worker(__STT_WORKER_URL__, { type: "module" }),
   "STT",
 );
-const translateRpc = new WorkerRpcClient<TranslateRequest, TranslateResponse>(
+const translateRpc = new WorkerRpcClient<TranslateRequest>(
   () => new Worker(__TRANSLATE_WORKER_URL__, { type: "module" }),
   "Translate",
 );
 
 function sendTranscribe(
   priority: "high" | "low",
-  modelId: WhisperModelId,
   audio: Float32Array,
   direction: Direction,
   prompt?: string,
@@ -247,7 +236,6 @@ function sendTranscribe(
   return sttRpc.call<{ text: string }>(
     {
       type: "transcribe",
-      modelId,
       audio: copy,
       direction,
       ...(prompt ? { prompt } : {}),
@@ -261,22 +249,14 @@ export const sttClient = {
   onProgress: (listener: (event: WorkerProgressMessage) => void) =>
     sttRpc.onProgress(listener),
   onCrash: (listener: () => void) => sttRpc.onCrash(listener),
-  getCapabilities: () =>
-    sttRpc.call<WebGpuCapabilities>({ type: "capabilities" }),
-  load: (modelId: WhisperModelId) =>
-    sttRpc.call<{ ready: boolean }>({ type: "load", modelId }),
-  transcribe: (
-    modelId: WhisperModelId,
-    audio: Float32Array,
-    direction: Direction,
-    prompt?: string,
-  ) => sendTranscribe("high", modelId, audio, direction, prompt),
+  load: () => sttRpc.call<{ ready: boolean }>({ type: "load" }),
+  transcribe: (audio: Float32Array, direction: Direction, prompt?: string) =>
+    sendTranscribe("high", audio, direction, prompt),
   transcribeInterim: (
-    modelId: WhisperModelId,
     audio: Float32Array,
     direction: Direction,
     prompt?: string,
-  ) => sendTranscribe("low", modelId, audio, direction, prompt),
+  ) => sendTranscribe("low", audio, direction, prompt),
   terminateWhenIdle: () => sttRpc.terminateWhenIdle(),
   terminateNow: (reason?: string) => sttRpc.terminateNow(reason),
 };

@@ -378,7 +378,7 @@ function TranscriptExportMenu({
         title={strings.exportTranscript}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls="transcript-export-menu"
+        aria-controls={open ? "transcript-export-menu" : undefined}
         disabled={disabled ?? segments.length === 0}
         onClick={() => setOpen((prev) => !prev)}
       >
@@ -578,7 +578,7 @@ export function TranscriptFeed({
       className={
         variant === "host"
           ? "transcript-stream transcript-stream-host"
-          : "transcript-stream transcript-stream-listener"
+          : "transcript-stream"
       }
     >
       {variant === "host" ? (
