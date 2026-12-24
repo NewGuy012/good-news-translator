@@ -4,6 +4,7 @@ import {
   MAX_FRAME_BYTES,
   MAX_ID_LENGTH,
   MAX_TEXT_LENGTH,
+  MAX_VALID_TS_MS,
   formatTranscript,
   generateRoomId,
   hashHostToken,
@@ -179,13 +180,29 @@ describe("protocol", () => {
         translatedText: "대체 시각",
         ts: Number.NaN,
       },
+      {
+        id: "3",
+        seq: 3,
+        srcLang: "ko" as const,
+        tgtLang: "en" as const,
+        sourceText: "",
+        translatedText: "Announcement only",
+        ts: MAX_VALID_TS_MS + 1,
+      },
     ];
     const txt = formatTranscript(segments, "txt", "sunday");
     expect(txt).toContain("[18:30:00] (EN → KO)");
     expect(txt).toContain("교회에 오신 것을 환영합니다.");
     expect(txt).toContain("[--:--:--] (EN → KO)");
+    expect(txt).toContain("[--:--:--] (KO → EN)\nAnnouncement only\n");
+    expect(txt).not.toContain("()");
     const md = formatTranscript(segments, "md", "sunday");
-    expect(md).toContain("# Good News Translator — sunday");
+    expect(
+      md.startsWith("# Good News Translator — sunday\n\n**[18:30:00]"),
+    ).toBe(true);
+    expect(md).not.toContain("\n\n\n");
     expect(md).toContain("> Welcome to church.\n> Please be seated.");
+    expect(md).toContain("**[--:--:--] KO → EN**\nAnnouncement only\n");
+    expect(md).not.toContain("> \n");
   });
 });

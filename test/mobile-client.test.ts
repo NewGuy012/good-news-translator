@@ -648,76 +648,144 @@ describe("RoomClient mobile reconnect and liveness", () => {
     const env = setupWsEnv();
     let resolveStatus!: (res: Response) => void;
     const statusRequests: Array<{ url: string; token: string | null }> = [];
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      const headers = new Headers(init?.headers);
-      statusRequests.push({
-        url:
-          typeof input === "string"
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url,
-        token: headers.get("x-host-token"),
-      });
-      return new Promise<Response>((resolve) => {
-        resolveStatus = resolve;
-      });
-    }) as unknown as typeof fetch;
+    const prevFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        statusRequests.push({
+          url:
+            typeof input === "string"
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url,
+          token: headers.get("x-host-token"),
+        });
+        return new Promise<Response>((resolve) => {
+          resolveStatus = resolve;
+        });
+      }) as unknown as typeof fetch;
 
+      const states: ConnectionState[] = [];
+      let authFailures = 0;
+      const hostClient = new RoomClient({
+        roomId: "sunday",
+        role: "host",
+        hostTokenHash: "token-hash",
+        onMessage: () => {},
+        onStateChange: (state) => states.push(state),
+        onAuthFailure: () => {
+          authFailures += 1;
+        },
+      });
+
+      // First failed handshake schedules retry; second triggers /api/rooms/:roomId auth probe.
+      env.sockets[0].readyState = 3;
+      env.sockets[0].emit("close", { code: 1006, reason: "" });
+      expect(env.fireNext(false)).toBe(true);
+      expect(env.sockets).toHaveLength(2);
+
+      env.sockets[1].readyState = 3;
+      env.sockets[1].emit("close", { code: 1006, reason: "" });
+      expect(statusRequests).toEqual([
+        { url: "/api/rooms/sunday", token: "token-hash" },
+      ]);
+
+      // Concurrent wake events during active probe must not open a parallel socket.
+      env.setVisibility("visible");
+      env.emitOnline();
+      expect(env.sockets).toHaveLength(2);
+
+      resolveStatus(Response.json({ isHost: false }, { status: 200 }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(authFailures).toBe(1);
+      expect(states.at(-1)).toBe("closed");
+
+      // Listeners were detached on auth failure; subsequent wake does nothing.
+      env.emitOnline();
+      expect(env.sockets).toHaveLength(2);
+
+      // send() returns false without throwing when ws.send throws.
+      const listener = new RoomClient({
+        roomId: "sunday",
+        role: "listener",
+        onMessage: () => {},
+        onStateChange: () => {},
+      });
+      const ws = env.sockets[2];
+      ws.open();
+      ws.throwOnSend = true;
+      expect(listener.send({ type: "start" })).toBe(false);
+      listener.close();
+      hostClient.close();
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  test("verifies host credentials after prior open: keeps reconnecting when still host, stops when expired or reclaimed", async () => {
+    const env = setupWsEnv();
+    const prevFetch = globalThis.fetch;
+    const probeResponses = [{ isHost: true }, { isHost: false }];
+    let probeIndex = 0;
     const states: ConnectionState[] = [];
     let authFailures = 0;
-    const hostClient = new RoomClient({
-      roomId: "sunday",
-      role: "host",
-      hostTokenHash: "token-hash",
-      onMessage: () => {},
-      onStateChange: (state) => states.push(state),
-      onAuthFailure: () => {
-        authFailures += 1;
-      },
-    });
 
-    // First failed handshake schedules retry; second triggers /api/rooms/:roomId auth probe.
-    env.sockets[0].readyState = 3;
-    env.sockets[0].emit("close", { code: 1006, reason: "" });
-    expect(env.fireNext(false)).toBe(true);
-    expect(env.sockets).toHaveLength(2);
+    try {
+      globalThis.fetch = (() =>
+        Promise.resolve(
+          Response.json(probeResponses[probeIndex++] ?? { isHost: false }, {
+            status: 200,
+          }),
+        )) as unknown as typeof fetch;
 
-    env.sockets[1].readyState = 3;
-    env.sockets[1].emit("close", { code: 1006, reason: "" });
-    expect(statusRequests).toEqual([
-      { url: "/api/rooms/sunday", token: "token-hash" },
-    ]);
+      const hostClient = new RoomClient({
+        roomId: "sunday",
+        role: "host",
+        hostTokenHash: "token-hash",
+        onMessage: () => {},
+        onStateChange: (state) => states.push(state),
+        onAuthFailure: () => {
+          authFailures += 1;
+        },
+      });
 
-    // Concurrent wake events during active probe must not open a parallel socket.
-    env.setVisibility("visible");
-    env.emitOnline();
-    expect(env.sockets).toHaveLength(2);
+      // Establish connection first, then drop after room activity.
+      env.sockets[0].open();
+      expect(states.at(-1)).toBe("connected");
+      env.sockets[0].readyState = 3;
+      env.sockets[0].emit("close", { code: 1006, reason: "" });
+      expect(env.fireNext(false)).toBe(true);
+      expect(env.sockets).toHaveLength(2);
 
-    resolveStatus(Response.json({ isHost: false }, { status: 200 }));
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(authFailures).toBe(1);
-    expect(states.at(-1)).toBe("closed");
+      // Transient outage: probe says isHost=true, so reconnect continues.
+      env.sockets[1].readyState = 3;
+      env.sockets[1].emit("close", { code: 1006, reason: "" });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(authFailures).toBe(0);
+      expect(states.at(-1)).toBe("reconnecting");
+      expect(env.fireNext(false)).toBe(true);
+      expect(env.sockets).toHaveLength(3);
 
-    // Listeners were detached on auth failure; subsequent wake does nothing.
-    env.emitOnline();
-    expect(env.sockets).toHaveLength(2);
+      // Room expired/reclaimed: probe says isHost=false, so host exits cleanly.
+      env.sockets[2].readyState = 3;
+      env.sockets[2].emit("close", { code: 1006, reason: "" });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(authFailures).toBe(1);
+      expect(states.at(-1)).toBe("closed");
+      env.emitOnline();
+      expect(env.sockets).toHaveLength(3);
 
-    // send() returns false without throwing when ws.send throws.
-    const listener = new RoomClient({
-      roomId: "sunday",
-      role: "listener",
-      onMessage: () => {},
-      onStateChange: () => {},
-    });
-    const ws = env.sockets[2];
-    ws.open();
-    ws.throwOnSend = true;
-    expect(listener.send({ type: "start" })).toBe(false);
-    listener.close();
-    hostClient.close();
+      hostClient.close();
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   });
 });
 

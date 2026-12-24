@@ -535,6 +535,17 @@ describe("sermon transcript cleanup and prompting", () => {
       "중보기도 = intercessory prayer",
     );
 
+    // Multi-word Korean terms split with extra STT spaces still consume shorter subterms.
+    const multiWordSplitMsg = buildSermonTranslationMessages({
+      text: "성령 충 만으로 살아갑시다.",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(multiWordSplitMsg[1].content).toContain(
+      "성령 충만 = filled with the Holy Spirit",
+    );
+    expect(multiWordSplitMsg[1].content).not.toContain("\n성령 = Holy Spirit");
+
     // Spoken Bible book aliases stay outside the strict 66-book display table.
     const koAliasMsg = buildSermonTranslationMessages({
       text: "계시록 21장과 아가서 2장, 요한 1서 4장을 보겠습니다.",
@@ -1663,6 +1674,73 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       translateSpy.mockRestore();
     }
   });
+
+  test("discards stale local interim transcripts after final audio or clearPendingWork", async () => {
+    const interimResolvers: Array<(res: Response) => void> = [];
+    let sttCalls = 0;
+    globalThis.fetch = ((input: string | Request) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/audio/transcriptions")) {
+        sttCalls += 1;
+        if (sttCalls === 1 || sttCalls === 3) {
+          return new Promise<Response>((resolve) => {
+            interimResolvers.push(resolve);
+          });
+        }
+        return Promise.resolve(Response.json({ text: "은혜로 살아갑니다." }));
+      }
+      if (url.endsWith("/chat/completions")) {
+        return Promise.resolve(
+          Response.json({
+            choices: [{ message: { content: "We live by grace." } }],
+          }),
+        );
+      }
+      return Promise.resolve(Response.json({ data: [{ id: "gemma4" }] }));
+    }) as unknown as typeof fetch;
+
+    const interimTexts: string[] = [];
+    let publishedDone!: () => void;
+    const publishedPromise = new Promise<void>((resolve) => {
+      publishedDone = resolve;
+    });
+
+    const pipeline = new HostSpeechPipeline({
+      getSettings: () => makeSettings({ mode: "local" }),
+      onPublish: () => publishedDone(),
+      onLocalFailure: (ev) => {
+        throw new Error(ev.detail);
+      },
+      onError: (msg) => {
+        throw new Error(msg);
+      },
+    });
+
+    // Interim starts, then final utterance arrives and publishes before interim resolves.
+    pipeline.enqueueInterim(
+      makeFrame(0.1),
+      "ko-en",
+      () => true,
+      (text) => interimTexts.push(text),
+    );
+    pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+    await publishedPromise;
+    interimResolvers[0](Response.json({ text: "오래된 중간 자막" }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(interimTexts).toEqual([]);
+
+    // clearPendingWork also invalidates any in-flight local interim.
+    pipeline.enqueueInterim(
+      makeFrame(0.1),
+      "ko-en",
+      () => true,
+      (text) => interimTexts.push(text),
+    );
+    pipeline.clearPendingWork();
+    interimResolvers[1](Response.json({ text: "취소된 중간 자막" }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(interimTexts).toEqual([]);
+  });
 });
 
 describe("createProgressCallback", () => {
@@ -1724,6 +1802,7 @@ describe("WorkerRpcClient termination", () => {
 
   function makeFakeWorker() {
     let listener: ((event: MessageEvent<TestRes>) => void) | null = null;
+    let messageErrorListener: (() => void) | null = null;
     const posted: TestReq[] = [];
     let terminated = 0;
     const worker = {
@@ -1732,6 +1811,9 @@ describe("WorkerRpcClient termination", () => {
         fn: (event: MessageEvent<TestRes>) => void,
       ) {
         if (type === "message") listener = fn;
+        if (type === "messageerror") {
+          messageErrorListener = fn as unknown as () => void;
+        }
       },
       postMessage(msg: TestReq) {
         posted.push(msg);
@@ -1748,6 +1830,9 @@ describe("WorkerRpcClient termination", () => {
       },
       reply(msg: TestRes) {
         listener?.({ data: msg } as MessageEvent<TestRes>);
+      },
+      triggerMessageError() {
+        messageErrorListener?.();
       },
     };
   }
@@ -1802,5 +1887,37 @@ describe("WorkerRpcClient termination", () => {
     client.terminateNow("Cancelled preload");
     expect(fake.terminated).toBe(1);
     await expect(inflight).rejects.toThrow("Cancelled preload");
+  });
+
+  test("terminates worker, invokes onCrash, and respawns cleanly on messageerror", async () => {
+    const workers: Array<ReturnType<typeof makeFakeWorker>> = [];
+    let crashes = 0;
+    const client = new WorkerRpcClient<TestReq, TestRes>(
+      () => {
+        const next = makeFakeWorker();
+        workers.push(next);
+        return next.worker;
+      },
+      "Test",
+      () => {
+        crashes += 1;
+      },
+    );
+
+    const inflight = client.call<{ text: string }>({ type: "work" }, "high");
+    workers[0].triggerMessageError();
+    expect(workers[0].terminated).toBe(1);
+    expect(crashes).toBe(1);
+    await expect(inflight).rejects.toThrow("unreadable message");
+
+    const retry = client.call<{ text: string }>({ type: "work" }, "high");
+    expect(workers).toHaveLength(2);
+    workers[1].reply({
+      id: workers[1].posted[0].id,
+      ok: true,
+      data: { text: "recovered" },
+    });
+    expect(await retry).toEqual({ text: "recovered" });
+    client.terminateNow();
   });
 });

@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, mock, test } from "bun:test";
+import { startCorsProxy } from "../scripts/local-ai.ts";
 import {
   MAX_SEGMENTS,
   PING_FRAME,
@@ -943,5 +944,95 @@ describe("TranslationRoom Durable Object", () => {
       type: "error",
       code: "unauthorized",
     });
+  });
+});
+
+describe("local-ai CORS proxy security boundary", () => {
+  test("enforces Origin/Sec-Fetch-Site allowlist, PNA preflight, method limits, header stripping, and 503 loading fallback", async () => {
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        return Response.json(
+          {
+            origin: req.headers.get("origin"),
+            secFetchSite: req.headers.get("sec-fetch-site"),
+            secFetchMode: req.headers.get("sec-fetch-mode"),
+          },
+          { headers: { "access-control-allow-origin": "*" } },
+        );
+      },
+    });
+    const proxy = startCorsProxy(
+      0,
+      upstream.port!,
+      new Set(["https://app.example"]),
+      () => "Downloading models…",
+    );
+    const base = `http://127.0.0.1:${proxy.port}`;
+    try {
+      const preflight = await fetch(`${base}/v1/models`, {
+        method: "OPTIONS",
+        headers: { Origin: "https://app.example" },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("access-control-allow-origin")).toBe(
+        "https://app.example",
+      );
+      expect(
+        preflight.headers.get("access-control-allow-private-network"),
+      ).toBe("true");
+      expect(preflight.headers.get("cross-origin-resource-policy")).toBe(
+        "cross-origin",
+      );
+
+      const allowed = await fetch(`${base}/v1/models`, {
+        headers: {
+          Origin: "https://app.example",
+          "Sec-Fetch-Site": "cross-site",
+          "Sec-Fetch-Mode": "cors",
+        },
+      });
+      expect(allowed.status).toBe(200);
+      expect(allowed.headers.get("access-control-allow-origin")).toBe(
+        "https://app.example",
+      );
+      expect(await allowed.json()).toEqual({
+        origin: null,
+        secFetchSite: null,
+        secFetchMode: null,
+      });
+
+      const badOrigin = await fetch(`${base}/v1/models`, {
+        headers: { Origin: "https://evil.example" },
+      });
+      expect(badOrigin.status).toBe(403);
+
+      const crossSiteNoOrigin = await fetch(`${base}/v1/models`, {
+        headers: { "Sec-Fetch-Site": "cross-site" },
+      });
+      expect(crossSiteNoOrigin.status).toBe(403);
+
+      const badMethod = await fetch(`${base}/v1/models`, {
+        method: "DELETE",
+        headers: { Origin: "https://app.example" },
+      });
+      expect(badMethod.status).toBe(405);
+
+      await upstream.stop(true);
+      const loading = await fetch(`${base}/v1/models`, {
+        headers: { Origin: "https://app.example" },
+      });
+      expect(loading.status).toBe(503);
+      expect(loading.headers.get("access-control-allow-origin")).toBe(
+        "https://app.example",
+      );
+      expect(await loading.json()).toEqual({
+        error: { message: "Downloading models…" },
+      });
+    } finally {
+      await upstream.stop(true);
+      await proxy.stop(true);
+    }
   });
 });

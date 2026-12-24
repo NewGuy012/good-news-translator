@@ -161,7 +161,7 @@ Custom `translategemma` model names also work with TranslateGemma prompting. Com
 Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object:
 
 - **Auth:** Passcodes hash with SHA-256 (`gnt-v1:<roomId>:<passcode>`), sent via `Sec-WebSocket-Protocol` (`auth.<hash>`) or `x-host-token`. Optional `HOST_PASSCODE` secret restricts hosting.
-- **Keepalive & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` while hibernated. `RoomClient` enforces an 8 s timeout (4 s on wake), backs off up to 10 s, and reconnects on visibility/online/bfcache (`pageshow`) changes.
+- **Keepalive & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` while hibernated. `RoomClient` enforces an 8 s timeout (4 s on wake), backs off up to 10 s, verifies host credentials via `GET /api/rooms/:roomId` (`x-host-token`) after failed reconnects so expired/reclaimed hosts exit cleanly, and reconnects on visibility/online/bfcache (`pageshow`) changes.
 - **Storage:** Deduplicated by `id`, capped at **200** segments, deleted by alarm after **2 hours** idle with no host. Binary WS frames are rejected.
 
 ```mermaid
@@ -243,16 +243,16 @@ flowchart LR
 
 ## Project Structure
 
-| Path                  | Responsibility                                                                          |
-| --------------------- | --------------------------------------------------------------------------------------- |
-| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `ModalDialog`, `sw.ts`) |
-| `src/client/lib/`     | Worker RPC, audio/VAD, pipeline, WS client, TTS, wake lock, i18n                        |
-| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                       |
-| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO                          |
-| `src/shared/`         | Protocol, WAV codec, VAD/glossary/prompts (`ai.ts`), room state                         |
-| `scripts/`            | `build.ts`, `dev.ts`, `local-ai.ts`, STT & translation evals                            |
-| `test/`               | `bun test` suites (6 files)                                                             |
-| `public/`             | Icons, `manifest.webmanifest`, `_headers`                                               |
+| Path                  | Responsibility                                                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `ModalDialog`, `QrCode`, `TranscriptFeed`, `sw.ts`) |
+| `src/client/lib/`     | Worker RPC, audio/VAD, pipeline, WS client, TTS, wake lock, i18n                                                    |
+| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                                   |
+| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO                                                      |
+| `src/shared/`         | Protocol, WAV codec, VAD/glossary/prompts (`ai.ts`), room state                                                     |
+| `scripts/`            | `build.ts`, `dev.ts`, `local-ai.ts`, STT & translation evals                                                        |
+| `test/`               | `bun test` suites (6 files)                                                                                         |
+| `public/`             | Icons, `manifest.webmanifest`, `_headers`                                                                           |
 
 ## Licensing & Attributions
 
