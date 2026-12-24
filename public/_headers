@@ -1,4 +1,5 @@
 /*
+  Content-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'self'
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
@@ -6,9 +7,6 @@
   Cross-Origin-Embedder-Policy: credentialless
 
 /sw.js
-  Cache-Control: no-cache
-
-/index.html
   Cache-Control: no-cache
 
 /app-*

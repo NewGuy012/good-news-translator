@@ -228,7 +228,7 @@ export function ListenerDock({
             <div
               ref={panelRef}
               id="dock-panel-more"
-              className="popover-menu popover-menu-up dock-more-menu"
+              className="popover-menu dock-more-menu"
               role="menu"
               tabIndex={-1}
               aria-label={strings.moreActions}
@@ -373,9 +373,7 @@ export function ListenerDock({
                 <label htmlFor="tts-speed" className="dock-panel-label">
                   {strings.ttsSpeed}
                 </label>
-                <span className="range-value dock-panel-value">
-                  {speed.toFixed(2)}×
-                </span>
+                <span className="dock-panel-value">{speed.toFixed(2)}×</span>
               </div>
               <input
                 id="tts-speed"
