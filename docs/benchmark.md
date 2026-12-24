@@ -173,6 +173,39 @@ _\*First-clip STT included shader compile; steady 5–7 s KO clips ran `692–72
 
 ---
 
+## Local Server Flag Tuning (`bun run local-ai`)
+
+Every candidate `llama-server` and `whisper-server` flag was A/B benchmarked before locking defaults; flags without a measured win were dropped. Together, the kept flags save **~350 MB** of warm RSS on the default setup and cap RAM prompt cache from **16 GiB (`8 GiB × 2`) → 256 MiB total** with zero accuracy or KV-cache hit regression.
+
+### LLM (`eval-translation --suite all`, 96 Items)
+
+| Model            | Variant                                                        | Warm RSS                    | Mean / p95           |    tok/s | Cache Hit | Det-Pass (Holdout)        | Verdict   |
+| ---------------- | -------------------------------------------------------------- | --------------------------- | -------------------- | -------: | --------: | ------------------------- | --------- |
+| `gemma4-26b-a4b` | Baseline (`-c 4096`)                                           | 13,688–13,755 MB            | 501.5 / 769.8 ms     |     58.6 |     72.4% | 95/96 (48/48, 74.36 chrF) | Reference |
+| `gemma4-26b-a4b` | `-c 2048`                                                      | **13,454–13,517 MB** (−235) | **497.3 / 789.0 ms** | **59.2** | **72.4%** | 95/96 (48/48, 74.20 chrF) | **Kept**  |
+| `gemma4-26b-a4b` | `--cache-ram 256`                                              | 13,621 MB _(cap)_           | 504.6 / 770.2 ms     |     58.4 | **72.4%** | 95/96 (48/48, 74.05 chrF) | **Kept**  |
+| `gemma4-26b-a4b` | `--cache-ram 0`                                                | 13,704 MB                   | 502.7 / 785.0 ms     |     59.1 |     70.0% | 95/96 (48/48)             | Rejected  |
+| `gemma4-26b-a4b` | `-bs` (backend sampling)                                       | 13,755 MB                   | 516.6 / 796.5 ms     |     57.6 |     72.4% | 95/96 (48/48)             | Rejected  |
+| `gemma4-26b-a4b` | `--reasoning off`                                              | 13,591 MB                   | 518.8 / 798.7 ms     |     56.8 |     72.4% | 95/96 (48/48)             | Rejected  |
+| `qwen3-4b`       | Baseline (`-c 4096`)                                           | 2,879 MB                    | 384.3 / 620.6 ms     |     78.0 |     72.4% | 88/96 (44/48)             | Reference |
+| `qwen3-4b`       | Tuned (`-c 2048`, `--cache-ram 256`, `--no-webui`, `-ngl all`) | **2,752 MB** (−127)         | **378.5 / 601.6 ms** | **78.9** | **72.4%** | **90/96** (44/48)         | **Kept**  |
+
+### STT (`eval-stt --post-correct`)
+
+| Model                               | Variant                                                      | Post-run RSS        | Mean / p95               | Serm KO / EN      | Terms       | Silence | Verdict         |
+| ----------------------------------- | ------------------------------------------------------------ | ------------------- | ------------------------ | ----------------- | ----------- | ------- | --------------- |
+| `cohere-transcribe-2.0` (207 clips) | Baseline (`f16` KV, default `cache-ram`)                     | 2,520 MB            | 258.3 / 496.2 ms         | 3.58% / 3.05%     | 140/146     | 8/8     | Reference       |
+| `cohere-transcribe-2.0` (207 clips) | Tuned (`q8_0` KV, `--cache-ram 0`, `--no-webui`, `-ngl all`) | **2,405 MB** (−116) | 260.6 / 521.3 ms         | **3.58% / 3.05%** | **140/146** | **8/8** | **Kept**        |
+| `cohere-transcribe-2.0` (64 fast)   | `-bs` / `-c 1024`                                            | 2,438 / 2,386 MB    | 229.8 / 230.7 ms         | 1.92% / 5.65%     | 64/68       | 4/4     | Rejected        |
+| `whisper-large-v3-turbo` (64 fast)  | Baseline vs `-bo 1` vs `-t 8`                                | 1,170 MB            | 306.7 / 306.7 / 308.4 ms | 2.35% / 4.03%     | 66/68       | 4/4     | Already optimal |
+
+**Proxy & lifecycle hardening (verified live):**
+
+- **CORS + PNA proxy:** Caches `OPTIONS` preflights for 10 min (`Access-Control-Max-Age: 600`), strips hop-by-hop headers, maps client aborts to `499` instead of fake `503` loading errors, reports per-server phases (`Downloading models…` / `Loading model…`), and exits cleanly on `EADDRINUSE`.
+- **Supervisor & offline mode:** Boots LLM and STT in parallel (`0.3–0.5 s` warm boot under `OFFLINE=1`), fails fast on startup errors with stderr tail, auto-restarts only a crashed server mid-service (up to 3× / 60 s with `1 s / 2 s / 4 s` backoff while the peer stays `200 OK`), and escalates to `SIGKILL` after 3 s on shutdown leaving `0` stray processes.
+
+---
+
 ## Reproducing
 
 ```bash
