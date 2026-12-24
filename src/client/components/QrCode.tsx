@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { encode } from "uqr";
 import type { Strings } from "../lib/i18n.ts";
-import { CloseIcon, useCopyFeedback } from "./TranscriptFeed.tsx";
+import { ModalDialog } from "./ModalDialog.tsx";
+import { copyTextToClipboard, useCopyFeedback } from "./TranscriptFeed.tsx";
 
 interface QrCodeProps {
   value: string;
@@ -77,74 +78,50 @@ export function ShareQrModal({
   onClose,
 }: ShareQrModalProps) {
   const { copied: copiedLink, triggerCopy } = useCopyFeedback();
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   function handleCopyLink(): Promise<void> {
-    return triggerCopy(async () => {
-      try {
-        await navigator.clipboard.writeText(listenerUrl);
-        return true;
-      } catch {
-        // Ignore clipboard errors.
-        return false;
-      }
-    });
+    return triggerCopy(() => copyTextToClipboard(listenerUrl));
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card modal-qr printable-qr"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="qr-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="modal-header">
-          <h2 id="qr-title">{strings.shareTitle}</h2>
+    <ModalDialog
+      titleId="qr-title"
+      title={strings.shareTitle}
+      closeLabel={strings.close}
+      className="modal-qr printable-qr"
+      onClose={onClose}
+    >
+      <div className="modal-body modal-qr-body">
+        <p className="qr-room-label">/{roomId}</p>
+        <div className="qr-frame">
+          <QrCode
+            value={listenerUrl}
+            size={200}
+            label={`${strings.shareTitle}: ${listenerUrl}`}
+          />
+        </div>
+        <p className="qr-caption">{strings.qrCaption}</p>
+        <code className="qr-url">{listenerUrl}</code>
+        <span className="sr-only" role="status">
+          {copiedLink ? strings.copied : ""}
+        </span>
+        <div className="modal-actions no-print">
           <button
             type="button"
-            className="icon-btn no-print"
-            aria-label={strings.close}
-            onClick={onClose}
+            className="btn-primary"
+            onClick={() => void handleCopyLink()}
           >
-            <CloseIcon />
+            {copiedLink ? strings.copied : strings.copyLink}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => window.print()}
+          >
+            {strings.printQr}
           </button>
         </div>
-        <div className="modal-body modal-qr-body">
-          <p className="qr-room-label">/{roomId}</p>
-          <div className="qr-frame">
-            <QrCode value={listenerUrl} size={200} label={listenerUrl} />
-          </div>
-          <p className="qr-caption">{strings.qrCaption}</p>
-          <code className="qr-url">{listenerUrl}</code>
-          <div className="modal-actions no-print">
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => void handleCopyLink()}
-            >
-              {copiedLink ? strings.copied : strings.copyLink}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => window.print()}
-            >
-              {strings.printQr}
-            </button>
-          </div>
-        </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

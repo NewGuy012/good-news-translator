@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type Lang,
   type TranscriptSegment,
@@ -6,6 +12,26 @@ import {
   formatTranscript,
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
+
+export function MicIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={size < 16 ? "2.1" : "1.9"}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+      <line x1="12" y1="19" x2="12" y2="22" />
+    </svg>
+  );
+}
 
 export function CloseIcon() {
   return (
@@ -91,6 +117,32 @@ interface TranscriptFeedProps {
   onClear?: () => void;
   replayingId?: string | null;
   onReplay?: (segment: TranscriptSegment) => void;
+  announceLive?: boolean;
+}
+
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  mime = "text/plain;charset=utf-8",
+): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  // Defer revoke so iOS Safari finishes reading the Blob URL before it is freed.
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Clipboard API may be blocked in insecure contexts.
+    return false;
+  }
 }
 
 export function exportTranscriptFile(
@@ -104,14 +156,7 @@ export function exportTranscriptFile(
     format === "md"
       ? "text/markdown;charset=utf-8"
       : "text/plain;charset=utf-8";
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `good-news-${roomId}.${format}`;
-  link.click();
-  // Defer revoke so iOS Safari finishes reading the Blob URL before it is freed.
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  downloadTextFile(`good-news-${roomId}.${format}`, content, mime);
 }
 
 export async function copyTranscriptText(
@@ -119,14 +164,90 @@ export async function copyTranscriptText(
   roomId: string,
 ): Promise<boolean> {
   if (segments.length === 0) return false;
-  const text = formatTranscript(segments, "txt", roomId);
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Clipboard API may be blocked in insecure contexts.
-    return false;
+  return copyTextToClipboard(formatTranscript(segments, "txt", roomId));
+}
+
+export function useDismissablePopover(
+  openKey: string | boolean | null,
+  containerRef: RefObject<HTMLElement | null>,
+  triggerRef: RefObject<HTMLElement | null>,
+  onClose: () => void,
+  focusOptions?: {
+    panelRef: RefObject<HTMLElement | null>;
+    focusFirstItem?: boolean;
+  },
+): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const panelRef = focusOptions?.panelRef;
+  const focusFirstItem = focusOptions?.focusFirstItem ?? false;
+
+  useEffect(() => {
+    if (!openKey) return;
+    const panel = panelRef?.current;
+    if (panel) {
+      if (focusFirstItem) {
+        const first = panel.querySelector<HTMLElement>(
+          '[role="menuitem"]:not(:disabled)',
+        );
+        (first ?? panel).focus();
+      } else {
+        panel.focus();
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        triggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [openKey, containerRef, triggerRef, panelRef, focusFirstItem]);
+}
+
+export function handleMenuKeyDown(
+  event: ReactKeyboardEvent<HTMLElement>,
+): void {
+  if (
+    event.key !== "ArrowDown" &&
+    event.key !== "ArrowUp" &&
+    event.key !== "Home" &&
+    event.key !== "End"
+  ) {
+    return;
   }
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>(
+      '[role="menuitem"]:not(:disabled)',
+    ),
+  );
+  if (items.length === 0) return;
+  event.preventDefault();
+  const currentIdx = items.indexOf(document.activeElement as HTMLElement);
+  const nextIdx =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? items.length - 1
+        : event.key === "ArrowDown"
+          ? currentIdx < 0
+            ? 0
+            : (currentIdx + 1) % items.length
+          : currentIdx <= 0
+            ? items.length - 1
+            : currentIdx - 1;
+  items[nextIdx]?.focus();
 }
 
 export function useCopyFeedback(): {
@@ -175,26 +296,15 @@ function TranscriptExportMenu({
   clearDisabled,
 }: TranscriptExportMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const { copied, triggerCopy } = useCopyFeedback();
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [open]);
+  useDismissablePopover(open, menuRef, triggerRef, () => setOpen(false), {
+    panelRef: listRef,
+    focusFirstItem: true,
+  });
 
   function handleCopy(): Promise<void> {
     return triggerCopy(() => copyTranscriptText(segments, roomId));
@@ -203,23 +313,32 @@ function TranscriptExportMenu({
   return (
     <div className="popover-anchor" ref={menuRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={buttonClassName}
         aria-label={strings.exportTranscript}
         title={strings.exportTranscript}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls="transcript-export-menu"
         disabled={disabled ?? segments.length === 0}
         onClick={() => setOpen((prev) => !prev)}
       >
         <DownloadIcon />
         <DropdownArrowIcon />
       </button>
+      <span className="sr-only" role="status">
+        {copied ? strings.copied : ""}
+      </span>
       {open ? (
         <div
+          ref={listRef}
+          id="transcript-export-menu"
           className="popover-menu"
           role="menu"
+          tabIndex={-1}
           aria-label={strings.exportTranscript}
+          onKeyDown={handleMenuKeyDown}
         >
           <button
             type="button"
@@ -297,6 +416,7 @@ export function TranscriptFeed({
   onClear,
   replayingId = null,
   onReplay,
+  announceLive = false,
 }: TranscriptFeedProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stickBottomRef = useRef(true);
@@ -334,11 +454,16 @@ export function TranscriptFeed({
   function scrollToBottom(behavior: ScrollBehavior): void {
     const el = scrollerRef.current;
     if (!el) return;
+    const effectiveBehavior: ScrollBehavior =
+      behavior === "smooth" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : behavior;
     programmaticScrollRef.current = true;
     if (scrollEndTimerRef.current !== null) {
       clearTimeout(scrollEndTimerRef.current);
     }
-    el.scrollTo({ top: el.scrollHeight, behavior });
+    el.scrollTo({ top: el.scrollHeight, behavior: effectiveBehavior });
     lastScrollTopRef.current = el.scrollTop;
     scrollEndTimerRef.current = window.setTimeout(
       () => {
@@ -348,12 +473,14 @@ export function TranscriptFeed({
           lastScrollTopRef.current = scrollerRef.current.scrollTop;
         }
       },
-      behavior === "smooth" ? 1_000 : 60,
+      effectiveBehavior === "smooth" ? 1_000 : 60,
     );
   }
 
   useEffect(() => {
     if (!hasContent) {
+      initialScrolledRef.current = false;
+      stickBottomRef.current = true;
       setShowJumpLive(false);
       return;
     }
@@ -482,6 +609,8 @@ export function TranscriptFeed({
           ref={scrollerRef}
           onScroll={handleScroll}
           className="transcript-scroll"
+          tabIndex={0}
+          aria-label={strings.transcriptTitle}
           style={{ fontSize: `${fontScale}rem` }}
         >
           <div className="transcript-column">
@@ -489,49 +618,62 @@ export function TranscriptFeed({
               <p className="empty-state">{strings.noTranscriptYet}</p>
             ) : null}
 
-            {segments.map((seg, idx) => {
-              const prev = idx > 0 ? segments[idx - 1] : null;
-              const showDir =
-                !prev ||
-                prev.srcLang !== seg.srcLang ||
-                prev.tgtLang !== seg.tgtLang;
-              const isLatest = idx === segments.length - 1 && !interim;
-              return (
-                <article
-                  key={seg.id}
-                  className={
-                    isLatest ? "segment-row segment-latest" : "segment-row"
-                  }
-                >
-                  <div className="segment-meta">
-                    <time>{formatLocalTime(seg.ts)}</time>
-                    {showDir ? (
-                      <span className="segment-dir">
-                        {formatDirectionLabel(seg.srcLang, seg.tgtLang)}
-                      </span>
-                    ) : null}
-                  </div>
-                  {bilingual && seg.sourceText && seg.translatedText ? (
-                    <p className="segment-source" lang={seg.srcLang}>
-                      {seg.sourceText}
-                    </p>
-                  ) : null}
-                  {(() => {
-                    const text = seg.translatedText || seg.sourceText;
-                    const translatedEl = (
-                      <p
-                        className="segment-translated"
-                        lang={seg.translatedText ? seg.tgtLang : seg.srcLang}
+            <div
+              className="transcript-log"
+              role="log"
+              aria-live={announceLive ? "polite" : "off"}
+              aria-relevant="additions"
+              aria-label={strings.transcriptTitle}
+            >
+              {segments.map((seg, idx) => {
+                const prev = idx > 0 ? segments[idx - 1] : null;
+                const showDir =
+                  !prev ||
+                  prev.srcLang !== seg.srcLang ||
+                  prev.tgtLang !== seg.tgtLang;
+                const isLatest = idx === segments.length - 1 && !interim;
+                const text = seg.translatedText || seg.sourceText;
+                const isReplaying = replayingId === seg.id;
+                const replayLabel = isReplaying
+                  ? strings.stopReplaySegment
+                  : strings.replaySegment;
+                const translatedEl = (
+                  <p
+                    className="segment-translated"
+                    lang={seg.translatedText ? seg.tgtLang : seg.srcLang}
+                  >
+                    {text}
+                  </p>
+                );
+                return (
+                  <article
+                    key={seg.id}
+                    className={
+                      isLatest ? "segment-row segment-latest" : "segment-row"
+                    }
+                  >
+                    <div className="segment-meta">
+                      <time
+                        dateTime={
+                          Number.isFinite(seg.ts) && seg.ts > 0
+                            ? new Date(seg.ts).toISOString()
+                            : undefined
+                        }
                       >
-                        {text}
+                        {formatLocalTime(seg.ts)}
+                      </time>
+                      {showDir ? (
+                        <span className="segment-dir">
+                          {formatDirectionLabel(seg.srcLang, seg.tgtLang)}
+                        </span>
+                      ) : null}
+                    </div>
+                    {bilingual && seg.sourceText && seg.translatedText ? (
+                      <p className="segment-source" lang={seg.srcLang}>
+                        {seg.sourceText}
                       </p>
-                    );
-                    if (!onReplay || !text) return translatedEl;
-                    const isReplaying = replayingId === seg.id;
-                    const label = isReplaying
-                      ? strings.stopReplaySegment
-                      : strings.replaySegment;
-                    return (
+                    ) : null}
+                    {onReplay && text ? (
                       <div className="segment-translated-row">
                         <button
                           type="button"
@@ -540,8 +682,8 @@ export function TranscriptFeed({
                               ? "segment-replay-btn segment-replay-active no-print"
                               : "segment-replay-btn no-print"
                           }
-                          aria-label={label}
-                          title={label}
+                          aria-label={replayLabel}
+                          title={replayLabel}
                           aria-pressed={isReplaying}
                           onClick={() => onReplay(seg)}
                         >
@@ -574,11 +716,13 @@ export function TranscriptFeed({
                         </button>
                         {translatedEl}
                       </div>
-                    );
-                  })()}
-                </article>
-              );
-            })}
+                    ) : (
+                      translatedEl
+                    )}
+                  </article>
+                );
+              })}
+            </div>
 
             {interim && (interim.translatedText || interim.sourceText) ? (
               <article className="segment-row segment-interim">

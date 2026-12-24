@@ -1,9 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   MAX_SEGMENTS,
-  PRESET_ROOMS,
-  type PresetRoomId,
   type TranscriptSegment,
+  isPresetRoomId,
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
@@ -235,7 +234,11 @@ export function ListenerView({
     };
   }, [roomId]);
 
+  const speechSupported =
+    typeof window !== "undefined" && "speechSynthesis" in window;
+
   function setAudioActive(next: boolean): void {
+    if (next && !speechSupported) return;
     setAudioBlocked(false);
     ttsRef.current?.configure({
       enabled: next,
@@ -280,8 +283,8 @@ export function ListenerView({
 
   const listenerUrl = `${location.origin}/r/${roomId}`;
 
-  const roomDisplayName = (PRESET_ROOMS as readonly string[]).includes(roomId)
-    ? strings.presetRoomLabels[roomId as PresetRoomId]
+  const roomDisplayName = isPresetRoomId(roomId)
+    ? strings.presetRoomLabels[roomId]
     : `/${roomId}`;
 
   return (
@@ -323,13 +326,21 @@ export function ListenerView({
 
       {connState === "reconnecting" ||
       connState === "closed" ||
-      audioBlocked ? (
+      audioBlocked ||
+      !speechSupported ? (
         <div className="listener-banner-wrap">
           {connState === "reconnecting" || connState === "closed" ? (
-            <div className="banner-warn">{strings.offlineError}</div>
+            <div className="banner-warn" role="status">
+              {strings.offlineError}
+            </div>
+          ) : null}
+          {!speechSupported ? (
+            <div className="banner-warn" role="status">
+              {strings.speechUnsupportedBanner}
+            </div>
           ) : null}
           {audioBlocked ? (
-            <div className="banner-warn banner-with-actions">
+            <div className="banner-warn banner-with-actions" role="alert">
               <span>{strings.audioBlockedBanner}</span>
               <button
                 type="button"
@@ -343,7 +354,7 @@ export function ListenerView({
         </div>
       ) : null}
 
-      <main className="listener-stage">
+      <main id="main-content" className="listener-stage">
         {!live && segments.length === 0 ? (
           <section className="waiting-state">
             <div className="waiting-pulse" aria-hidden="true" />
@@ -361,6 +372,7 @@ export function ListenerView({
             variant="listener"
             replayingId={replayingId}
             onReplay={handleReplay}
+            announceLive={!audioEnabled}
           />
         )}
       </main>
@@ -370,6 +382,7 @@ export function ListenerView({
         segments={segments}
         strings={strings}
         audioEnabled={audioEnabled}
+        speechSupported={speechSupported}
         onToggleAudio={() => setAudioActive(!audioEnabled)}
         bilingual={bilingual}
         onBilingualChange={setBilingual}

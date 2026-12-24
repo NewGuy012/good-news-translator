@@ -15,7 +15,7 @@ import {
   cleanTranscriptText,
   formatGlossaryFile,
   listGlossaryDisplayEntries,
-  parseCustomGlossary,
+  parseImportedGlossaryText,
 } from "../../shared/ai.ts";
 import {
   DEFAULT_DIRECTION,
@@ -36,6 +36,7 @@ import {
   formatDirectionLabel,
   hashHostToken,
   isHexHash,
+  isPresetRoomId,
   normalizeRoomId,
   resolveDirection,
 } from "../../shared/protocol.ts";
@@ -49,7 +50,6 @@ import {
 import {
   type AiMode,
   BROWSER_PRESETS,
-  type BrowserPreset,
   type FallbackEvent,
   type HostAiSettings,
   HostSpeechPipeline,
@@ -66,9 +66,12 @@ import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
 import type { WorkerProgressMessage } from "../workers/worker-utils.ts";
 import { LinkIcon, ShareQrModal } from "./QrCode.tsx";
 import {
+  CloseIcon,
   type InterimCaption,
+  MicIcon,
   TranscriptFeed,
   clampFontScale,
+  downloadTextFile,
   formatLocalTime,
 } from "./TranscriptFeed.tsx";
 
@@ -377,6 +380,9 @@ export function HostView({
   const [glossaryCategory, setGlossaryCategory] =
     useState<GlossaryFilter>("all");
   const [glossaryImportError, setGlossaryImportError] = useState<string | null>(
+    null,
+  );
+  const [glossaryImportNote, setGlossaryImportNote] = useState<string | null>(
     null,
   );
   const [roomStatuses, setRoomStatuses] = useState<Record<string, RoomStatus>>(
@@ -1156,14 +1162,29 @@ export function HostView({
           passcode: effectivePasscode,
         }),
       });
-      const data = (await res.json()) as {
+      let data: {
         ok?: boolean;
         roomId?: string;
         tokenHash?: string;
         error?: string;
-      };
-      if (!res.ok || !data.roomId || !data.tokenHash) {
-        setError(data.error ?? strings.passcodeMismatch);
+      } | null = null;
+      try {
+        data = (await res.json()) as {
+          ok?: boolean;
+          roomId?: string;
+          tokenHash?: string;
+          error?: string;
+        };
+      } catch {
+        // Non-JSON error body (e.g., gateway error page).
+      }
+      if (!res.ok || !data?.roomId || !data?.tokenHash) {
+        setError(
+          data?.error ??
+            (res.status >= 500
+              ? strings.roomClaimNetworkError
+              : strings.passcodeMismatch),
+        );
         void refreshRoomStatuses([normalized]);
         return;
       }
@@ -1188,7 +1209,7 @@ export function HostView({
       }));
       void refreshRoomStatuses([claimedRoomId]);
     } catch {
-      setError(strings.passcodeMismatch);
+      setError(strings.roomClaimNetworkError);
     } finally {
       setClaiming(false);
     }
@@ -1476,6 +1497,8 @@ export function HostView({
           <input
             id="raw-audio-toggle"
             type="checkbox"
+            role="switch"
+            aria-describedby="raw-audio-hint"
             checked={aiSettings.rawAudio}
             disabled={micActive}
             onChange={(event) =>
@@ -1483,7 +1506,9 @@ export function HostView({
             }
           />
         </label>
-        <p className="hint-text">{strings.rawAudioHint}</p>
+        <p id="raw-audio-hint" className="hint-text">
+          {strings.rawAudioHint}
+        </p>
       </section>
     </>
   );
@@ -1539,34 +1564,15 @@ export function HostView({
 
       {aiSettings.mode === "browser" ? (
         <div className="mode-panel">
-          <div className="field-row">
+          <div className="field-inline">
             <span className="field-label">{strings.browserPresetLabel}</span>
-            <div className="segmented preset-grid">
-              {(
-                [["default", strings.presetDefault]] as Array<
-                  [BrowserPreset, string]
-                >
-              ).map(([preset, label]) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className={
-                    aiSettings.browserPreset === preset
-                      ? "seg-btn seg-active"
-                      : "seg-btn"
-                  }
-                  aria-pressed={aiSettings.browserPreset === preset}
-                  disabled={micActive}
-                  onClick={() => updateAiSettings({ browserPreset: preset })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <span className="pill-meta">{strings.presetDefault}</span>
           </div>
           <p className="hint-text">{strings.presetDefaultHint}</p>
           {webgpuAvailable === false ? (
-            <p className="error-text">{strings.webGpuRequiredHint}</p>
+            <p className="error-text" role="alert">
+              {strings.webGpuRequiredHint}
+            </p>
           ) : null}
         </div>
       ) : (
@@ -1580,6 +1586,7 @@ export function HostView({
                       ? "status-dot status-dot-live"
                       : "status-dot status-dot-idle"
                   }
+                  aria-hidden="true"
                 />
                 STT
               </span>
@@ -1595,6 +1602,7 @@ export function HostView({
                       ? "status-dot status-dot-live"
                       : "status-dot status-dot-idle"
                   }
+                  aria-hidden="true"
                 />
                 LLM
               </span>
@@ -1652,6 +1660,7 @@ export function HostView({
                   <input
                     id="local-stt-url"
                     type="text"
+                    inputMode="url"
                     value={aiSettings.localSttUrl}
                     onChange={(event) =>
                       updateAiSettings({ localSttUrl: event.target.value })
@@ -1689,6 +1698,7 @@ export function HostView({
                   <input
                     id="local-translate-url"
                     type="text"
+                    inputMode="url"
                     value={aiSettings.localTranslateUrl}
                     onChange={(event) =>
                       updateAiSettings({
@@ -1726,7 +1736,10 @@ export function HostView({
                 />
               </div>
               {localTestStatus ? (
-                <p className={localTestStatus.ok ? "hint-text" : "error-text"}>
+                <p
+                  className={localTestStatus.ok ? "hint-text" : "error-text"}
+                  role={localTestStatus.ok ? "status" : "alert"}
+                >
                   {localTestStatus.target === "stt" ? "STT: " : "LLM: "}
                   {localTestStatus.message}
                 </p>
@@ -1786,16 +1799,10 @@ export function HostView({
   }
 
   function handleExportGlossary(): void {
-    const blob = new Blob([formatGlossaryFile(aiSettings.glossary)], {
-      type: "text/plain;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "church-glossary.txt";
-    link.click();
-    // Defer revoke so iOS Safari finishes reading the Blob URL before it is freed.
-    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    downloadTextFile(
+      "church-glossary.txt",
+      formatGlossaryFile(aiSettings.glossary),
+    );
   }
 
   async function handleImportGlossary(
@@ -1804,21 +1811,20 @@ export function HostView({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    setGlossaryImportNote(null);
     if (file.size > MAX_GLOSSARY_IMPORT_BYTES) {
+      setGlossaryImportError(strings.glossaryImportTooLargeError);
+      return;
+    }
+    let raw: string;
+    try {
+      raw = await file.text();
+    } catch {
       setGlossaryImportError(strings.glossaryImportEmptyError);
       return;
     }
-    const raw = (await file.text()).replace(/\r\n/g, "\n").trim();
-    const candidate =
-      raw.length > MAX_GLOSSARY_LENGTH
-        ? raw
-            .split("\n")
-            .map((line) => line.trim())
-            .filter((line) => line && !line.startsWith("#"))
-            .join("\n")
-            .slice(0, MAX_GLOSSARY_LENGTH)
-        : raw;
-    if (parseCustomGlossary(candidate).length === 0) {
+    const parsed = parseImportedGlossaryText(raw);
+    if (!parsed.ok) {
       setGlossaryImportError(strings.glossaryImportEmptyError);
       return;
     }
@@ -1828,8 +1834,11 @@ export function HostView({
     ) {
       return;
     }
-    updateAiSettings({ glossary: candidate });
+    updateAiSettings({ glossary: parsed.text });
     setGlossaryImportError(null);
+    setGlossaryImportNote(
+      parsed.truncated ? strings.glossaryImportTruncatedNote : null,
+    );
   }
 
   const glossaryFields = (
@@ -1904,6 +1913,7 @@ export function HostView({
               accept=".txt,text/plain"
               className="sr-only"
               tabIndex={-1}
+              aria-hidden="true"
               onChange={(event) => void handleImportGlossary(event)}
             />
             <button
@@ -1927,6 +1937,7 @@ export function HostView({
                 const next = !editingGlossary;
                 setEditingGlossary(next);
                 setGlossaryImportError(null);
+                setGlossaryImportNote(null);
                 if (next) {
                   window.setTimeout(() => glossaryInputRef.current?.focus(), 0);
                 }
@@ -1962,6 +1973,10 @@ export function HostView({
           <p className="error-text" role="alert">
             {glossaryImportError}
           </p>
+        ) : glossaryImportNote ? (
+          <p className="hint-text" role="status">
+            {glossaryImportNote}
+          </p>
         ) : null}
         <div className="field-row">
           {editingGlossary ? (
@@ -1976,6 +1991,7 @@ export function HostView({
                 placeholder={strings.glossaryPlaceholder}
                 onChange={(event) => {
                   setGlossaryImportError(null);
+                  setGlossaryImportNote(null);
                   updateAiSettings({ glossary: event.target.value });
                 }}
               />
@@ -1985,6 +2001,8 @@ export function HostView({
               <div className="glossary-toolbar">
                 <input
                   type="text"
+                  inputMode="search"
+                  enterKeyHint="search"
                   value={glossarySearch}
                   aria-label={strings.glossarySearchPlaceholder}
                   placeholder={strings.glossarySearchPlaceholder}
@@ -1994,7 +2012,7 @@ export function HostView({
                   onChange={(event) => setGlossarySearch(event.target.value)}
                 />
                 <select
-                  aria-label={strings.glossaryCategoryAll}
+                  aria-label={strings.glossaryCategoryLabel}
                   value={glossaryCategory}
                   onChange={(event) =>
                     setGlossaryCategory(event.target.value as GlossaryFilter)
@@ -2016,7 +2034,12 @@ export function HostView({
                   <option value="books">{strings.glossaryCategoryBooks}</option>
                 </select>
               </div>
-              <div className="glossary-table-wrap">
+              <div
+                className="glossary-table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label={strings.churchGlossaryHeading}
+              >
                 {filteredGlossaryEntries.length === 0 ? (
                   <p className="hint-text glossary-empty">
                     {strings.glossaryNoMatches}
@@ -2108,8 +2131,8 @@ export function HostView({
         <button
           type="button"
           className="brand-link host-rail-brand"
-          aria-label={strings.appName}
-          title={strings.appName}
+          aria-label={strings.homeBackLabel}
+          title={strings.homeBackLabel}
           onClick={onGoHome}
         >
           <img
@@ -2163,6 +2186,15 @@ export function HostView({
             aria-label={label}
             title={label}
             onClick={() => {
+              if (
+                showingStudio &&
+                section !== "rooms" &&
+                activeNav === section &&
+                window.matchMedia("(max-width: 768px)").matches
+              ) {
+                setActiveNav("rooms");
+                return;
+              }
               setActiveNav(section);
               setSidebarOpen(true);
             }}
@@ -2245,14 +2277,10 @@ export function HostView({
   const hostedRoomsList = (
     <div className="hosted-rooms-list" role="list">
       {hostedRooms.map((room) => {
-        const isPreset = (PRESET_ROOMS as readonly string[]).includes(
-          room.roomId,
-        );
-        const presetLabel = isPreset
-          ? strings.presetRoomLabels[
-              room.roomId as (typeof PRESET_ROOMS)[number]
-            ]
+        const presetLabel = isPresetRoomId(room.roomId)
+          ? strings.presetRoomLabels[room.roomId]
           : null;
+        const isPreset = presetLabel !== null;
         const isCurrent = authSession?.roomId === room.roomId;
         const isSelected = showingStudio
           ? isCurrent
@@ -2483,6 +2511,18 @@ export function HostView({
               </svg>
             </button>
           </div>
+        ) : showingStudio ? (
+          <div className="host-sidebar-actions host-sidebar-mobile-close">
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={strings.close}
+              title={strings.close}
+              onClick={() => setActiveNav("rooms")}
+            >
+              <CloseIcon />
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -2640,10 +2680,12 @@ export function HostView({
   const banners = (
     <>
       {authSession && connState === "reconnecting" ? (
-        <div className="banner-warn no-print">{strings.offlineError}</div>
+        <div className="banner-warn no-print" role="status">
+          {strings.offlineError}
+        </div>
       ) : null}
       {cacheWarning ? (
-        <div className="banner-warn banner-with-actions no-print">
+        <div className="banner-warn banner-with-actions no-print" role="status">
           <span>{strings.modelCacheWarning}</span>
           <div className="banner-actions">
             <button
@@ -2657,7 +2699,7 @@ export function HostView({
         </div>
       ) : null}
       {fallbackNotice ? (
-        <div className="banner-warn banner-with-actions no-print">
+        <div className="banner-warn banner-with-actions no-print" role="alert">
           <span>
             {strings.fallbackNotice(
               fallbackNotice.stage,
@@ -2686,11 +2728,15 @@ export function HostView({
         </div>
       ) : null}
       {aiSettings.mode === "browser" && webgpuAvailable === false ? (
-        <div className="banner-error no-print">
+        <div className="banner-error no-print" role="alert">
           {strings.webGpuRequiredHint}
         </div>
       ) : null}
-      {error ? <div className="banner-error no-print">{error}</div> : null}
+      {error ? (
+        <div className="banner-error no-print" role="alert">
+          {error}
+        </div>
+      ) : null}
     </>
   );
 
@@ -2748,12 +2794,12 @@ export function HostView({
   return (
     <>
       <div className={layoutClass} style={layoutStyle}>
-        {navRail}
         {topBar}
+        {navRail}
         {sidePanel}
 
         {showingStudio ? (
-          <main className="host-main host-studio">
+          <main id="main-content" className="host-main host-studio">
             {banners}
 
             <section className="broadcast-bar no-print">
@@ -2780,7 +2826,7 @@ export function HostView({
                       <path d="m15 18-6-6 6-6" />
                     </svg>
                   </button>
-                  <span className="broadcast-room-code">/{activeRoomId}</span>
+                  <h1 className="broadcast-room-code">/{activeRoomId}</h1>
                   <span className={badgeClass}>{badgeText}</span>
                   <span className="pill-meta">
                     {strings.listenersCount(listenerCount)}
@@ -2822,28 +2868,14 @@ export function HostView({
                         <rect x="6" y="6" width="12" height="12" rx="2" />
                       </svg>
                     ) : (
-                      <svg
-                        width="15"
-                        height="15"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                        <line x1="12" y1="19" x2="12" y2="22" />
-                      </svg>
+                      <MicIcon size={15} />
                     )}
                     <span>
                       {micActive ? strings.stopMic : strings.startMic}
                     </span>
                   </button>
                   {micActive ? (
-                    <div className="meter-track" aria-label="Microphone level">
+                    <div className="meter-track" aria-hidden="true">
                       <div
                         ref={meterFillRef}
                         className="meter-fill"
@@ -2893,6 +2925,7 @@ export function HostView({
                 onChange={(event) => setTextInput(event.target.value)}
                 placeholder={strings.textInputPlaceholder}
                 maxLength={MAX_TEXT_LENGTH}
+                enterKeyHint="send"
               />
               <button
                 type="submit"
@@ -2904,7 +2937,7 @@ export function HostView({
             </form>
           </main>
         ) : (
-          <main className="host-main host-main-scroll">
+          <main id="main-content" className="host-main host-main-scroll">
             <div className="host-pane-inner no-print">
               <div className="room-header">
                 <div className="room-header-top">
@@ -2945,6 +2978,7 @@ export function HostView({
                         autoCapitalize="none"
                         autoCorrect="off"
                         spellCheck={false}
+                        enterKeyHint="next"
                       />
                     </div>
 
@@ -2965,6 +2999,7 @@ export function HostView({
                             : strings.hostPasscodePlaceholder
                         }
                         autoComplete="current-password"
+                        enterKeyHint="go"
                       />
                     </div>
                   </div>

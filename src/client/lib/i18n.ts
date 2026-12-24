@@ -16,6 +16,8 @@ export interface Strings {
   joinButton: string;
   navHome: string;
   navHost: string;
+  navPrimary: string;
+  skipToContent: string;
   presetRoomLabels: Record<PresetRoomId, string>;
   hostRoomLabel: string;
   hostPasscodeLabel: string;
@@ -33,6 +35,7 @@ export interface Strings {
   startListening: string;
   listeningActive: string;
   audioBlockedBanner: string;
+  speechUnsupportedBanner: string;
   tapToResume: string;
   viewTranslatedOnly: string;
   viewBilingual: string;
@@ -144,8 +147,11 @@ export interface Strings {
   glossaryExport: string;
   confirmImportGlossary: string;
   glossaryImportEmptyError: string;
+  glossaryImportTooLargeError: string;
+  glossaryImportTruncatedNote: string;
   glossarySearchPlaceholder: string;
   glossaryNoMatches: string;
+  glossaryCategoryLabel: string;
   glossaryCategoryAll: string;
   glossaryCategoryCustom: string;
   glossaryCategoryTheology: string;
@@ -182,6 +188,7 @@ export interface Strings {
   close: string;
   hostErrorNoMic: string;
   passcodeMismatch: string;
+  roomClaimNetworkError: string;
   infoButton: string;
   infoTitle: string;
   licensesModelsHeading: string;
@@ -205,6 +212,8 @@ const EN: Strings = {
   joinButton: "Join",
   navHome: "Listen",
   navHost: "Broadcast",
+  navPrimary: "Primary",
+  skipToContent: "Skip to main content",
   presetRoomLabels: {
     sunday: "Sunday Service",
     main: "Main Sanctuary",
@@ -227,6 +236,8 @@ const EN: Strings = {
   startListening: "Start Listening",
   listeningActive: "Audio On",
   audioBlockedBanner: "Audio was paused by your device.",
+  speechUnsupportedBanner:
+    "Device voice playback is not supported in this browser. Live captions will continue normally.",
   tapToResume: "Resume",
   viewTranslatedOnly: "Translated only",
   viewBilingual: "Bilingual",
@@ -360,8 +371,12 @@ const EN: Strings = {
     "Replace your permanent Church Glossary with entries from this .txt file?",
   glossaryImportEmptyError:
     "No valid glossary entries found in that file (use one 'term = translation' per line).",
+  glossaryImportTooLargeError: "File is too large (max 128 KB).",
+  glossaryImportTruncatedNote:
+    "Glossary was trimmed at a line boundary to fit the 2,000-character limit.",
   glossarySearchPlaceholder: "Search terms…",
   glossaryNoMatches: "No matching terms.",
+  glossaryCategoryLabel: "Category",
   glossaryCategoryAll: "All categories",
   glossaryCategoryCustom: "Custom",
   glossaryCategoryTheology: "Theology & Bible",
@@ -399,6 +414,8 @@ const EN: Strings = {
   close: "Close",
   hostErrorNoMic: "Microphone permission was denied or unavailable.",
   passcodeMismatch: "Could not claim room. Check the passcode and try again.",
+  roomClaimNetworkError:
+    "Could not reach the server. Check your connection and try again.",
   infoButton: "Info",
   infoTitle: "Info",
   licensesModelsHeading: "On-Device AI Models",
@@ -432,6 +449,8 @@ const KO: Strings = {
   joinButton: "참여",
   navHome: "듣기",
   navHost: "송출",
+  navPrimary: "주 메뉴",
+  skipToContent: "본문으로 건너뛰기",
   presetRoomLabels: {
     sunday: "주일 예배",
     main: "본당 예배",
@@ -454,6 +473,8 @@ const KO: Strings = {
   startListening: "듣기 시작",
   listeningActive: "음성 재생 중",
   audioBlockedBanner: "기기에서 음성 재생이 일시 중지되었습니다.",
+  speechUnsupportedBanner:
+    "이 브라우저에서는 기기 음성 재생을 지원하지 않습니다. 실시간 자막은 정상 표시됩니다.",
   tapToResume: "다시 듣기",
   viewTranslatedOnly: "번역만 보기",
   viewBilingual: "원문 함께 보기",
@@ -588,8 +609,12 @@ const KO: Strings = {
     "이 .txt 파일의 내용으로 교회 용어집을 덮어쓰시겠습니까?",
   glossaryImportEmptyError:
     "파일에서 유효한 용어를 찾을 수 없습니다 (한 줄에 '용어 = 번역' 형식).",
+  glossaryImportTooLargeError: "파일이 너무 큽니다 (최대 128 KB).",
+  glossaryImportTruncatedNote:
+    "2,000자 제한에 맞춰 마지막 완전한 항목까지만 가져왔습니다.",
   glossarySearchPlaceholder: "용어 검색…",
   glossaryNoMatches: "일치하는 용어가 없습니다.",
+  glossaryCategoryLabel: "분류",
   glossaryCategoryAll: "전체 분류",
   glossaryCategoryCustom: "사용자 지정",
   glossaryCategoryTheology: "신학·성경",
@@ -627,6 +652,8 @@ const KO: Strings = {
   close: "닫기",
   hostErrorNoMic: "마이크 권한이 거부되었거나 장치를 사용할 수 없습니다.",
   passcodeMismatch: "방에 연결하지 못했습니다. 암호를 확인해 주세요.",
+  roomClaimNetworkError:
+    "서버에 연결할 수 없습니다. 네트워크 상태를 확인 후 다시 시도해 주세요.",
   infoButton: "정보",
   infoTitle: "정보",
   licensesModelsHeading: "기기 내 AI 모델",

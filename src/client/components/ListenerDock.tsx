@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { TranscriptSegment } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
 import {
@@ -8,7 +8,9 @@ import {
   clampFontScale,
   copyTranscriptText,
   exportTranscriptFile,
+  handleMenuKeyDown,
   useCopyFeedback,
+  useDismissablePopover,
 } from "./TranscriptFeed.tsx";
 
 type OpenPanel = "display" | "audio" | "more" | null;
@@ -26,6 +28,7 @@ interface ListenerDockProps {
   segments: readonly TranscriptSegment[];
   strings: Strings;
   audioEnabled: boolean;
+  speechSupported: boolean;
   onToggleAudio: () => void;
   bilingual: boolean;
   onBilingualChange: (bilingual: boolean) => void;
@@ -45,6 +48,7 @@ export function ListenerDock({
   segments,
   strings,
   audioEnabled,
+  speechSupported,
   onToggleAudio,
   bilingual,
   onBilingualChange,
@@ -65,33 +69,25 @@ export function ListenerDock({
   const displayBtnRef = useRef<HTMLButtonElement | null>(null);
   const audioBtnRef = useRef<HTMLButtonElement | null>(null);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!openPanel) return;
-    const triggerRef =
-      openPanel === "display"
-        ? displayBtnRef
-        : openPanel === "audio"
-          ? audioBtnRef
-          : moreBtnRef;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenPanel(null);
-        triggerRef.current?.focus();
-      }
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (!dockRef.current?.contains(event.target as Node)) {
-        setOpenPanel(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [openPanel]);
+  const activeTriggerRef =
+    openPanel === "display"
+      ? displayBtnRef
+      : openPanel === "audio"
+        ? audioBtnRef
+        : moreBtnRef;
+
+  useDismissablePopover(
+    openPanel,
+    dockRef,
+    activeTriggerRef,
+    () => setOpenPanel(null),
+    {
+      panelRef,
+      focusFirstItem: openPanel === "more",
+    },
+  );
 
   function togglePanel(panel: Exclude<OpenPanel, null>): void {
     setOpenPanel((prev) => (prev === panel ? null : panel));
@@ -107,7 +103,7 @@ export function ListenerDock({
     <div className="listener-dock-wrap no-print">
       {skippedCount > 0 ? (
         <div className="dock-status-pills">
-          <span className="pill-meta">
+          <span className="pill-meta" role="status">
             {strings.catchUpSkipped(skippedCount)}
           </span>
         </div>
@@ -122,6 +118,7 @@ export function ListenerDock({
               : "btn-primary listener-play-btn"
           }
           aria-pressed={audioEnabled}
+          disabled={!speechSupported}
           onClick={onToggleAudio}
         >
           {audioEnabled ? (
@@ -170,6 +167,7 @@ export function ListenerDock({
           title={strings.displaySettings}
           aria-haspopup="dialog"
           aria-expanded={openPanel === "display"}
+          aria-controls="dock-panel-display"
           onClick={() => togglePanel("display")}
         >
           Aa
@@ -187,6 +185,7 @@ export function ListenerDock({
           title={strings.audioSettings}
           aria-haspopup="dialog"
           aria-expanded={openPanel === "audio"}
+          aria-controls="dock-panel-audio"
           onClick={() => togglePanel("audio")}
         >
           {formatSpeed(speed)}
@@ -205,6 +204,7 @@ export function ListenerDock({
             title={strings.moreActions}
             aria-haspopup="menu"
             aria-expanded={openPanel === "more"}
+            aria-controls="dock-panel-more"
             onClick={() => togglePanel("more")}
           >
             <svg
@@ -220,11 +220,19 @@ export function ListenerDock({
             </svg>
           </button>
 
+          <span className="sr-only" role="status">
+            {copied ? strings.copied : ""}
+          </span>
+
           {openPanel === "more" ? (
             <div
+              ref={panelRef}
+              id="dock-panel-more"
               className="popover-menu popover-menu-up dock-more-menu"
               role="menu"
+              tabIndex={-1}
               aria-label={strings.moreActions}
+              onKeyDown={handleMenuKeyDown}
             >
               <button
                 type="button"
@@ -277,8 +285,11 @@ export function ListenerDock({
 
         {openPanel === "display" ? (
           <div
+            ref={panelRef}
+            id="dock-panel-display"
             className="dock-panel"
             role="dialog"
+            tabIndex={-1}
             aria-label={strings.displaySettings}
           >
             <div className="dock-panel-section">
@@ -352,8 +363,11 @@ export function ListenerDock({
 
         {openPanel === "audio" ? (
           <div
+            ref={panelRef}
+            id="dock-panel-audio"
             className="dock-panel"
             role="dialog"
+            tabIndex={-1}
             aria-label={strings.audioSettings}
           >
             <div className="dock-panel-section">
@@ -364,11 +378,15 @@ export function ListenerDock({
                 id="tts-voice"
                 title={strings.ttsPlaybackHint}
                 value={nativeVoiceUri}
+                disabled={!speechSupported}
                 onChange={(event) => onVoiceChange(event.target.value)}
               >
                 <option value="">{strings.ttsVoiceAuto}</option>
                 {nativeVoices.map((voice) => (
-                  <option key={voice.voiceURI} value={voice.voiceURI}>
+                  <option
+                    key={`${voice.voiceURI}|${voice.lang}|${voice.name}`}
+                    value={voice.voiceURI}
+                  >
                     {voice.name} ({voice.lang})
                   </option>
                 ))}

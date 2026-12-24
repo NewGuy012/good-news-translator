@@ -3,10 +3,12 @@ import {
   DEFAULT_ROOM_ID,
   PRESET_ROOMS,
   type RoomStatus,
+  isPresetRoomId,
   normalizeRoomId,
 } from "../shared/protocol.ts";
 import { ListenerView } from "./components/ListenerView.tsx";
-import { CloseIcon } from "./components/TranscriptFeed.tsx";
+import { ModalDialog } from "./components/ModalDialog.tsx";
+import { MicIcon } from "./components/TranscriptFeed.tsx";
 
 const HostView = lazy(() =>
   import("./components/HostView.tsx").then((m) => ({ default: m.HostView })),
@@ -112,6 +114,25 @@ const LIBRARY_CREDITS: readonly CreditEntry[] = [
   { name: "Wrangler", creator: "Cloudflare", license: "MIT / Apache-2.0" },
 ];
 
+function InfoIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={size < 18 ? "2" : "1.9"}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 16v-4M12 8h.01" />
+    </svg>
+  );
+}
+
 function getInitialTheme(): Theme {
   const preset = document.documentElement.dataset.theme;
   if (preset === "light" || preset === "dark") return preset;
@@ -152,6 +173,19 @@ export function App() {
   }, [uiLang]);
 
   useEffect(() => {
+    if (route.kind === "home") {
+      document.title = strings.appName;
+    } else if (route.kind === "host") {
+      document.title = `${strings.navHost} — ${strings.appName}`;
+    } else {
+      const roomLabel = isPresetRoomId(route.roomId)
+        ? strings.presetRoomLabels[route.roomId]
+        : `/${route.roomId}`;
+      document.title = `${roomLabel} — ${strings.appName}`;
+    }
+  }, [route, strings]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document
       .querySelector('meta[name="theme-color"]')
@@ -177,15 +211,6 @@ export function App() {
       setHostShowSetup(true);
     }
   }, [route.kind]);
-
-  useEffect(() => {
-    if (!showInfo) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowInfo(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showInfo]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -316,20 +341,7 @@ export function App() {
         aria-expanded={showInfo}
         onClick={() => setShowInfo(true)}
       >
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 16v-4M12 8h.01" />
-        </svg>
+        <InfoIcon />
       </button>
     </>
   );
@@ -343,6 +355,7 @@ export function App() {
       <button
         type="button"
         className="brand-link"
+        aria-label={strings.homeBackLabel}
         onClick={() => navigate("/")}
       >
         <img
@@ -355,7 +368,7 @@ export function App() {
         <span className="brand-name">{strings.appName}</span>
       </button>
 
-      <nav className="header-nav" aria-label="Primary">
+      <nav className="header-nav" aria-label={strings.navPrimary}>
         <button
           type="button"
           className={
@@ -395,21 +408,7 @@ export function App() {
             navigate("/host");
           }}
         >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-            <line x1="12" y1="19" x2="12" y2="22" />
-          </svg>
+          <MicIcon size={16} />
           <span>{strings.navHost}</span>
         </button>
       </nav>
@@ -420,6 +419,9 @@ export function App() {
 
   return (
     <div className="app-root">
+      <a href="#main-content" className="skip-link no-print">
+        {strings.skipToContent}
+      </a>
       {route.kind === "home" ? renderTopBar() : null}
 
       {route.kind === "listener" ? (
@@ -430,7 +432,14 @@ export function App() {
           headerActions={utilityActions}
         />
       ) : route.kind === "host" ? (
-        <Suspense fallback={<main className="page-shell" />}>
+        <Suspense
+          fallback={
+            <>
+              {renderTopBar()}
+              <main id="main-content" className="page-shell" />
+            </>
+          }
+        >
           <HostView
             initialRoomId={route.roomId}
             strings={strings}
@@ -445,7 +454,7 @@ export function App() {
           />
         </Suspense>
       ) : (
-        <main className="page-shell home-shell">
+        <main id="main-content" className="page-shell home-shell">
           <section className="home-brand">
             <img
               src="/icon.svg"
@@ -527,6 +536,8 @@ export function App() {
                   id="join-room"
                   type="text"
                   aria-label={strings.codeJoinLabel}
+                  aria-invalid={Boolean(joinError)}
+                  aria-describedby={joinError ? "join-room-error" : undefined}
                   value={joinInput}
                   onChange={(event) => {
                     setJoinInput(event.target.value);
@@ -546,7 +557,11 @@ export function App() {
                   {strings.joinButton}
                 </button>
               </form>
-              {joinError ? <p className="error-text">{joinError}</p> : null}
+              {joinError ? (
+                <p id="join-room-error" className="error-text" role="alert">
+                  {joinError}
+                </p>
+              ) : null}
             </details>
           </section>
         </main>
@@ -557,114 +572,87 @@ export function App() {
       </footer>
 
       {showInfo ? (
-        <div
-          className="modal-backdrop no-print"
-          onClick={() => setShowInfo(false)}
+        <ModalDialog
+          titleId="info-title"
+          title={strings.infoTitle}
+          closeLabel={strings.close}
+          className="modal-licenses no-print"
+          onClose={() => setShowInfo(false)}
         >
-          <div
-            className="modal-card modal-licenses"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="info-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="modal-header">
-              <h2 id="info-title">{strings.infoTitle}</h2>
+          <div className="modal-body">
+            <div className="banner-info">
+              <InfoIcon size={16} />
+              <span>{strings.onDeviceNote}</span>
+            </div>
+
+            <div
+              className="segmented segmented-2 info-tabs"
+              role="tablist"
+              aria-label={strings.infoTitle}
+              onKeyDown={(event) => {
+                const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+                if (!keys.includes(event.key)) return;
+                event.preventDefault();
+                const next =
+                  event.key === "Home"
+                    ? "models"
+                    : event.key === "End"
+                      ? "libraries"
+                      : infoTab === "models"
+                        ? "libraries"
+                        : "models";
+                setInfoTab(next);
+                event.currentTarget
+                  .querySelector<HTMLButtonElement>(`#info-tab-${next}`)
+                  ?.focus();
+              }}
+            >
               <button
+                id="info-tab-models"
                 type="button"
-                className="icon-btn"
-                aria-label={strings.close}
-                onClick={() => setShowInfo(false)}
+                role="tab"
+                className={
+                  infoTab === "models" ? "seg-btn seg-active" : "seg-btn"
+                }
+                aria-selected={infoTab === "models"}
+                aria-controls="info-panel-models"
+                tabIndex={infoTab === "models" ? 0 : -1}
+                onClick={() => setInfoTab("models")}
               >
-                <CloseIcon />
+                {strings.licensesModelsHeading}
+              </button>
+              <button
+                id="info-tab-libraries"
+                type="button"
+                role="tab"
+                className={
+                  infoTab === "libraries" ? "seg-btn seg-active" : "seg-btn"
+                }
+                aria-selected={infoTab === "libraries"}
+                aria-controls="info-panel-libraries"
+                tabIndex={infoTab === "libraries" ? 0 : -1}
+                onClick={() => setInfoTab("libraries")}
+              >
+                {strings.licensesLibrariesHeading}
               </button>
             </div>
 
-            <div className="modal-body">
-              <div className="banner-info">
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 16v-4M12 8h.01" />
-                </svg>
-                <span>{strings.onDeviceNote}</span>
-              </div>
-
-              <div
-                className="segmented segmented-2 info-tabs"
-                role="tablist"
-                aria-label={strings.infoTitle}
-                onKeyDown={(event) => {
-                  const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
-                  if (!keys.includes(event.key)) return;
-                  event.preventDefault();
-                  const next =
-                    event.key === "Home"
-                      ? "models"
-                      : event.key === "End"
-                        ? "libraries"
-                        : infoTab === "models"
-                          ? "libraries"
-                          : "models";
-                  setInfoTab(next);
-                  event.currentTarget
-                    .querySelector<HTMLButtonElement>(`#info-tab-${next}`)
-                    ?.focus();
-                }}
-              >
-                <button
-                  id="info-tab-models"
-                  type="button"
-                  role="tab"
-                  className={
-                    infoTab === "models" ? "seg-btn seg-active" : "seg-btn"
-                  }
-                  aria-selected={infoTab === "models"}
-                  aria-controls="info-panel-models"
-                  tabIndex={infoTab === "models" ? 0 : -1}
-                  onClick={() => setInfoTab("models")}
-                >
-                  {strings.licensesModelsHeading}
-                </button>
-                <button
-                  id="info-tab-libraries"
-                  type="button"
-                  role="tab"
-                  className={
-                    infoTab === "libraries" ? "seg-btn seg-active" : "seg-btn"
-                  }
-                  aria-selected={infoTab === "libraries"}
-                  aria-controls="info-panel-libraries"
-                  tabIndex={infoTab === "libraries" ? 0 : -1}
-                  onClick={() => setInfoTab("libraries")}
-                >
-                  {strings.licensesLibrariesHeading}
-                </button>
-              </div>
-
-              <div className="info-panels">
-                {(["models", "libraries"] as const).map((tab) => {
-                  const active = infoTab === tab;
-                  return (
-                    <div
-                      key={tab}
-                      id={`info-panel-${tab}`}
-                      role="tabpanel"
-                      aria-labelledby={`info-tab-${tab}`}
-                      aria-hidden={!active}
-                      className={
-                        active ? "info-panel" : "info-panel info-panel-inactive"
-                      }
-                    >
+            <div className="info-panels">
+              {(["models", "libraries"] as const).map((tab) => {
+                const active = infoTab === tab;
+                return (
+                  <div
+                    key={tab}
+                    id={`info-panel-${tab}`}
+                    role="tabpanel"
+                    aria-labelledby={`info-tab-${tab}`}
+                    aria-hidden={!active}
+                    inert={!active}
+                    className={
+                      active ? "info-panel" : "info-panel info-panel-inactive"
+                    }
+                  >
+                    <div className="licenses-table-wrap">
                       <table className="licenses-table">
                         <thead>
                           <tr>
@@ -711,18 +699,18 @@ export function App() {
                           ))}
                         </tbody>
                       </table>
-                      {tab === "models" ? (
-                        <p className="hint-text model-hardware-note">
-                          {strings.modelHardwareNote}
-                        </p>
-                      ) : null}
                     </div>
-                  );
-                })}
-              </div>
+                    {tab === "models" ? (
+                      <p className="hint-text model-hardware-note">
+                        {strings.modelHardwareNote}
+                      </p>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           </div>
-        </div>
+        </ModalDialog>
       ) : null}
     </div>
   );

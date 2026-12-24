@@ -110,6 +110,30 @@ textarea {
   border: 0;
 }
 
+.skip-link {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(8px, env(safe-area-inset-left));
+  z-index: 100;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-on);
+  font-size: 0.88rem;
+  font-weight: 650;
+  text-decoration: none;
+  box-shadow: var(--shadow-float);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
 .app-root {
   min-height: 100dvh;
   display: flex;
@@ -468,19 +492,6 @@ input[type="range"] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 100%;
-}
-
-.preset-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  width: 100%;
-  border-radius: 14px;
-}
-
-.preset-grid .seg-btn {
-  border-radius: 10px;
-  padding: 0 10px;
-  white-space: nowrap;
 }
 
 .seg-btn {
@@ -1537,6 +1548,16 @@ input[type="range"] {
   gap: 24px;
 }
 
+.transcript-log {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+
+.transcript-log:empty {
+  display: none;
+}
+
 .transcript-stream-host .transcript-column {
   max-width: 100%;
   gap: 18px;
@@ -1750,20 +1771,6 @@ input[type="range"] {
   background: var(--border);
 }
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  background: var(--backdrop);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  display: grid;
-  place-items: center;
-  padding: max(16px, env(safe-area-inset-top))
-    max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
-    max(16px, env(safe-area-inset-left));
-}
-
 .sheet-group {
   display: flex;
   flex-direction: column;
@@ -1785,16 +1792,48 @@ input[type="range"] {
 }
 
 .modal-card {
-  width: 100%;
-  max-height: 85dvh;
+  width: min(
+    100% - max(32px, env(safe-area-inset-left) + env(safe-area-inset-right)),
+    740px
+  );
+  max-width: calc(
+    100vw - max(32px, env(safe-area-inset-left) + env(safe-area-inset-right))
+  );
+  max-height: min(
+    85dvh,
+    calc(
+      100dvh - max(32px, env(safe-area-inset-top) + env(safe-area-inset-bottom))
+    )
+  );
+  margin: auto;
+  padding: 0;
   background: var(--surface-raised);
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: 20px;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
   text-align: left;
   box-shadow: var(--shadow-float);
+}
+
+.modal-card[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-card::backdrop {
+  background: var(--backdrop);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.modal-card-inner {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: inherit;
+  overflow: hidden;
 }
 
 .modal-licenses {
@@ -1924,6 +1963,12 @@ input[type="range"] {
 .info-panel-inactive {
   visibility: hidden;
   pointer-events: none;
+}
+
+.licenses-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .licenses-table {
@@ -2238,6 +2283,10 @@ input[type="range"] {
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+}
+
+.host-sidebar-mobile-close {
+  display: none;
 }
 
 .host-sidebar-scroll {
@@ -2791,12 +2840,12 @@ input[type="range"] {
 }
 
 @media (max-width: 768px) {
-  .host-top-bar {
-    order: -1;
-  }
-
   .host-rail-header {
     display: none;
+  }
+
+  .host-sidebar-mobile-close {
+    display: inline-flex;
   }
 
   .host-lobby-layout {
@@ -2836,10 +2885,6 @@ input[type="range"] {
   }
 
   .host-rail-label {
-    display: none;
-  }
-
-  .host-rail-toggle {
     display: none;
   }
 
@@ -3014,6 +3059,7 @@ input[type="range"] {
 }
 
 .broadcast-room-code {
+  margin: 0;
   font-size: 0.9rem;
   font-weight: 700;
   letter-spacing: -0.01em;
@@ -3272,20 +3318,25 @@ input[type="range"] {
     display: none !important;
   }
 
-  .modal-backdrop {
-    position: static;
-    background: #ffffff;
-    backdrop-filter: none;
-    padding: 0;
+  .modal-card::backdrop {
+    display: none;
   }
 
   .printable-qr {
+    position: static;
+    width: auto;
+    max-width: none;
     border: none;
     box-shadow: none;
     max-height: none;
     overflow: visible;
     color: #0f172a;
     background: #ffffff;
+  }
+
+  .printable-qr .modal-card-inner {
+    overflow: visible;
+    max-height: none;
   }
 
   .printable-qr .modal-header {
