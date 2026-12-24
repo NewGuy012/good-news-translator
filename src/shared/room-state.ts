@@ -118,7 +118,7 @@ export function appendSegment(
   const existing = segments.find((seg) => seg.id === input.id);
   if (existing) {
     return {
-      meta: { ...meta, live: true, lastActivityAt: now },
+      meta: { ...meta, lastActivityAt: now },
       segments: [...segments],
       segment: existing,
       duplicate: true,

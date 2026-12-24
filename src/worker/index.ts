@@ -13,6 +13,18 @@ export { TranslationRoom };
 const MAX_CLAIM_BODY_BYTES = 4_096;
 const textDecoder = new TextDecoder();
 
+function withApiHeaders(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", "no-store");
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("referrer-policy", "no-referrer");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 async function readBoundedBody(
   request: Request,
   maxBytes: number,
@@ -86,7 +98,8 @@ async function handleCreateRoom(
       { status: 400 },
     );
   }
-  if (env.HOST_PASSCODE && !timingSafeEqual(rawPasscode, env.HOST_PASSCODE)) {
+  const hostPasscode = env.HOST_PASSCODE?.trim();
+  if (hostPasscode && !timingSafeEqual(rawPasscode, hostPasscode)) {
     return Response.json({ error: "Invalid host passcode." }, { status: 403 });
   }
 
@@ -120,10 +133,8 @@ async function handleCreateRoom(
   if (!claimRes.ok) {
     return claimRes;
   }
-  return Response.json(
-    { ok: true, roomId, tokenHash },
-    { headers: { "cache-control": "no-store" } },
-  );
+  await claimRes.body?.cancel();
+  return Response.json({ ok: true, roomId, tokenHash });
 }
 
 async function handleGetRoom(
@@ -172,20 +183,20 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/health" && request.method === "GET") {
-      return Response.json({ ok: true });
+      return withApiHeaders(Response.json({ ok: true }));
     }
 
     if (url.pathname === "/api/rooms" && request.method === "POST") {
-      return handleCreateRoom(request, env);
+      return withApiHeaders(await handleCreateRoom(request, env));
     }
 
     if (url.pathname.startsWith("/api/rooms/")) {
       const rawRoomId = url.pathname.slice("/api/rooms/".length);
       if (request.method === "GET") {
-        return handleGetRoom(request, env, rawRoomId);
+        return withApiHeaders(await handleGetRoom(request, env, rawRoomId));
       }
       if (request.method === "DELETE") {
-        return handleDeleteRoom(request, env, rawRoomId);
+        return withApiHeaders(await handleDeleteRoom(request, env, rawRoomId));
       }
     }
 
@@ -194,6 +205,15 @@ export default {
       const roomId = normalizeRoomId(rawRoomId);
       if (!roomId) {
         return Response.json({ error: "Invalid room ID." }, { status: 400 });
+      }
+      if (request.method !== "GET") {
+        return new Response("Method Not Allowed", {
+          status: 405,
+          headers: { allow: "GET" },
+        });
+      }
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return new Response("Expected WebSocket upgrade", { status: 426 });
       }
       const headers = new Headers(request.headers);
       headers.set("x-room-id", roomId);
@@ -204,7 +224,9 @@ export default {
     }
 
     if (url.pathname.startsWith("/api/")) {
-      return Response.json({ error: "Not found." }, { status: 404 });
+      return withApiHeaders(
+        Response.json({ error: "Not found." }, { status: 404 }),
+      );
     }
 
     return env.ASSETS.fetch(request);

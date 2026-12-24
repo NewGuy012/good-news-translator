@@ -33,6 +33,10 @@ interface SocketAttachment {
 
 const AUTH_PROTOCOL_PREFIX = "auth.";
 const ALARM_THROTTLE_MS = 5 * 60 * 1_000;
+const MAX_SNAPSHOT_BYTES = 768 * 1024;
+const AUTH_FAILURE_WINDOW_MS = 60_000;
+const MAX_AUTH_FAILURES_PER_WINDOW = 10;
+const textEncoder = new TextEncoder();
 
 interface MetaRow {
   [key: string]: SqlStorageValue;
@@ -76,6 +80,7 @@ function wantsProtocol(header: string | null): boolean {
 
 export class TranslationRoom extends DurableObject<WorkerEnv> {
   private lastAlarmAt = 0;
+  private authFailureTimestamps: number[] = [];
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -234,13 +239,99 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
   }
 
-  private async clearRoomStorage(wasLive: boolean): Promise<void> {
-    this.ctx.storage.sql.exec("DELETE FROM segments");
-    this.ctx.storage.sql.exec("DELETE FROM meta");
+  private pruneAuthFailures(now: number): void {
+    const cutoff = now - AUTH_FAILURE_WINDOW_MS;
+    while (
+      this.authFailureTimestamps.length > 0 &&
+      this.authFailureTimestamps[0] <= cutoff
+    ) {
+      this.authFailureTimestamps.shift();
+    }
+  }
+
+  private isAuthRateLimited(now: number): boolean {
+    this.pruneAuthFailures(now);
+    return this.authFailureTimestamps.length >= MAX_AUTH_FAILURES_PER_WINDOW;
+  }
+
+  private recordAuthFailure(now: number): void {
+    this.pruneAuthFailures(now);
+    this.authFailureTimestamps.push(now);
+  }
+
+  private authRateLimitResponse(now: number): Response {
+    this.pruneAuthFailures(now);
+    const oldest = this.authFailureTimestamps[0] ?? now;
+    const retryAfter = Math.max(
+      1,
+      Math.ceil((oldest + AUTH_FAILURE_WINDOW_MS - now) / 1_000),
+    );
+    return Response.json(
+      { error: "Too many failed authentication attempts. Try again shortly." },
+      {
+        status: 429,
+        headers: {
+          "cache-control": "no-store",
+          "retry-after": String(retryAfter),
+        },
+      },
+    );
+  }
+
+  private closeHostSockets(reason: string): void {
+    for (const hostWs of this.ctx.getWebSockets("host")) {
+      try {
+        hostWs.close(4001, reason);
+      } catch {
+        // Lingering host socket may already be closing.
+      }
+    }
+  }
+
+  private broadcastCleared(wasLive: boolean): void {
     if (wasLive) {
       this.broadcast({ type: "status", live: false });
     }
     this.broadcast({ type: "cleared" });
+  }
+
+  private serializeBoundedSnapshot(
+    roomId: string,
+    live: boolean,
+    listenerCount: number,
+    segments: TranscriptSegment[],
+  ): string {
+    const baseBytes = textEncoder.encode(
+      JSON.stringify({
+        type: "snapshot",
+        roomId,
+        live,
+        listenerCount,
+        segments: [],
+      } satisfies ServerMessage),
+    ).byteLength;
+    let totalBytes = baseBytes;
+    let startIdx = segments.length;
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const segBytes =
+        textEncoder.encode(JSON.stringify(segments[i])).byteLength + 1;
+      if (totalBytes + segBytes > MAX_SNAPSHOT_BYTES) break;
+      totalBytes += segBytes;
+      startIdx = i;
+    }
+    return JSON.stringify({
+      type: "snapshot",
+      roomId,
+      live,
+      listenerCount,
+      segments: startIdx === 0 ? segments : segments.slice(startIdx),
+    } satisfies ServerMessage);
+  }
+
+  private async clearRoomStorage(wasLive: boolean): Promise<void> {
+    this.ctx.storage.sql.exec("DELETE FROM segments");
+    this.ctx.storage.sql.exec("DELETE FROM meta");
+    this.broadcastCleared(wasLive);
     this.lastAlarmAt = 0;
     await this.ctx.storage.deleteAlarm();
   }
@@ -269,6 +360,14 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       const tokenHash = request.headers.get("x-host-token");
       const meta = await this.ensureFresh(roomId, now);
       const hosted = meta.hostTokenHash !== null;
+      const validTokenFormat = isHexHash(tokenHash);
+      if (hosted && validTokenFormat && this.isAuthRateLimited(now)) {
+        return this.authRateLimitResponse(now);
+      }
+      const isHost = verifyHostToken(meta, validTokenFormat ? tokenHash : null);
+      if (hosted && validTokenFormat && !isHost) {
+        this.recordAuthFailure(now);
+      }
       const segmentCount = hosted
         ? (this.ctx.storage.sql
             .exec<{ count: number }>("SELECT COUNT(*) as count FROM segments")
@@ -282,7 +381,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         segmentCount,
         createdAt: hosted ? meta.createdAt : 0,
         lastActivityAt: hosted ? meta.lastActivityAt : 0,
-        isHost: verifyHostToken(meta, isHexHash(tokenHash) ? tokenHash : null),
+        isHost,
       };
       return Response.json(status, {
         headers: { "cache-control": "no-store" },
@@ -290,8 +389,12 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
 
     if (request.method === "DELETE" && url.pathname === "/delete") {
+      if (this.isAuthRateLimited(now)) {
+        return this.authRateLimitResponse(now);
+      }
       const tokenHash = request.headers.get("x-host-token");
       if (!isHexHash(tokenHash)) {
+        this.recordAuthFailure(now);
         return Response.json(
           { error: "Invalid host credentials." },
           { status: 403 },
@@ -305,18 +408,13 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         );
       }
       if (!verifyHostToken(current, tokenHash)) {
+        this.recordAuthFailure(now);
         return Response.json(
           { error: "Invalid host credentials." },
           { status: 403 },
         );
       }
-      for (const hostWs of this.ctx.getWebSockets("host")) {
-        try {
-          hostWs.close(4001, "Room deleted");
-        } catch {
-          // Lingering host socket may already be closing.
-        }
-      }
+      this.closeHostSockets("Room deleted");
       await this.clearRoomStorage(current.live);
       return Response.json(
         { ok: true, roomId: current.roomId || roomId },
@@ -325,6 +423,9 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
 
     if (request.method === "POST" && url.pathname === "/claim") {
+      if (this.isAuthRateLimited(now)) {
+        return this.authRateLimitResponse(now);
+      }
       let body: unknown;
       try {
         body = await request.json();
@@ -349,35 +450,31 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         createOnly,
       );
       if (!result.ok) {
+        if (result.reason === "passcode_mismatch") {
+          this.recordAuthFailure(now);
+        }
         return Response.json(
           { error: result.error },
           { status: result.reason === "already_hosted" ? 409 : 403 },
         );
       }
       if (result.reset) {
-        for (const hostWs of this.ctx.getWebSockets("host")) {
-          try {
-            hostWs.close(4001, "Room reclaimed");
-          } catch {
-            // Lingering host socket may already be closing.
-          }
-        }
+        this.closeHostSockets("Room reclaimed");
         this.resetStorage(result.meta);
-        if (current.live) {
-          this.broadcast({ type: "status", live: false });
-        }
-        this.broadcast({ type: "cleared" });
+        this.broadcastCleared(current.live);
       } else {
         this.writeMeta(result.meta);
       }
       await this.scheduleCleanup(now, true);
-      return Response.json({
-        ok: true,
-        roomId: result.meta.roomId,
-        live: result.meta.live,
-      });
+      return new Response(null, { status: 200 });
     }
 
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", {
+        status: 405,
+        headers: { allow: "GET" },
+      });
+    }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
@@ -389,8 +486,12 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     let hostTokenHash: string | undefined;
 
     if (isHostRequested) {
+      if (this.isAuthRateLimited(now)) {
+        return this.authRateLimitResponse(now);
+      }
       const tokenHash = parseWsAuthToken(protocolHeader);
       if (!verifyHostToken(meta, tokenHash)) {
+        this.recordAuthFailure(now);
         return Response.json(
           { error: "Invalid or expired host credentials." },
           { status: 403 },
@@ -409,14 +510,14 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     } satisfies SocketAttachment);
 
     const listenerCount = this.countListeners();
-    const snapshot: ServerMessage = {
-      type: "snapshot",
-      roomId: meta.roomId,
-      live: meta.live,
-      listenerCount,
-      segments: this.readSegments(),
-    };
-    server.send(JSON.stringify(snapshot));
+    server.send(
+      this.serializeBoundedSnapshot(
+        meta.roomId,
+        meta.live,
+        listenerCount,
+        this.readSegments(),
+      ),
+    );
 
     if (role === "listener") {
       this.broadcast({ type: "presence", listenerCount }, server);
@@ -452,7 +553,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
     if (msg.type === "ping") {
       try {
-        ws.send(JSON.stringify({ type: "pong" } satisfies ServerMessage));
+        ws.send(PONG_FRAME);
       } catch {
         // Socket may already be closing.
       }
@@ -518,45 +619,37 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       return;
     }
 
-    const existingRow = this.ctx.storage.sql
-      .exec<SegmentRow>(
-        "SELECT seq, id, src_lang, tgt_lang, source_text, translated_text, ts FROM segments WHERE id = ?",
+    const existing = this.ctx.storage.sql
+      .exec<{ found: number }>(
+        "SELECT 1 as found FROM segments WHERE id = ?",
         msg.id,
       )
       .toArray()[0];
-    const wasLive = meta.live;
-    const updated = appendSegment(
-      meta,
-      existingRow ? [this.toSegment(existingRow)] : [],
-      msg,
-      now,
-    );
-    this.writeMeta(updated.meta);
+    if (existing) return;
 
-    if (!updated.duplicate) {
-      this.ctx.storage.sql.exec(
-        `INSERT INTO segments (seq, id, src_lang, tgt_lang, source_text, translated_text, ts)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        updated.segment.seq,
-        updated.segment.id,
-        updated.segment.srcLang,
-        updated.segment.tgtLang,
-        updated.segment.sourceText,
-        updated.segment.translatedText,
-        updated.segment.ts,
-      );
-      this.ctx.storage.sql.exec(
-        "DELETE FROM segments WHERE seq <= ?",
-        updated.segment.seq - MAX_SEGMENTS,
-      );
-    }
+    const wasLive = meta.live;
+    const updated = appendSegment(meta, [], msg, now);
+    this.writeMeta(updated.meta);
+    this.ctx.storage.sql.exec(
+      `INSERT INTO segments (seq, id, src_lang, tgt_lang, source_text, translated_text, ts)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      updated.segment.seq,
+      updated.segment.id,
+      updated.segment.srcLang,
+      updated.segment.tgtLang,
+      updated.segment.sourceText,
+      updated.segment.translatedText,
+      updated.segment.ts,
+    );
+    this.ctx.storage.sql.exec(
+      "DELETE FROM segments WHERE seq <= ?",
+      updated.segment.seq - MAX_SEGMENTS,
+    );
     await this.scheduleCleanup(now);
     if (!wasLive) {
       this.broadcast({ type: "status", live: true });
     }
-    if (!updated.duplicate) {
-      this.broadcast({ type: "segment", segment: updated.segment });
-    }
+    this.broadcast({ type: "segment", segment: updated.segment });
   }
 
   override webSocketClose(ws: WebSocket, code: number, reason: string): void {

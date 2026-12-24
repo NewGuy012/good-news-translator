@@ -59,7 +59,9 @@ export function validateLocalBaseUrl(rawUrl: string): string | null {
     (host === "localhost" ||
       host === "127.0.0.1" ||
       host === "[::1]" ||
-      host.endsWith(".local"));
+      (host.endsWith(".local") &&
+        host.length > ".local".length &&
+        !host.startsWith(".")));
   if (parsed.protocol !== "https:" && !isLocalHttp) return null;
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
 }
@@ -600,7 +602,6 @@ const AMBIGUOUS_EN_BIBLE_BOOKS = new Set([
   "numbers",
   "ruth",
   "proverbs",
-  "chronicles",
   "revelation",
   "lamentations",
 ]);
@@ -807,15 +808,11 @@ function matchBibleBooks(
   return matched;
 }
 
-function normalizeTopic(topic?: string): string {
-  return (topic ?? "").trim().replace(/\s+/g, " ").slice(0, MAX_TOPIC_LENGTH);
-}
-
-function normalizeNotes(notes?: string): string {
-  return (notes ?? "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .slice(0, MAX_SERMON_NOTES_LENGTH);
+function normalizeBoundedText(
+  value: string | undefined,
+  maxLen: number,
+): string {
+  return (value ?? "").trim().replace(/\s+/g, " ").slice(0, maxLen);
 }
 
 export function formatGlossaryFile(customGlossary: string): string {
@@ -993,8 +990,8 @@ export function buildSermonTranslationMessages(params: {
 }): ChatMessage[] {
   const srcName = SUPPORTED_LANGUAGES[params.srcLang].name;
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
-  const topic = normalizeTopic(params.topic);
-  const notes = normalizeNotes(params.notes);
+  const topic = normalizeBoundedText(params.topic, MAX_TOPIC_LENGTH);
+  const notes = normalizeBoundedText(params.notes, MAX_SERMON_NOTES_LENGTH);
   // Keep system prompt static across turns (rules + topic + optional notes) for LLM KV-cache reuse,
   // keep context tight (1 recent line) for low prefill latency, and put dynamic
   // matched glossary terms right before the target line so attention stays sharp.
@@ -1087,8 +1084,8 @@ export function buildTranslateGemmaPrompt(params: {
   const srcName = SUPPORTED_LANGUAGES[params.srcLang].name;
   const tgtName = SUPPORTED_LANGUAGES[params.tgtLang].name;
   const sourceText = params.text.trim();
-  const topic = normalizeTopic(params.topic);
-  const notes = normalizeNotes(params.notes);
+  const topic = normalizeBoundedText(params.topic, MAX_TOPIC_LENGTH);
+  const notes = normalizeBoundedText(params.notes, MAX_SERMON_NOTES_LENGTH);
   const matchedTerms = selectMatchedGlossaryTerms({
     sourceText,
     srcLang: params.srcLang,
@@ -1129,7 +1126,7 @@ function consumeTerm(
   preserveLength = false,
 ): string {
   const blank = (match: string) =>
-    preserveLength ? " ".repeat(match.length) : " ";
+    preserveLength ? " ".repeat(match.length) : "\u0000";
   if (lang === "ko") {
     const pattern = buildFlexibleKoPattern(termLower);
     return pattern
@@ -1289,12 +1286,6 @@ const KO_DISCOURSE_OPENERS_WITH_YO = new Set([
   "왜냐하면요",
 ]);
 const KO_FINAL_ENDINGS = [
-  "습니다",
-  "습니까",
-  "십시오",
-  "합시다",
-  "읍시다",
-  "옵소서",
   "소서",
   "시오",
   "해요",
@@ -1318,10 +1309,7 @@ const KO_FINAL_ENDINGS = [
   "봐요",
   "줘요",
   "돼요",
-  "거예요",
   "거든요",
-  "잖아요",
-  "말이에요",
   "인데요",
   "는데요",
   "죠",
@@ -1345,9 +1333,6 @@ const KO_FINAL_ENDINGS = [
   "봤다",
   "줬다",
   "는다",
-  "하리라",
-  "되리라",
-  "으리라",
   "리라",
   "노라",
   "도다",
@@ -1373,22 +1358,12 @@ const KO_FINAL_ENDINGS = [
   "주라",
   "아멘",
   "할렐루야",
-  "감사합니다",
-  "안녕하세요",
-  "반갑습니다",
-  "축복합니다",
-  "사랑합니다",
-  "평안하세요",
   "샬롬",
 ];
 const KO_INCOMPLETE_EXACT = new Set([
-  "그리고",
   "그러나",
-  "하지만",
   "그런데",
   "그래서",
-  "왜냐하면",
-  "그러므로",
   "또한",
   "만약",
   "만일",
@@ -1402,21 +1377,43 @@ const KO_INCOMPLETE_EXACT = new Set([
   "볼",
   "줄",
 ]);
-const KO_INCOMPLETE_PARTICLES = [
+const KO_INCOMPLETE_SUFFIXES = [
   "에게서",
   "께서",
   "에서",
   "에게",
-  "으로",
   "까지",
   "부터",
   "처럼",
-  "같이",
   "보다",
-  "밖에",
   "조차",
   "마저",
-  "하고",
+  "아니라",
+  "따라서",
+  "면서",
+  "지만",
+  "는데",
+  "은데",
+  "아서",
+  "어서",
+  "해서",
+  "여서",
+  "셔서",
+  "으니",
+  "시니",
+  "니까",
+  "도록",
+  "위해",
+  "통해",
+  "향해",
+  "대해",
+  "따라",
+  "하사",
+  "하여",
+  "지라도",
+  "주신",
+  "오신",
+  "계신",
   "은",
   "는",
   "을",
@@ -1429,65 +1426,9 @@ const KO_INCOMPLETE_PARTICLES = [
   "과",
   "이",
   "가",
-];
-const KO_INCOMPLETE_CONNECTIVES = [
-  "위해서",
-  "통해서",
-  "대해서",
-  "때문에",
-  "아니라",
-  "안에서",
-  "속에서",
-  "앞에서",
-  "따라서",
-  "면서",
-  "지만",
-  "는데",
-  "은데",
-  "으면",
-  "다면",
-  "라면",
-  "아서",
-  "어서",
-  "해서",
-  "여서",
-  "셔서",
-  "으니",
-  "시니",
-  "니까",
-  "므로",
-  "도록",
-  "려고",
-  "위해",
-  "때에",
-  "중에",
-  "통해",
-  "향해",
-  "대해",
-  "따라",
-  "않고",
-  "말고",
-  "없이",
-  "하사",
-  "하여",
-  "지라도",
   "고",
   "며",
   "면",
-];
-const KO_INCOMPLETE_MODIFIER_SUFFIXES = [
-  "하는",
-  "되는",
-  "있는",
-  "없는",
-  "받은",
-  "주신",
-  "오신",
-  "계신",
-  "믿는",
-  "드리는",
-  "구하는",
-  "찾는",
   "할",
   "될",
   "갈",
@@ -1511,10 +1452,6 @@ const KO_COMPLETE_EXCEPTIONS = new Set([
   "수고",
   "장면",
   "내면",
-  "설교",
-  "선교",
-  "순교",
-  "종교",
 ]);
 const EN_INCOMPLETE_TAIL = new Set([
   "and",
@@ -1574,16 +1511,11 @@ export function isIncompleteClause(text: string, lang: Lang): boolean {
     return false;
   }
   if (KO_INCOMPLETE_EXACT.has(lastToken)) return true;
-  if (lastToken.length >= 2) {
-    if (
-      KO_INCOMPLETE_PARTICLES.some((suffix) => lastToken.endsWith(suffix)) ||
-      KO_INCOMPLETE_CONNECTIVES.some((suffix) => lastToken.endsWith(suffix)) ||
-      KO_INCOMPLETE_MODIFIER_SUFFIXES.some((suffix) =>
-        lastToken.endsWith(suffix),
-      )
-    ) {
-      return true;
-    }
+  if (
+    lastToken.length >= 2 &&
+    KO_INCOMPLETE_SUFFIXES.some((suffix) => lastToken.endsWith(suffix))
+  ) {
+    return true;
   }
   return false;
 }
@@ -1638,8 +1570,8 @@ export function buildSermonSttPrompt(
   weeklyGlossary?: string,
 ): string {
   const tgtLang: Lang = srcLang === "ko" ? "en" : "ko";
-  const normalizedTopic = normalizeTopic(topic);
-  const normalizedNotes = normalizeNotes(notes);
+  const normalizedTopic = normalizeBoundedText(topic, MAX_TOPIC_LENGTH);
+  const normalizedNotes = normalizeBoundedText(notes, MAX_SERMON_NOTES_LENGTH);
   const bookHintText = [normalizedTopic, normalizedNotes]
     .filter(Boolean)
     .join(" ");
@@ -2103,8 +2035,8 @@ export function applyConservativeSttCorrections(
 ): string {
   if (!text) return text;
   let out = text;
-  const normalizedTopic = normalizeTopic(topic);
-  const normalizedNotes = normalizeNotes(notes);
+  const normalizedTopic = normalizeBoundedText(topic, MAX_TOPIC_LENGTH);
+  const normalizedNotes = normalizeBoundedText(notes, MAX_SERMON_NOTES_LENGTH);
   const customEntries = [
     ...parseCustomGlossary(weeklyGlossary),
     ...parseCustomGlossary(glossary),
@@ -2223,7 +2155,6 @@ interface BufferedFrame {
 
 export interface VadChunkerOptions {
   enableInterim?: boolean;
-  rmsThreshold?: number;
   speechStartProb?: number;
   speechContProb?: number;
   preRollFrames?: number;
@@ -2235,7 +2166,6 @@ export interface VadChunkerOptions {
   softPauseMs?: number;
   hardMaxMs?: number;
   overlapMs?: number;
-  interimIntervalMs?: number;
 }
 
 export class VadChunker {
@@ -2245,7 +2175,6 @@ export class VadChunker {
   private silenceFrames = 0;
   private framesSinceInterim = 0;
   private readonly enableInterim: boolean;
-  private readonly rmsThreshold: number;
   private readonly speechStartProb: number;
   private readonly speechContProb: number;
   private readonly preRollFrames: number;
@@ -2257,11 +2186,9 @@ export class VadChunker {
   private readonly softPauseFrames: number;
   private readonly hardMaxFrames: number;
   private readonly overlapFrames: number;
-  private readonly interimIntervalFrames: number;
 
   constructor(options?: VadChunkerOptions) {
     this.enableInterim = options?.enableInterim ?? true;
-    this.rmsThreshold = options?.rmsThreshold ?? VAD_RMS_THRESHOLD;
     this.speechStartProb = options?.speechStartProb ?? SPEECH_START_PROB;
     this.speechContProb = options?.speechContProb ?? SPEECH_CONT_PROB;
     this.preRollFrames = options?.preRollFrames ?? PRE_ROLL_FRAMES;
@@ -2285,14 +2212,14 @@ export class VadChunker {
       options?.hardMaxMs !== undefined
         ? Math.max(1, Math.round(options.hardMaxMs / VAD_FRAME_MS))
         : HARD_MAX_FRAMES;
-    this.overlapFrames =
+    const rawOverlap =
       options?.overlapMs !== undefined
         ? Math.max(0, Math.round(options.overlapMs / VAD_FRAME_MS))
         : OVERLAP_FRAMES;
-    this.interimIntervalFrames =
-      options?.interimIntervalMs !== undefined
-        ? Math.max(1, Math.round(options.interimIntervalMs / VAD_FRAME_MS))
-        : INTERIM_INTERVAL_FRAMES;
+    this.overlapFrames = Math.min(
+      Math.max(0, this.hardMaxFrames - 1),
+      rawOverlap,
+    );
   }
 
   reset(): void {
@@ -2304,24 +2231,17 @@ export class VadChunker {
   }
 
   private trimIfValid(frames: readonly BufferedFrame[]): Float32Array | null {
-    let totalSamples = 0;
     let firstVoiced = -1;
     let lastVoiced = -1;
     let voicedCount = 0;
     for (let i = 0; i < frames.length; i++) {
-      totalSamples += frames[i].samples.length;
       if (frames[i].voiced) {
         if (firstVoiced === -1) firstVoiced = i;
         lastVoiced = i;
         voicedCount += 1;
       }
     }
-    if (
-      totalSamples < MIN_UTTERANCE_SAMPLES ||
-      voicedCount < this.minVoicedFrames
-    ) {
-      return null;
-    }
+    if (voicedCount < this.minVoicedFrames) return null;
     const activeSpan = lastVoiced - firstVoiced + 1;
     if (voicedCount / activeSpan < this.minVoicedRatio) return null;
 
@@ -2329,6 +2249,11 @@ export class VadChunker {
       frames.length,
       lastVoiced + 1 + this.trailingSilenceFrames,
     );
+    let trimmedSamples = 0;
+    for (let i = 0; i < endIdx; i++) {
+      trimmedSamples += frames[i].samples.length;
+    }
+    if (trimmedSamples < MIN_UTTERANCE_SAMPLES) return null;
     return concatFrames(frames.slice(0, endIdx).map((frame) => frame.samples));
   }
 
@@ -2374,7 +2299,7 @@ export class VadChunker {
       speechProb !== null
         ? speechProb >=
           (this.speaking ? this.speechContProb : this.speechStartProb)
-        : rms >= this.rmsThreshold;
+        : rms >= VAD_RMS_THRESHOLD;
     const entry: BufferedFrame = { samples, rms, voiced };
 
     if (!this.speaking) {
@@ -2439,7 +2364,7 @@ export class VadChunker {
 
     if (
       this.enableInterim &&
-      this.framesSinceInterim >= this.interimIntervalFrames
+      this.framesSinceInterim >= INTERIM_INTERVAL_FRAMES
     ) {
       this.framesSinceInterim = 0;
       events.push({
