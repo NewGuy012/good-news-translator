@@ -65,6 +65,8 @@ export interface Strings {
   resizeSidePanel: string;
   expandPanel: string;
   collapsePanel: string;
+  expandShort: string;
+  collapseShort: string;
   hostPresetsTitle: string;
   newRoom: string;
   hostRoomDetailsTitle: string;
@@ -270,6 +272,8 @@ const EN: Strings = {
   resizeSidePanel: "Resize side panel",
   expandPanel: "Expand panel",
   collapsePanel: "Collapse panel",
+  expandShort: "Expand",
+  collapseShort: "Collapse",
   hostPresetsTitle: "Presets",
   newRoom: "New room",
   hostRoomDetailsTitle: "Room Details",
@@ -508,6 +512,8 @@ const KO: Strings = {
   resizeSidePanel: "사이드 패널 너비 조절",
   expandPanel: "패널 펼치기",
   collapsePanel: "패널 접기",
+  expandShort: "펼치기",
+  collapseShort: "접기",
   hostPresetsTitle: "프리셋",
   newRoom: "새 방",
   hostRoomDetailsTitle: "방 정보",

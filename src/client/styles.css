@@ -2083,8 +2083,8 @@ input[type="range"] {
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-  padding: 12px 10px calc(12px + env(safe-area-inset-bottom))
-    max(10px, env(safe-area-inset-left));
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
   background: var(--surface);
   border-right: 1px solid var(--border);
   overflow-x: hidden;
@@ -2095,7 +2095,7 @@ input[type="range"] {
   position: relative;
   height: 38px;
   flex-shrink: 0;
-  padding: 0 12px 0 10px;
+  padding: 0 16px 0 12px;
   border: none;
   border-radius: 10px;
   background: transparent;
@@ -2120,12 +2120,12 @@ input[type="range"] {
   flex-shrink: 0;
 }
 
-.host-rail-toggle {
-  margin-top: auto;
-  align-self: center;
-  width: 38px;
-  padding: 0;
-  justify-content: center;
+.host-rail-divider {
+  align-self: stretch;
+  flex-shrink: 0;
+  height: 1px;
+  margin: 2px -14px 2px calc(-1 * max(14px, env(safe-area-inset-left)));
+  background: var(--border);
 }
 
 .host-rail-btn:hover {
@@ -2779,7 +2779,8 @@ input[type="range"] {
     display: none;
   }
 
-  .host-rail-toggle {
+  .host-rail-toggle,
+  .host-rail-divider {
     display: none;
   }
 
@@ -3284,7 +3285,6 @@ input[type="range"] {
     min-height: 44px;
   }
 
-  .host-rail-toggle,
   .host-sidebar-closed .host-rail-btn {
     width: 44px;
     height: 44px;

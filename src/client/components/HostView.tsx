@@ -2138,6 +2138,34 @@ export function HostView({
 
   const navRail = (
     <nav className="host-rail no-print" aria-label={strings.hostConsoleTitle}>
+      <button
+        type="button"
+        className="host-rail-btn host-rail-toggle"
+        aria-expanded={sidebarOpen}
+        aria-controls="host-sidebar"
+        aria-label={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
+        title={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
+        onClick={() => setSidebarOpen((prev) => !prev)}
+      >
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="5" width="18" height="14" rx="3" />
+          <line x1="9" y1="5" x2="9" y2="19" />
+        </svg>
+        <span className="host-rail-label">
+          {sidebarOpen ? strings.collapseShort : strings.expandShort}
+        </span>
+      </button>
+      <div className="host-rail-divider" aria-hidden="true" />
       {HOST_NAV_SECTIONS.map((section) => {
         const active = activeNav === section;
         const label = navLabels[section];
@@ -2237,31 +2265,6 @@ export function HostView({
           </button>
         );
       })}
-      <button
-        type="button"
-        className="host-rail-btn host-rail-toggle"
-        aria-expanded={sidebarOpen}
-        aria-controls="host-sidebar"
-        aria-label={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
-        title={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
-        onClick={() => setSidebarOpen((prev) => !prev)}
-      >
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="3" width="18" height="18" rx="2" />
-          <path d="M9 3v18" />
-          <path d={sidebarOpen ? "m16 15-3-3 3-3" : "m14 9 3 3-3 3"} />
-        </svg>
-      </button>
     </nav>
   );
 
