@@ -15,11 +15,11 @@
 
 ## Features
 
-- 🌐 **Korean → English first:** Live Korean-to-English sermons (plus English → Korean), ready for more languages later.
-- 🎙️ **Local, zero-setup booth AI:** Run directly in **Browser (WebGPU)** mode, or switch to an optional **Local Server**.
-- 🗣️ **Built-in phone audio:** System voice playback with selectable voices, speed (`0.75×–1.5×`), and one-tap replay.
-- 📖 **Made for church services:** 66 Bible books, 380+ church terms, sermon topic/notes, and a custom glossary (`.txt` import/export).
-- 📱 **Easy sharing & transcripts:** Printable QR codes, shareable links, and one-click transcript copy or download.
+- 🌐 **Korean → English first:** Live Korean ↔ English sermons, ready to expand to more languages.
+- 🎙️ **Zero-setup booth AI:** Run locally in **Browser (WebGPU)**, or use an optional **Local Server**.
+- 🗣️ **Built-in phone audio:** Selectable system voices, `0.75×–1.5×` playback speed, and one-tap replay.
+- 📖 **Made for church:** 66 Bible books, 380+ terms, topic/notes, and `.txt` glossary import/export.
+- 📱 **Easy sharing & transcripts:** Printable QR codes, room links, and one-click transcript copy or download.
 
 ![Good News Translator — Broadcast console and Listener phone view](./docs/screenshot.png)
 
