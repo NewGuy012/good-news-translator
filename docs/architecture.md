@@ -1,6 +1,6 @@
 # Architecture & Licensing
 
-**Good News Translator** runs speech recognition and translation locally on the AV booth computer (Browser WebGPU by default, or optional OpenAI-compatible local servers). **Cloudflare Workers + SQLite Durable Objects** serve the app and relay live captions to congregant phones, which read translations aloud using their built-in `speechSynthesis` voice and run no AI models.
+**Good News Translator** runs speech-to-text (STT) and translation locally on the AV booth computer. **Cloudflare Workers + SQLite Durable Objects** serve the web app and relay caption text to phones, which use built-in `speechSynthesis` and run no AI models.
 
 > See also: [README](../README.md) · [Benchmarks](./benchmark.md) · [Roadmap](./roadmap.md)
 
@@ -39,13 +39,11 @@ flowchart LR
   Assets -. "Static files" .-> Phones
 ```
 
-Static requests bypass the Worker (`run_worker_first: ["/api/*", "/ws/*"]`), so only API calls and WebSockets invoke the Worker and Durable Object.
+Only `/api/*` and `/ws/*` invoke the Worker and Durable Object; static assets are served directly.
 
 ## Booth AI Pipeline
 
-Audio capture applies an 85 Hz high-pass filter (plus a 7.2 kHz anti-aliasing low-pass filter when resampling from >16 kHz) to 16 kHz mono 32 ms frames. **Silero VAD** (WASM via `PreTrainedModel` + `PretrainedConfig`, with RMS fallback until loaded) segments speech using ~0.7 s pause tolerance (`700 ms`), ~8 s soft split (`350 ms` pause), ~16 s hard cap (~0.45 s overlap), and ~2 s interim previews.
-
-Dedicated Web Workers run STT and translation concurrently:
+Audio is captured at 16 kHz mono (32 ms frames) with an 85 Hz high-pass filter (plus a 7.2 kHz low-pass filter when downsampling). **Silero VAD** runs in a WASM worker with RMS fallback, splitting on ~0.7 s pauses (~8 s soft split, ~16 s hard cap, ~2 s interim previews). STT and translation run in separate Web Workers:
 
 ```mermaid
 flowchart TD
@@ -100,21 +98,20 @@ flowchart TD
 | **Translation**  | Qwen3-4B-Instruct-2507 (~2.89 GB) | `POST :8080/v1/chat/completions`     |
 | **Interim text** | On (preemptible)                  | On (single in-flight)                |
 
-_WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f16` is available (else `q4`); `Qwen3-4B` uses `q4f16` (else `q4`). (~4.19 GB cached in browser storage after download.)
+_Uses `fp16`+`q4f16` (Whisper) and `q4f16` (`Qwen3-4B`) when `shader-f16` is available, else `q4` (~4.19 GB cached)._
 
-- **Korean SOV clause buffering:** Incomplete Korean fragments ending on particles, connectives, or modifiers are held briefly (up to `2` chunks / `160` chars, `1.8 s` timer) in the `Listening…` interim slot until the verb arrives, or flushed on mic stop / direction switch.
-- **Queuing & playback:** `SerialQueue` caps pending work at 4 STT and 4 translate jobs (dropping oldest when behind). Phones use native `speechSynthesis` (preferring Enhanced/Premium/Neural/Natural/Siri/Google voices) with ≤160-char chunking, retained utterance refs, 60 ms cancel settle delay, 5 s `resume()` checks, a 6-line backlog cap, and `+0.15×` catch-up boost at 2+ queued (max `1.5×`).
-- **Sermon context & glossary:** Includes all **66 Bible books** (KO ↔ EN plus spoken aliases and ambiguous English book guards) and **384 KO→EN / 353 EN→KO KRV/NKRV ↔ NIV/ESV church, liturgical, theological, and biblical terms** (bidirectional Korean compound spacing tolerance, KO→EN-only archaic/idiom entries, plural/possessive English matching), plus **This Service** (topic, optional 600-char notes, weekly overrides with 1-click clear) and searchable permanent **Church Glossary** (`.txt` import/export ignoring `#` comments; precedence: `weekly > church > books > built-in`).
-  - **STT prompting & cleanup:** Whisper receives a 180-char punctuated prompt (fits inside WebGPU's 160-token and `whisper.cpp`'s 224-token caps): ~56-char recent tail, language-matched topic (Hangul topic prose skipped in `en` mode), weekly & church custom terms, topic/notes-matched Bible books, and biblical homophones. Cohere Transcribe 2.0 ignores `prompt`. All backends pass through `cleanTranscriptText` and topic/notes/glossary-gated `applyConservativeSttCorrections` (unambiguous church/book typos, strictly gated `보열`/`회계`/`교재`/`현금`/`구언`/`은애`, and gated rare biblical names).
-  - **Translation prompts:** Context-aware LLMs (`Gemma 4 26B-A4B`, `Qwen3-4B`) keep rules, background sermon topic, and optional non-empty sermon notes static in `system` for KV-cache reuse, passing the **1 most recent bilingual segment** plus up to 16 matched current-line terms (longest-first) in `user`. Output length is bounded dynamically (`computeMaxTranslationTokens`, 64–384 tokens).
-- **Automatic fallback:** If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
+- **Korean clause buffering:** Holds incomplete fragments (up to 2 chunks / 160 chars / 1.8 s) until the verb arrives, or flushes on stop or direction change.
+- **Queues & phone TTS:** `SerialQueue` caps pending work at 4 jobs per stage (drops oldest). Phones prefer natural system voices, chunk at ≤160 chars, cap backlog at 6 lines, and speed up `+0.15×` when 2+ lines wait (max `1.5×`).
+- **Glossary & prompting:** Includes all 66 Bible books (with spoken aliases) plus 384 KO→EN / 353 EN→KO church and theological terms, layered with **This Service** notes/overrides and a saved **Church Glossary** (`.txt` import/export; precedence: `weekly > church > books > built-in`).
+- **STT & MT prompts:** Whisper gets a 180-char prompt (recent tail, language-matched topic, custom terms, homophones); Cohere ignores `prompt`. All STT passes conservative church-term cleanup (`applyConservativeSttCorrections`). LLMs keep rules/topic/notes static in `system` for KV-cache reuse, passing the last 1 line and up to 16 matched terms in `user` (`64–384` max tokens).
+- **Automatic fallback:** Local Server errors fall back to Browser WebGPU with a **Retry** banner.
 
 > [!IMPORTANT]
-> **No model fine-tuning — prompt and inference tuning only.** All models run as unmodified off-the-shelf weights (ONNX or GGUF). Quality and latency improvements should only be pursued through **prompt tuning** (system instructions, sermon topic/notes, glossary matching, recent-line context, STT biasing, and conservative post-corrections) and **inference tuning** (quantization, KV-cache precision and prefix reuse, `--swa-full`, decoding/token budgets, VAD/clause buffering, or adopting stronger off-the-shelf models) — never LoRA adapters, weight fine-tuning, or custom model hosting.
+> **No model fine-tuning — prompt and inference tuning only.** All models run as unmodified off-the-shelf weights (ONNX or GGUF). Only pursue **prompt tuning** (instructions, context, glossary, STT biasing/cleanup) and **inference tuning** (quantization, KV-cache reuse, `--swa-full`, decoding/token budgets, VAD/clause buffering, or stronger off-the-shelf models) — never LoRA adapters, fine-tuning, or custom model hosting.
 
 ### VAD Chunking State Machine
 
-`VadChunker` classifies each 32 ms frame using Silero speech probability (`>= 0.50` start, `>= 0.35` continue) or RMS (`>= 0.012`) as fallback until Silero loads or if 16 frames are already queued:
+Frames (32 ms) count as voiced when Silero probability is `>= 0.50` to start / `>= 0.35` to continue (RMS `>= 0.012` fallback):
 
 ```mermaid
 stateDiagram-v2
@@ -129,11 +126,11 @@ stateDiagram-v2
   Speaking --> Idle: Stop Mic with flush (emit if valid)
 ```
 
-Utterances are emitted only when at least `0.45 s` long with `>= 6` voiced frames and `>= 20%` voiced ratio, trimmed to keep a `160 ms` natural tail. On hang or soft splits, trailing unvoiced frames seed the next `pre-roll` buffer.
+Emitted clips must be `>= 0.45 s` with `>= 6` voiced frames and `>= 20%` voiced ratio (keeping a `160 ms` tail).
 
 ### Local Server Helper (`bun run local-ai`)
 
-Starts local STT (`:8081`) and translation LLM (`:8080`, `q8_0` KV cache, `--cache-reuse 256`, `-c 4096`, `-fa on`, plus `--swa-full` for Gemma 4) behind a loopback CORS / Private Network Access proxy (`CORS_ORIGINS`):
+Starts local STT (`:8081`) and LLM (`:8080`, `q8_0` KV cache, `--cache-reuse 256`, `-c 4096`, `-fa on`, plus `--swa-full` for Gemma 4) behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`):
 
 ```mermaid
 flowchart LR
@@ -152,24 +149,22 @@ flowchart LR
   Browser -- "POST /v1/chat/completions" --> ProxyLlm
 ```
 
-Each proxy validates `Origin` against `CORS_ORIGINS` (or rejects cross-site requests without `Origin`), answers `OPTIONS` with `Access-Control-Allow-Private-Network: true`, strips `Host`/`Origin`/`Accept-Encoding`/`Sec-Fetch-*` before forwarding, and returns `503` JSON while the upstream server is still loading.
+Proxies validate `Origin` against `CORS_ORIGINS`, answer `OPTIONS` with `Access-Control-Allow-Private-Network: true`, and return `503` while loading.
 
-| Env Var      | Presets                                                                                                                                                                    | Default                 |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `STT_PRESET` | `cohere-transcribe-2.0` (`llama-server`, `--temp 0`), `cohere-transcribe-2.0-nano`, `whisper-large-v3-turbo` (`q8_0` + Silero VAD v6.2), `whisper-large-v3` (`q5_0` + VAD) | `cohere-transcribe-2.0` |
-| `LLM_PRESET` | `gemma4-26b-a4b` (`UD-IQ4_XS`, best for 24 GB Macs), `qwen3-4b` (`Q4_K_M`, fastest for 8–16 GB)                                                                            | `gemma4-26b-a4b`        |
+| Env Var      | Presets                                                                                                           | Default                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `STT_PRESET` | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, `whisper-large-v3-turbo` (+VAD), `whisper-large-v3` (+VAD) | `cohere-transcribe-2.0` |
+| `LLM_PRESET` | `gemma4-26b-a4b` (`UD-IQ4_XS`, 24 GB+ Macs), `qwen3-4b` (`Q4_K_M`, 8–16 GB)                                       | `gemma4-26b-a4b`        |
 
-Custom `translategemma` model names entered in `Local LLM model` still support TranslateGemma prompting and strict-Jinja fallback. Use `bun run eval-stt` and `bun run eval-translation` to compare off-the-shelf models, prompts, and inference settings side by side.
+Custom `translategemma` model names also work with TranslateGemma prompting. Compare off-the-shelf models, prompts, and inference settings with `bun run eval-stt` and `bun run eval-translation`.
 
 ## Live Room & Relay
 
-Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object.
+Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object:
 
-- **Auth:** Passcodes are SHA-256 hashed (`gnt-v1:<roomId>:<passcode>`). WebSockets pass the hash via `Sec-WebSocket-Protocol` (`gnt-v1`, `auth.<hash>`); HTTP calls use `x-host-token`. Deployers may set an optional `HOST_PASSCODE` Worker secret.
-- **Hibernation & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` at the edge without waking from hibernation. `RoomClient` enforces an 8 s pong timeout (4 s on wake), backs off up to 10 s, stops only on `4000–4999` auth/deletion closes (or host health-probe confirmation), and wakes immediately on `visibilitychange` / `online`.
-- **Persistence & cleanup:** Segments are deduplicated by `id`, capped at **200** per room, and cleared by a DO alarm after **2 hours** of inactivity with no host connected. Binary WebSocket frames are rejected.
-
-### Room Auth, Live Relay & Hibernation
+- **Auth:** Passcodes hash with SHA-256 (`gnt-v1:<roomId>:<passcode>`), sent via `Sec-WebSocket-Protocol` (`auth.<hash>`) or `x-host-token`. Optional `HOST_PASSCODE` secret restricts hosting.
+- **Keepalive & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` while hibernated. `RoomClient` enforces an 8 s timeout (4 s on wake), backs off up to 10 s, and reconnects on visibility/online changes.
+- **Storage:** Deduplicated by `id`, capped at **200** segments, deleted by alarm after **2 hours** idle with no host. Binary WS frames are rejected.
 
 ```mermaid
 sequenceDiagram
@@ -220,21 +215,17 @@ sequenceDiagram
 
 ## Routes, Limits & Caching
 
-| Surface           | Route / Endpoint            | Purpose                                                                            |
-| ----------------- | --------------------------- | ---------------------------------------------------------------------------------- |
-| Listen (Home)     | `/`                         | Preset service cards and collapsible manual Room ID join                           |
-| Listener view     | `/r/:roomId`                | No-AI captions, wake lock, compact dock (display, audio, QR, export), Device Voice |
-| Broadcast console | `/host`, `/host/:roomId`    | Collapsible icon rail, resizable sidebar, live studio, text input, QR share        |
-| Health check      | `GET /api/health`           | Returns `{ ok: true }`                                                             |
-| Claim room        | `POST /api/rooms`           | Validates room/passcode and returns `tokenHash`                                    |
-| Room status       | `GET /api/rooms/:roomId`    | Returns hosted/live/listener/segment/timestamp status                              |
-| Delete room       | `DELETE /api/rooms/:roomId` | Host-authenticated deletion (closes host sockets, clears storage)                  |
-| Live relay        | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)                                     |
+| Surface           | Route / Endpoint            | Purpose                                                      |
+| ----------------- | --------------------------- | ------------------------------------------------------------ |
+| Listen (Home)     | `/`                         | Preset service cards and manual Room ID join                 |
+| Listener view     | `/r/:roomId`                | Live captions, wake lock, display/audio dock, QR, export     |
+| Broadcast console | `/host`, `/host/:roomId`    | Nav rail, sidebar, studio controls, manual text, QR share    |
+| Health / Rooms    | `/api/health`, `/api/rooms` | Health check (`GET`) and room claim (`POST`)                 |
+| Room management   | `/api/rooms/:roomId`        | Room status (`GET`) and host-authenticated delete (`DELETE`) |
+| Live relay        | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)               |
 
-- **Limits:** `16 KB` text WS frame, `2,000` chars text/glossary, `600` chars sermon notes, `200` chars topic, `64` chars ID, `4 KB` claim body, `128` chars passcode, `200` segments, `2 h` idle TTL.
-- **Caching & headers:** `bun run build` code-splits `HostView` out of the listener bundle, outputs content-hashed workers/chunks, and versions `sw.js` as `gnt-shell-<hash>` (precaching `/`, `manifest.webmanifest`, and `icon.svg`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `no-cache` on `/sw.js` and `/index.html`, and immutable 1-year caching on hashed assets.
-
-### Service Worker Caching Strategy
+- **Limits:** `16 KB` WS frame · `2,000` chars text/glossary · `600` chars notes · `200` chars topic · `64` chars ID · `4 KB` claim body · `128` chars passcode · `200` segments · `2 h` idle TTL.
+- **Caching & headers:** `HostView` is code-split from listener phones. Assets use content hashes and a versioned `sw.js` (`gnt-shell-<hash>`). `public/_headers` enables `COOP: same-origin` and `COEP: credentialless` for WebGPU/WASM.
 
 ```mermaid
 flowchart LR
@@ -254,37 +245,33 @@ flowchart LR
 
 ## Project Structure
 
-| Path                  | Responsibility                                                                                                               |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `QrCode`, `TranscriptFeed`, `sw.ts`)                         |
-| `src/client/lib/`     | Worker RPC, audio/VAD capture, pipeline, WS client, TTS, wake lock, i18n                                                     |
-| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                                            |
-| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO (`room.ts`)                                                   |
-| `src/shared/`         | Protocol, `audio-codec` (WAV), `ai` (VAD/glossary/prompts), `room-state`                                                     |
-| `scripts/`            | `build.ts`, `dev.ts`, `local-ai.ts`, eval harnesses (`eval-stt*`, `eval-translation.ts`, `eval-suite.ts`, `eval-metrics.ts`) |
-| `test/`               | `bun test` suites (`ai-pipeline`, `eval-metrics`, `mobile-client`, `protocol`, `room-state`, `worker`)                       |
-| `public/`             | Icons, `manifest.webmanifest`, and `_headers`                                                                                |
+| Path                  | Responsibility                                                           |
+| --------------------- | ------------------------------------------------------------------------ |
+| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `sw.ts`) |
+| `src/client/lib/`     | Worker RPC, audio/VAD, pipeline, WS client, TTS, wake lock, i18n         |
+| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`        |
+| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO           |
+| `src/shared/`         | Protocol, WAV codec, VAD/glossary/prompts (`ai.ts`), room state          |
+| `scripts/`            | `build.ts`, `dev.ts`, `local-ai.ts`, STT & translation evals             |
+| `test/`               | `bun test` suites (6 files)                                              |
+| `public/`             | Icons, `manifest.webmanifest`, `_headers`                                |
 
 ## Licensing & Attributions
 
-© 2026 **Good News Translator**. Original project code is all rights reserved unless a `LICENSE` file is added. Third-party models and libraries carry their own licenses:
+© 2026 **Good News Translator**. Original code is all rights reserved unless a `LICENSE` file is added. Third-party licenses:
 
-### AI Models (Booth Host Only)
-
-| Model                                                                                                                                                                     | Creator / Port                         | License          |
+| Model (Booth Host Only)                                                                                                                                                   | Creator / Port                         | License          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ---------------- |
-| [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) / `whisper-large-v3` _(Local Server)_                                            | OpenAI / `onnx-community` / `ggml`     | MIT / Apache-2.0 |
-| [`Cohere Transcribe 2.0 / Nano (GGUF)`](https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF) _(Local Server)_                                                      | Cohere Labs / `ggml-org`               | Apache-2.0       |
+| [`whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) / `whisper-large-v3` _(Local)_                                                   | OpenAI / `onnx-community` / `ggml`     | MIT / Apache-2.0 |
+| [`Cohere Transcribe 2.0 / Nano (GGUF)`](https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF) _(Local)_                                                             | Cohere Labs / `ggml-org`               | Apache-2.0       |
 | [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX) / [`GGUF`](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) | Alibaba / `onnx-community` / `unsloth` | Apache-2.0       |
-| [`Gemma 4 26B-A4B (GGUF)`](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) _(Local Server)_                                                                       | Google / `unsloth`                     | Apache-2.0       |
+| [`Gemma 4 26B-A4B (GGUF)`](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) _(Local)_                                                                              | Google / `unsloth`                     | Apache-2.0       |
 | [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                          | Silero Team / `onnx-community`         | MIT              |
 
-> Phone **Device Voice** (`speechSynthesis`) follows browser/OS terms.
-
-### Open-Source Software
-
-| Software                                                                                                                                               | License           |
+| Open-Source Software                                                                                                                                   | License           |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
 | [`react`](https://react.dev), `react-dom`, [`onnxruntime-web`](https://onnxruntime.ai), [`uqr`](https://github.com/unjs/uqr), [`bun`](https://bun.com) | MIT               |
 | [`@huggingface/transformers`](https://huggingface.co/docs/transformers.js)                                                                             | Apache-2.0        |
 | [`wrangler`](https://developers.cloudflare.com/workers/wrangler/)                                                                                      | MIT OR Apache-2.0 |
+
+> Phone `speechSynthesis` voices follow browser and OS terms.
