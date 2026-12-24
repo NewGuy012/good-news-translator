@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Good News Translator">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Good News Translator — Korean to English live sermon audio translator">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#38bdf8"/>
@@ -17,29 +17,40 @@
   <rect width="512" height="512" rx="116" fill="url(#bg)"/>
   <rect width="512" height="512" rx="116" fill="url(#sheen)"/>
 
-  <!-- Back-left speech bubble: live spoken audio (soundwave bars) -->
+  <!-- Back-left speech bubble: Korean source ("가") -->
   <path
-    d="M 116 80 H 248 A 48 48 0 0 1 296 128 V 236 A 48 48 0 0 1 248 284 H 130 C 108 284 92 300 78 308 C 72 311 67 306 69 300 C 74 284 68 264 68 240 V 128 A 48 48 0 0 1 116 80 Z"
+    d="M 112 76 H 248 A 48 48 0 0 1 296 124 V 232 A 48 48 0 0 1 248 280 H 126 C 104 280 88 296 74 304 C 68 307 63 302 65 296 C 70 280 64 260 64 236 V 124 A 48 48 0 0 1 112 76 Z"
     fill="#e0f2fe"
     fill-opacity="0.33"
     stroke="#ffffff"
-    stroke-opacity="0.36"
+    stroke-opacity="0.38"
     stroke-width="3"
   />
-  <g fill="#ffffff">
-    <rect x="114" y="146" width="22" height="56" rx="11"/>
-    <rect x="150" y="120" width="22" height="108" rx="11"/>
-    <rect x="186" y="138" width="22" height="72" rx="11"/>
+  <g fill="none" stroke="#ffffff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 105 135 H 158 C 156 173 139 204 104 223"/>
+    <path d="M 184 117 V 229"/>
+    <path d="M 184 171 H 210"/>
   </g>
 
-  <!-- Front-right speech bubble: translated text ("A") -->
+  <!-- Soundwave flowing into directional arrow (Korean audio -> English) -->
+  <g fill="#ffffff" opacity="0.95">
+    <rect x="319" y="109" width="16" height="40" rx="8"/>
+    <rect x="346" y="93" width="16" height="72" rx="8"/>
+    <rect x="373" y="105" width="16" height="48" rx="8"/>
+  </g>
+  <g fill="none" stroke="#ffffff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" opacity="0.95">
+    <path d="M 408 130 Q 425 142 424 176"/>
+    <path d="M 405 160 L 424 178 L 442 158"/>
+  </g>
+
+  <!-- Front-right speech bubble: English target ("A") -->
   <path
-    d="M 264 204 H 396 A 48 48 0 0 1 444 252 V 364 C 444 388 438 408 443 424 C 445 430 440 435 434 432 C 420 424 404 408 382 408 H 264 A 48 48 0 0 1 216 360 V 252 A 48 48 0 0 1 264 204 Z"
+    d="M 268 206 H 400 A 48 48 0 0 1 448 254 V 366 C 448 390 442 410 447 426 C 449 432 444 437 438 434 C 424 426 408 410 386 410 H 268 A 48 48 0 0 1 220 362 V 254 A 48 48 0 0 1 268 206 Z"
     fill="#ffffff"
     filter="url(#bubbleShadow)"
   />
   <g fill="none" stroke="#0284c7" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M 284 358 L 330 252 L 376 358"/>
-    <path d="M 300 326 H 360"/>
+    <path d="M 288 360 L 334 254 L 380 360"/>
+    <path d="M 304 328 H 364"/>
   </g>
 </svg>
