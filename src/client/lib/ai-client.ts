@@ -46,19 +46,25 @@ export class WorkerRpcClient<
   private activeId: number | null = null;
   private terminatePending = false;
   private listeners = new Set<(event: WorkerProgressMessage) => void>();
+  private crashListeners = new Set<() => void>();
   private readonly createWorker: () => Worker;
   private readonly label: string;
-  private readonly onCrash?: () => void;
+  private readonly onCrashCallback?: () => void;
 
   constructor(createWorker: () => Worker, label: string, onCrash?: () => void) {
     this.createWorker = createWorker;
     this.label = label;
-    this.onCrash = onCrash;
+    this.onCrashCallback = onCrash;
   }
 
   onProgress(listener: (event: WorkerProgressMessage) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  onCrash(listener: () => void): () => void {
+    this.crashListeners.add(listener);
+    return () => this.crashListeners.delete(listener);
   }
 
   notify(payload: unknown): void {
@@ -134,12 +140,6 @@ export class WorkerRpcClient<
       }
       if (this.activeId === msg.id) {
         this.activeId = null;
-        if (this.terminatePending && this.highQueue.length === 0) {
-          this.terminatePending = false;
-          this.worker = null;
-          worker.terminate();
-          return;
-        }
         this.pump();
       }
     });
@@ -163,12 +163,20 @@ export class WorkerRpcClient<
     worker.terminate();
     if (this.worker !== worker) return;
     this.worker = null;
-    this.onCrash?.();
+    this.onCrashCallback?.();
+    for (const listener of this.crashListeners) listener();
     this.failAll(message);
   }
 
   private pump(): void {
     if (this.activeId !== null) return;
+    if (this.terminatePending && this.highQueue.length === 0) {
+      this.terminatePending = false;
+      const worker = this.worker;
+      this.worker = null;
+      worker?.terminate();
+      return;
+    }
     const job = this.highQueue.shift() ?? this.lowJob;
     if (!job) return;
     if (job === this.lowJob) this.lowJob = null;
@@ -252,6 +260,7 @@ function sendTranscribe(
 export const sttClient = {
   onProgress: (listener: (event: WorkerProgressMessage) => void) =>
     sttRpc.onProgress(listener),
+  onCrash: (listener: () => void) => sttRpc.onCrash(listener),
   getCapabilities: () =>
     sttRpc.call<WebGpuCapabilities>({ type: "capabilities" }),
   load: (modelId: WhisperModelId) =>
@@ -275,6 +284,7 @@ export const sttClient = {
 export const translateClient = {
   onProgress: (listener: (event: WorkerProgressMessage) => void) =>
     translateRpc.onProgress(listener),
+  onCrash: (listener: () => void) => translateRpc.onCrash(listener),
   load: () => translateRpc.call<{ ready: boolean }>({ type: "load" }),
   translate: (
     text: string,

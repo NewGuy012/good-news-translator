@@ -173,6 +173,7 @@ export function ListenerView({
               ? msg.segments.filter((seg) => !seenIdsRef.current.has(seg.id))
               : [];
             hasSnapshotRef.current = true;
+            setInterim(null);
             setLive(msg.live);
             setListenerCount(msg.listenerCount);
             setSegments(msg.segments);

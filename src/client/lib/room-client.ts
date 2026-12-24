@@ -45,10 +45,7 @@ export class RoomClient {
       return;
     }
     if (this.ws?.readyState === WebSocket.CONNECTING) return;
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.clearTimers();
     this.retryCount = 0;
     this.connect();
   };
@@ -157,6 +154,7 @@ export class RoomClient {
       if (this.disposed || this.ws !== ws) return;
       this.retryCount = 0;
       this.options.onStateChange("connected");
+      if (this.pingTimer !== null) clearInterval(this.pingTimer);
       this.pingTimer = window.setInterval(() => {
         this.sendPing(PONG_TIMEOUT_MS);
       }, PING_INTERVAL_MS);
@@ -225,6 +223,7 @@ export class RoomClient {
         const status = (await res.json().catch(() => null)) as {
           isHost?: unknown;
         } | null;
+        if (this.disposed || this.ws) return;
         if (status?.isHost === false) {
           this.disposed = true;
           this.detachWindowListeners();
@@ -238,10 +237,12 @@ export class RoomClient {
     } finally {
       this.probing = false;
     }
+    if (this.disposed || this.ws) return;
     this.scheduleReconnect();
   }
 
   private scheduleReconnect(): void {
+    if (this.disposed) return;
     const delay = Math.min(10_000, 800 * 2 ** this.retryCount);
     this.retryCount += 1;
     this.options.onStateChange("reconnecting");

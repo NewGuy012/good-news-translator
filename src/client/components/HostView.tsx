@@ -46,6 +46,7 @@ import {
   VadAudioCapture,
   listAudioInputs,
   preloadVad,
+  terminateVad,
 } from "../lib/audio-capture.ts";
 import {
   type AiMode,
@@ -112,8 +113,11 @@ const HOST_SIDEBAR_MIN_WIDTH = 220;
 const HOST_SIDEBAR_MAX_WIDTH = 520;
 const HOST_MAIN_MIN_WIDTH = 320;
 const DEFAULT_HOST_FONT_SCALE = 1.1;
-const DEFAULT_HOST_PASSCODE = "8491";
 const LOCAL_POLL_INTERVAL_MS = 2_000;
+
+function getOwn<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
 
 function pickLocalTarget(
   sttMatches: boolean,
@@ -226,7 +230,7 @@ function writeStoredTokens(tokens: Record<string, string>): void {
 }
 
 function readStoredToken(roomId: string): string | null {
-  return readStoredTokens()[roomId] ?? null;
+  return getOwn(readStoredTokens(), roomId) ?? null;
 }
 
 function saveStoredToken(roomId: string, tokenHash: string): void {
@@ -237,7 +241,7 @@ function saveStoredToken(roomId: string, tokenHash: string): void {
 
 function clearStoredToken(roomId: string): void {
   const tokens = readStoredTokens();
-  if (!(roomId in tokens)) return;
+  if (!Object.hasOwn(tokens, roomId)) return;
   delete tokens[roomId];
   writeStoredTokens(tokens);
 }
@@ -614,7 +618,7 @@ export function HostView({
     authSession?.roomId ?? normalizedRoomInput ?? DEFAULT_ROOM_ID;
   const listenerUrl = `${location.origin}/r/${activeRoomId}`;
   const selectedRoomStatus = normalizedRoomInput
-    ? roomStatuses[normalizedRoomInput]
+    ? getOwn(roomStatuses, normalizedRoomInput)
     : undefined;
   const isSelectedUnlocked = Boolean(
     normalizedRoomInput &&
@@ -641,11 +645,14 @@ export function HostView({
     setLoadingRooms(true);
     try {
       const results = await Promise.all(
-        Array.from(candidates, async (roomId) => ({
-          roomId,
-          sentToken: stored[roomId],
-          status: await fetchRoomStatus(roomId, stored[roomId]),
-        })),
+        Array.from(candidates, async (roomId) => {
+          const sentToken = getOwn(stored, roomId);
+          return {
+            roomId,
+            sentToken,
+            status: await fetchRoomStatus(roomId, sentToken),
+          };
+        }),
       );
       if (gen !== roomRefreshGenRef.current) return;
       const latestStored = readStoredTokens();
@@ -657,7 +664,7 @@ export function HostView({
         // Skip pruning if a newer token was saved while this fetch was in flight.
         if (
           sentToken &&
-          latestStored[roomId] === sentToken &&
+          getOwn(latestStored, roomId) === sentToken &&
           (!status.hosted || !status.isHost)
         ) {
           clearStoredToken(roomId);
@@ -685,7 +692,7 @@ export function HostView({
   }, [initialRoomId, showSetup]);
 
   const hasSelectedStatus = Boolean(
-    normalizedRoomInput && roomStatuses[normalizedRoomInput],
+    normalizedRoomInput && getOwn(roomStatuses, normalizedRoomInput),
   );
   useEffect(() => {
     if (!normalizedRoomInput || hasSelectedStatus) return;
@@ -787,34 +794,44 @@ export function HostView({
   useEffect(() => {
     if (!needsLocalPoll) return;
     let cancelled = false;
+    let inFlight = false;
     let timer: number | null = null;
 
-    const schedule = () => {
-      if (cancelled || document.hidden) return;
-      timer = window.setTimeout(() => {
-        timer = null;
-        void probeLocalEndpoints({ silent: true }).finally(() => {
-          if (!cancelled && !document.hidden) schedule();
-        });
-      }, LOCAL_POLL_INTERVAL_MS);
-    };
-
-    const onVisibility = () => {
+    const clearTimer = () => {
       if (timer !== null) {
         window.clearTimeout(timer);
         timer = null;
       }
-      if (document.hidden) return;
+    };
+
+    const runProbe = () => {
+      if (cancelled || document.hidden || inFlight) return;
+      inFlight = true;
       void probeLocalEndpoints({ silent: true }).finally(() => {
+        inFlight = false;
         if (!cancelled && !document.hidden) schedule();
       });
+    };
+
+    const schedule = () => {
+      clearTimer();
+      if (cancelled || document.hidden || inFlight) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        runProbe();
+      }, LOCAL_POLL_INTERVAL_MS);
+    };
+
+    const onVisibility = () => {
+      clearTimer();
+      if (!document.hidden) runProbe();
     };
 
     schedule();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
+      clearTimer();
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [needsLocalPoll, probeLocalEndpoints]);
@@ -936,10 +953,19 @@ export function HostView({
       onMessage: (msg) => {
         switch (msg.type) {
           case "snapshot":
+            hasListeningInterimRef.current = false;
+            setInterim(null);
             setLive(msg.live);
             setListenerCount(msg.listenerCount);
             setSegments(msg.segments);
-            pipelineRef.current?.seedContext(msg.segments);
+            if (!msg.live) {
+              sessionGenRef.current += 1;
+              stopMic();
+              pipelineRef.current?.clearPendingWork();
+              pipelineRef.current?.resetContext();
+            } else {
+              pipelineRef.current?.seedContext(msg.segments);
+            }
             break;
           case "status":
             setLive(msg.live);
@@ -947,6 +973,7 @@ export function HostView({
               sessionGenRef.current += 1;
               stopMic();
               setInterim(null);
+              pipelineRef.current?.clearPendingWork();
               pipelineRef.current?.resetContext();
             }
             break;
@@ -968,6 +995,7 @@ export function HostView({
             hasListeningInterimRef.current = false;
             setSegments([]);
             setInterim(null);
+            pipelineRef.current?.clearPendingWork();
             pipelineRef.current?.resetContext();
             break;
           case "error":
@@ -978,7 +1006,9 @@ export function HostView({
     });
     roomClientRef.current = client;
     return () => {
+      sessionGenRef.current += 1;
       stopMic();
+      pipelineRef.current?.clearPendingWork();
       pipelineRef.current?.resetContext();
       client.close();
       roomClientRef.current = null;
@@ -1080,11 +1110,22 @@ export function HostView({
             : "Translator");
       reportModelPhase(label, event.progress, event.status);
     };
+    const handleWorkerCrash = (stage: "stt" | "translate") => {
+      if (!browserReadyRef.current[stage]) return;
+      const next = { ...browserReadyRef.current, [stage]: false };
+      browserReadyRef.current = next;
+      setBrowserReady(next);
+      preloadingRef.current = false;
+    };
     const u1 = sttClient.onProgress(onProgress);
     const u2 = translateClient.onProgress(onProgress);
+    const u3 = sttClient.onCrash(() => handleWorkerCrash("stt"));
+    const u4 = translateClient.onCrash(() => handleWorkerCrash("translate"));
     return () => {
       u1();
       u2();
+      u3();
+      u4();
       if (preloadTimerRef.current !== null) {
         window.clearTimeout(preloadTimerRef.current);
         preloadTimerRef.current = null;
@@ -1092,6 +1133,16 @@ export function HostView({
       pendingPreloadStatusRef.current = null;
     };
   }, [reportModelPhase]);
+
+  useEffect(() => {
+    return () => {
+      preloadGenRef.current += 1;
+      preloadingRef.current = false;
+      sttClient.terminateNow("Host view unmounted.");
+      translateClient.terminateNow("Host view unmounted.");
+      terminateVad();
+    };
+  }, []);
 
   const releaseBrowserWorkers = useCallback(
     (kind: "idle" | "now") => {
@@ -1201,7 +1252,7 @@ export function HostView({
         commitMode(targetMode, targetMode === "local" ? "idle" : "none");
         return;
       }
-      if (activeUsable) {
+      if (showingStudio && activeUsable) {
         pendingModeRef.current = targetMode;
         setPendingMode(targetMode);
         setHandoffError(null);
@@ -1210,7 +1261,7 @@ export function HostView({
       }
       commitMode(targetMode, targetMode === "local" ? "now" : "none");
     },
-    [cancelPendingMode, commitMode, webgpuAvailable],
+    [cancelPendingMode, commitMode, showingStudio, webgpuAvailable],
   );
 
   const preloadModels = useCallback(async (): Promise<void> => {
@@ -1297,6 +1348,13 @@ export function HostView({
   }, [shouldPreloadBrowser, preloadModels]);
 
   useEffect(() => {
+    if (pendingMode === "browser" && webgpuAvailable === false) {
+      pendingModeRef.current = null;
+      setPendingMode(null);
+    }
+  }, [pendingMode, webgpuAvailable]);
+
+  useEffect(() => {
     if (pendingMode === "browser" && browserAllReady) {
       commitMode("browser", "none");
     }
@@ -1316,13 +1374,28 @@ export function HostView({
     void probeLocalEndpoints();
   }
 
+  const localTestGenRef = useRef(0);
+
   async function handleTestLocal(target: "stt" | "translate"): Promise<void> {
+    const gen = ++localTestGenRef.current;
     const url =
       target === "stt" ? aiSettings.localSttUrl : aiSettings.localTranslateUrl;
     setLocalTestStatus({ target, ok: true, message: "…" });
     const result = await testLocalEndpoint(url, {
       allowHealthFallback: target === "stt",
     });
+    const current = aiSettingsRef.current;
+    const currentUrl =
+      target === "stt" ? current.localSttUrl : current.localTranslateUrl;
+    const localRelevant =
+      current.mode === "local" || pendingModeRef.current === "local";
+    if (
+      gen !== localTestGenRef.current ||
+      currentUrl !== url ||
+      !localRelevant
+    ) {
+      return;
+    }
     setLocalTestStatus({ target, ...result });
     const next = { ...localProbeRef.current, [target]: result };
     localProbeRef.current = next;
@@ -1531,7 +1604,8 @@ export function HostView({
       return;
     }
 
-    if (!trimmedPasscode && roomStatuses[normalized]?.isHost) {
+    const currentStatus = getOwn(roomStatuses, normalized);
+    if (!trimmedPasscode && currentStatus?.isHost) {
       const storedToken = readStoredToken(normalized);
       if (storedToken) {
         enterSession(normalized, storedToken);
@@ -1539,14 +1613,14 @@ export function HostView({
       }
     }
 
-    if (!trimmedPasscode && roomStatuses[normalized]?.hosted) {
+    if (!trimmedPasscode && currentStatus?.hosted) {
       setError(strings.passcodeRequiredError);
       passcodeInputRef.current?.focus();
       return;
     }
 
     const useDefaultPasscode = !trimmedPasscode;
-    const effectivePasscode = trimmedPasscode || DEFAULT_HOST_PASSCODE;
+    const effectivePasscode = trimmedPasscode || crypto.randomUUID();
     setClaiming(true);
     try {
       const res = await fetch("/api/rooms", {
@@ -1593,21 +1667,22 @@ export function HostView({
       saveStoredToken(claimedRoomId, tokenHash);
       enterSession(claimedRoomId, tokenHash);
       const now = Date.now();
-      setRoomStatuses((prev) => ({
-        ...prev,
-        [claimedRoomId]: {
-          roomId: claimedRoomId,
-          hosted: true,
-          live: prev[claimedRoomId]?.live ?? false,
-          listenerCount: prev[claimedRoomId]?.listenerCount ?? 0,
-          segmentCount: prev[claimedRoomId]?.segmentCount ?? 0,
-          createdAt: prev[claimedRoomId]?.hosted
-            ? prev[claimedRoomId].createdAt
-            : now,
-          lastActivityAt: now,
-          isHost: true,
-        },
-      }));
+      setRoomStatuses((prev) => {
+        const existing = getOwn(prev, claimedRoomId);
+        return {
+          ...prev,
+          [claimedRoomId]: {
+            roomId: claimedRoomId,
+            hosted: true,
+            live: existing?.live ?? false,
+            listenerCount: existing?.listenerCount ?? 0,
+            segmentCount: existing?.segmentCount ?? 0,
+            createdAt: existing?.hosted ? existing.createdAt : now,
+            lastActivityAt: now,
+            isHost: true,
+          },
+        };
+      });
       void refreshRoomStatuses([claimedRoomId]);
     } catch {
       setError(strings.roomClaimNetworkError);
@@ -1743,6 +1818,7 @@ export function HostView({
     sessionGenRef.current += 1;
     stopMic();
     setInterim(null);
+    pipelineRef.current?.clearPendingWork();
     pipelineRef.current?.resetContext();
     onShowSetupChange(true);
     roomClientRef.current?.send({ type: "end" });

@@ -75,6 +75,13 @@ class VadWorkerClient {
     this.rpc.notify({ type: "reset" } satisfies VadRequest);
   }
 
+  terminate(): void {
+    this.ready = false;
+    this.failed = false;
+    this.loadPromise = null;
+    this.rpc.terminateNow("VAD worker terminated.");
+  }
+
   score(samples: Float32Array): Promise<number | null> {
     if (!this.isReady) return Promise.resolve(null);
     const copy = samples.slice();
@@ -98,6 +105,10 @@ export function preloadVad(
 ): Promise<boolean> {
   const unsub = onProgress ? vadClient.onProgress(onProgress) : () => {};
   return vadClient.preload().finally(unsub);
+}
+
+export function terminateVad(): void {
+  vadClient.terminate();
 }
 
 interface VadCaptureOptions {
@@ -126,7 +137,6 @@ export class VadAudioCapture {
     const gen = this.startGen;
     const rawAudio = options.rawAudio ?? false;
     this.chunker = new VadChunker({ enableInterim: options.enableInterim });
-    this.onUtterance = options.onUtterance;
     this.vadDesynced = false;
     vadClient.reset();
     // Kick off Silero VAD loading in parallel; RMS fallback covers frames until ready.
@@ -157,6 +167,11 @@ export class VadAudioCapture {
       }
       if (context.state === "suspended") {
         await context.resume();
+      }
+      if (gen !== this.startGen) {
+        void context.close();
+        for (const track of stream.getTracks()) track.stop();
+        return;
       }
       await context.audioWorklet.addModule(__PCM_WORKLET_URL__);
       if (gen !== this.startGen) {
@@ -238,6 +253,7 @@ export class VadAudioCapture {
       this.stream = stream;
       this.context = context;
       this.worklet = worklet;
+      this.onUtterance = options.onUtterance;
     } catch (error) {
       this.onUtterance = null;
       if (context) void context.close();
