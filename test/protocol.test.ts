@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DEFAULT_DIRECTION,
   MAX_FRAME_BYTES,
   MAX_ID_LENGTH,
   MAX_TEXT_LENGTH,
@@ -8,12 +7,25 @@ import {
   formatTranscript,
   generateRoomId,
   hashHostToken,
+  isHexHash,
   isLang,
   normalizeRoomId,
   parseClientMessage,
   resolveDirection,
   timingSafeEqual,
 } from "../src/shared/protocol.ts";
+
+function publishFrame(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    type: "publish",
+    id: "seg-1",
+    srcLang: "en",
+    tgtLang: "ko",
+    sourceText: "hello",
+    translatedText: "안녕",
+    ...overrides,
+  });
+}
 
 describe("protocol", () => {
   test("normalizes valid room slugs and rejects invalid ones", () => {
@@ -25,8 +37,7 @@ describe("protocol", () => {
     expect(normalizeRoomId(generateRoomId())).not.toBeNull();
   });
 
-  test("defaults to ko-en and resolves explicit directions", () => {
-    expect(DEFAULT_DIRECTION).toBe("ko-en");
+  test("resolves explicit directions and validates language codes", () => {
     expect(resolveDirection("ko-en")).toEqual({
       srcLang: "ko",
       tgtLang: "en",
@@ -41,11 +52,15 @@ describe("protocol", () => {
     expect(isLang("fr")).toBe(false);
   });
 
-  test("hashes host tokens deterministically and compares in constant time", async () => {
+  test("hashes host tokens deterministically, validates hex format, and compares in constant time", async () => {
     const a = await hashHostToken("sunday", "secret-123");
     const b = await hashHostToken("sunday", "secret-123");
     const c = await hashHostToken("main", "secret-123");
     expect(a).toHaveLength(64);
+    expect(isHexHash(a)).toBe(true);
+    expect(isHexHash(a.toUpperCase())).toBe(false);
+    expect(isHexHash(a.slice(0, 63))).toBe(false);
+    expect(isHexHash(123)).toBe(false);
     expect(timingSafeEqual(a, b)).toBe(true);
     expect(timingSafeEqual(a, c)).toBe(false);
     expect(timingSafeEqual(a, a.slice(0, 10))).toBe(false);
@@ -72,48 +87,10 @@ describe("protocol", () => {
     expect(
       parseClientMessage(
         JSON.stringify({
-          type: "publish",
-          id: "seg-1",
-          srcLang: "en",
-          tgtLang: "ko",
-          sourceText: "Good morning",
-          translatedText: "좋은 아침입니다",
-          ts: 1_700_000_000_000,
-        }),
-      ),
-    ).toMatchObject({ type: "publish", id: "seg-1" });
-    expect(
-      parseClientMessage(
-        JSON.stringify({
-          type: "publish",
-          id: "seg-2",
-          srcLang: "en",
-          tgtLang: "ko",
+          type: "interim",
+          srcLang: "ko",
+          tgtLang: "en",
           sourceText: "x".repeat(MAX_TEXT_LENGTH + 1),
-          translatedText: "y",
-        }),
-      ),
-    ).toBeNull();
-    expect(
-      parseClientMessage(
-        JSON.stringify({
-          type: "publish",
-          id: "x".repeat(MAX_ID_LENGTH + 1),
-          srcLang: "en",
-          tgtLang: "ko",
-          sourceText: "hello",
-          translatedText: "안녕",
-        }),
-      ),
-    ).toBeNull();
-    expect(
-      parseClientMessage(
-        JSON.stringify({
-          type: "publish",
-          id: "seg-empty",
-          srcLang: "en",
-          tgtLang: "ko",
-          sourceText: "   ",
           translatedText: "",
         }),
       ),
@@ -121,34 +98,52 @@ describe("protocol", () => {
     expect(
       parseClientMessage(
         JSON.stringify({
-          type: "publish",
-          id: "seg-bad-ts",
-          srcLang: "en",
-          tgtLang: "ko",
-          sourceText: "hello",
-          translatedText: "안녕",
-          ts: 1e20,
+          type: "interim",
+          srcLang: "ko",
+          tgtLang: "en",
+          sourceText: 42,
+          translatedText: "",
         }),
       ),
     ).toBeNull();
     expect(
       parseClientMessage(
-        JSON.stringify({
-          type: "publish",
-          id: "seg-neg-ts",
-          srcLang: "en",
-          tgtLang: "ko",
-          sourceText: "hello",
-          translatedText: "안녕",
-          ts: -1,
+        publishFrame({
+          sourceText: "Good morning",
+          translatedText: "좋은 아침입니다",
+          ts: 1_700_000_000_000.9,
         }),
+      ),
+    ).toMatchObject({
+      type: "publish",
+      id: "seg-1",
+      ts: 1_700_000_000_000,
+    });
+    expect(
+      parseClientMessage(
+        publishFrame({ sourceText: "x".repeat(MAX_TEXT_LENGTH + 1) }),
       ),
     ).toBeNull();
     expect(
+      parseClientMessage(publishFrame({ id: "x".repeat(MAX_ID_LENGTH + 1) })),
+    ).toBeNull();
+    expect(
       parseClientMessage(
-        JSON.stringify({
-          type: "publish",
-          id: "seg-utf8",
+        publishFrame({ sourceText: "   ", translatedText: "" }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(publishFrame({ srcLang: "__proto__" })),
+    ).toBeNull();
+    expect(parseClientMessage(publishFrame({ tgtLang: "fr" }))).toBeNull();
+    expect(parseClientMessage(publishFrame({ ts: 1e20 }))).toBeNull();
+    expect(parseClientMessage(publishFrame({ ts: -1 }))).toBeNull();
+    expect(
+      parseClientMessage(publishFrame({ ts: "1700000000000" })),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
+        publishFrame({
           srcLang: "ko",
           tgtLang: "en",
           sourceText: "가".repeat(Math.ceil(MAX_FRAME_BYTES / 3)),
@@ -157,6 +152,8 @@ describe("protocol", () => {
       ),
     ).toBeNull();
     expect(parseClientMessage("not-json")).toBeNull();
+    expect(parseClientMessage("null")).toBeNull();
+    expect(parseClientMessage("[]")).toBeNull();
     expect(parseClientMessage(JSON.stringify({ type: "unknown" }))).toBeNull();
   });
 

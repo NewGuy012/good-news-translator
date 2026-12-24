@@ -76,7 +76,7 @@ describe("room state", () => {
     expect(segments.segment.seq).toBe(1);
 
     const dup = appendSegment(
-      meta,
+      { ...meta, live: false },
       segments.segments,
       {
         id: "dup",
@@ -89,6 +89,7 @@ describe("room state", () => {
       3,
     );
     expect(dup.duplicate).toBe(true);
+    expect(dup.meta.live).toBe(false);
     expect(dup.segments).toHaveLength(1);
 
     for (let i = 2; i <= 5; i++) {

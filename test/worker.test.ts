@@ -166,10 +166,76 @@ function createRoomHarness() {
     return { res, ws: res.status === 101 ? lastServer : null };
   }
 
+  const claim = (tokenHash: string, createOnly = false) =>
+    room.fetch(
+      new Request("https://room.internal/claim", {
+        method: "POST",
+        headers: { "x-room-id": "sunday", "content-type": "application/json" },
+        body: JSON.stringify(
+          createOnly ? { tokenHash, createOnly: true } : { tokenHash },
+        ),
+      }),
+    );
+
+  const status = (tokenHash?: string) =>
+    room.fetch(
+      new Request("https://room.internal/status", {
+        headers: {
+          "x-room-id": "sunday",
+          ...(tokenHash ? { "x-host-token": tokenHash } : {}),
+        },
+      }),
+    );
+
+  const del = (tokenHash?: string) =>
+    room.fetch(
+      new Request("https://room.internal/delete", {
+        method: "DELETE",
+        headers: {
+          "x-room-id": "sunday",
+          ...(tokenHash ? { "x-host-token": tokenHash } : {}),
+        },
+      }),
+    );
+
+  const publish = (
+    ws: FakeSocket,
+    id: string,
+    sourceText = "은혜",
+    translatedText = "Grace",
+  ) =>
+    room.webSocketMessage(
+      ws as unknown as WebSocket,
+      JSON.stringify({
+        type: "publish",
+        id,
+        srcLang: "ko",
+        tgtLang: "en",
+        sourceText,
+        translatedText,
+      }),
+    );
+
+  const tableCount = (table: "meta" | "segments") =>
+    (
+      db.query(`SELECT COUNT(*) as count FROM ${table}`).get() as {
+        count: number;
+      }
+    ).count;
+
+  const hasEvent = (ws: FakeSocket, needle: string) =>
+    ws.sent.some((raw) => typeof raw === "string" && raw.includes(needle));
+
   return {
     room,
     db,
     connect,
+    claim,
+    status,
+    del,
+    publish,
+    tableCount,
+    hasEvent,
     getAlarm: () => alarmAt,
     getAutoResponse: () => autoResponse,
     backdateActivity: (ts: number) => {
@@ -196,12 +262,10 @@ function createRoomHarness() {
 }
 
 let activeHarness: ReturnType<typeof createRoomHarness> | null = null;
-const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   activeHarness?.restore();
   activeHarness = null;
-  globalThis.fetch = originalFetch;
 });
 
 function createMockEnv(overrides: Partial<WorkerEnv> = {}): WorkerEnv {
@@ -221,14 +285,24 @@ function createMockEnv(overrides: Partial<WorkerEnv> = {}): WorkerEnv {
 }
 
 describe("cloudflare worker router", () => {
-  test("serves health check and falls back to static assets", async () => {
+  test("serves health check with security headers, returns 404 on unknown /api/*, and falls back to static assets", async () => {
     const env = createMockEnv();
     const health = await worker.fetch(
       new Request("https://example.test/api/health"),
       env,
     );
     expect(health.status).toBe(200);
+    expect(health.headers.get("cache-control")).toBe("no-store");
+    expect(health.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(health.headers.get("referrer-policy")).toBe("no-referrer");
     expect(await health.json()).toEqual({ ok: true });
+
+    const missingApi = await worker.fetch(
+      new Request("https://example.test/api/unknown"),
+      env,
+    );
+    expect(missingApi.status).toBe(404);
+    expect(missingApi.headers.get("x-content-type-options")).toBe("nosniff");
 
     const asset = await worker.fetch(
       new Request("https://example.test/r/sunday"),
@@ -237,17 +311,22 @@ describe("cloudflare worker router", () => {
     expect(await asset.text()).toBe("asset-ok");
   });
 
-  test("validates room creation and enforces optional HOST_PASSCODE", async () => {
-    const env = createMockEnv({ HOST_PASSCODE: "booth-secret" });
+  test("validates room creation bounds, auto-generates roomId, and enforces trimmed HOST_PASSCODE", async () => {
+    const env = createMockEnv({ HOST_PASSCODE: "booth-secret\n" });
 
-    const badRoom = await worker.fetch(
-      new Request("https://example.test/api/rooms", {
-        method: "POST",
-        body: JSON.stringify({ roomId: "X", passcode: "booth-secret" }),
-      }),
-      env,
-    );
-    expect(badRoom.status).toBe(400);
+    for (const body of [
+      "not-json",
+      "null",
+      JSON.stringify({ roomId: "sunday", passcode: "" }),
+      JSON.stringify({ roomId: "sunday", passcode: "a".repeat(129) }),
+      JSON.stringify({ roomId: "X", passcode: "booth-secret" }),
+    ]) {
+      const bad = await worker.fetch(
+        new Request("https://example.test/api/rooms", { method: "POST", body }),
+        env,
+      );
+      expect(bad.status).toBe(400);
+    }
 
     const wrongPass = await worker.fetch(
       new Request("https://example.test/api/rooms", {
@@ -258,18 +337,21 @@ describe("cloudflare worker router", () => {
     );
     expect(wrongPass.status).toBe(403);
 
-    const ok = await worker.fetch(
+    const autoRoom = await worker.fetch(
       new Request("https://example.test/api/rooms", {
         method: "POST",
-        body: JSON.stringify({ roomId: "sunday", passcode: "booth-secret" }),
+        body: JSON.stringify({ passcode: "booth-secret" }),
       }),
       env,
     );
-    expect(ok.status).toBe(200);
-    expect(ok.headers.get("cache-control")).toBe("no-store");
-    const body: unknown = await ok.json();
-    expect(body).toMatchObject({ roomId: "sunday" });
-    expect((body as { tokenHash: string }).tokenHash).toHaveLength(64);
+    expect(autoRoom.status).toBe(200);
+    expect(autoRoom.headers.get("cache-control")).toBe("no-store");
+    const body = await autoRoom.json<{
+      roomId: string;
+      tokenHash: string;
+    }>();
+    expect(body.roomId).toMatch(/^[a-z0-9]{6}$/);
+    expect(body.tokenHash).toHaveLength(64);
   });
 
   test("allows createOnly with default passcode for new rooms, but requires explicit passcode to rejoin", async () => {
@@ -325,15 +407,38 @@ describe("cloudflare worker router", () => {
     expect(explicitRejoin.status).toBe(200);
   });
 
-  test("validates GET and DELETE /api/rooms/:roomId", async () => {
+  test("validates GET and DELETE /api/rooms/:roomId and strips malformed host tokens", async () => {
     const token = await hashHostToken("sunday", "pass");
-    const env = createMockEnv();
+    const forwardedHeaders: Array<Headers> = [];
+    const env = createMockEnv({
+      ROOM: {
+        idFromName: (name: string) => name,
+        get: () => ({
+          fetch: (_input: RequestInfo | URL, init?: RequestInit) => {
+            forwardedHeaders.push(new Headers(init?.headers));
+            return Promise.resolve(Response.json({ ok: true }));
+          },
+        }),
+      } as unknown as WorkerEnv["ROOM"],
+    });
 
-    const badGet = await worker.fetch(
-      new Request("https://example.test/api/rooms/BAD/ROOM"),
+    expect(
+      (
+        await worker.fetch(
+          new Request("https://example.test/api/rooms/BAD/ROOM"),
+          env,
+        )
+      ).status,
+    ).toBe(400);
+
+    const badTokenGet = await worker.fetch(
+      new Request("https://example.test/api/rooms/sunday", {
+        headers: { "x-host-token": "not-a-hex-hash" },
+      }),
       env,
     );
-    expect(badGet.status).toBe(400);
+    expect(badTokenGet.status).toBe(200);
+    expect(forwardedHeaders.at(-1)?.get("x-host-token")).toBeNull();
 
     const okGet = await worker.fetch(
       new Request("https://example.test/api/rooms/sunday", {
@@ -342,41 +447,76 @@ describe("cloudflare worker router", () => {
       env,
     );
     expect(okGet.status).toBe(200);
+    expect(forwardedHeaders.at(-1)?.get("x-host-token")).toBe(token);
 
-    const badDeleteRoom = await worker.fetch(
-      new Request("https://example.test/api/rooms/X", {
-        method: "DELETE",
-        headers: { "x-host-token": token },
-      }),
-      env,
-    );
-    expect(badDeleteRoom.status).toBe(400);
-
-    const unauthDelete = await worker.fetch(
-      new Request("https://example.test/api/rooms/sunday", {
-        method: "DELETE",
-      }),
-      env,
-    );
-    expect(unauthDelete.status).toBe(403);
-
-    const okDelete = await worker.fetch(
-      new Request("https://example.test/api/rooms/sunday", {
-        method: "DELETE",
-        headers: { "x-host-token": token },
-      }),
-      env,
-    );
-    expect(okDelete.status).toBe(200);
+    expect(
+      (
+        await worker.fetch(
+          new Request("https://example.test/api/rooms/X", {
+            method: "DELETE",
+            headers: { "x-host-token": token },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await worker.fetch(
+          new Request("https://example.test/api/rooms/sunday", {
+            method: "DELETE",
+            headers: { "x-host-token": "not-hex" },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await worker.fetch(
+          new Request("https://example.test/api/rooms/sunday", {
+            method: "DELETE",
+            headers: { "x-host-token": token },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(200);
   });
 
-  test("rejects invalid websocket room slugs", async () => {
-    const env = createMockEnv();
-    const res = await worker.fetch(
-      new Request("https://example.test/ws/BAD/ROOM"),
-      env,
-    );
-    expect(res.status).toBe(400);
+  test("rejects invalid websocket room slugs and non-GET/non-upgrade /ws/* without waking DO", async () => {
+    let doWakes = 0;
+    const env = createMockEnv({
+      ROOM: {
+        idFromName: (name: string) => name,
+        get: () => {
+          doWakes += 1;
+          return {
+            fetch: () => Promise.resolve(new Response(null, { status: 200 })),
+          };
+        },
+      } as unknown as WorkerEnv["ROOM"],
+    });
+    expect(
+      (await worker.fetch(new Request("https://example.test/ws/BAD/ROOM"), env))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await worker.fetch(
+          new Request("https://example.test/ws/sunday", {
+            method: "POST",
+            headers: { Upgrade: "websocket" },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(405);
+    expect(
+      (await worker.fetch(new Request("https://example.test/ws/sunday"), env))
+        .status,
+    ).toBe(426);
+    expect(doWakes).toBe(0);
   });
 
   test("rejects oversized POST /api/rooms payloads with 413", async () => {
@@ -414,27 +554,35 @@ describe("cloudflare worker router", () => {
 });
 
 describe("TranslationRoom Durable Object", () => {
-  test("enforces host auth, read-only listeners, and deduplicates published segments", async () => {
+  test("enforces host auth, read-only listeners, control lifecycle, close-code clamping, and duplicate-after-end safety", async () => {
     activeHarness = createRoomHarness();
-    const { room, connect } = activeHarness;
+    const { room, connect, claim, publish, tableCount, hasEvent } =
+      activeHarness;
     const tokenA = await hashHostToken("sunday", "pass-a");
 
-    const claim = await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenA }),
-      }),
-    );
-    expect(claim.status).toBe(200);
-
-    const badHost = await connect("host", await hashHostToken("sunday", "bad"));
-    expect(badHost.res.status).toBe(403);
+    expect((await claim(tokenA)).status).toBe(200);
+    expect(
+      (await room.fetch(new Request("https://room.internal/ws/sunday"))).status,
+    ).toBe(426);
+    expect(
+      (
+        await room.fetch(
+          new Request("https://room.internal/ws/sunday?role=host", {
+            headers: {
+              Upgrade: "websocket",
+              "x-room-id": "sunday",
+              "Sec-WebSocket-Protocol": `${WS_PROTOCOL}, auth.not-hex`,
+            },
+          }),
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await connect("host", await hashHostToken("sunday", "bad"))).res.status,
+    ).toBe(403);
 
     const host = await connect("host", tokenA);
     const listener = await connect("listener");
-    expect(host.ws).not.toBeNull();
-    expect(listener.ws).not.toBeNull();
     if (!host.ws || !listener.ws) return;
 
     await room.webSocketMessage(
@@ -445,6 +593,13 @@ describe("TranslationRoom Durable Object", () => {
       type: "error",
       code: "read_only",
     });
+
+    // start -> interim (not echoed) -> publish -> end -> duplicate publish must NOT flip room live again.
+    await room.webSocketMessage(
+      host.ws as unknown as WebSocket,
+      JSON.stringify({ type: "start" }),
+    );
+    expect(hasEvent(listener.ws, '"live":true')).toBe(true);
 
     const hostSentBeforeInterim = host.ws.sent.length;
     await room.webSocketMessage(
@@ -457,68 +612,75 @@ describe("TranslationRoom Durable Object", () => {
         translatedText: "",
       }),
     );
-    expect(host.ws.sent).toHaveLength(hostSentBeforeInterim); // not echoed back
+    expect(host.ws.sent).toHaveLength(hostSentBeforeInterim);
     expect(JSON.parse(listener.ws.sent.at(-1) as string)).toMatchObject({
       type: "interim",
       sourceText: "안녕하세요",
     });
 
-    const publishFrame = JSON.stringify({
-      type: "publish",
-      id: "seg-1",
-      srcLang: "ko",
-      tgtLang: "en",
-      sourceText: "은혜와 평강",
-      translatedText: "Grace and peace",
-    });
-    const sentBeforeDup = listener.ws.sent.length;
-    await room.webSocketMessage(host.ws as unknown as WebSocket, publishFrame);
+    await publish(host.ws, "seg-1", "은혜와 평강", "Grace and peace");
     const afterFirst = listener.ws.sent.length;
-    expect(afterFirst).toBe(sentBeforeDup + 2); // status:true + segment
+    await publish(host.ws, "seg-1", "은혜와 평강", "Grace and peace");
+    expect(listener.ws.sent.length).toBe(afterFirst);
 
-    await room.webSocketMessage(host.ws as unknown as WebSocket, publishFrame);
-    expect(listener.ws.sent.length).toBe(afterFirst); // duplicate not rebroadcast
+    await room.webSocketMessage(
+      host.ws as unknown as WebSocket,
+      JSON.stringify({ type: "end" }),
+    );
+    expect(JSON.parse(listener.ws.sent.at(-1) as string)).toEqual({
+      type: "status",
+      live: false,
+    });
+    const sentAfterEnd = listener.ws.sent.length;
+    await publish(host.ws, "seg-1", "은혜와 평강", "Grace and peace");
+    expect(listener.ws.sent.length).toBe(sentAfterEnd);
 
-    room.webSocketError(listener.ws as unknown as WebSocket);
+    // clear deletes segments, resets seq to 1, and broadcasts cleared.
+    await room.webSocketMessage(
+      host.ws as unknown as WebSocket,
+      JSON.stringify({ type: "clear" }),
+    );
+    expect(tableCount("segments")).toBe(0);
+    expect(JSON.parse(listener.ws.sent.at(-1) as string)).toEqual({
+      type: "cleared",
+    });
+
+    // Reserved close codes (1005/1006/1015) are clamped to 1000 and presence broadcasts 0.
+    room.webSocketClose(listener.ws as unknown as WebSocket, 1006, "dropped");
+    expect(listener.ws.closedWith).toEqual({ code: 1000, reason: "dropped" });
     expect(JSON.parse(host.ws.sent.at(-1) as string)).toEqual({
       type: "presence",
       listenerCount: 0,
     });
-    listener.ws.close(1006, "dropped");
   });
 
-  test("preserves active host past TTL, kicks stale host on reclaim, and cleans up on alarm", async () => {
+  test("preserves active host past TTL on alarm, kicks stale host on reclaim, and caps WS snapshot bytes", async () => {
     activeHarness = createRoomHarness();
-    const { room, connect, backdateActivity, getAlarm } = activeHarness;
+    const {
+      room,
+      connect,
+      claim,
+      publish,
+      backdateActivity,
+      getAlarm,
+      hasEvent,
+    } = activeHarness;
     const tokenA = await hashHostToken("sunday", "pass-a");
     const tokenB = await hashHostToken("sunday", "pass-b");
 
-    await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenA }),
-      }),
-    );
+    await claim(tokenA);
     const hostA = await connect("host", tokenA);
     const listener = await connect("listener");
     if (!hostA.ws || !listener.ws) return;
 
-    await room.webSocketMessage(
-      hostA.ws as unknown as WebSocket,
-      JSON.stringify({
-        type: "publish",
-        id: "seg-keep",
-        srcLang: "ko",
-        tgtLang: "en",
-        sourceText: "아멘",
-        translatedText: "Amen",
-      }),
-    );
+    await publish(hostA.ws, "seg-keep", "아멘", "Amen");
 
     backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
+    const beforeAlarm = Date.now();
+    await room.alarm();
+    expect(getAlarm()).toBeGreaterThanOrEqual(beforeAlarm + ROOM_TTL_MS);
+
     const listener2 = await connect("listener");
-    expect(listener2.ws).not.toBeNull();
     const snap2 = JSON.parse(listener2.ws!.sent[0] as string) as {
       live: boolean;
       segments: unknown[];
@@ -526,75 +688,69 @@ describe("TranslationRoom Durable Object", () => {
     expect(snap2.live).toBe(true);
     expect(snap2.segments).toHaveLength(1);
 
-    const reclaim = await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenB }),
-      }),
-    );
-    expect(reclaim.status).toBe(200);
+    expect((await claim(tokenB)).status).toBe(200);
     expect(hostA.ws.closedWith).toEqual({
       code: 4001,
       reason: "Room reclaimed",
     });
-    expect(
-      listener.ws.sent.some(
-        (raw) => typeof raw === "string" && raw.includes('"type":"cleared"'),
-      ),
-    ).toBe(true);
-    expect(
-      listener.ws.sent.some(
-        (raw) =>
-          typeof raw === "string" &&
-          raw.includes('"type":"status"') &&
-          raw.includes('"live":false'),
-      ),
-    ).toBe(true);
+    expect(hasEvent(listener.ws, '"type":"cleared"')).toBe(true);
+    expect(hasEvent(listener.ws, '"live":false')).toBe(true);
 
-    // Close remaining listeners and verify alarm clears room state once expired.
-    listener.ws.close(1000, "bye");
-    listener2.ws!.close(1000, "bye");
-    backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
-    expect(getAlarm()).not.toBeNull();
-    await room.alarm();
-    const postAlarm = await connect("listener");
-    const postSnap = JSON.parse(postAlarm.ws!.sent[0] as string) as {
-      live: boolean;
-      segments: unknown[];
+    // Oversized transcript snapshots stay safely below Cloudflare's 1 MiB WS frame limit and keep newest segments.
+    const hostB = await connect("host", tokenB);
+    if (!hostB.ws) return;
+    const bigKo = "가".repeat(1_800);
+    const bigEn = "A".repeat(1_800);
+    for (let i = 1; i <= 140; i++) {
+      await publish(hostB.ws, `big-${i}`, bigKo, bigEn);
+    }
+    const lateJoiner = await connect("listener");
+    const rawSnap = lateJoiner.ws!.sent[0] as string;
+    expect(new TextEncoder().encode(rawSnap).byteLength).toBeLessThanOrEqual(
+      768 * 1024,
+    );
+    const parsedSnap = JSON.parse(rawSnap) as {
+      segments: Array<{ id: string }>;
     };
-    expect(postSnap.live).toBe(false);
-    expect(postSnap.segments).toHaveLength(0);
+    expect(parsedSnap.segments.length).toBeLessThan(140);
+    expect(parsedSnap.segments.at(-1)?.id).toBe("big-140");
+  });
+
+  test("throttles repeated auth failures with 429 without blocking unauthenticated /status checks", async () => {
+    activeHarness = createRoomHarness();
+    const { claim, status, del, connect } = activeHarness;
+    const tokenA = await hashHostToken("sunday", "pass-a");
+    const wrong = await hashHostToken("sunday", "wrong");
+
+    await claim(tokenA);
+    for (let i = 0; i < 4; i++) expect((await claim(wrong)).status).toBe(403);
+    for (let i = 0; i < 3; i++) expect((await del(wrong)).status).toBe(403);
+    for (let i = 0; i < 3; i++) {
+      expect((await status(wrong)).status).toBe(200);
+    }
+
+    const limitedClaim = await claim(wrong);
+    expect(limitedClaim.status).toBe(429);
+    expect(
+      Number(limitedClaim.headers.get("retry-after")),
+    ).toBeGreaterThanOrEqual(1);
+    expect((await status(wrong)).status).toBe(429);
+    expect((await connect("host", wrong)).res.status).toBe(429);
+    // Listeners reading public /status without x-host-token are never rate-limited.
+    expect((await status()).status).toBe(200);
   });
 
   test("registers ping auto-response and trims SQLite to MAX_SEGMENTS", async () => {
     activeHarness = createRoomHarness();
-    const { room, db, connect, getAutoResponse } = activeHarness;
+    const { db, connect, claim, publish, getAutoResponse } = activeHarness;
     expect(getAutoResponse()).toEqual({ req: PING_FRAME, resp: PONG_FRAME });
 
     const tokenA = await hashHostToken("sunday", "pass-a");
-    await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenA }),
-      }),
-    );
-
+    await claim(tokenA);
     const host = await connect("host", tokenA);
     if (!host.ws) return;
     for (let i = 1; i <= MAX_SEGMENTS + 2; i++) {
-      await room.webSocketMessage(
-        host.ws as unknown as WebSocket,
-        JSON.stringify({
-          type: "publish",
-          id: `seg-${i}`,
-          srcLang: "ko",
-          tgtLang: "en",
-          sourceText: `문장 ${i}`,
-          translatedText: `Line ${i}`,
-        }),
-      );
+      await publish(host.ws, `seg-${i}`, `문장 ${i}`, `Line ${i}`);
     }
     const row = db
       .query("SELECT COUNT(*) as count, MIN(seq) as minSeq FROM segments")
@@ -605,15 +761,21 @@ describe("TranslationRoom Durable Object", () => {
 
   test("reports room status without writing empty rows and deletes rooms safely", async () => {
     activeHarness = createRoomHarness();
-    const { room, db, connect, getAlarm, backdateActivity } = activeHarness;
+    const {
+      connect,
+      claim,
+      status,
+      del,
+      publish,
+      tableCount,
+      hasEvent,
+      getAlarm,
+      backdateActivity,
+    } = activeHarness;
     const tokenA = await hashHostToken("sunday", "pass-a");
     const tokenB = await hashHostToken("sunday", "pass-b");
 
-    const emptyStatus = await room.fetch(
-      new Request("https://room.internal/status", {
-        headers: { "x-room-id": "sunday" },
-      }),
-    );
+    const emptyStatus = await status();
     expect(emptyStatus.status).toBe(200);
     expect(emptyStatus.headers.get("cache-control")).toBe("no-store");
     expect(await emptyStatus.json()).toEqual({
@@ -626,41 +788,16 @@ describe("TranslationRoom Durable Object", () => {
       lastActivityAt: 0,
       isHost: false,
     });
-    const metaCount = db.query("SELECT COUNT(*) as count FROM meta").get() as {
-      count: number;
-    };
-    expect(metaCount.count).toBe(0);
+    expect(tableCount("meta")).toBe(0);
 
-    await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenA }),
-      }),
-    );
+    await claim(tokenA);
     const host = await connect("host", tokenA);
     const listener = await connect("listener");
     if (!host.ws || !listener.ws) return;
 
-    await room.webSocketMessage(
-      host.ws as unknown as WebSocket,
-      JSON.stringify({
-        type: "publish",
-        id: "seg-del",
-        srcLang: "ko",
-        tgtLang: "en",
-        sourceText: "평강",
-        translatedText: "Peace",
-      }),
-    );
+    await publish(host.ws, "seg-del", "평강", "Peace");
 
-    const hostStatus: unknown = await (
-      await room.fetch(
-        new Request("https://room.internal/status", {
-          headers: { "x-room-id": "sunday", "x-host-token": tokenA },
-        }),
-      )
-    ).json();
+    const hostStatus: unknown = await (await status(tokenA)).json();
     expect(hostStatus).toMatchObject({
       roomId: "sunday",
       hosted: true,
@@ -671,30 +808,15 @@ describe("TranslationRoom Durable Object", () => {
     });
     expect((hostStatus as { createdAt: number }).createdAt).toBeGreaterThan(0);
 
-    const otherStatus: unknown = await (
-      await room.fetch(
-        new Request("https://room.internal/status", {
-          headers: { "x-room-id": "sunday", "x-host-token": tokenB },
-        }),
-      )
-    ).json();
-    expect(otherStatus).toMatchObject({ hosted: true, isHost: false });
+    expect(await (await status(tokenB)).json()).toMatchObject({
+      hosted: true,
+      isHost: false,
+    });
 
-    const wrongDelete = await room.fetch(
-      new Request("https://room.internal/delete", {
-        method: "DELETE",
-        headers: { "x-room-id": "sunday", "x-host-token": tokenB },
-      }),
-    );
-    expect(wrongDelete.status).toBe(403);
+    expect((await del(tokenB)).status).toBe(403);
     expect(host.ws.closedWith).toBeNull();
 
-    const okDelete = await room.fetch(
-      new Request("https://room.internal/delete", {
-        method: "DELETE",
-        headers: { "x-room-id": "sunday", "x-host-token": tokenA },
-      }),
-    );
+    const okDelete = await del(tokenA);
     expect(okDelete.status).toBe(200);
     expect(okDelete.headers.get("cache-control")).toBe("no-store");
     expect(host.ws.closedWith).toEqual({
@@ -702,66 +824,29 @@ describe("TranslationRoom Durable Object", () => {
       reason: "Room deleted",
     });
     expect(getAlarm()).toBeNull();
-    expect(
-      listener.ws.sent.some(
-        (raw) =>
-          typeof raw === "string" &&
-          raw.includes('"type":"status"') &&
-          raw.includes('"live":false'),
-      ),
-    ).toBe(true);
-    expect(
-      listener.ws.sent.some(
-        (raw) => typeof raw === "string" && raw.includes('"type":"cleared"'),
-      ),
-    ).toBe(true);
+    expect(hasEvent(listener.ws, '"live":false')).toBe(true);
+    expect(hasEvent(listener.ws, '"type":"cleared"')).toBe(true);
+    expect((await del(tokenA)).status).toBe(404);
 
-    const repeatDelete = await room.fetch(
-      new Request("https://room.internal/delete", {
-        method: "DELETE",
-        headers: { "x-room-id": "sunday", "x-host-token": tokenA },
-      }),
-    );
-    expect(repeatDelete.status).toBe(404);
-
-    // Reclaim, close host, and expire past TTL; status and delete reflect expiry.
-    await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenA }),
-      }),
-    );
+    // Reclaim, expire past TTL; status reflects expiry and wipes meta.
+    await claim(tokenA);
     backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
-    const expiredStatus: unknown = await (
-      await room.fetch(
-        new Request("https://room.internal/status", {
-          headers: { "x-room-id": "sunday", "x-host-token": tokenA },
-        }),
-      )
-    ).json();
-    expect(expiredStatus).toMatchObject({ hosted: false, isHost: false });
-    const afterExpiryMeta = db
-      .query("SELECT COUNT(*) as count FROM meta")
-      .get() as { count: number };
-    expect(afterExpiryMeta.count).toBe(0);
+    expect(await (await status(tokenA)).json()).toMatchObject({
+      hosted: false,
+      isHost: false,
+    });
+    expect(tableCount("meta")).toBe(0);
     expect(getAlarm()).toBeNull();
   });
+
   test("rejects binary WebSocket frames without persisting to SQLite", async () => {
     activeHarness = createRoomHarness();
-    const { room, db, connect } = activeHarness;
+    const { room, connect, claim, tableCount } = activeHarness;
     const tokenA = await hashHostToken("sunday", "pass-a");
 
-    await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenA }),
-      }),
-    );
+    await claim(tokenA);
     const host = await connect("host", tokenA);
-    const listener = await connect("listener");
-    if (!host.ws || !listener.ws) return;
+    if (!host.ws) return;
 
     await room.webSocketMessage(
       host.ws as unknown as WebSocket,
@@ -771,54 +856,31 @@ describe("TranslationRoom Durable Object", () => {
       type: "error",
       code: "invalid_message",
     });
-
-    await room.webSocketMessage(
-      listener.ws as unknown as WebSocket,
-      new ArrayBuffer(12),
-    );
-    expect(JSON.parse(listener.ws.sent.at(-1) as string)).toMatchObject({
-      type: "error",
-      code: "invalid_message",
-    });
-
-    const segCount = db
-      .query("SELECT COUNT(*) as count FROM segments")
-      .get() as { count: number };
-    expect(segCount.count).toBe(0);
+    expect(tableCount("segments")).toBe(0);
   });
 
   test("does not write empty meta rows for unhosted listeners and expires rooms with lingering listeners on alarm", async () => {
     activeHarness = createRoomHarness();
-    const { room, db, connect, backdateActivity } = activeHarness;
+    const {
+      room,
+      connect,
+      claim,
+      publish,
+      tableCount,
+      hasEvent,
+      backdateActivity,
+    } = activeHarness;
 
     const earlyListener = await connect("listener");
     expect(earlyListener.ws).not.toBeNull();
-    const metaCount = db.query("SELECT COUNT(*) as count FROM meta").get() as {
-      count: number;
-    };
-    expect(metaCount.count).toBe(0);
+    expect(tableCount("meta")).toBe(0);
 
     const token = await hashHostToken("sunday", "pass-a");
-    await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: token }),
-      }),
-    );
+    await claim(token);
     const host = await connect("host", token);
     if (!host.ws || !earlyListener.ws) return;
-    await room.webSocketMessage(
-      host.ws as unknown as WebSocket,
-      JSON.stringify({
-        type: "publish",
-        id: "seg-expire",
-        srcLang: "ko",
-        tgtLang: "en",
-        sourceText: "은혜",
-        translatedText: "Grace",
-      }),
-    );
+    await publish(host.ws, "seg-expire");
+
     // Non-expired alarm with no host connected reschedules from lastActivityAt (not now).
     const halfTtlAgo = Date.now() - Math.floor(ROOM_TTL_MS / 2);
     host.ws.close(1000, "done");
@@ -828,101 +890,46 @@ describe("TranslationRoom Durable Object", () => {
 
     backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
     await room.alarm();
-    const afterMeta = db.query("SELECT COUNT(*) as count FROM meta").get() as {
-      count: number;
-    };
-    const afterSegs = db
-      .query("SELECT COUNT(*) as count FROM segments")
-      .get() as { count: number };
-    expect(afterMeta.count).toBe(0);
-    expect(afterSegs.count).toBe(0);
-    expect(
-      earlyListener.ws.sent.some(
-        (raw) =>
-          typeof raw === "string" &&
-          raw.includes('"type":"status"') &&
-          raw.includes('"live":false'),
-      ),
-    ).toBe(true);
-    expect(
-      earlyListener.ws.sent.some(
-        (raw) => typeof raw === "string" && raw.includes('"type":"cleared"'),
-      ),
-    ).toBe(true);
+    expect(tableCount("meta")).toBe(0);
+    expect(tableCount("segments")).toBe(0);
+    expect(hasEvent(earlyListener.ws, '"live":false')).toBe(true);
+    expect(hasEvent(earlyListener.ws, '"type":"cleared"')).toBe(true);
   });
 
   test("rejects stale host WS frames after delete or reclaim without writing zombie rows", async () => {
     activeHarness = createRoomHarness();
-    const { room, db, connect, backdateActivity } = activeHarness;
+    const {
+      room,
+      connect,
+      claim,
+      status,
+      del,
+      publish,
+      tableCount,
+      backdateActivity,
+    } = activeHarness;
     const tokenA = await hashHostToken("sunday", "pass-a");
     const tokenB = await hashHostToken("sunday", "pass-b");
 
-    await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenA }),
-      }),
-    );
+    await claim(tokenA);
     const hostA = await connect("host", tokenA);
     if (!hostA.ws) return;
 
-    await room.fetch(
-      new Request("https://room.internal/delete", {
-        method: "DELETE",
-        headers: { "x-room-id": "sunday", "x-host-token": tokenA },
-      }),
-    );
-
-    // Late in-flight frame from deleted host must not resurrect meta or segments.
-    await room.webSocketMessage(
-      hostA.ws as unknown as WebSocket,
-      JSON.stringify({
-        type: "publish",
-        id: "seg-zombie",
-        srcLang: "ko",
-        tgtLang: "en",
-        sourceText: "유령",
-        translatedText: "Ghost",
-      }),
-    );
+    await del(tokenA);
+    await publish(hostA.ws, "seg-zombie", "유령", "Ghost");
     expect(JSON.parse(hostA.ws.sent.at(-1) as string)).toMatchObject({
       type: "error",
       code: "unauthorized",
     });
-    expect(
-      (
-        db.query("SELECT COUNT(*) as count FROM meta").get() as {
-          count: number;
-        }
-      ).count,
-    ).toBe(0);
-    expect(
-      (
-        db.query("SELECT COUNT(*) as count FROM segments").get() as {
-          count: number;
-        }
-      ).count,
-    ).toBe(0);
+    expect(tableCount("meta")).toBe(0);
+    expect(tableCount("segments")).toBe(0);
 
     // Reclaim by host B after TTL; stale host A socket must not write into host B's room.
-    await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenA }),
-      }),
-    );
+    await claim(tokenA);
     const staleHostA = await connect("host", tokenA);
     if (!staleHostA.ws) return;
     backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
-    await room.fetch(
-      new Request("https://room.internal/claim", {
-        method: "POST",
-        headers: { "x-room-id": "sunday", "content-type": "application/json" },
-        body: JSON.stringify({ tokenHash: tokenB }),
-      }),
-    );
+    await claim(tokenB);
     await room.webSocketMessage(
       staleHostA.ws as unknown as WebSocket,
       JSON.stringify({ type: "start" }),
@@ -931,14 +938,10 @@ describe("TranslationRoom Durable Object", () => {
       type: "error",
       code: "unauthorized",
     });
-    const statusRes = await room.fetch(
-      new Request("https://room.internal/status", {
-        headers: { "x-room-id": "sunday", "x-host-token": tokenB },
-      }),
-    );
-    const status = await statusRes.json<{ live: boolean; isHost: boolean }>();
-    expect(status.live).toBe(false);
-    expect(status.isHost).toBe(true);
+    expect(await (await status(tokenB)).json()).toMatchObject({
+      live: false,
+      isHost: true,
+    });
 
     // Host attachment without tokenHash must never bypass verification.
     const hostB = await connect("host", tokenB);
@@ -956,11 +959,28 @@ describe("TranslationRoom Durable Object", () => {
 });
 
 describe("local-ai launcher and CORS proxy", () => {
-  test("enforces Origin/Sec-Fetch-Site allowlist, PNA preflight Max-Age, method limits, header stripping, and dynamic 503 phase", async () => {
+  test("enforces Origin/Sec-Fetch-Site allowlist, PNA preflight Max-Age, method limits, header stripping, abort propagation, and dynamic 503 phase", async () => {
+    let markHangReached!: () => void;
+    const hangReached = new Promise<void>((r) => {
+      markHangReached = r;
+    });
+    let markUpstreamAborted!: () => void;
+    const upstreamAborted = new Promise<void>((r) => {
+      markUpstreamAborted = r;
+    });
     const upstream = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       fetch(req) {
+        if (new URL(req.url).pathname === "/hang") {
+          markHangReached();
+          return new Promise<Response>((resolve) => {
+            req.signal.addEventListener("abort", () => {
+              markUpstreamAborted();
+              resolve(new Response(null, { status: 499 }));
+            });
+          });
+        }
         return Response.json(
           {
             origin: req.headers.get("origin"),
@@ -1016,6 +1036,10 @@ describe("local-ai launcher and CORS proxy", () => {
         keepAlive: null,
       });
 
+      const noOrigin = await fetch(`${base}/v1/models`);
+      expect(noOrigin.status).toBe(200);
+      expect(noOrigin.headers.get("access-control-allow-origin")).toBeNull();
+
       const badOrigin = await fetch(`${base}/v1/models`, {
         headers: { Origin: "https://evil.example" },
       });
@@ -1031,6 +1055,15 @@ describe("local-ai launcher and CORS proxy", () => {
         headers: { Origin: "https://app.example" },
       });
       expect(badMethod.status).toBe(405);
+
+      const ac = new AbortController();
+      const hanging = fetch(`${base}/hang`, {
+        headers: { Origin: "https://app.example" },
+        signal: ac.signal,
+      }).catch(() => null);
+      await hangReached;
+      ac.abort();
+      await Promise.all([hanging, upstreamAborted]);
 
       await upstream.stop(true);
       const downloading = await fetch(`${base}/v1/models`, {

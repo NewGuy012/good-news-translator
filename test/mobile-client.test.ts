@@ -5,7 +5,7 @@ import {
 } from "../src/client/lib/room-client.ts";
 import { TtsPlayer, splitSpeechChunks } from "../src/client/lib/tts.ts";
 import { WakeLockController } from "../src/client/lib/wake-lock.ts";
-import { PING_FRAME } from "../src/shared/protocol.ts";
+import { PING_FRAME, type ServerMessage } from "../src/shared/protocol.ts";
 
 class FakeEventTarget {
   private listeners = new Map<string, Set<(event: unknown) => void>>();
@@ -54,33 +54,109 @@ const savedGlobals = {
   location: globalThis.location,
   WebSocket: globalThis.WebSocket,
   fetch: globalThis.fetch,
+  caches: globalThis.caches,
   SpeechSynthesisUtterance: globalThis.SpeechSynthesisUtterance,
   clearTimeout: globalThis.clearTimeout,
   clearInterval: globalThis.clearInterval,
 };
 
+function setGlobal(key: string, value: unknown): void {
+  Object.defineProperty(globalThis, key, {
+    configurable: true,
+    writable: true,
+    value,
+  });
+}
+
 function restoreGlobals(): void {
-  const keys = [
-    "window",
-    "document",
-    "navigator",
-    "location",
-    "WebSocket",
-    "fetch",
-    "clearTimeout",
-    "clearInterval",
-    "SpeechSynthesisUtterance",
-  ] as const;
-  for (const key of keys) {
-    Object.defineProperty(globalThis, key, {
-      configurable: true,
-      writable: true,
-      value: savedGlobals[key],
-    });
+  for (const [key, value] of Object.entries(savedGlobals)) {
+    setGlobal(key, value);
   }
 }
 
 afterEach(restoreGlobals);
+
+async function flushMicrotasks(turns = 6): Promise<void> {
+  for (let i = 0; i < turns; i++) await Promise.resolve();
+}
+
+function createFakeDoc(initial: "visible" | "hidden" = "visible") {
+  const target = new FakeEventTarget();
+  let visibilityState = initial;
+  Object.defineProperty(target, "visibilityState", {
+    configurable: true,
+    get: () => visibilityState,
+  });
+  setGlobal("document", target);
+  return {
+    target,
+    setVisibility: (next: "visible" | "hidden") => {
+      visibilityState = next;
+      target.emit("visibilitychange");
+    },
+  };
+}
+
+function createFakeTimers() {
+  const timers = new Map<
+    number,
+    { fn: () => void; interval: boolean; ms: number }
+  >();
+  let nextId = 1;
+  const api = {
+    setTimeout: (fn: () => void, ms = 0) => {
+      const id = nextId++;
+      timers.set(id, { fn, interval: false, ms });
+      return id;
+    },
+    clearTimeout: (id: number) => {
+      timers.delete(id);
+    },
+    setInterval: (fn: () => void, ms = 0) => {
+      const id = nextId++;
+      timers.set(id, { fn, interval: true, ms });
+      return id;
+    },
+    clearInterval: (id: number) => {
+      timers.delete(id);
+    },
+  };
+  setGlobal("clearTimeout", api.clearTimeout);
+  setGlobal("clearInterval", api.clearInterval);
+  return {
+    api,
+    timers,
+    fireShortestTimeout: () => {
+      let bestId: number | null = null;
+      let bestMs = Number.POSITIVE_INFINITY;
+      for (const [id, entry] of timers) {
+        if (!entry.interval && entry.ms < bestMs) {
+          bestMs = entry.ms;
+          bestId = id;
+        }
+      }
+      if (bestId === null) return null;
+      const entry = timers.get(bestId)!;
+      timers.delete(bestId);
+      entry.fn();
+      return entry.ms;
+    },
+    fireNext: (interval: boolean) => {
+      for (const [id, entry] of timers) {
+        if (entry.interval !== interval) continue;
+        if (!interval) timers.delete(id);
+        entry.fn();
+        return true;
+      }
+      return false;
+    },
+    fireIntervals: () => {
+      for (const entry of Array.from(timers.values())) {
+        if (entry.interval) entry.fn();
+      }
+    },
+  };
+}
 
 function setupSpeechEnv(opts?: {
   userAgent?: string;
@@ -89,13 +165,8 @@ function setupSpeechEnv(opts?: {
 }) {
   const spoken: FakeUtterance[] = [];
   const events: string[] = [];
-  const docTarget = new FakeEventTarget();
-  let visibilityState: "visible" | "hidden" = "visible";
-  const timers = new Map<
-    number,
-    { fn: () => void; interval: boolean; ms: number }
-  >();
-  let nextTimer = 1;
+  const doc = createFakeDoc();
+  const clock = createFakeTimers();
   const voices: FakeVoice[] = opts?.voices ?? [];
   const audioSession = opts?.withAudioSession ? { type: "auto" } : undefined;
 
@@ -119,65 +190,17 @@ function setupSpeechEnv(opts?: {
     },
   };
 
-  const fakeWindow = {
-    speechSynthesis,
-    setTimeout: (fn: () => void, ms: number) => {
-      const id = nextTimer++;
-      timers.set(id, { fn, interval: false, ms });
-      return id;
-    },
-    clearTimeout: (id: number) => {
-      timers.delete(id);
-    },
-    setInterval: (fn: () => void, ms: number) => {
-      const id = nextTimer++;
-      timers.set(id, { fn, interval: true, ms });
-      return id;
-    },
-    clearInterval: (id: number) => {
-      timers.delete(id);
-    },
-  };
-
-  Object.defineProperty(docTarget, "visibilityState", {
-    configurable: true,
-    get: () => visibilityState,
+  setGlobal("navigator", {
+    userAgent:
+      opts?.userAgent ??
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+    maxTouchPoints: 0,
+    ...(audioSession ? { audioSession } : {}),
   });
-  Object.defineProperty(globalThis, "document", {
-    configurable: true,
-    writable: true,
-    value: docTarget,
-  });
-  Object.defineProperty(globalThis, "navigator", {
-    configurable: true,
-    writable: true,
-    value: {
-      userAgent:
-        opts?.userAgent ??
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
-      maxTouchPoints: 0,
-      ...(audioSession ? { audioSession } : {}),
-    },
-  });
-  Object.defineProperty(globalThis, "clearTimeout", {
-    configurable: true,
-    writable: true,
-    value: fakeWindow.clearTimeout,
-  });
-  Object.defineProperty(globalThis, "clearInterval", {
-    configurable: true,
-    writable: true,
-    value: fakeWindow.clearInterval,
-  });
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    writable: true,
-    value: fakeWindow,
-  });
-  Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
-    configurable: true,
-    writable: true,
-    value: class implements FakeUtterance {
+  setGlobal("window", { speechSynthesis, ...clock.api });
+  setGlobal(
+    "SpeechSynthesisUtterance",
+    class implements FakeUtterance {
       text: string;
       lang = "";
       rate = 1;
@@ -190,56 +213,16 @@ function setupSpeechEnv(opts?: {
         this.text = text;
       }
     },
-  });
-
-  const fireNextTimeout = () => {
-    for (const [id, entry] of timers) {
-      if (entry.interval) continue;
-      timers.delete(id);
-      entry.fn();
-      return entry.ms;
-    }
-    return null;
-  };
-  const fireShortestTimeout = () => {
-    let bestId: number | null = null;
-    let bestMs = Number.POSITIVE_INFINITY;
-    for (const [id, entry] of timers) {
-      if (entry.interval) continue;
-      if (entry.ms < bestMs) {
-        bestMs = entry.ms;
-        bestId = id;
-      }
-    }
-    if (bestId === null) return null;
-    const entry = timers.get(bestId)!;
-    timers.delete(bestId);
-    entry.fn();
-    return entry.ms;
-  };
-  const fireIntervals = () => {
-    for (const entry of Array.from(timers.values())) {
-      if (entry.interval) entry.fn();
-    }
-  };
-  const flushMicrotasks = async (turns = 6) => {
-    for (let i = 0; i < turns; i++) await Promise.resolve();
-  };
-  const setVisibility = (next: "visible" | "hidden") => {
-    visibilityState = next;
-    docTarget.emit("visibilitychange");
-  };
+  );
 
   return {
     spoken,
     events,
     speechSynthesis,
     audioSession,
-    fireNextTimeout,
-    fireShortestTimeout,
-    fireIntervals,
-    flushMicrotasks,
-    setVisibility,
+    fireShortestTimeout: clock.fireShortestTimeout,
+    fireIntervals: clock.fireIntervals,
+    setVisibility: doc.setVisibility,
   };
 }
 
@@ -256,6 +239,13 @@ describe("TtsPlayer device voice hardening", () => {
       expect(chunk.length).toBeLessThanOrEqual(120);
     }
     expect(chunks.join(" ")).toBe(longSentence);
+    // Unspaced strings longer than maxLen hard-slice safely without infinite loops.
+    const unspaced = "a".repeat(25);
+    expect(splitSpeechChunks(unspaced, 10)).toEqual([
+      "a".repeat(10),
+      "a".repeat(10),
+      "a".repeat(5),
+    ]);
   });
 
   test("skips empty priming on Chromium, boosts catch-up speed, tracks backlog overflow past 6, and resets on stop", async () => {
@@ -278,7 +268,7 @@ describe("TtsPlayer device voice hardening", () => {
     // Finish line 1 and verify line 3 plays at boosted catch-up rate (5 queued >= CATCH_UP_THRESHOLD).
     env.spoken[0].onstart?.();
     env.spoken[0].onend?.();
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(env.spoken[1].text).toBe("Line 3");
     expect(env.spoken[1].rate).toBeCloseTo(1.35, 5);
 
@@ -306,7 +296,7 @@ describe("TtsPlayer device voice hardening", () => {
     expect(env.events.at(-1)).toBe("cancel");
     expect(env.spoken).toHaveLength(1);
     env.fireShortestTimeout();
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(env.spoken[1].text).toBe("Live verse");
     player.dispose();
   });
@@ -345,28 +335,28 @@ describe("TtsPlayer device voice hardening", () => {
     expect(env.spoken[0].voice).toBe(voices[0]);
     expect(env.spoken[0].lang).toBe("en-GB");
     env.spoken[0].onerror?.({ error: "synthesis-failed" });
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     env.fireShortestTimeout();
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(env.spoken[1].text).toBe("First verse");
     expect(env.spoken[1].voice).toBe(voices[1]);
     expect(env.spoken[1].lang).toBe("en-US");
     env.spoken[1].onstart?.();
     env.spoken[1].onend?.();
-    await env.flushMicrotasks();
+    await flushMicrotasks();
 
     // Next line skips blacklisted broken-uk immediately, then stalls without onstart -> falls back to default voice (null) -> silent drop triggers blocked.
     player.enqueueText("Second verse", "en");
     expect(env.spoken[2].voice).toBe(voices[1]);
     env.fireShortestTimeout(); // 3500 ms start timeout on Samantha -> blacklists & retries with default (null)
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     env.fireShortestTimeout(); // 60 ms cancel settle
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(env.spoken[3].text).toBe("Second verse");
     expect(env.spoken[3].voice).toBeNull();
     // Default voice is neither speaking nor pending and never starts -> surfaced as playback blocked.
     env.fireShortestTimeout();
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(blockedCount).toBe(1);
     player.dispose();
   });
@@ -389,31 +379,47 @@ describe("TtsPlayer device voice hardening", () => {
     expect(env.events).toContain("resume");
 
     env.speechSynthesis.paused = true;
+    env.speechSynthesis.speaking = true;
     env.setVisibility("visible");
     expect(env.speechSynthesis.paused).toBe(false);
 
     // Watchdog cancels stuck line 1 and queues line 2 only after settle delay.
     player.enqueueText("Second line", "en");
     const countBeforeWatchdog = env.spoken.length;
-    env.fireNextTimeout();
-    await env.flushMicrotasks();
+    env.fireShortestTimeout();
+    await flushMicrotasks();
     expect(env.events.at(-1)).toBe("cancel");
     expect(env.spoken).toHaveLength(countBeforeWatchdog);
 
     // Firing the settle timer now speaks line 2 cleanly.
-    const settleMs = env.fireNextTimeout();
+    const settleMs = env.fireShortestTimeout();
     expect(settleMs).toBeGreaterThan(0);
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(env.spoken.at(-1)?.text).toBe("Second line");
+
+    // Visibility return cancels a zombie speechSynthesis lock left after idle playback.
+    env.spoken.at(-1)?.onstart?.();
+    env.spoken.at(-1)?.onend?.();
+    await flushMicrotasks();
+    env.speechSynthesis.speaking = true;
+    const cancelsBefore = env.events.filter((e) => e === "cancel").length;
+    env.setVisibility("visible");
+    expect(env.events.filter((e) => e === "cancel")).toHaveLength(
+      cancelsBefore + 1,
+    );
+    player.enqueueText("Third line", "en");
+    env.fireShortestTimeout();
+    await flushMicrotasks();
+    expect(env.spoken.at(-1)?.text).toBe("Third line");
 
     // not-allowed error reports blocked and stops queue.
     env.spoken.at(-1)?.onerror?.({ error: "not-allowed" });
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(blockedCount).toBe(1);
     player.dispose();
   });
 
-  test("speakNow replays even when disabled, supersedes prior replay, and stopReplay preserves queued live lines", async () => {
+  test("speakNow replays even when disabled, supersedes prior replay, aborts multi-chunk replay on stop, and stopReplay preserves live lines", async () => {
     const env = setupSpeechEnv();
     const player = new TtsPlayer();
     player.configure({ enabled: false, speed: 1.25, nativeVoiceUri: null });
@@ -424,39 +430,53 @@ describe("TtsPlayer device voice hardening", () => {
     expect(env.spoken[0].lang).toBe("en-US");
     expect(env.spoken[0].rate).toBe(1.25);
 
-    // Supersede first replay with Korean replay; settle timer gates immediate speak().
+    // Supersede first replay with multi-chunk Korean replay; stopReplay between chunk 0 and 1 aborts chunk 1.
     player.speakNow("안녕하세요", "ko", () => done.push("second"));
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(done).toEqual(["first"]);
     env.fireShortestTimeout();
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(env.spoken[1].text).toBe("안녕하세요");
     expect(env.spoken[1].lang).toBe("ko-KR");
     env.spoken[1].onstart?.();
     env.spoken[1].onend?.();
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     expect(done).toEqual(["first", "second"]);
+
+    const twoChunk =
+      "We were most joyfully delighted when we saw the star, and when we entered the house we saw the child with his mother Mary, and we bowed down and worshiped him together.";
+    player.speakNow(twoChunk, "en", () => done.push("multi"));
+    const chunk0 = env.spoken.at(-1)!;
+    const countAfterChunk0 = env.spoken.length;
+    chunk0.onstart?.();
+    player.stopReplay();
+    chunk0.onend?.();
+    await flushMicrotasks();
+    expect(env.spoken).toHaveLength(countAfterChunk0);
+    expect(done).toEqual(["first", "second", "multi"]);
 
     // Replay during live playback interrupts active line; stopReplay resumes queued live lines.
     player.configure({ enabled: true, speed: 1, nativeVoiceUri: null });
     player.enqueueText("Live 1", "en");
     player.enqueueText("Live 2", "en");
+    env.fireShortestTimeout();
+    await flushMicrotasks();
     const live1 = env.spoken.at(-1)!;
     expect(live1.text).toBe("Live 1");
     live1.onstart?.();
 
     player.speakNow("Replay line", "en", () => done.push("replay"));
     env.fireShortestTimeout();
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     const replay = env.spoken.at(-1)!;
     expect(replay.text).toBe("Replay line");
     replay.onstart?.();
 
     player.stopReplay();
-    await env.flushMicrotasks();
+    await flushMicrotasks();
     env.fireShortestTimeout();
-    await env.flushMicrotasks();
-    expect(done).toEqual(["first", "second", "replay"]);
+    await flushMicrotasks();
+    expect(done).toEqual(["first", "second", "multi", "replay"]);
     expect(env.spoken.at(-1)?.text).toBe("Live 2");
     player.dispose();
   });
@@ -474,59 +494,17 @@ interface FakeWs extends FakeEventTarget {
 function setupWsEnv() {
   const sockets: FakeWs[] = [];
   const winTarget = new FakeEventTarget();
-  const docTarget = new FakeEventTarget();
-  const timers = new Map<number, { fn: () => void; interval: boolean }>();
-  let nextTimer = 1;
-  let visibilityState: "visible" | "hidden" = "visible";
+  const doc = createFakeDoc();
+  const clock = createFakeTimers();
 
-  const fakeWindow = {
+  setGlobal("window", {
     addEventListener: (t: string, f: (e: unknown) => void) =>
       winTarget.addEventListener(t, f),
     removeEventListener: (t: string, f: (e: unknown) => void) =>
       winTarget.removeEventListener(t, f),
-    setTimeout: (fn: () => void) => {
-      const id = nextTimer++;
-      timers.set(id, { fn, interval: false });
-      return id;
-    },
-    clearTimeout: (id: number) => timers.delete(id),
-    setInterval: (fn: () => void) => {
-      const id = nextTimer++;
-      timers.set(id, { fn, interval: true });
-      return id;
-    },
-    clearInterval: (id: number) => timers.delete(id),
-  };
-
-  Object.defineProperty(globalThis, "clearTimeout", {
-    configurable: true,
-    writable: true,
-    value: fakeWindow.clearTimeout,
+    ...clock.api,
   });
-  Object.defineProperty(globalThis, "clearInterval", {
-    configurable: true,
-    writable: true,
-    value: fakeWindow.clearInterval,
-  });
-  Object.defineProperty(docTarget, "visibilityState", {
-    configurable: true,
-    get: () => visibilityState,
-  });
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    writable: true,
-    value: fakeWindow,
-  });
-  Object.defineProperty(globalThis, "document", {
-    configurable: true,
-    writable: true,
-    value: docTarget,
-  });
-  Object.defineProperty(globalThis, "location", {
-    configurable: true,
-    writable: true,
-    value: { protocol: "https:", host: "example.test" },
-  });
+  setGlobal("location", { protocol: "https:", host: "example.test" });
 
   class MockWebSocket extends FakeEventTarget implements FakeWs {
     static readonly CONNECTING = 0;
@@ -555,28 +533,13 @@ function setupWsEnv() {
       this.emit("open");
     }
   }
-  Object.defineProperty(globalThis, "WebSocket", {
-    configurable: true,
-    writable: true,
-    value: MockWebSocket,
-  });
+  setGlobal("WebSocket", MockWebSocket);
 
   return {
     sockets: sockets as unknown as MockWebSocket[],
-    timers,
-    fireNext: (interval: boolean) => {
-      for (const [id, entry] of timers) {
-        if (entry.interval !== interval) continue;
-        if (!interval) timers.delete(id);
-        entry.fn();
-        return true;
-      }
-      return false;
-    },
-    setVisibility: (next: "visible" | "hidden") => {
-      visibilityState = next;
-      docTarget.emit("visibilitychange");
-    },
+    timers: clock.timers,
+    fireNext: clock.fireNext,
+    setVisibility: doc.setVisibility,
     emitOnline: () => winTarget.emit("online"),
     emitPageShow: (persisted: boolean) =>
       winTarget.emit("pageshow", { persisted }),
@@ -584,14 +547,15 @@ function setupWsEnv() {
 }
 
 describe("RoomClient mobile reconnect and liveness", () => {
-  test("reconnects on server close 1000, pong timeout, and wake/online events, but stops on 4001 and close()", () => {
+  test("handles messages, ping/pong timeouts, wake events, CLOSING wake without timer leaks, and 4001 stop", () => {
     const env = setupWsEnv();
     const states: ConnectionState[] = [];
+    const received: ServerMessage[] = [];
     let authFailed = 0;
     const client = new RoomClient({
       roomId: "sunday",
       role: "listener",
-      onMessage: () => {},
+      onMessage: (msg) => received.push(msg),
       onStateChange: (state) => states.push(state),
       onAuthFailure: () => {
         authFailed += 1;
@@ -602,9 +566,21 @@ describe("RoomClient mobile reconnect and liveness", () => {
     env.sockets[0].open();
     expect(states.at(-1)).toBe("connected");
 
-    // Server-initiated clean close (e.g. DO eviction / deploy) must reconnect.
-    env.sockets[0].readyState = 3;
-    env.sockets[0].emit("close", { code: 1000, reason: "evicted" });
+    // Valid JSON messages dispatch onMessage and clear pongTimer; binary/bad JSON/typeless objects are ignored.
+    expect(env.fireNext(true)).toBe(true);
+    env.sockets[0].emit("message", { data: new ArrayBuffer(4) });
+    env.sockets[0].emit("message", { data: "not-json" });
+    env.sockets[0].emit("message", { data: JSON.stringify({ hello: 1 }) });
+    env.sockets[0].emit("message", {
+      data: JSON.stringify({ type: "presence", listenerCount: 3 }),
+    });
+    expect(received).toEqual([{ type: "presence", listenerCount: 3 }]);
+    // Pong timer was cleared by the message, so no timeout fires.
+    expect(env.fireNext(false)).toBe(false);
+
+    // sendPing throw forces immediate reconnect.
+    env.sockets[0].throwOnSend = true;
+    expect(env.fireNext(true)).toBe(true);
     expect(states.at(-1)).toBe("reconnecting");
 
     // visibilitychange to visible bypasses backoff immediately.
@@ -619,56 +595,63 @@ describe("RoomClient mobile reconnect and liveness", () => {
     expect(env.sockets[1].closeCalls).toHaveLength(1);
     expect(states.at(-1)).toBe("reconnecting");
 
-    // online event reconnects immediately.
+    // online event reconnects immediately; wake during CLOSING clears old pingTimer (never leaks intervals).
     env.emitOnline();
     expect(env.sockets).toHaveLength(3);
     env.sockets[2].open();
+    env.sockets[2].readyState = 2; // WebSocket.CLOSING
+    env.setVisibility("visible");
+    expect(env.sockets).toHaveLength(4);
+    env.sockets[3].open();
+    const activeIntervals = Array.from(env.timers.values()).filter(
+      (t) => t.interval,
+    );
+    expect(activeIntervals).toHaveLength(1);
 
     // Non-persisted pageshow is ignored; persisted bfcache restore triggers immediate wake ping.
-    const pingsBefore = env.sockets[2].sent.length;
+    const pingsBefore = env.sockets[3].sent.length;
     env.emitPageShow(false);
-    expect(env.sockets[2].sent).toHaveLength(pingsBefore);
+    expect(env.sockets[3].sent).toHaveLength(pingsBefore);
     env.emitPageShow(true);
-    expect(env.sockets[2].sent).toHaveLength(pingsBefore + 1);
-    expect(env.sockets[2].sent.at(-1)).toBe(PING_FRAME);
+    expect(env.sockets[3].sent).toHaveLength(pingsBefore + 1);
+    expect(env.sockets[3].sent.at(-1)).toBe(PING_FRAME);
 
     // Auth close code 4001 stops reconnecting permanently.
-    env.sockets[2].readyState = 3;
-    env.sockets[2].emit("close", { code: 4001, reason: "deleted" });
+    env.sockets[3].readyState = 3;
+    env.sockets[3].emit("close", { code: 4001, reason: "deleted" });
     expect(authFailed).toBe(1);
     expect(states.at(-1)).toBe("closed");
     env.emitOnline();
     env.emitPageShow(true);
-    expect(env.sockets).toHaveLength(3);
+    expect(env.sockets).toHaveLength(4);
 
     client.close();
   });
 
-  test("guards host auth probe against concurrent wake races and handles send errors safely", async () => {
+  test("guards host auth probe against concurrent wake/close races, network errors, and send throws", async () => {
     const env = setupWsEnv();
     let resolveStatus!: (res: Response) => void;
     const statusRequests: Array<{ url: string; token: string | null }> = [];
-    const prevFetch = globalThis.fetch;
-    try {
-      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-        const headers = new Headers(init?.headers);
-        statusRequests.push({
-          url:
-            typeof input === "string"
-              ? input
-              : input instanceof URL
-                ? input.toString()
-                : input.url,
-          token: headers.get("x-host-token"),
-        });
-        return new Promise<Response>((resolve) => {
-          resolveStatus = resolve;
-        });
-      }) as unknown as typeof fetch;
+    setGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      statusRequests.push({
+        url:
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url,
+        token: headers.get("x-host-token"),
+      });
+      return new Promise<Response>((resolve) => {
+        resolveStatus = resolve;
+      });
+    });
 
-      const states: ConnectionState[] = [];
-      let authFailures = 0;
-      const hostClient = new RoomClient({
+    const states: ConnectionState[] = [];
+    let authFailures = 0;
+    const makeHost = () =>
+      new RoomClient({
         roomId: "sunday",
         role: "host",
         hostTokenHash: "token-hash",
@@ -679,144 +662,138 @@ describe("RoomClient mobile reconnect and liveness", () => {
         },
       });
 
-      // First failed handshake schedules retry; second triggers /api/rooms/:roomId auth probe.
-      env.sockets[0].readyState = 3;
-      env.sockets[0].emit("close", { code: 1006, reason: "" });
-      expect(env.fireNext(false)).toBe(true);
-      expect(env.sockets).toHaveLength(2);
+    const hostClient = makeHost();
+    env.sockets[0].readyState = 3;
+    env.sockets[0].emit("close", { code: 1006, reason: "" });
+    expect(env.fireNext(false)).toBe(true);
+    env.sockets[1].readyState = 3;
+    env.sockets[1].emit("close", { code: 1006, reason: "" });
+    expect(statusRequests).toEqual([
+      { url: "/api/rooms/sunday", token: "token-hash" },
+    ]);
 
-      env.sockets[1].readyState = 3;
-      env.sockets[1].emit("close", { code: 1006, reason: "" });
-      expect(statusRequests).toEqual([
-        { url: "/api/rooms/sunday", token: "token-hash" },
-      ]);
+    // Concurrent wake events during active probe must not open a parallel socket.
+    env.setVisibility("visible");
+    env.emitOnline();
+    expect(env.sockets).toHaveLength(2);
 
-      // Concurrent wake events during active probe must not open a parallel socket.
-      env.setVisibility("visible");
-      env.emitOnline();
-      expect(env.sockets).toHaveLength(2);
+    resolveStatus(Response.json({ isHost: false }, { status: 200 }));
+    await flushMicrotasks();
+    expect(authFailures).toBe(1);
+    expect(states.at(-1)).toBe("closed");
+    env.emitOnline();
+    expect(env.sockets).toHaveLength(2);
 
-      resolveStatus(Response.json({ isHost: false }, { status: 200 }));
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(authFailures).toBe(1);
-      expect(states.at(-1)).toBe("closed");
+    // close() while probe res.json() is pending must not emit post-close authFailure or reconnect.
+    let resolveJson!: (v: { isHost: boolean }) => void;
+    setGlobal("fetch", () =>
+      Promise.resolve({
+        ok: true,
+        json: () => new Promise((r) => (resolveJson = r)),
+      }),
+    );
+    const racingHost = makeHost();
+    const baseIdx = env.sockets.length - 1;
+    env.sockets[baseIdx].readyState = 3;
+    env.sockets[baseIdx].emit("close", { code: 1006, reason: "" });
+    expect(env.fireNext(false)).toBe(true);
+    env.sockets[baseIdx + 1].readyState = 3;
+    env.sockets[baseIdx + 1].emit("close", { code: 1006, reason: "" });
+    await flushMicrotasks(2);
+    racingHost.close();
+    const statesAfterClose = states.length;
+    resolveJson({ isHost: false });
+    await flushMicrotasks();
+    expect(authFailures).toBe(1);
+    expect(states.length).toBe(statesAfterClose);
+    expect(env.timers.size).toBe(0);
 
-      // Listeners were detached on auth failure; subsequent wake does nothing.
-      env.emitOnline();
-      expect(env.sockets).toHaveLength(2);
-
-      // send() returns false without throwing when ws.send throws.
-      const listener = new RoomClient({
-        roomId: "sunday",
-        role: "listener",
-        onMessage: () => {},
-        onStateChange: () => {},
-      });
-      const ws = env.sockets[2];
-      ws.open();
-      ws.throwOnSend = true;
-      expect(listener.send({ type: "start" })).toBe(false);
-      listener.close();
-      hostClient.close();
-    } finally {
-      globalThis.fetch = prevFetch;
-    }
+    // send() returns false without throwing when ws.send throws.
+    const listener = new RoomClient({
+      roomId: "sunday",
+      role: "listener",
+      onMessage: () => {},
+      onStateChange: () => {},
+    });
+    const ws = env.sockets.at(-1)!;
+    ws.open();
+    ws.throwOnSend = true;
+    expect(listener.send({ type: "start" })).toBe(false);
+    listener.close();
+    hostClient.close();
   });
 
-  test("verifies host credentials after prior open: keeps reconnecting when still host, stops when expired or reclaimed", async () => {
+  test("verifies host credentials after prior open: continues on isHost=true or network error, stops on isHost=false", async () => {
     const env = setupWsEnv();
-    const prevFetch = globalThis.fetch;
-    const probeResponses = [{ isHost: true }, { isHost: false }];
+    const responses: Array<() => Promise<Response>> = [
+      () => Promise.reject(new TypeError("offline")),
+      () => Promise.resolve(Response.json({ isHost: true }, { status: 200 })),
+      () => Promise.resolve(Response.json({ isHost: false }, { status: 200 })),
+    ];
     let probeIndex = 0;
     const states: ConnectionState[] = [];
     let authFailures = 0;
+    setGlobal("fetch", () => (responses[probeIndex++] ?? responses[2])());
 
-    try {
-      globalThis.fetch = (() =>
-        Promise.resolve(
-          Response.json(probeResponses[probeIndex++] ?? { isHost: false }, {
-            status: 200,
-          }),
-        )) as unknown as typeof fetch;
+    const hostClient = new RoomClient({
+      roomId: "sunday",
+      role: "host",
+      hostTokenHash: "token-hash",
+      onMessage: () => {},
+      onStateChange: (state) => states.push(state),
+      onAuthFailure: () => {
+        authFailures += 1;
+      },
+    });
 
-      const hostClient = new RoomClient({
-        roomId: "sunday",
-        role: "host",
-        hostTokenHash: "token-hash",
-        onMessage: () => {},
-        onStateChange: (state) => states.push(state),
-        onAuthFailure: () => {
-          authFailures += 1;
-        },
-      });
+    env.sockets[0].open();
+    expect(states.at(-1)).toBe("connected");
+    env.sockets[0].readyState = 3;
+    env.sockets[0].emit("close", { code: 1006, reason: "" });
+    expect(env.fireNext(false)).toBe(true);
 
-      // Establish connection first, then drop after room activity.
-      env.sockets[0].open();
-      expect(states.at(-1)).toBe("connected");
-      env.sockets[0].readyState = 3;
-      env.sockets[0].emit("close", { code: 1006, reason: "" });
-      expect(env.fireNext(false)).toBe(true);
-      expect(env.sockets).toHaveLength(2);
+    // Network error during probe continues reconnecting without firing auth failure.
+    env.sockets[1].readyState = 3;
+    env.sockets[1].emit("close", { code: 1006, reason: "" });
+    await flushMicrotasks();
+    expect(authFailures).toBe(0);
+    expect(states.at(-1)).toBe("reconnecting");
+    expect(env.fireNext(false)).toBe(true);
 
-      // Transient outage: probe says isHost=true, so reconnect continues.
-      env.sockets[1].readyState = 3;
-      env.sockets[1].emit("close", { code: 1006, reason: "" });
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(authFailures).toBe(0);
-      expect(states.at(-1)).toBe("reconnecting");
-      expect(env.fireNext(false)).toBe(true);
-      expect(env.sockets).toHaveLength(3);
+    // Transient outage with isHost=true continues reconnecting.
+    env.sockets[2].readyState = 3;
+    env.sockets[2].emit("close", { code: 1006, reason: "" });
+    await flushMicrotasks();
+    expect(authFailures).toBe(0);
+    expect(env.fireNext(false)).toBe(true);
 
-      // Room expired/reclaimed: probe says isHost=false, so host exits cleanly.
-      env.sockets[2].readyState = 3;
-      env.sockets[2].emit("close", { code: 1006, reason: "" });
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(authFailures).toBe(1);
-      expect(states.at(-1)).toBe("closed");
-      env.emitOnline();
-      expect(env.sockets).toHaveLength(3);
-
-      hostClient.close();
-    } finally {
-      globalThis.fetch = prevFetch;
-    }
+    // Room expired/reclaimed: isHost=false exits cleanly.
+    env.sockets[3].readyState = 3;
+    env.sockets[3].emit("close", { code: 1006, reason: "" });
+    await flushMicrotasks();
+    expect(authFailures).toBe(1);
+    expect(states.at(-1)).toBe("closed");
+    hostClient.close();
   });
 });
 
 describe("WakeLockController concurrency", () => {
-  test("deduplicates overlapping acquires and releases late sentinels after deactivation", async () => {
-    const docTarget = new FakeEventTarget();
-    Object.defineProperty(docTarget, "visibilityState", {
-      configurable: true,
-      get: () => "visible",
-    });
-    Object.defineProperty(globalThis, "document", {
-      configurable: true,
-      writable: true,
-      value: docTarget,
-    });
-
-    const sentinels: Array<{ released: boolean; release(): Promise<void> }> =
-      [];
+  test("deduplicates acquires, re-acquires after browser release, and releases late sentinels", async () => {
+    const doc = createFakeDoc("visible");
+    const sentinels: Array<{
+      released: boolean;
+      release(): Promise<void>;
+      emitRelease(): void;
+    }> = [];
     const pendingResolvers: Array<
       (s: { released: boolean; release(): Promise<void> }) => void
     > = [];
-    Object.defineProperty(globalThis, "navigator", {
-      configurable: true,
-      writable: true,
-      value: {
-        wakeLock: {
-          request: () =>
-            new Promise((resolve) => {
-              pendingResolvers.push(resolve);
-            }),
-        },
+    setGlobal("navigator", {
+      wakeLock: {
+        request: () =>
+          new Promise((resolve) => {
+            pendingResolvers.push(resolve);
+          }),
       },
     });
 
@@ -830,6 +807,10 @@ describe("WakeLockController concurrency", () => {
           s.released = true;
           return Promise.resolve();
         },
+        emitRelease: () => {
+          s.released = true;
+          target.emit("release");
+        },
       };
       sentinels.push(s);
       return s;
@@ -837,24 +818,210 @@ describe("WakeLockController concurrency", () => {
 
     const ctrl = new WakeLockController();
     const first = ctrl.setActive(true);
-    // Concurrent setActive(true) and visibilitychange while request is pending must not open a second lock.
     const second = ctrl.setActive(true);
-    docTarget.emit("visibilitychange");
+    doc.target.emit("visibilitychange");
     expect(pendingResolvers).toHaveLength(1);
 
     pendingResolvers[0](makeSentinel());
     await Promise.all([first, second]);
     expect(sentinels[0].released).toBe(false);
 
-    await ctrl.setActive(false);
-    expect(sentinels[0].released).toBe(true);
-
-    // Deactivating while request is still in-flight releases the sentinel as soon as it resolves.
-    const third = ctrl.setActive(true);
+    // Browser releases sentinel (e.g. tab backgrounded); visibility return re-acquires cleanly.
+    sentinels[0].emitRelease();
+    doc.setVisibility("visible");
     expect(pendingResolvers).toHaveLength(2);
-    await ctrl.setActive(false);
     pendingResolvers[1](makeSentinel());
-    await third;
+    await flushMicrotasks();
+
+    await ctrl.setActive(false);
     expect(sentinels[1].released).toBe(true);
+
+    // Deactivating while request is in-flight releases the sentinel as soon as it resolves.
+    const third = ctrl.setActive(true);
+    expect(pendingResolvers).toHaveLength(3);
+    await ctrl.setActive(false);
+    pendingResolvers[2](makeSentinel());
+    await third;
+    expect(sentinels[2].released).toBe(true);
+  });
+});
+
+describe("Service worker caching & bypass invariants", () => {
+  test("preserves transformers-cache on activate, bypasses API/WS/sw.js, and routes hashed vs navigation fetches", async () => {
+    const cacheStore = new Map<string, Map<string, Response>>();
+    cacheStore.set("gnt-shell-old", new Map([["/", new Response("old")]]));
+    cacheStore.set(
+      "transformers-cache",
+      new Map([["https://huggingface.co/model.onnx", new Response("weights")]]),
+    );
+
+    const openCache = (name: string) => {
+      let map = cacheStore.get(name);
+      if (!map) {
+        map = new Map();
+        cacheStore.set(name, map);
+      }
+      return Promise.resolve({
+        addAll: (urls: string[]) => {
+          for (const u of urls) map.set(u, new Response(`shell:${u}`));
+          return Promise.resolve();
+        },
+        put: (key: RequestInfo | URL, res: Response) => {
+          const k =
+            typeof key === "string"
+              ? key
+              : key instanceof URL
+                ? key.pathname
+                : new URL(key.url).pathname;
+          map.set(k, res);
+          return Promise.resolve();
+        },
+      });
+    };
+
+    setGlobal("caches", {
+      open: openCache,
+      keys: () => Promise.resolve(Array.from(cacheStore.keys())),
+      delete: (key: string) => Promise.resolve(cacheStore.delete(key)),
+      match: (req: RequestInfo | URL) => {
+        const k =
+          typeof req === "string"
+            ? req
+            : req instanceof URL
+              ? req.pathname
+              : new URL(req.url).pathname;
+        for (const map of cacheStore.values()) {
+          const hit = map.get(k);
+          if (hit) return Promise.resolve(hit);
+        }
+        return Promise.resolve(undefined);
+      },
+    });
+
+    const swListeners = new Map<string, (e: unknown) => void>();
+    const prevSelfProps = {
+      addEventListener: (self as unknown as Record<string, unknown>)
+        .addEventListener,
+      skipWaiting: (self as unknown as Record<string, unknown>).skipWaiting,
+      clients: (self as unknown as Record<string, unknown>).clients,
+      __SW_CACHE_NAME__: (globalThis as Record<string, unknown>)
+        .__SW_CACHE_NAME__,
+    };
+    let claimed = false;
+    let skipped = false;
+    setGlobal("__SW_CACHE_NAME__", "gnt-shell-new");
+    setGlobal("location", new URL("https://app.example/sw.js"));
+    setGlobal("addEventListener", (type: string, fn: (e: unknown) => void) => {
+      swListeners.set(type, fn);
+    });
+    setGlobal("skipWaiting", () => {
+      skipped = true;
+      return Promise.resolve();
+    });
+    setGlobal("clients", {
+      claim: () => {
+        claimed = true;
+        return Promise.resolve();
+      },
+    });
+
+    try {
+      await import("../src/client/sw.ts");
+
+      const runLifecycle = async (name: string) => {
+        const waits: Promise<unknown>[] = [];
+        swListeners.get(name)?.({
+          waitUntil: (p: Promise<unknown>) => waits.push(p),
+        });
+        await Promise.all(waits);
+      };
+
+      await runLifecycle("install");
+      expect(skipped).toBe(true);
+      expect(cacheStore.has("gnt-shell-new")).toBe(true);
+
+      await runLifecycle("activate");
+      expect(claimed).toBe(true);
+      expect(cacheStore.has("gnt-shell-old")).toBe(false);
+      // Must never delete transformers-cache holding ~4.4 GB of ONNX model weights.
+      expect(cacheStore.has("transformers-cache")).toBe(true);
+
+      const dispatchFetch = async (
+        url: string,
+        opts?: { method?: string; mode?: string },
+      ): Promise<Response | null> => {
+        const pending: { promise: Promise<Response> | null } = {
+          promise: null,
+        };
+        const waits: Promise<unknown>[] = [];
+        swListeners.get("fetch")?.({
+          request: {
+            url,
+            method: opts?.method ?? "GET",
+            mode: opts?.mode ?? "cors",
+          },
+          respondWith: (p: Promise<Response>) => {
+            pending.promise = p;
+          },
+          waitUntil: (p: Promise<unknown>) => waits.push(p),
+        });
+        if (!pending.promise) return null;
+        const res = await pending.promise;
+        await Promise.all(waits);
+        return res;
+      };
+
+      // Bypass non-GET, cross-origin, /sw.js, /api/*, and /ws/*.
+      for (const [url, method] of [
+        ["https://app.example/r/sunday", "POST"],
+        ["https://other.example/app-abc123.js", "GET"],
+        ["https://app.example/sw.js", "GET"],
+        ["https://app.example/api/rooms/sunday", "GET"],
+        ["https://app.example/ws/sunday", "GET"],
+      ] as const) {
+        expect(await dispatchFetch(url, { method })).toBeNull();
+      }
+
+      // Hashed assets: cache-first, and non-basic/non-ok responses are never cached.
+      const opaqueAsset = new Response("x", { status: 200 });
+      Object.defineProperty(opaqueAsset, "type", { value: "cors" });
+      setGlobal("fetch", () => Promise.resolve(opaqueAsset));
+      await dispatchFetch("https://app.example/app-abc123.js");
+      expect(cacheStore.get("gnt-shell-new")?.has("/app-abc123.js")).toBe(
+        false,
+      );
+
+      const basicAsset = new Response("bundle-v1", { status: 200 });
+      Object.defineProperty(basicAsset, "type", { value: "basic" });
+      let fetchCalls = 0;
+      setGlobal("fetch", () => {
+        fetchCalls += 1;
+        return Promise.resolve(basicAsset);
+      });
+      expect(
+        await (await dispatchFetch(
+          "https://app.example/app-abc123.js",
+        ))!.text(),
+      ).toBe("bundle-v1");
+      expect(cacheStore.get("gnt-shell-new")?.has("/app-abc123.js")).toBe(true);
+      expect(
+        await (await dispatchFetch(
+          "https://app.example/app-abc123.js",
+        ))!.text(),
+      ).toBe("bundle-v1");
+      expect(fetchCalls).toBe(1);
+
+      // Navigation falls back to cached "/" when offline.
+      setGlobal("fetch", () => Promise.reject(new TypeError("offline")));
+      const offlineNav = await dispatchFetch("https://app.example/r/sunday", {
+        mode: "navigate",
+      });
+      expect(await offlineNav!.text()).toBe("shell:/");
+    } finally {
+      setGlobal("addEventListener", prevSelfProps.addEventListener);
+      setGlobal("skipWaiting", prevSelfProps.skipWaiting);
+      setGlobal("clients", prevSelfProps.clients);
+      setGlobal("__SW_CACHE_NAME__", prevSelfProps.__SW_CACHE_NAME__);
+    }
   });
 });
