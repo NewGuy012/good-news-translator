@@ -85,10 +85,8 @@ flowchart TD
   Chunker -. "interim (single in-flight)" .-> LocalStt
   SttQ -- "high priority (preempts interim)" --> SttW
   SttQ -. "local mode" .-> LocalStt
-  LocalStt -. "on error -> fallback" .-> SttW
   MtQ -- "high priority" --> MtW
   MtQ -. "local mode" .-> LocalMt
-  LocalMt -. "on error -> fallback" .-> MtW
   Clause -. "buffered interim" .-> Emit
 ```
 
@@ -104,7 +102,7 @@ _Uses `fp16`+`q4f16` (Whisper) and `q4f16` (`Qwen3-4B`) when `shader-f16` is ava
 - **Queues & phone TTS:** `SerialQueue` caps pending work at 4 jobs per stage (drops oldest). Phones prefer natural system voices, chunk at ≤160 chars, cap backlog at 6 lines, and speed up `+0.15×` when 2+ lines wait (max `1.5×`).
 - **Glossary & prompting:** Includes all 66 Bible books (with spoken aliases) plus 384 KO→EN / 353 EN→KO church and theological terms, layered with **This Service** notes/overrides and a saved **Church Glossary** (`.txt` import/export; precedence: `weekly > church > books > built-in`).
 - **STT & MT prompts:** Whisper gets a 180-char prompt (recent tail, language-matched topic, custom terms, homophones); Cohere ignores `prompt`. All STT passes conservative church-term cleanup (`applyConservativeSttCorrections`). LLMs keep rules/topic/notes static in `system` for KV-cache reuse, passing the last 1 line and up to 16 matched terms in `user` (`64–384` max tokens).
-- **Automatic fallback:** Local Server errors fall back to Browser WebGPU with a **Retry** banner.
+- **Readiness gating, staged handoff & explicit fallback:** In both modes, starting the mic before models finish loading opens the live level meter while pausing STT/translation until ready (manual text gates only on the translator). Local Server errors never silently download Browser WebGPU weights: `503` loading/downloading and unreachable dropouts auto-pause, clear pending work, and auto-recover via 2 s polling with **Retry** and explicit **Switch to Browser** actions. Switching modes while the active backend is healthy uses make-before-break handoff, and cutting over `Browser → Local` terminates the WebGPU workers once idle to immediately reclaim ~4+ GB of GPU memory.
 
 > [!IMPORTANT]
 > **No model fine-tuning — prompt and inference tuning only.** All models run as unmodified off-the-shelf weights (ONNX or GGUF). Only pursue **prompt tuning** (instructions, context, glossary, STT biasing/cleanup) and **inference tuning** (quantization, KV-cache reuse, `--swa-full`, decoding/token budgets, VAD/clause buffering, or stronger off-the-shelf models) — never LoRA adapters, fine-tuning, or custom model hosting.
