@@ -1,24 +1,24 @@
 # Roadmap
 
-Planned upgrades ordered by priority — from near-term improvements that help every browser user, to optional fine-tuning and hardware-gated Mac Studio upgrades. Current baseline numbers come from [benchmark.md](./benchmark.md) (`Apple M5 Pro`, 24 GB unified memory).
+Planned upgrades ordered by priority — starting with near-term **Korean → English** speed and accuracy gains that help every browser user, followed by hardware-gated Mac Studio upgrades, future multi-language expansion, and optional offline LAN relay. All quality and latency work stays strictly within **prompt tuning, inference tuning, and off-the-shelf model selection** (no model fine-tuning — see [Architecture](./architecture.md#booth-ai-pipeline)). Current baseline numbers come from [benchmark.md](./benchmark.md) (`Apple M5 Pro`, 24 GB unified memory).
 
 > See also: [README](../README.md) · [Architecture](./architecture.md) · [Benchmarks](./benchmark.md)
 
 ## Overview
 
-| Priority | Upgrade                                                      | Mode               | Waiting On                                                                   | Rollout Scope                                             |
-| -------- | ------------------------------------------------------------ | ------------------ | ---------------------------------------------------------------------------- | --------------------------------------------------------- |
-| **P1**   | Faster, smaller Browser STT (`Cohere Transcribe 2.0`)        | Browser (WebGPU)   | `@huggingface/transformers@4.4.0` stable with `cohere_asr_v2`                | Replace Whisper Turbo default (keep Whisper if needed)    |
-| **P2**   | Stronger Browser translation (`Default`)                     | Browser (WebGPU)   | New compatible 3B–4B / small-MoE ONNX models; Transformers.js KV-cache reuse | Upgrade `Qwen3-4B` or cut prefill TTFT after eval pass    |
-| **P3**   | Custom KO→EN LoRA fine-tuning (`Qwen3-4B`)                   | Local / (Browser)  | Need + approval + 500–2,000+ disjoint sermon pairs                           | Optional `--lora` adapter for 8–16 GB laptops             |
-| **P4**   | Higher-capacity Local Server models (`Mac Studio` Max/Ultra) | Local Server       | Mac Studio hardware upgrade (36–512 GB unified memory)                       | Higher-precision `Gemma 4`, `31B` dense, or `122B` MoE    |
-| **P5**   | Offline / Local-LAN relay mode (no internet)                 | Local Server / LAN | Need for offline sanctuaries                                                 | Optional `Bun.serve` relay, offline `-m` paths, QR origin |
+| Priority | Upgrade                                                      | Mode                  | Waiting On                                                               | Rollout Scope                                                             |
+| -------- | ------------------------------------------------------------ | --------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| **P1**   | Faster, smaller Browser STT (`Cohere Transcribe 2.0`)        | Browser (WebGPU)      | `@huggingface/transformers@4.4.0` stable with `cohere_asr_v2`            | Replace Whisper Turbo default (keep Whisper if needed)                    |
+| **P2**   | Prompt and inference tuning (Browser `Default`)              | Browser / Local       | Ready now (prompt/KV); new 3B–4B / small-MoE ONNX models for model swap  | Tune prompts/decoding & cut prefill TTFT; swap `Qwen3-4B` after eval pass |
+| **P3**   | Higher-capacity Local Server models (`Mac Studio` Max/Ultra) | Local Server          | Mac Studio hardware upgrade (36–512 GB unified memory)                   | Higher-precision `Gemma 4`, `31B` dense, or `122B` MoE                    |
+| **P4**   | Multi-language support (beyond KO ↔ EN)                      | Browser / Local / App | Need for additional church languages after KO ↔ EN baseline is dialed in | Per-language packs, i18n, eval suites; optional multi-target rooms later  |
+| **P5**   | Offline / Local-LAN relay mode (no internet)                 | Local Server / LAN    | Need for offline sanctuaries                                             | Optional `Bun.serve` relay, offline `-m` paths, QR origin                 |
 
 ---
 
-## Priority 1 — Next Up: Faster, Smaller Browser STT (`Cohere Transcribe 2.0`)
+## Priority 1 — Faster, Smaller Browser STT (`Cohere Transcribe 2.0`)
 
-**Why it matters:** Helps **every** default Browser-mode user with zero extra hardware or server setup.
+**Why it matters:** Helps **every** default Browser-mode user with zero extra hardware or server setup, and frees VRAM for P2.
 
 Direct Microsoft Edge WebGPU testing on M5 Pro (`bun run eval-stt-webgpu`, `shader-f16=true`, 64-clip `fast`) showed Cohere's Conformer architecture runs **3.4× faster** than Whisper Turbo:
 
@@ -38,33 +38,25 @@ Direct Microsoft Edge WebGPU testing on M5 Pro (`bun run eval-stt-webgpu`, `shad
 
 ---
 
-## Priority 2 — Watch & Evaluate: Better Browser Translation (`Default`)
+## Priority 2 — Prompt and Inference Tuning (Browser `Default`)
 
-**Why it matters:** Browser mode shares Chromium/WebGPU buffer limits regardless of host RAM, so quality gains must fit inside a **~4 GB** total budget. Once P1 frees ~1.1 GB via Cohere Nano, `Default` gains more room for a stronger translator. Also, Edge WebGPU profiling showed `672 ms` of `1,142 ms` (`59%`) goes to prompt prefill/TTFT (no KV-cache reuse in Transformers.js `pipeline`).
+**Why it matters:** Actionable without model fine-tuning or new hardware. Browser mode shares Chromium/WebGPU buffer limits regardless of host RAM, so quality and speed gains must come from **prompt tuning**, **inference tuning**, and off-the-shelf model selection inside a **~4 GB** total budget. Once P1 frees ~1.1 GB via Cohere Nano, `Default` gains more room for a stronger translator.
+
+- **Signal from v3 benchmarks:**
+  - Edge WebGPU profiling showed `672 ms` of `1,142 ms` (`59%`) goes to prompt prefill/TTFT (no KV-cache reuse in Transformers.js `pipeline`).
+  - `Qwen3-4B` hits **100% EN→KO**, but trails `Gemma 4 26B-A4B` on KO→EN Holdout (**56.2 vs. 73.2 `chrF++`**, **91.0% vs. 100.0% pass**, **4.39/4.49 vs. 4.93/4.96 judge avg**), with recurring misses on `church-title`, `pro-drop`, and `stt-noise`.
+- **Prompt & inference levers (no fine-tuning):**
+  1. **Prompt tuning:** Tighten system instructions, church-title/honorific rules, pro-drop recovery cues, and glossary matching/STT post-corrections; validate every change on the locked 96-item suite (`--suite all --runs 3`) with zero EN→KO regression.
+  2. **Inference tuning:** Reduce WebGPU prefill/TTFT via KV-cache prefix reuse (when supported by Transformers.js) and leaner static prompt tokens; revisit decoding parameters (`temperature`, dynamic `max_tokens`, and VAD/clause-buffering thresholds) as models change.
+  3. **Off-the-shelf model watch:** Benchmark next-gen compatible 3B–4B / small-MoE ONNX exports against `Qwen3-4B` (~2.89 GB) on the 96-item suite plus blind cross-judging before changing defaults.
 
 | Tier      | Candidate                                                          | Size (`q4f16`) | Waiting On                                                                                                                               |
 | --------- | ------------------------------------------------------------------ | -------------: | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `Default` | Next-gen 3B–4B / small-MoE ONNX (`Qwen3.5` / `Gemma 4` successors) |      ~2–3.5 GB | New compatible ONNX export that passes the **96-item** anti-hallucination and glossary suite (`Gemma 4 E4B` failed Ps 23:2-3 expansion). |
 
-- **Potential rollout:** Benchmark candidates against `Qwen3-4B` (~2.89 GB) on the 96-item suite plus blind cross-judging before changing defaults.
-
 ---
 
-## Priority 3 — Optional: Custom LoRA Fine-Tuning (`Qwen3-4B`)
-
-**Status:** Deferred — unnecessary while the booth runs a 24 GB+ Mac (`Gemma 4 26B-A4B` already hits **100.0% unseen Holdout** and **99.6% glossary** at **~0.50 s/line**). Revisit only if 8–16 GB Local Server laptops or Browser `Default` need closer-to-`Gemma 4` KO→EN quality.
-
-- **Signal from v3 benchmarks:** `Qwen3-4B` hits **100% EN→KO**, but trails `Gemma 4 26B-A4B` on KO→EN Holdout (**56.2 vs. 73.2 `chrF++`**, **91.0% vs. 100.0% pass**, **4.39/4.49 vs. 4.93/4.96 judge avg**). `Q6_K` and `Q8_0` repeated the same `church-title` (`0%`), `pro-drop` (`83%`), and `stt-noise` (`86%`) errors — confirming 4B capacity limits rather than quantization loss.
-- **Waiting on:** Decision to prioritize 8–16 GB laptops + collecting **500–2,000+ KO→EN** (and light EN→KO) sermon pairs formatted to match live prompts (1-line context + matched glossary), strictly disjoint from the 96-item eval suite.
-- **Potential rollout:**
-  1. Train locally on M5 Pro via `uv` + `mlx-lm` (~10–30 min, no cloud GPU).
-  2. Convert to a GGUF LoRA (~20–100 MB) and serve via `llama-server --lora adapter.gguf` in [local-ai.ts](../scripts/local-ai.ts) (~1–3% overhead, easy to revert).
-  3. Validate on the locked 96-item suite (`--suite all --runs 3`) plus blind cross-judging with zero EN→KO regression.
-  - _Browser caveat:_ `--lora` only works in Local Server mode. Browser WebGPU requires merging weights, re-exporting to ONNX (`q4f16`), and hosting a ~2.9 GB model on Hugging Face.
-
----
-
-## Priority 4 — Hardware-Gated: Mac Studio Local Server Upgrades
+## Priority 3 — Hardware-Gated: Mac Studio Local Server Upgrades
 
 **Waiting on:** Upgrading the AV booth from **M5 Pro (24 GB, 307 GB/s)** to a Mac Studio. Browser mode stays capped by Chromium/WebGPU regardless of host RAM, so this applies only to **Local Server** mode.
 
@@ -77,7 +69,7 @@ Direct Microsoft Edge WebGPU testing on M5 Pro (`bun run eval-stt-webgpu`, `shad
 
 ### Potential Rollout by Machine Tier
 
-Because `Gemma 4 26B-A4B` (`UD-IQ4_XS`) already achieves **100.0% Holdout / 97.9% Dev** at **~0.50 s/line** and `Cohere Transcribe 2.0` (`Q8_0`) hits **~0.21 s/line** with `0.00%` harsh/organ KO CER, upgrades focus on removing 4-bit quantization loss and unlocking optional larger models:
+Because `Gemma 4 26B-A4B` (`UD-IQ4_XS`) already achieves **100.0% Holdout / 97.9% Dev** at **~0.50 s/line** and `Cohere Transcribe 2.0` (`Q8_0`) hits **~0.21 s/line** with `0.00%` harsh/organ KO CER, upgrades focus on removing 4-bit quantization loss and unlocking optional larger off-the-shelf models:
 
 | Tier                  | Translation LLM                                                                                          | STT                                                                                   | Est. Latency\*        |
 | --------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------- |
@@ -102,6 +94,26 @@ bun run eval-translation --spawn --preset gemma4-26b-a4b --hf unsloth/gemma-4-31
 bun run eval-translation --spawn --preset qwen35-9b --hf unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q4_K_XL --label qwen35-122b-q4 --suite all --runs 3 --out /tmp/eval-qwen35-122b-q4.json
 bun run eval-translation --compare /tmp/eval-gemma4-26b-q8.json /tmp/eval-gemma4-31b-q4.json /tmp/eval-qwen35-122b-q4.json
 ```
+
+---
+
+## Priority 4 — Future: Multi-Language Support (Beyond KO ↔ EN)
+
+**Status:** Planned for the future — the app stays primarily **Korean → English** (with reverse **English → Korean**), and expands to additional languages once KO ↔ EN speed and prompt/inference tuning are settled.
+
+**What is already ready:** Core plumbing is language-map driven — `SUPPORTED_LANGUAGES` in [protocol.ts](../src/shared/protocol.ts), `LANGUAGE_CODES` / `bcp47` voice selection in [tts.ts](../src/client/lib/tts.ts), per-segment `srcLang`/`tgtLang` fields on the wire, and `<select>` dropdowns in [HostView.tsx](../src/client/components/HostView.tsx) when more than two languages are registered.
+
+### Potential Rollout
+
+1. **Modularize language packs (`src/shared/ai.ts`):** Pull hardcoded KO/EN logic into per-language / per-pair configs:
+   - Built-in Bible-book and church-term glossaries (e.g. Spanish, Mandarin Chinese, Japanese, Vietnamese paired with English), plus script-appropriate matching rules (compound spacing, CJK boundaries, plural/possessive handling).
+   - Prompt rules, STT biasing priority terms, hallucination filters, and conservative post-corrections (scoping Korean-specific fixes like `보열`/`회계` strictly to `ko`).
+   - Clause-completion buffering (generalizing Korean SOV buffering so non-SOV languages bypass it or provide their own incomplete-clause patterns).
+   - Per-language output token multipliers in `computeMaxTranslationTokens`.
+2. **UI localization (`src/client/lib/i18n.ts`):** Extend the UI language switcher and dictionaries beyond `en` and `ko`.
+3. **Model & device-voice validation:** Confirm off-the-shelf multilingual STT (`Whisper Turbo` / `Cohere Transcribe 2.0`), translation LLM (`Qwen3-4B` / `Gemma 4 26B-A4B`), and phone `speechSynthesis` voice coverage for each added language (no fine-tuning).
+4. **Per-language eval suites (`scripts/`):** Add sermon STT + translation dev/holdout fixtures (including anti-hallucination and glossary checks) before shipping a new language pair.
+5. **Optional simultaneous multi-target rooms (later):** Extend the booth pipeline and `TranslationRoom` relay to translate a single spoken sermon into multiple target languages at once and let listeners pick their preferred target language in `ListenerView`.
 
 ---
 
@@ -136,6 +148,7 @@ bun run eval-translation --compare /tmp/eval-gemma4-26b-q8.json /tmp/eval-gemma4
 
 ## Evaluated & Ruled Out
 
+- **Model fine-tuning / LoRA adapters:** Excluded by design — this project only pursues prompt tuning, inference tuning, and unmodified off-the-shelf models (see [Architecture](./architecture.md#booth-ai-pipeline)).
 - **`whisper-large-v3-ONNX` in Browser:** ~1.88 GB with a 32-layer decoder (~2× slower than Turbo in WebGPU) for only a modest KO gain (`3.96%` vs `4.53%` Sermon KO locally).
 - **`TranslateGemma 3 27B`:** Single-segment design does not use sermon topic, 1-line context, Korean pro-drop recovery, or STT typo repair, and dense 27B is slower than MoE.
 - **`Qwen3-ASR 1.7B`:** Degraded on harsh sanctuary clips (`8.86%` KO, `16.67%` EN noisy) and emitted `嗯。` on silence in `v3`.

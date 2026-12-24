@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="./public/icon.svg" alt="Good News Translator icon" width="88" height="88" />
+<img src="./public/icon.svg" alt="Good News Translator icon (Korean to English)" width="88" height="88" />
 
 # Good News Translator
 
-**Live sermon translation with built-in voice playback on every congregant's phone — right in the browser.**
+**Live Korean-to-English sermon translation with built-in voice playback on every congregant's phone — right in the browser.**
 
 **[Open the Live App →](https://good-news-translator.juyoung-m-yoo.workers.dev/)**
 
@@ -15,7 +15,7 @@
 
 ## Features
 
-- 🌐 **Languages:** Korean ↔ English, built to add more languages easily.
+- 🌐 **Languages:** Primarily **Korean → English** (with reverse **English → Korean** support for bilingual services), built to add more languages in the future.
 - 🎙️ **Simple booth setup:** Run zero-setup **Browser (WebGPU)** mode (`Default`: Whisper Turbo + Qwen3-4B), or connect your own **Local Server**.
 - 🗣️ **Device voice playback:** Uses each listener's built-in system voice with selectable voice and speed controls (`0.75×–1.5×`) plus one-tap replay on every line.
 - 📖 **Made for church services:** Built-in KRV/NKRV ↔ NIV/ESV glossary of all 66 Bible books (with spoken aliases) and 380+ church, theological, and biblical terms, Korean clause-completion buffering, recent-line context, **This Service** context (topic, optional notes, weekly terms + 1-click clear), and a searchable **Church Glossary** with `.txt` import/export.
@@ -56,4 +56,4 @@
 
 - **[Architecture & Licensing](./docs/architecture.md)** — How the app works, technical limits, and third-party licenses
 - **[STT & Translation Benchmarks](./docs/benchmark.md)** — Accuracy, speed, and model comparisons for Korean ↔ English speech-to-text and translation
-- **[Roadmap](./docs/roadmap.md)** — Planned upgrades in priority order, including browser speedups, optional fine-tuning, and Mac Studio options
+- **[Roadmap](./docs/roadmap.md)** — Planned upgrades in priority order, including browser speedups, prompt & inference tuning, Mac Studio options, future multi-language support, and offline LAN mode

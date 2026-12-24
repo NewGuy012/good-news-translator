@@ -109,6 +109,9 @@ _WebGPU precision:_ Whisper uses `fp16` encoder + `q4f16` decoder when `shader-f
   - **Translation prompts:** Context-aware LLMs (`Gemma 4 26B-A4B`, `Qwen3-4B`) keep rules, background sermon topic, and optional non-empty sermon notes static in `system` for KV-cache reuse, passing the **1 most recent bilingual segment** plus up to 16 matched current-line terms (longest-first) in `user`. Output length is bounded dynamically (`computeMaxTranslationTokens`, 64–384 tokens).
 - **Automatic fallback:** If a Local Server endpoint fails mid-service, that stage falls back to Browser WebGPU with a **Retry** banner.
 
+> [!IMPORTANT]
+> **No model fine-tuning — prompt and inference tuning only.** All models run as unmodified off-the-shelf weights (ONNX or GGUF). Quality and latency improvements should only be pursued through **prompt tuning** (system instructions, sermon topic/notes, glossary matching, recent-line context, STT biasing, and conservative post-corrections) and **inference tuning** (quantization, KV-cache precision and prefix reuse, `--swa-full`, decoding/token budgets, VAD/clause buffering, or adopting stronger off-the-shelf models) — never LoRA adapters, weight fine-tuning, or custom model hosting.
+
 ### VAD Chunking State Machine
 
 `VadChunker` classifies each 32 ms frame using Silero speech probability (`>= 0.50` start, `>= 0.35` continue) or RMS (`>= 0.012`) as fallback until Silero loads or if 16 frames are already queued:
@@ -156,7 +159,7 @@ Each proxy validates `Origin` against `CORS_ORIGINS` (or rejects cross-site requ
 | `STT_PRESET` | `cohere-transcribe-2.0` (`llama-server`, `--temp 0`), `cohere-transcribe-2.0-nano`, `whisper-large-v3-turbo` (`q8_0` + Silero VAD v6.2), `whisper-large-v3` (`q5_0` + VAD) | `cohere-transcribe-2.0` |
 | `LLM_PRESET` | `gemma4-26b-a4b` (`UD-IQ4_XS`, best for 24 GB Macs), `qwen3-4b` (`Q4_K_M`, fastest for 8–16 GB)                                                                            | `gemma4-26b-a4b`        |
 
-Custom `translategemma` model names entered in `Local LLM model` still support TranslateGemma prompting and strict-Jinja fallback. Use `bun run eval-stt` and `bun run eval-translation` to compare models and prompts side by side.
+Custom `translategemma` model names entered in `Local LLM model` still support TranslateGemma prompting and strict-Jinja fallback. Use `bun run eval-stt` and `bun run eval-translation` to compare off-the-shelf models, prompts, and inference settings side by side.
 
 ## Live Room & Relay
 
