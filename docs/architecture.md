@@ -163,7 +163,7 @@ Custom `translategemma` model names also work with TranslateGemma prompting. Com
 Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object:
 
 - **Auth:** Passcodes hash with SHA-256 (`gnt-v1:<roomId>:<passcode>`), sent via `Sec-WebSocket-Protocol` (`auth.<hash>`) or `x-host-token`. Optional `HOST_PASSCODE` secret restricts hosting.
-- **Keepalive & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` while hibernated. `RoomClient` enforces an 8 s timeout (4 s on wake), backs off up to 10 s, and reconnects on visibility/online changes.
+- **Keepalive & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` while hibernated. `RoomClient` enforces an 8 s timeout (4 s on wake), backs off up to 10 s, and reconnects on visibility/online/bfcache (`pageshow`) changes.
 - **Storage:** Deduplicated by `id`, capped at **200** segments, deleted by alarm after **2 hours** idle with no host. Binary WS frames are rejected.
 
 ```mermaid
@@ -225,7 +225,7 @@ sequenceDiagram
 | Live relay        | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)               |
 
 - **Limits:** `16 KB` WS frame · `2,000` chars text/glossary · `600` chars notes · `200` chars topic · `64` chars ID · `4 KB` claim body · `128` chars passcode · `200` segments · `2 h` idle TTL.
-- **Caching & headers:** `HostView` is code-split from listener phones. Assets use content hashes and a versioned `sw.js` (`gnt-shell-<hash>`). `public/_headers` enables `COOP: same-origin` and `COEP: credentialless` for WebGPU/WASM.
+- **Caching & headers:** `HostView` is code-split from listener phones. Assets use content hashes and a versioned `sw.js` (`gnt-shell-<hash>`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, and `X-Frame-Options: DENY`.
 
 ```mermaid
 flowchart LR
@@ -245,16 +245,16 @@ flowchart LR
 
 ## Project Structure
 
-| Path                  | Responsibility                                                           |
-| --------------------- | ------------------------------------------------------------------------ |
-| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `sw.ts`) |
-| `src/client/lib/`     | Worker RPC, audio/VAD, pipeline, WS client, TTS, wake lock, i18n         |
-| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`        |
-| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO           |
-| `src/shared/`         | Protocol, WAV codec, VAD/glossary/prompts (`ai.ts`), room state          |
-| `scripts/`            | `build.ts`, `dev.ts`, `local-ai.ts`, STT & translation evals             |
-| `test/`               | `bun test` suites (6 files)                                              |
-| `public/`             | Icons, `manifest.webmanifest`, `_headers`                                |
+| Path                  | Responsibility                                                                          |
+| --------------------- | --------------------------------------------------------------------------------------- |
+| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `ModalDialog`, `sw.ts`) |
+| `src/client/lib/`     | Worker RPC, audio/VAD, pipeline, WS client, TTS, wake lock, i18n                        |
+| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                       |
+| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO                          |
+| `src/shared/`         | Protocol, WAV codec, VAD/glossary/prompts (`ai.ts`), room state                         |
+| `scripts/`            | `build.ts`, `dev.ts`, `local-ai.ts`, STT & translation evals                            |
+| `test/`               | `bun test` suites (6 files)                                                             |
+| `public/`             | Icons, `manifest.webmanifest`, `_headers`                                               |
 
 ## Licensing & Attributions
 

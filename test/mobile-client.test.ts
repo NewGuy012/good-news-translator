@@ -578,6 +578,8 @@ function setupWsEnv() {
       docTarget.emit("visibilitychange");
     },
     emitOnline: () => winTarget.emit("online"),
+    emitPageShow: (persisted: boolean) =>
+      winTarget.emit("pageshow", { persisted }),
   };
 }
 
@@ -622,12 +624,21 @@ describe("RoomClient mobile reconnect and liveness", () => {
     expect(env.sockets).toHaveLength(3);
     env.sockets[2].open();
 
+    // Non-persisted pageshow is ignored; persisted bfcache restore triggers immediate wake ping.
+    const pingsBefore = env.sockets[2].sent.length;
+    env.emitPageShow(false);
+    expect(env.sockets[2].sent).toHaveLength(pingsBefore);
+    env.emitPageShow(true);
+    expect(env.sockets[2].sent).toHaveLength(pingsBefore + 1);
+    expect(env.sockets[2].sent.at(-1)).toBe(PING_FRAME);
+
     // Auth close code 4001 stops reconnecting permanently.
     env.sockets[2].readyState = 3;
     env.sockets[2].emit("close", { code: 4001, reason: "deleted" });
     expect(authFailed).toBe(1);
     expect(states.at(-1)).toBe("closed");
     env.emitOnline();
+    env.emitPageShow(true);
     expect(env.sockets).toHaveLength(3);
 
     client.close();

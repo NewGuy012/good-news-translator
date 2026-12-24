@@ -257,6 +257,7 @@ describe("cloudflare worker router", () => {
       env,
     );
     expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("no-store");
     const body: unknown = await ok.json();
     expect(body).toMatchObject({ roomId: "sunday" });
     expect((body as { tokenHash: string }).tokenHash).toHaveLength(64);
@@ -633,6 +634,7 @@ describe("TranslationRoom Durable Object", () => {
       }),
     );
     expect(okDelete.status).toBe(200);
+    expect(okDelete.headers.get("cache-control")).toBe("no-store");
     expect(host.ws.closedWith).toEqual({
       code: 4001,
       reason: "Room deleted",

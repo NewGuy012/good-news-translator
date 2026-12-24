@@ -25,6 +25,7 @@ import {
   listGlossaryDisplayEntries,
   parseCustomGlossary,
   parseGlossaryEntries,
+  parseImportedGlossaryText,
   rankNativeVoices,
   stripThinkingTags,
   trimBoundaryOverlap,
@@ -154,7 +155,6 @@ describe("sermon transcript cleanup and prompting", () => {
 
   test("includes all 66 Bible books, expanded glossary, topic priming, and 1-segment low-latency context", () => {
     expect(BIBLE_BOOKS_GLOSSARY).toHaveLength(66);
-    expect(CORE_BIBLICAL_GLOSSARY.length).toBeGreaterThanOrEqual(50);
 
     const custom = parseCustomGlossary(
       "은혜 = favor\nPastor Kim\n은혜 = grace\nPastor Kim\n빈값 =\n= 무효",
@@ -465,18 +465,6 @@ describe("sermon transcript cleanup and prompting", () => {
       ),
     ).toBe(true);
   });
-});
-
-describe("VadChunker sermon timing", () => {
-  test("rejects short mic thumps via speech-ratio gate", () => {
-    const chunker = new VadChunker({ enableInterim: false });
-    const events = [];
-    for (let i = 0; i < 2; i++)
-      events.push(...chunker.push(makeFrame(0.2), 0.2, 0.9));
-    for (let i = 0; i < 35; i++)
-      events.push(...chunker.push(makeFrame(0.001), 0.001, 0.05));
-    expect(events.filter((e) => e.type === "utterance")).toHaveLength(0);
-  });
 
   test("supports KRV/NKRV <-> NIV/ESV categories, KO->EN-only terms, Korean spacing tolerance, book aliases, ambiguous EN book guards, and weekly precedence", () => {
     expect(CORE_BIBLICAL_GLOSSARY.length).toBeGreaterThanOrEqual(350);
@@ -656,7 +644,39 @@ describe("VadChunker sermon timing", () => {
     expect(notesSttPrompt).toContain("Zephaniah");
   });
 
-  test("applies expanded conservative biblical/notes-gated STT fixes without rewriting retail or name speech", () => {
+  test("validates and caps imported glossary files at whole-line boundaries", () => {
+    expect(parseImportedGlossaryText("# comment only\n   \n")).toEqual({
+      ok: false,
+    });
+    expect(parseImportedGlossaryText("= invalid\nempty =")).toEqual({
+      ok: false,
+    });
+    const shortRes = parseImportedGlossaryText(
+      "# Header\r\n은혜 = grace\r\n김목사님 = Pastor Kim\r\n",
+    );
+    expect(shortRes).toEqual({
+      ok: true,
+      text: "# Header\n은혜 = grace\n김목사님 = Pastor Kim",
+      truncated: false,
+    });
+    const manyLines = [
+      "# comment stripped when overflowing",
+      ...Array.from(
+        { length: 150 },
+        (_, i) => `교회용어${String(i).padStart(3, "0")} = Church Term ${i}`,
+      ),
+    ].join("\n");
+    const capped = parseImportedGlossaryText(manyLines);
+    expect(capped.ok).toBe(true);
+    if (!capped.ok) return;
+    expect(capped.truncated).toBe(true);
+    expect(capped.text.length).toBeLessThanOrEqual(2_000);
+    expect(capped.text).not.toContain("# comment");
+    const lastLine = capped.text.split("\n").at(-1) ?? "";
+    expect(lastLine).toMatch(/^교회용어\d{3} = Church Term \d+$/);
+  });
+
+  test("applies conservative biblical/topic/notes-gated STT corrections without rewriting retail, financial, textbook, or name speech", () => {
     expect(
       applyConservativeSttCorrections(
         "성령임과 예수임, 여호아께 할레루야 하늘로야 외칩시다.",
@@ -671,6 +691,30 @@ describe("VadChunker sermon timing", () => {
     ).toBe("빌립보서와 골로새서, 에베소서, 출애굽기를 묵상합니다.");
     expect(
       applyConservativeSttCorrections(
+        "대살로니가전서 5장과 예레미야에가 3장을 읽겠습니다.",
+        "ko",
+      ),
+    ).toBe("데살로니가전서 5장과 예레미야애가 3장을 읽겠습니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "예수님의 보열로 죄사함을 받았습니다.",
+        "ko",
+      ),
+    ).toBe("예수님의 보혈로 죄사함을 받았습니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "이제 진심으로 회계하고 주님께 돌아가야 합니다.",
+        "ko",
+      ),
+    ).toBe("이제 진심으로 회개하고 주님께 돌아가야 합니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "구역별로 모여 교재를 나누겠습니다.",
+        "ko",
+      ),
+    ).toBe("구역별로 모여 교제를 나누겠습니다.");
+    expect(
+      applyConservativeSttCorrections(
         "주일 예배에서 십일조와 현금을 드렸습니다.",
         "ko",
       ),
@@ -681,6 +725,14 @@ describe("VadChunker sermon timing", () => {
         "ko",
       ),
     ).toBe("여호와는 우리의 목자이시며 진정한 구원과 은혜를 베푸십니다.");
+    expect(
+      applyConservativeSttCorrections(
+        "스바니아 3장 17절 말씀입니다.",
+        "ko",
+        "",
+        "스바냐 3장",
+      ),
+    ).toBe("스바냐 3장 17절 말씀입니다.");
     expect(
       applyConservativeSttCorrections(
         "갯세마네 동산에서 기도하셨습니다.",
@@ -700,61 +752,13 @@ describe("VadChunker sermon timing", () => {
       ),
     ).toBe("Zacchaeus climbed a tree and we read Deuteronomy.");
 
-    // Negative guards: retail cash, given name 은애, and ungated variants stay untouched.
+    // Negative guards: retail cash, financial accounting, textbooks, given name 은애, and ungated variants stay untouched.
     expect(
       applyConservativeSttCorrections(
         "예배 후 현금으로 점심을 결제했습니다.",
         "ko",
       ),
     ).toBe("예배 후 현금으로 점심을 결제했습니다.");
-    expect(
-      applyConservativeSttCorrections(
-        "김은애 집사님께 감사드립니다.",
-        "ko",
-        "",
-        "",
-        "하나님의 은혜",
-      ),
-    ).toBe("김은애 집사님께 감사드립니다.");
-    expect(
-      applyConservativeSttCorrections("갯세마네라는 단어입니다.", "ko"),
-    ).toBe("갯세마네라는 단어입니다.");
-  });
-
-  test("applies conservative biblical/topic-gated STT corrections without rewriting general speech", () => {
-    expect(
-      applyConservativeSttCorrections(
-        "예수님의 보열로 죄사함을 받았습니다.",
-        "ko",
-      ),
-    ).toBe("예수님의 보혈로 죄사함을 받았습니다.");
-    expect(
-      applyConservativeSttCorrections(
-        "이제 진심으로 회계하고 주님께 돌아가야 합니다.",
-        "ko",
-      ),
-    ).toBe("이제 진심으로 회개하고 주님께 돌아가야 합니다.");
-    expect(
-      applyConservativeSttCorrections(
-        "대살로니가전서 5장과 예레미야에가 3장을 읽겠습니다.",
-        "ko",
-      ),
-    ).toBe("데살로니가전서 5장과 예레미야애가 3장을 읽겠습니다.");
-    expect(
-      applyConservativeSttCorrections(
-        "구역별로 모여 교재를 나누겠습니다.",
-        "ko",
-      ),
-    ).toBe("구역별로 모여 교제를 나누겠습니다.");
-    expect(
-      applyConservativeSttCorrections(
-        "스바니아 3장 17절 말씀입니다.",
-        "ko",
-        "",
-        "스바냐 3장",
-      ),
-    ).toBe("스바냐 3장 17절 말씀입니다.");
-    // Must never touch financial, textbook, or ungated general speech.
     expect(
       applyConservativeSttCorrections(
         "회계 감사 보고서와 기업 재무 장부를 검토했습니다.",
@@ -765,8 +769,20 @@ describe("VadChunker sermon timing", () => {
       applyConservativeSttCorrections("학교 수업 교재를 준비했습니다.", "ko"),
     ).toBe("학교 수업 교재를 준비했습니다.");
     expect(
+      applyConservativeSttCorrections(
+        "김은애 집사님께 감사드립니다.",
+        "ko",
+        "",
+        "",
+        "하나님의 은혜",
+      ),
+    ).toBe("김은애 집사님께 감사드립니다.");
+    expect(
       applyConservativeSttCorrections("스바니아 여행을 다녀왔습니다.", "ko"),
     ).toBe("스바니아 여행을 다녀왔습니다.");
+    expect(
+      applyConservativeSttCorrections("갯세마네라는 단어입니다.", "ko"),
+    ).toBe("갯세마네라는 단어입니다.");
   });
 
   test("excludes Hangul topic prose from English STT prompts while keeping matched Bible books", () => {
@@ -780,6 +796,18 @@ describe("VadChunker sermon timing", () => {
     expect(prompt).toContain("Pastor Kim, New Life Baptist Church");
     expect(prompt).toContain("Ephesians");
     expect(prompt).toContain("Zephaniah");
+  });
+});
+
+describe("VadChunker sermon timing", () => {
+  test("rejects short mic thumps via speech-ratio gate", () => {
+    const chunker = new VadChunker({ enableInterim: false });
+    const events = [];
+    for (let i = 0; i < 2; i++)
+      events.push(...chunker.push(makeFrame(0.2), 0.2, 0.9));
+    for (let i = 0; i < 35; i++)
+      events.push(...chunker.push(makeFrame(0.001), 0.001, 0.05));
+    expect(events.filter((e) => e.type === "utterance")).toHaveLength(0);
   });
 
   test("tolerates 550 ms rhetorical pause and splits on 700 ms silence", () => {
