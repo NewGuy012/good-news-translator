@@ -5,9 +5,9 @@ import {
   FONT_SCALE_STEP,
   MAX_FONT_SCALE,
   MIN_FONT_SCALE,
+  TranscriptExportItems,
   clampFontScale,
   copyTranscriptText,
-  exportTranscriptFile,
   handleMenuKeyDown,
   useCopyFeedback,
   useDismissablePopover,
@@ -96,8 +96,6 @@ export function ListenerDock({
   function handleCopy(): Promise<void> {
     return triggerCopy(() => copyTranscriptText(segments, roomId));
   }
-
-  const hasSegments = segments.length > 0;
 
   return (
     <div className="listener-dock-wrap no-print">
@@ -246,39 +244,14 @@ export function ListenerDock({
                 <span>{strings.shareRoom}</span>
               </button>
               <div className="popover-divider" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="popover-item"
-                disabled={!hasSegments}
-                onClick={() => void handleCopy()}
-              >
-                <span>{copied ? strings.copied : strings.copyTranscript}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="popover-item"
-                disabled={!hasSegments}
-                onClick={() => {
-                  exportTranscriptFile(segments, "txt", roomId);
-                  setOpenPanel(null);
-                }}
-              >
-                <span>{strings.downloadTxt}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="popover-item"
-                disabled={!hasSegments}
-                onClick={() => {
-                  exportTranscriptFile(segments, "md", roomId);
-                  setOpenPanel(null);
-                }}
-              >
-                <span>{strings.downloadMd}</span>
-              </button>
+              <TranscriptExportItems
+                roomId={roomId}
+                segments={segments}
+                strings={strings}
+                copied={copied}
+                onCopy={() => void handleCopy()}
+                onClose={() => setOpenPanel(null)}
+              />
             </div>
           ) : null}
         </div>

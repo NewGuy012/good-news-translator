@@ -146,7 +146,7 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-export function exportTranscriptFile(
+function exportTranscriptFile(
   segments: readonly TranscriptSegment[],
   format: "txt" | "md",
   roomId: string,
@@ -277,6 +277,63 @@ export function useCopyFeedback(): {
   return { copied, triggerCopy };
 }
 
+interface TranscriptExportItemsProps {
+  roomId: string;
+  segments: readonly TranscriptSegment[];
+  strings: Strings;
+  copied: boolean;
+  onCopy: () => void;
+  onClose: () => void;
+}
+
+export function TranscriptExportItems({
+  roomId,
+  segments,
+  strings,
+  copied,
+  onCopy,
+  onClose,
+}: TranscriptExportItemsProps) {
+  const empty = segments.length === 0;
+  return (
+    <>
+      <button
+        type="button"
+        role="menuitem"
+        className="popover-item"
+        disabled={empty}
+        onClick={onCopy}
+      >
+        <span>{copied ? strings.copied : strings.copyTranscript}</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="popover-item"
+        disabled={empty}
+        onClick={() => {
+          exportTranscriptFile(segments, "txt", roomId);
+          onClose();
+        }}
+      >
+        <span>{strings.downloadTxt}</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="popover-item"
+        disabled={empty}
+        onClick={() => {
+          exportTranscriptFile(segments, "md", roomId);
+          onClose();
+        }}
+      >
+        <span>{strings.downloadMd}</span>
+      </button>
+    </>
+  );
+}
+
 interface TranscriptExportMenuProps {
   roomId: string;
   segments: readonly TranscriptSegment[];
@@ -341,39 +398,14 @@ function TranscriptExportMenu({
           aria-label={strings.exportTranscript}
           onKeyDown={handleMenuKeyDown}
         >
-          <button
-            type="button"
-            role="menuitem"
-            className="popover-item"
-            disabled={segments.length === 0}
-            onClick={() => void handleCopy()}
-          >
-            <span>{copied ? strings.copied : strings.copyTranscript}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="popover-item"
-            disabled={segments.length === 0}
-            onClick={() => {
-              exportTranscriptFile(segments, "txt", roomId);
-              setOpen(false);
-            }}
-          >
-            <span>{strings.downloadTxt}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="popover-item"
-            disabled={segments.length === 0}
-            onClick={() => {
-              exportTranscriptFile(segments, "md", roomId);
-              setOpen(false);
-            }}
-          >
-            <span>{strings.downloadMd}</span>
-          </button>
+          <TranscriptExportItems
+            roomId={roomId}
+            segments={segments}
+            strings={strings}
+            copied={copied}
+            onCopy={() => void handleCopy()}
+            onClose={() => setOpen(false)}
+          />
           {onClear ? (
             <>
               <div className="popover-divider" role="separator" />

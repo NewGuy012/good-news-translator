@@ -870,7 +870,11 @@ export function HostView({
     const refreshDevices = () => {
       void listAudioInputs()
         .then((list) => {
-          if (!cancelled) setDevices(list);
+          if (cancelled) return;
+          setDevices(list);
+          setSelectedDeviceId((prev) =>
+            prev && !list.some((d) => d.deviceId === prev) ? "" : prev,
+          );
         })
         .catch(() => {
           // Ignore device enumeration errors in restricted contexts.
@@ -1089,8 +1093,6 @@ export function HostView({
     };
   }, [reportModelPhase]);
 
-  const modelsReady = browserAllReady;
-
   const releaseBrowserWorkers = useCallback(
     (kind: "idle" | "now") => {
       preloadGenRef.current += 1;
@@ -1144,9 +1146,13 @@ export function HostView({
       if (nextMode === "local" && releaseBrowser !== "none") {
         releaseBrowserWorkers(releaseBrowser);
       }
-      if (nextMode === "browser" && browserReadyRef.current.translate) {
-        setActiveBackendLabel(BROWSER_DEFAULT_MODELS.translatorLabel);
-      } else if (nextMode === "local") {
+      if (nextMode === "browser") {
+        setActiveBackendLabel(
+          browserReadyRef.current.translate
+            ? BROWSER_DEFAULT_MODELS.translatorLabel
+            : null,
+        );
+      } else {
         const model = nextSettings.localTranslateModel.trim();
         setActiveBackendLabel(
           model || LOCAL_LLM_PRESETS[nextSettings.localLlmPreset].label,
@@ -1213,7 +1219,7 @@ export function HostView({
       settings.mode === "browser" || pendingModeRef.current === "browser";
     if (
       !wantBrowser ||
-      webgpuAvailable === false ||
+      webgpuAvailable !== true ||
       preloadingRef.current ||
       (browserReadyRef.current.stt && browserReadyRef.current.translate)
     ) {
@@ -1688,7 +1694,7 @@ export function HostView({
       void refreshRoomStatuses([targetRoomId]);
       return message ?? strings.passcodeMismatch;
     } catch {
-      return strings.passcodeMismatch;
+      return strings.roomClaimNetworkError;
     }
   }
 
@@ -1916,24 +1922,31 @@ export function HostView({
       ? "bun run local-ai"
       : `STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=${aiSettings.localLlmPreset} bun run local-ai`;
 
+  const preloadStatusText = preloadStatus
+    ? preloadStatus.percent !== null
+      ? `${preloadStatus.label}: ${preloadStatus.percent}%`
+      : preloadStatus.label
+    : strings.preparingModels;
+
+  const browserBackendLabel =
+    aiSettings.mode === "browser" ? activeBackendLabel : null;
+
   const aiFields = (
     <>
       <section className="sheet-group">
         {displayedAiMode === "browser" &&
-        (preloadStatus || modelsReady || activeBackendLabel) ? (
+        (preloadStatus || browserAllReady || browserBackendLabel) ? (
           <div className="preload-row">
             {preloadStatus ? (
               <span className="pill-meta" role="status">
-                {preloadStatus.percent !== null
-                  ? `${preloadStatus.label}: ${preloadStatus.percent}%`
-                  : preloadStatus.label}
+                {preloadStatusText}
               </span>
-            ) : modelsReady ? (
+            ) : browserAllReady ? (
               <span className="pill-meta">✓ {strings.modelsReady}</span>
             ) : null}
-            {activeBackendLabel ? (
+            {browserBackendLabel ? (
               <span className="pill-meta">
-                {strings.translatorEngine}: {activeBackendLabel}
+                {strings.translatorEngine}: {browserBackendLabel}
               </span>
             ) : null}
           </div>
@@ -3133,11 +3146,6 @@ export function HostView({
       {strings.switchToLocal}
     </button>
   );
-  const preloadStatusText = preloadStatus
-    ? preloadStatus.percent !== null
-      ? `${preloadStatus.label}: ${preloadStatus.percent}%`
-      : preloadStatus.label
-    : strings.preparingModels;
   const preloadProgressTrack = preloadStatus ? (
     <div
       className="preload-progress-track"
@@ -3254,6 +3262,35 @@ export function HostView({
     }
 
     if (aiSettings.mode === "local") {
+      const renderLocalBanner = (
+        tone: "error" | "warn",
+        role: "alert" | "status",
+        text: string,
+        actionLabel?: string,
+      ) => (
+        <div
+          className={`banner-${tone} banner-with-actions no-print`}
+          role={role}
+        >
+          <span>{text}</span>
+          {actionLabel || switchToBrowserBtn ? (
+            <div className="banner-actions">
+              {actionLabel ? (
+                <button
+                  type="button"
+                  className="btn-chip"
+                  disabled={probingLocal}
+                  onClick={handleRetryLocal}
+                >
+                  {actionLabel}
+                </button>
+              ) : null}
+              {switchToBrowserBtn}
+            </div>
+          ) : null}
+        </div>
+      );
+
       if (localFailure) {
         const text =
           localFailure.kind === "invalid-url"
@@ -3263,70 +3300,31 @@ export function HostView({
                 localFailure.detail,
                 micActive,
               );
-        return (
-          <div
-            className="banner-error banner-with-actions no-print"
-            role="alert"
-          >
-            <span>{text}</span>
-            <div className="banner-actions">
-              <button
-                type="button"
-                className="btn-chip"
-                disabled={probingLocal}
-                onClick={handleRetryLocal}
-              >
-                {strings.retry}
-              </button>
-              {switchToBrowserBtn}
-            </div>
-          </div>
-        );
+        return renderLocalBanner("error", "alert", text, strings.retry);
       }
 
       if (!localAllReady) {
         const sttP = localProbe.stt;
         const trP = localProbe.translate;
         if (!sttP && !trP) {
-          return (
-            <div
-              className="banner-warn banner-with-actions no-print"
-              role="status"
-            >
-              <span>{strings.localCheckingBanner(micActive)}</span>
-              {switchToBrowserBtn ? (
-                <div className="banner-actions">{switchToBrowserBtn}</div>
-              ) : null}
-            </div>
+          return renderLocalBanner(
+            "warn",
+            "status",
+            strings.localCheckingBanner(micActive),
           );
         }
 
         const sttInvalid = sttP?.status === "invalid-url";
         const trInvalid = trP?.status === "invalid-url";
         if (sttInvalid || trInvalid) {
-          return (
-            <div
-              className="banner-error banner-with-actions no-print"
-              role="alert"
-            >
-              <span>
-                {strings.localInvalidUrlBanner(
-                  pickLocalTarget(Boolean(sttInvalid), Boolean(trInvalid)),
-                  micActive,
-                )}
-              </span>
-              <div className="banner-actions">
-                <button
-                  type="button"
-                  className="btn-chip"
-                  disabled={probingLocal}
-                  onClick={handleRetryLocal}
-                >
-                  {strings.retry}
-                </button>
-                {switchToBrowserBtn}
-              </div>
-            </div>
+          return renderLocalBanner(
+            "error",
+            "alert",
+            strings.localInvalidUrlBanner(
+              pickLocalTarget(Boolean(sttInvalid), Boolean(trInvalid)),
+              micActive,
+            ),
+            strings.retry,
           );
         }
 
@@ -3339,56 +3337,26 @@ export function HostView({
         if (errStage) {
           const detail =
             (errStage === "stt" ? sttP?.message : trP?.message) ?? "HTTP error";
-          return (
-            <div
-              className="banner-error banner-with-actions no-print"
-              role="alert"
-            >
-              <span>
-                {strings.localHardErrorBanner(errStage, detail, micActive)}
-              </span>
-              <div className="banner-actions">
-                <button
-                  type="button"
-                  className="btn-chip"
-                  disabled={probingLocal}
-                  onClick={handleRetryLocal}
-                >
-                  {strings.retry}
-                </button>
-                {switchToBrowserBtn}
-              </div>
-            </div>
+          return renderLocalBanner(
+            "error",
+            "alert",
+            strings.localHardErrorBanner(errStage, detail, micActive),
+            strings.retry,
           );
         }
 
         const sttUnreach = sttP?.status === "unreachable";
         const trUnreach = trP?.status === "unreachable";
         if (sttUnreach || trUnreach) {
-          return (
-            <div
-              className="banner-warn banner-with-actions no-print"
-              role="alert"
-            >
-              <span>
-                {strings.localUnreachableBanner(
-                  pickLocalTarget(Boolean(sttUnreach), Boolean(trUnreach)),
-                  isHttps,
-                  micActive,
-                )}
-              </span>
-              <div className="banner-actions">
-                <button
-                  type="button"
-                  className="btn-chip"
-                  disabled={probingLocal}
-                  onClick={handleRetryLocal}
-                >
-                  {strings.retry}
-                </button>
-                {switchToBrowserBtn}
-              </div>
-            </div>
+          return renderLocalBanner(
+            "warn",
+            "alert",
+            strings.localUnreachableBanner(
+              pickLocalTarget(Boolean(sttUnreach), Boolean(trUnreach)),
+              isHttps,
+              micActive,
+            ),
+            strings.retry,
           );
         }
 
@@ -3399,30 +3367,15 @@ export function HostView({
           trP?.loadingPhase === "downloading"
             ? "downloading"
             : "loading";
-        return (
-          <div
-            className="banner-warn banner-with-actions no-print"
-            role="status"
-          >
-            <span>
-              {strings.localLoadingBanner(
-                pickLocalTarget(sttLoad, trLoad),
-                phase,
-                micActive,
-              )}
-            </span>
-            <div className="banner-actions">
-              <button
-                type="button"
-                className="btn-chip"
-                disabled={probingLocal}
-                onClick={handleRetryLocal}
-              >
-                {strings.checkNow}
-              </button>
-              {switchToBrowserBtn}
-            </div>
-          </div>
+        return renderLocalBanner(
+          "warn",
+          "status",
+          strings.localLoadingBanner(
+            pickLocalTarget(sttLoad, trLoad),
+            phase,
+            micActive,
+          ),
+          strings.checkNow,
         );
       }
 

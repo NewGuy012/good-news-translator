@@ -255,6 +255,18 @@ export interface Strings {
   footerVerses: readonly string[];
 }
 
+const EN_LOCAL_TARGET: Record<LocalTarget, string> = {
+  both: "Local",
+  stt: "Local STT",
+  translate: "Local LLM",
+};
+
+const KO_LOCAL_TARGET: Record<LocalTarget, string> = {
+  both: "로컬",
+  stt: "로컬 STT",
+  translate: "로컬 LLM",
+};
+
 const EN: Strings = {
   appName: "Good News Translator",
   homeSubtitle: "Korean ↔ English live sermon audio & captions",
@@ -462,38 +474,21 @@ const EN: Strings = {
       ? "Mic paused — checking Local Server…"
       : "Checking Local Server…",
   localLoadingBanner: (target, phase, micActive) => {
-    const label =
-      target === "both"
-        ? "Local"
-        : target === "stt"
-          ? "Local STT"
-          : "Local LLM";
+    const label = EN_LOCAL_TARGET[target];
     const action = phase === "downloading" ? "downloading" : "loading";
     return micActive
       ? `Mic paused — ${label} ${action} models (auto-resumes)`
       : `${label} ${action} models…`;
   },
   localUnreachableBanner: (target, isHttps, micActive) => {
-    const label =
-      target === "both"
-        ? "Local"
-        : target === "stt"
-          ? "Local STT"
-          : "Local LLM";
+    const label = EN_LOCAL_TARGET[target];
     const prefix = micActive ? "Mic paused — " : "";
     return isHttps
       ? `${prefix}${label} unreachable — run local-ai & allow Apps on device.`
       : `${prefix}${label} offline — run bun run local-ai.`;
   },
-  localInvalidUrlBanner: (target, micActive) => {
-    const label =
-      target === "both"
-        ? "Local"
-        : target === "stt"
-          ? "Local STT"
-          : "Local LLM";
-    return `${micActive ? "Mic paused — " : ""}Invalid ${label} URL in AI settings.`;
-  },
+  localInvalidUrlBanner: (target, micActive) =>
+    `${micActive ? "Mic paused — " : ""}Invalid ${EN_LOCAL_TARGET[target]} URL in AI settings.`,
   localHardErrorBanner: (stage, detail, micActive) =>
     `${micActive ? "Mic paused — " : ""}Local ${stage === "stt" ? "STT" : "LLM"} error: ${detail}`,
   localLineSkippedNotice: (stage, kind) =>
@@ -509,26 +504,13 @@ const EN: Strings = {
   handoffToLocalCheckingBanner:
     "Switching to Local — checking… (still on Browser)",
   handoffToLocalLoadingBanner: (target, phase) => {
-    const label =
-      target === "both"
-        ? "Local"
-        : target === "stt"
-          ? "Local STT"
-          : "Local LLM";
     const action = phase === "downloading" ? "downloading" : "loading";
-    return `Switching to Local — ${label} ${action} (still on Browser)`;
+    return `Switching to Local — ${EN_LOCAL_TARGET[target]} ${action} (still on Browser)`;
   },
-  handoffToLocalUnreachableBanner: (target, isHttps) => {
-    const label =
-      target === "both"
-        ? "Local"
-        : target === "stt"
-          ? "Local STT"
-          : "Local LLM";
-    return isHttps
-      ? `${label} offline — run local-ai & allow Apps on device (still on Browser)`
-      : `${label} offline — run bun run local-ai (still on Browser)`;
-  },
+  handoffToLocalUnreachableBanner: (target, isHttps) =>
+    isHttps
+      ? `${EN_LOCAL_TARGET[target]} offline — run local-ai & allow Apps on device (still on Browser)`
+      : `${EN_LOCAL_TARGET[target]} offline — run bun run local-ai (still on Browser)`,
   handoffToLocalErrorBanner: (detail) =>
     `Switching to Local — ${detail} (still on Browser)`,
   handoffToBrowserFailedBanner: (reason) =>
@@ -791,26 +773,21 @@ const KO: Strings = {
   localCheckingBanner: (micActive) =>
     micActive ? "마이크 일시 중지 — 로컬 서버 확인 중…" : "로컬 서버 확인 중…",
   localLoadingBanner: (target, phase, micActive) => {
-    const label =
-      target === "both" ? "로컬" : target === "stt" ? "로컬 STT" : "로컬 LLM";
+    const label = KO_LOCAL_TARGET[target];
     const action = phase === "downloading" ? "다운로드" : "로딩";
     return micActive
       ? `마이크 일시 중지 — ${label} ${action} 중 (자동 재개)`
       : `${label} ${action} 중…`;
   },
   localUnreachableBanner: (target, isHttps, micActive) => {
-    const label =
-      target === "both" ? "로컬" : target === "stt" ? "로컬 STT" : "로컬 LLM";
+    const label = KO_LOCAL_TARGET[target];
     const prefix = micActive ? "마이크 일시 중지 — " : "";
     return isHttps
       ? `${prefix}${label} 연결 불가 — local-ai 실행·기기의 앱 허용`
       : `${prefix}${label} 오프라인 — bun run local-ai 실행`;
   },
-  localInvalidUrlBanner: (target, micActive) => {
-    const label =
-      target === "both" ? "로컬" : target === "stt" ? "로컬 STT" : "로컬 LLM";
-    return `${micActive ? "마이크 일시 중지 — " : ""}${label} URL이 올바르지 않습니다.`;
-  },
+  localInvalidUrlBanner: (target, micActive) =>
+    `${micActive ? "마이크 일시 중지 — " : ""}${KO_LOCAL_TARGET[target]} URL이 올바르지 않습니다.`,
   localHardErrorBanner: (stage, detail, micActive) =>
     `${micActive ? "마이크 일시 중지 — " : ""}로컬 ${stage === "stt" ? "STT" : "LLM"} 오류: ${detail}`,
   localLineSkippedNotice: (stage, kind) =>
@@ -826,18 +803,13 @@ const KO: Strings = {
   handoffToLocalCheckingBanner:
     "로컬 전환 중 — 연결 확인 중… (브라우저 유지 중)",
   handoffToLocalLoadingBanner: (target, phase) => {
-    const label =
-      target === "both" ? "로컬" : target === "stt" ? "로컬 STT" : "로컬 LLM";
     const action = phase === "downloading" ? "다운로드" : "로딩";
-    return `로컬 전환 중 — ${label} ${action} 중 (브라우저 유지 중)`;
+    return `로컬 전환 중 — ${KO_LOCAL_TARGET[target]} ${action} 중 (브라우저 유지 중)`;
   },
-  handoffToLocalUnreachableBanner: (target, isHttps) => {
-    const label =
-      target === "both" ? "로컬" : target === "stt" ? "로컬 STT" : "로컬 LLM";
-    return isHttps
-      ? `${label} 오프라인 — local-ai 실행·기기의 앱 허용 (브라우저 유지 중)`
-      : `${label} 오프라인 — bun run local-ai 실행 (브라우저 유지 중)`;
-  },
+  handoffToLocalUnreachableBanner: (target, isHttps) =>
+    isHttps
+      ? `${KO_LOCAL_TARGET[target]} 오프라인 — local-ai 실행·기기의 앱 허용 (브라우저 유지 중)`
+      : `${KO_LOCAL_TARGET[target]} 오프라인 — bun run local-ai 실행 (브라우저 유지 중)`,
   handoffToLocalErrorBanner: (detail) =>
     `로컬 전환 중 — ${detail} (브라우저 유지 중)`,
   handoffToBrowserFailedBanner: (reason) =>

@@ -737,10 +737,6 @@ input[type="range"] {
 }
 
 .banner-info {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  line-height: 1.45;
   background: var(--accent-soft);
   color: var(--text);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
@@ -1781,10 +1777,6 @@ input[type="range"] {
   min-height: 0;
   max-height: inherit;
   overflow: hidden;
-}
-
-.modal-licenses {
-  max-width: 740px;
 }
 
 .modal-licenses .modal-body {
