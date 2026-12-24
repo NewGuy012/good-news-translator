@@ -290,7 +290,7 @@ const EN: Strings = {
   hostPasscodePlaceholder: "Enter room passcode",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   onDeviceNote:
-    "AI runs locally on the booth computer only (no API keys); phones use built-in voice. Benchmarks: Apple M5 Pro (24 GB). Browser Default caches Whisper Turbo + Qwen3-4B (~4.19 GB).",
+    "AI runs locally on the booth computer only (no API keys); phones use built-in voice. Benchmarks: Apple M5 Pro (24 GB). Browser Default caches Whisper Turbo + Qwen3-4B (~4.4 GB).",
   liveBadge: "LIVE",
   waitingBadge: "Waiting",
   connectingBadge: "Connecting",
@@ -390,7 +390,7 @@ const EN: Strings = {
   browserPresetLabel: "Quality preset",
   presetDefault: "Default",
   presetDefaultHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB DL, ~4.19 GB cached). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.4 GB cached). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
   aiModelsInfoHeading: "Model Details",
   aiModelsInfoLink: "View model info →",
   webGpuRequiredHint:
@@ -591,7 +591,7 @@ const KO: Strings = {
   hostPasscodePlaceholder: "방 암호 입력",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   onDeviceNote:
-    "AI는 방송실 컴퓨터에서만 로컬 실행되며(API 키 불필요), 휴대전화는 내장 음성을 사용합니다. 벤치마크: Apple M5 Pro (24 GB). 브라우저 기본 모드는 Whisper Turbo + Qwen3-4B(~4.19 GB)를 캐시합니다.",
+    "AI는 방송실 컴퓨터에서만 로컬 실행되며(API 키 불필요), 휴대전화는 내장 음성을 사용합니다. 벤치마크: Apple M5 Pro (24 GB). 브라우저 기본 모드는 Whisper Turbo + Qwen3-4B(~4.4 GB)를 캐시합니다.",
   liveBadge: "LIVE",
   waitingBadge: "대기 중",
   connectingBadge: "연결 중",
@@ -692,7 +692,7 @@ const KO: Strings = {
   browserPresetLabel: "품질 프리셋",
   presetDefault: "기본",
   presetDefaultHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB 다운로드, ~4.19 GB 캐시). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
+    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.4 GB 캐시). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
   aiModelsInfoHeading: "모델 정보",
   aiModelsInfoLink: "모델 정보 보기 →",
   webGpuRequiredHint: "WebGPU 필요 (Chrome/Edge) — 로컬 서버를 사용하세요.",

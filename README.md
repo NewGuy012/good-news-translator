@@ -37,7 +37,7 @@
 
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** in Chrome or Edge on the booth computer and switch to **Broadcast**.
 2. Choose a room, enter a **Broadcast passcode**, and click **Start Broadcast**.
-3. Click **Share QR** to copy the room link or print the QR code.
+3. Click the **Share QR** icon button to copy the room link or print the QR code.
 4. Set **Audio**, **AI**, and optional **Glossary** / sermon topic on the left rail, then click **Start Mic**.
 
 > In Browser mode, models download once on **Start Broadcast** and stay cached locally.
@@ -59,11 +59,11 @@ Run `llama.cpp` natively on the booth computer for ~1.4 s latency and `Gemma 4 2
 
 ### Recommended Booth Hardware
 
-| Setup                          | Models                                      | Size / RAM     | Recommended Hardware                                                                                  |
-| ------------------------------ | ------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------- |
-| **Browser (WebGPU) — Default** | `Whisper Turbo` + `Qwen3-4B`                | ~4.19 GB cache | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                                                  |
-| **Local Server — Fast**        | `Cohere Transcribe 2.0 Nano` + `Qwen3-4B`   | ~4.0 GB RAM    | 8–16 GB laptop/desktop (`STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=qwen3-4b bun run local-ai`) |
-| **Local Server — Default**     | `Cohere Transcribe 2.0` + `Gemma 4 26B-A4B` | ~17.3 GB RAM   | 24 GB+ Apple Silicon Mac (`bun run local-ai`)                                                         |
+| Setup                          | Models                                      | Size / RAM    | Recommended Hardware                                                                                  |
+| ------------------------------ | ------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------- |
+| **Browser (WebGPU) — Default** | `Whisper Turbo` + `Qwen3-4B`                | ~4.4 GB cache | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                                                  |
+| **Local Server — Fast**        | `Cohere Transcribe 2.0 Nano` + `Qwen3-4B`   | ~4.0 GB RAM   | 8–16 GB laptop/desktop (`STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=qwen3-4b bun run local-ai`) |
+| **Local Server — Default**     | `Cohere Transcribe 2.0` + `Gemma 4 26B-A4B` | ~17.3 GB RAM  | 24 GB+ Apple Silicon Mac (`bun run local-ai`)                                                         |
 
 > Phones run no AI models. Benchmarks in [benchmark.md](./docs/benchmark.md) ran on an **Apple M5 Pro (24 GB)**; non-Mac RAM figures are estimates.
 

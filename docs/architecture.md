@@ -65,7 +65,7 @@ flowchart TD
   subgraph Pipeline["HostSpeechPipeline (Main Thread)"]
     SttQ["STT SerialQueue (cap 4)"]
     Clean["Clean, Corrections & Overlap Trim"]
-    Clause["KO Clause Buffer (<=2 chunks, 160 chars, 1.8 s)"]
+    Clause["Clause Buffer (<=2 chunks, 160 chars, 1.8 s)"]
     MtQ["Translate SerialQueue (cap 4)"]
     Manual["Manual Text Input"]
     Emit["Publish Caption / Interim"]
@@ -96,12 +96,12 @@ flowchart TD
 | **Translation**  | Qwen3-4B-Instruct-2507 (~2.89 GB) | `POST :8080/v1/chat/completions`     |
 | **Interim text** | On (preemptible)                  | On (single in-flight)                |
 
-_Uses `fp16`+`q4f16` (Whisper) and `q4f16` (`Qwen3-4B`) when `shader-f16` is available, else `q4` (~4.19 GB cached)._
+_Uses `fp16`+`q4f16` (Whisper) and `q4f16` (`Qwen3-4B`) when `shader-f16` is available, else `q4` (~4.4 GB cached)._
 
-- **Korean clause buffering:** Holds incomplete fragments (up to 2 chunks / 160 chars / 1.8 s) until the verb arrives, or flushes on stop or direction change.
+- **Clause buffering:** Holds incomplete fragments (Korean SOV clauses and English trailing conjunctions/prepositions, up to 2 chunks / 160 chars / 1.8 s) until the clause finishes, or flushes on stop or direction change.
 - **Queues & phone TTS:** `SerialQueue` caps pending work at 4 jobs per stage (drops oldest). Phones prefer natural system voices, chunk at ≤160 chars, cap backlog at 6 lines, and speed up `+0.15×` when 2+ lines wait (max `1.5×`).
 - **Glossary & prompting:** Includes all 66 Bible books (with spoken aliases) plus 384 KO→EN / 353 EN→KO church and theological terms, layered with **This Service** notes/overrides and a saved **Church Glossary** (`.txt` import/export; precedence: `weekly > church > books > built-in`).
-- **STT & MT prompts:** Whisper gets a 180-char prompt (recent tail, language-matched topic, custom terms, homophones); Cohere ignores `prompt`. All STT passes conservative church-term cleanup (`applyConservativeSttCorrections`). LLMs keep rules/topic/notes static in `system` for KV-cache reuse, passing the last 1 line and up to 16 matched terms in `user` (`64–384` max tokens).
+- **STT & MT prompts:** Whisper gets a 180-char prompt (recent tail, language-matched topic, custom terms, homophones); Cohere ignores `prompt`. Final STT utterances pass conservative church-term cleanup (`applyConservativeSttCorrections`; interim previews run `cleanTranscriptText` only). LLMs keep rules/topic/notes static in `system` for KV-cache reuse, passing the last 1 line and up to 16 matched terms in `user` (`64–384` max tokens).
 - **Readiness gating, staged handoff & explicit fallback:** In both modes, starting the mic before models finish loading opens the live level meter while pausing STT/translation until ready (manual text gates only on the translator). Local Server errors never silently download Browser WebGPU weights: `503` loading/downloading and unreachable dropouts auto-pause, clear pending work, and auto-recover via 2 s polling with **Retry** and explicit **Switch to Browser** actions. Switching modes while the active backend is healthy uses make-before-break handoff, and cutting over `Browser → Local` terminates the WebGPU workers once idle to immediately reclaim ~4+ GB of GPU memory.
 
 > [!IMPORTANT]
@@ -149,14 +149,16 @@ flowchart LR
 
 Proxies validate `Origin` against `CORS_ORIGINS`, cache `OPTIONS` preflights (`Access-Control-Max-Age: 600`) with `Access-Control-Allow-Private-Network: true`, and return per-server `503` loading/downloading status until `/health` passes. Startup errors fail fast with the child's log tail; mid-service crashes auto-restart only the crashed server (up to 3 times in 60 s with backoff), and shutdown escalates to `SIGKILL` after 3 s.
 
-| Env Var                        | Values / Presets                                                                                                  | Default                 |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `STT_PRESET`                   | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, `whisper-large-v3-turbo` (+VAD), `whisper-large-v3` (+VAD) | `cohere-transcribe-2.0` |
-| `LLM_PRESET`                   | `gemma4-26b-a4b` (`UD-IQ4_XS`, 24 GB+ Macs), `qwen3-4b` (`Q4_K_M`, 8–16 GB)                                       | `gemma4-26b-a4b`        |
-| `OFFLINE`                      | `1` / `true` — passes `--offline` to `llama-server` and disables Whisper downloads                                | off                     |
-| `LLM_MODEL` / `STT_MODEL`      | Local `.gguf` (or Whisper `.bin`) file path passed via `-m`                                                       | unset (`-hf` preset)    |
-| `LLM_CTX_SIZE` / `LLM_KV_TYPE` | Context tokens (`512–131072`) / KV cache type (`f16`, `q8_0`, `q4_0`)                                             | `2048` / `q8_0`         |
-| `LOCAL_AI_VERBOSE`             | `1` / `true` — stream full `[LLM]` / `[STT]` prefixed child logs                                                  | off (clean summary)     |
+| Env Var                                  | Values / Presets                                                                                                  | Default                           |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `STT_PRESET`                             | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, `whisper-large-v3-turbo` (+VAD), `whisper-large-v3` (+VAD) | `cohere-transcribe-2.0`           |
+| `LLM_PRESET`                             | `gemma4-26b-a4b` (`UD-IQ4_XS`, 24 GB+ Macs), `qwen3-4b` (`Q4_K_M`, 8–16 GB)                                       | `gemma4-26b-a4b`                  |
+| `OFFLINE`                                | `1` / `true` — passes `--offline` to `llama-server` and disables Whisper downloads                                | off                               |
+| `LLM_MODEL` / `STT_MODEL`                | Local `.gguf` (or Whisper `.bin`) file path passed via `-m`                                                       | unset (`-hf` preset)              |
+| `LLM_REPO` / `STT_REPO`                  | Override Hugging Face `-hf` repo/quant (e.g. `unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0`)                              | preset repo                       |
+| `LLM_CTX_SIZE` / `LLM_KV_TYPE`           | Context tokens (`512–131072`) / KV cache type (`f16`, `q8_0`, `q4_0`)                                             | `2048` / `q8_0`                   |
+| `LLM_PORT` / `STT_PORT` / `CORS_ORIGINS` | Proxy bind ports and comma-separated allowed browser origins                                                      | `8080` / `8081` / app + localhost |
+| `LOCAL_AI_VERBOSE`                       | `1` / `true` — stream full `[LLM]` / `[STT]` prefixed child logs                                                  | off (clean summary)               |
 
 Custom `translategemma` model names also work with TranslateGemma prompting. Compare off-the-shelf models, prompts, and inference settings with `bun run eval-stt` and `bun run eval-translation`.
 
@@ -164,9 +166,9 @@ Custom `translategemma` model names also work with TranslateGemma prompting. Com
 
 Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object:
 
-- **Auth:** Passcodes hash with SHA-256 (`gnt-v1:<roomId>:<passcode>`), sent via `Sec-WebSocket-Protocol` (`auth.<hash>`) or `x-host-token`. Optional `HOST_PASSCODE` secret restricts hosting.
+- **Auth:** Passcodes hash with SHA-256 (`gnt-v1:<roomId>:<passcode>`), sent via `Sec-WebSocket-Protocol` (`auth.<hash>`) or `x-host-token`. Blank booth passcodes generate a random UUID stored locally for seamless rejoin. Optional `HOST_PASSCODE` secret restricts hosting; >10 auth failures/min per room return `429` with `Retry-After`.
 - **Keepalive & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` while hibernated. `RoomClient` enforces an 8 s timeout (4 s on wake), backs off up to 10 s, verifies host credentials via `GET /api/rooms/:roomId` (`x-host-token`) after failed reconnects so expired/reclaimed hosts exit cleanly, and reconnects on visibility/online/bfcache (`pageshow`) changes.
-- **Storage:** Deduplicated by `id`, capped at **200** segments, deleted by alarm after **2 hours** idle with no host. Binary WS frames are rejected.
+- **Storage:** Deduplicated by `id`, capped at **200** segments (and `768 KB` per WS `snapshot`), deleted by alarm after **2 hours** idle with no host. Binary WS frames are rejected.
 
 ```mermaid
 sequenceDiagram
@@ -176,9 +178,9 @@ sequenceDiagram
   actor Phone as Listener Phone
 
   Note over Host,DO: 1. Room Claim & WebSocket Auth
-  Host->>W: POST /api/rooms (roomId?, passcode)
-  W->>DO: POST /claim (SHA-256 tokenHash)
-  DO-->>W: 200 ok (or 403 passcode mismatch)
+  Host->>W: POST /api/rooms (roomId?, passcode, createOnly?)
+  W->>DO: POST /claim (SHA-256 tokenHash, createOnly?)
+  DO-->>W: 200 ok (or 409 already_hosted / 403 mismatch / 429 rate-limited)
   W-->>Host: ok, roomId, tokenHash
   Host->>W: WS /ws/:roomId?role=host (Sec-WebSocket-Protocol gnt-v1, auth.hash)
   W->>DO: Forward upgrade + x-room-id
@@ -226,8 +228,8 @@ sequenceDiagram
 | Room management   | `/api/rooms/:roomId`        | Room status (`GET`) and host-authenticated delete (`DELETE`) |
 | Live relay        | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)               |
 
-- **Limits:** `16 KB` WS frame · `2,000` chars text/glossary · `600` chars notes · `200` chars topic · `64` chars ID · `4 KB` claim body · `128` chars passcode · `200` segments · `2 h` idle TTL.
-- **Caching & headers:** `HostView` is code-split from listener phones. Assets use content hashes and a versioned `sw.js` (`gnt-shell-<hash>`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, and `X-Frame-Options: DENY`.
+- **Limits:** `16 KB` WS frame · `768 KB` WS snapshot · `2,000` chars text/glossary (`128 KB` `.txt` import) · `600` chars notes · `200` chars topic · `2–32` chars room ID · `64` chars segment ID · `4 KB` claim body · `128` chars passcode · `200` segments · `2 h` idle TTL.
+- **Caching & headers:** `HostView` is code-split from listener phones. Assets use content hashes and a versioned `sw.js` (`gnt-shell-<hash>`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `X-Frame-Options: DENY`, and `Content-Security-Policy` (`frame-ancestors 'none'; object-src 'none'; base-uri 'self'`); `/api/*` adds `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
 
 ```mermaid
 flowchart LR
@@ -247,16 +249,17 @@ flowchart LR
 
 ## Project Structure
 
-| Path                  | Responsibility                                                                                                      |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `src/client/`         | React 19 UI (`App`, `HostView`, `ListenerView`, `ListenerDock`, `ModalDialog`, `QrCode`, `TranscriptFeed`, `sw.ts`) |
-| `src/client/lib/`     | Worker RPC, audio/VAD, pipeline, WS client, TTS, wake lock, i18n                                                    |
-| `src/client/workers/` | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                                   |
-| `src/worker/`         | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO                                                      |
-| `src/shared/`         | Protocol, WAV codec, VAD/glossary/prompts (`ai.ts`), room state                                                     |
-| `scripts/`            | `build.ts`, `dev.ts`, `local-ai.ts`, STT & translation evals                                                        |
-| `test/`               | `bun test` suites (6 files)                                                                                         |
-| `public/`             | Icons, `manifest.webmanifest`, `_headers`                                                                           |
+| Path                     | Responsibility                                                                                      |
+| ------------------------ | --------------------------------------------------------------------------------------------------- |
+| `src/client/`            | App entry (`main.tsx`, `App.tsx`), stylesheet (`styles.css`), and PWA service worker (`sw.ts`)      |
+| `src/client/components/` | React 19 UI (`HostView`, `ListenerView`, `ListenerDock`, `ModalDialog`, `QrCode`, `TranscriptFeed`) |
+| `src/client/lib/`        | Worker RPC, audio/VAD, pipeline, WS client, TTS, wake lock, storage, i18n                           |
+| `src/client/workers/`    | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                   |
+| `src/worker/`            | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO                                      |
+| `src/shared/`            | Protocol, WAV codec, VAD/glossary/prompts (`ai.ts`), room state                                     |
+| `scripts/`               | `build.ts`, `dev.ts`, `local-ai.ts`, STT & translation evals                                        |
+| `test/`                  | `bun test` suites (6 files)                                                                         |
+| `public/`                | Icons, `manifest.webmanifest`, `_headers`                                                           |
 
 ## Licensing & Attributions
 

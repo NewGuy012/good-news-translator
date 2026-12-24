@@ -6,14 +6,14 @@ Measured on an **Apple M5 Pro (24 GB)** with `llama-server 1.2.0` (Metal, `-fa o
 
 ## Quick Comparison
 
-| Setup                              | Models (STT + Translation)                  | Speed (per line)            | Quality   | RAM / Cache    | Best For                                     |
-| ---------------------------------- | ------------------------------------------- | --------------------------- | --------- | -------------- | -------------------------------------------- |
-| **Local Server — Default**         | `cohere-transcribe-2.0` + `gemma4-26b-a4b`  | **~0.21 s + ~0.50 s**       | Best      | ~17.3 GB RAM   | 24 GB Mac — noisy sanctuaries & sermon KO↔EN |
-| **Local Server — Fast**            | `cohere-transcribe-2.0-nano` + `qwen3-4b`   | **~0.08 s + ~0.35–0.41 s**¹ | Very good | ~4.0 GB RAM    | 8–16 GB laptops or lowest latency            |
-| **Local Server — Custom-Name STT** | `whisper-large-v3-turbo` + `gemma4-26b-a4b` | **~0.32 s + ~0.50 s**       | Very good | ~15.9 GB RAM   | Churches needing Whisper prompt biasing      |
-| **Browser WebGPU — Default**       | `Whisper Turbo` + `Qwen3-4B`                | **~0.69 s + ~1.14 s**       | Very good | ~4.19 GB cache | Zero server setup with topic & glossary      |
+| Setup                              | Models (STT + Translation)                  | Speed (per line)            | Quality   | RAM / Cache   | Best For                                     |
+| ---------------------------------- | ------------------------------------------- | --------------------------- | --------- | ------------- | -------------------------------------------- |
+| **Local Server — Default**         | `cohere-transcribe-2.0` + `gemma4-26b-a4b`  | **~0.21 s + ~0.50 s**       | Best      | ~17.3 GB RAM  | 24 GB Mac — noisy sanctuaries & sermon KO↔EN |
+| **Local Server — Fast**            | `cohere-transcribe-2.0-nano` + `qwen3-4b`   | **~0.08 s + ~0.35–0.41 s**¹ | Very good | ~4.0 GB RAM   | 8–16 GB laptops or lowest latency            |
+| **Local Server — Custom-Name STT** | `whisper-large-v3-turbo` + `gemma4-26b-a4b` | **~0.32 s + ~0.50 s**       | Very good | ~15.9 GB RAM  | Churches needing Whisper prompt biasing      |
+| **Browser WebGPU — Default**       | `Whisper Turbo` + `Qwen3-4B`                | **~0.69 s + ~1.14 s**       | Very good | ~4.4 GB cache | Zero server setup with topic & glossary      |
 
-¹ `Qwen3-4B` Local Server ran `349 ms` cool / `410 ms` sustained. Browser cache holds `whisper-large-v3-turbo` (~1.47 GB) + `Qwen3-4B-Instruct-2507-ONNX` (~2.89 GB) = **4,193 MB** on disk.
+¹ `Qwen3-4B` Local Server ran `349 ms` cool / `410 ms` sustained. Browser cache holds `whisper-large-v3-turbo` (~1.47 GB) + `Qwen3-4B-Instruct-2507-ONNX` (~2.89 GB) ≈ **~4.4 GB** (`4,193 MiB`) on disk.
 
 ## Key Takeaways
 
@@ -26,7 +26,7 @@ Measured on an **Apple M5 Pro (24 GB)** with `llama-server 1.2.0` (Metal, `-fa o
   - `silenceHangMs` lowered `900 → 700 ms` (−172 ms lag, `0` spurious chunks); real **Silero VAD** fixed a 404 fallback in Browser mode.
   - Skipping Korean topic prose in English Whisper prompts raised noisy EN accuracy (`3.33% → 0.00%`).
   - Conservative church-term cleanup (`보열→보혈`, `회계→회개`, `교재→교제`) hit **0 / 101** false positives on real speech.
-  - Best runtime settings: `MAX_CONTEXT_SEGMENTS = 1`, `temperature = 0.15`, `q8_0` KV cache, `computeMaxTranslationTokens` (64–384), plus `-c 2048` + `--cache-ram 256` on LLM and `q8_0` KV + `--cache-ram 0` on Cohere STT (−350 MB RSS with identical `72.4%` cache hits and accuracy; `-bs` backend sampling was slower on Apple Silicon unified memory).
+  - Best runtime settings: `MAX_CONTEXT_SEGMENTS = 1`, `temperature = 0.15` on Local Server (greedy `do_sample: false` on Browser WebGPU), `q8_0` KV cache, `computeMaxTranslationTokens` (64–384), plus `-c 2048` + `--cache-ram 256` on LLM and `q8_0` KV + `--cache-ram 0` on Cohere STT (−350 MB RSS with identical `72.4%` cache hits and accuracy; `-bs` backend sampling was slower on Apple Silicon unified memory).
 
 ## Test Suites
 
@@ -113,7 +113,7 @@ M5 Pro latency targets: **Default ≤ 600 ms mean / ≤ 1,000 ms p95** · **Fast
 
 ### Browser WebGPU (`Default`: `Whisper Turbo` + `Qwen3-4B`, Edge 159)
 
-Both models resident together in separate Web Workers (**4,193 MB** cached, `135.5 s` cold download+warmup, **0 crashes / 0 `device.lost`**):
+Both models resident together in separate Web Workers (**~4.4 GB** / `4,193 MiB` cached, `135.5 s` cold download+warmup, **0 crashes / 0 `device.lost`**):
 
 | Slice       |   n |   Mean ms | p95 ms |  TTFT mean | Decode |    tok/s | chrF++ |  Det-Pass |     Gloss | Hall-Free |
 | ----------- | --: | --------: | -----: | ---------: | -----: | -------: | -----: | --------: | --------: | --------: |

@@ -67,7 +67,7 @@ bun run eval-translation --spawn --preset gemma4-26b-a4b --hf unsloth/gemma-4-26
 
 The app remains **Korean → English** first, with support to add more languages later. Core wire/UI scaffolding already handles >2 languages (`SUPPORTED_LANGUAGES` in [protocol.ts](../src/shared/protocol.ts), `bcp47` voice lookup in [tts.ts](../src/client/lib/tts.ts), and `<select>` dropdowns in [HostView.tsx](../src/client/components/HostView.tsx)).
 
-1. **Language packs ([ai.ts](../src/shared/ai.ts)):** Split hardcoded KO/EN logic into per-language configs — Bible/church glossaries (e.g. Spanish, Mandarin, Japanese, Vietnamese), matching rules, prompt/STT rules (scoping fixes like `보열`/`회계` to `ko`), optional clause buffering, and `computeMaxTranslationTokens` multipliers.
+1. **Language packs ([ai.ts](../src/shared/ai.ts)):** Split hardcoded KO/EN logic into per-language configs — Bible/church glossaries (e.g. Spanish, Mandarin, Japanese, Vietnamese), matching rules, and language-specific rules in `buildSermonSttPrompt`, `buildSermonTranslationMessages`, `isIncompleteClause`, and `computeMaxTranslationTokens`.
 2. **UI localization ([i18n.ts](../src/client/lib/i18n.ts)):** Add dictionaries beyond `en` and `ko`.
 3. **Model & voice checks:** Verify off-the-shelf STT, LLM, and phone `speechSynthesis` quality per language (no fine-tuning).
 4. **Eval suites (`scripts/`):** Add per-language sermon dev/holdout fixtures before enabling defaults.
@@ -79,7 +79,7 @@ The app remains **Korean → English** first, with support to add more languages
 
 Optional for sanctuaries without reliable internet; normal churches should keep the Cloudflare HTTPS relay (Wake Lock, PWA, QR codes). Audio already stays local — only caption text uses the relay.
 
-- **Today's zero-code run:** Pre-cache models (`bun run local-ai`), then boot offline with `OFFLINE=1 bun run local-ai` (or local `-m` paths via `LLM_MODEL` / `STT_MODEL`). Use a dedicated Wi-Fi router (client isolation OFF, booth on Ethernet) and run `bunx wrangler dev --ip 0.0.0.0 --port 8787`. Print Wi-Fi + `http://<booth-lan-ip>:8787/r/sunday` QR codes (plain HTTP skips Wake Lock / PWA install).
+- **Today's zero-code run:** Pre-cache models (`bun run local-ai`), then boot offline with `OFFLINE=1 bun run local-ai` (or local `-m` paths via `LLM_MODEL` / `STT_MODEL`). Use a dedicated Wi-Fi router (client isolation OFF, booth on Ethernet) and run `bun run build && bunx wrangler dev --ip 0.0.0.0 --port 8787`. Print Wi-Fi + `http://<booth-lan-ip>:8787/r/sunday` QR codes (plain HTTP skips Wake Lock / PWA install).
 - **Future code upgrades:** Add a tiny `Bun.serve` LAN relay (drop Wrangler), bundled `silero-vad`, and a configurable QR base URL in [HostView.tsx](../src/client/components/HostView.tsx).
 
 ---
