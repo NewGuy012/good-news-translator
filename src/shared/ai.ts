@@ -64,10 +64,10 @@ export function validateLocalBaseUrl(rawUrl: string): string | null {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
 }
 
-export type GlossaryCategory =
+type GlossaryCategory =
   "weekly" | "church" | "theology" | "worship" | "people" | "books";
 
-export interface GlossaryEntry {
+interface GlossaryEntry {
   source: string;
   target: string;
   isCustom: boolean;
@@ -834,6 +834,36 @@ export function formatGlossaryFile(customGlossary: string): string {
     .map((line) => line.trim())
     .filter(Boolean);
   return `${[...header, ...(body.length > 0 ? ["", ...body] : [])].join("\n")}\n`;
+}
+
+export function parseImportedGlossaryText(
+  raw: string,
+): { ok: true; text: string; truncated: boolean } | { ok: false } {
+  const normalized = raw.replace(/\r\n/g, "\n").trim();
+  if (!normalized) return { ok: false };
+  if (normalized.length <= MAX_GLOSSARY_LENGTH) {
+    return parseCustomGlossary(normalized).length > 0
+      ? { ok: true, text: normalized, truncated: false }
+      : { ok: false };
+  }
+  const lines = normalized
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  let acc = "";
+  let truncated = false;
+  for (const line of lines) {
+    const next = acc ? `${acc}\n${line}` : line;
+    if (next.length > MAX_GLOSSARY_LENGTH) {
+      truncated = true;
+      break;
+    }
+    acc = next;
+  }
+  if (!acc || parseCustomGlossary(acc).length === 0) {
+    return { ok: false };
+  }
+  return { ok: true, text: acc, truncated };
 }
 
 export function parseCustomGlossary(

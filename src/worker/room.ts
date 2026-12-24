@@ -318,7 +318,10 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         }
       }
       await this.clearRoomStorage(current.live);
-      return Response.json({ ok: true, roomId: current.roomId || roomId });
+      return Response.json(
+        { ok: true, roomId: current.roomId || roomId },
+        { headers: { "cache-control": "no-store" } },
+      );
     }
 
     if (request.method === "POST" && url.pathname === "/claim") {

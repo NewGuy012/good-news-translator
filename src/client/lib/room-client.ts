@@ -54,6 +54,12 @@ export class RoomClient {
     this.connect();
   };
 
+  private readonly handlePageShow = (event: PageTransitionEvent): void => {
+    if (event.persisted) {
+      this.handleWake();
+    }
+  };
+
   constructor(options: RoomClientOptions) {
     this.options = options;
     if (typeof document !== "undefined") {
@@ -61,6 +67,7 @@ export class RoomClient {
     }
     if (typeof window !== "undefined") {
       window.addEventListener("online", this.handleWake);
+      window.addEventListener("pageshow", this.handlePageShow);
     }
     this.connect();
   }
@@ -97,6 +104,7 @@ export class RoomClient {
     }
     if (typeof window !== "undefined") {
       window.removeEventListener("online", this.handleWake);
+      window.removeEventListener("pageshow", this.handlePageShow);
     }
   }
 

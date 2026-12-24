@@ -117,7 +117,10 @@ async function handleCreateRoom(
   if (!claimRes.ok) {
     return claimRes;
   }
-  return Response.json({ ok: true, roomId, tokenHash });
+  return Response.json(
+    { ok: true, roomId, tokenHash },
+    { headers: { "cache-control": "no-store" } },
+  );
 }
 
 async function handleGetRoom(
