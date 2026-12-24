@@ -3050,8 +3050,8 @@ export function HostView({
                     disabled={deletingRoomIds.length > 0}
                     onClick={() => void handleDeleteAllRooms(deletableRoomIds)}
                   >
-                    <TrashIcon />
                     <span>{strings.deleteAllShort}</span>
+                    <TrashIcon />
                   </button>
                 ) : null}
               </div>
