@@ -3507,7 +3507,6 @@ export function HostView({
           </div>
         </div>
       ) : null}
-      {studioReadinessBanner}
       {!showingStudio &&
       aiSettings.mode === "browser" &&
       webgpuAvailable === false ? (
@@ -3680,6 +3679,8 @@ export function HostView({
               variant="host"
               onClear={handleClearTranscript}
             />
+
+            {studioReadinessBanner}
 
             <form
               className="composer-bar no-print"

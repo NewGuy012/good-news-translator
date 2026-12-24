@@ -2704,6 +2704,7 @@ input[type="range"] {
     .broadcast-bar,
     .transcript-stream,
     .composer-bar,
+    .banner-info,
     .banner-warn,
     .banner-error
   ) {
