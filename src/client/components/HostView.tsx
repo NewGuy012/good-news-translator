@@ -2159,7 +2159,12 @@ export function HostView({
           aria-hidden="true"
         >
           <rect x="3" y="5" width="18" height="14" rx="3" />
-          <line x1="9" y1="5" x2="9" y2="19" />
+          <line
+            x1={sidebarOpen ? 9 : 15}
+            y1="5"
+            x2={sidebarOpen ? 9 : 15}
+            y2="19"
+          />
         </svg>
         <span className="host-rail-label">
           {sidebarOpen ? strings.collapseShort : strings.expandShort}
