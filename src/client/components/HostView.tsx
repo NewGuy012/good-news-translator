@@ -2537,13 +2537,17 @@ export function HostView({
           strokeLinejoin="round"
           aria-hidden="true"
         >
-          <rect x="3" y="5" width="18" height="14" rx="3" />
-          <line
-            x1={sidebarOpen ? 9 : 15}
-            y1="5"
-            x2={sidebarOpen ? 9 : 15}
-            y2="19"
-          />
+          {sidebarOpen ? (
+            <>
+              <path d="m11 18-6-6 6-6" />
+              <path d="m19 18-6-6 6-6" />
+            </>
+          ) : (
+            <>
+              <path d="m5 18 6-6-6-6" />
+              <path d="m13 18 6-6-6-6" />
+            </>
+          )}
         </svg>
         <span className="host-rail-label">
           {sidebarOpen ? strings.collapseShort : strings.expandShort}
