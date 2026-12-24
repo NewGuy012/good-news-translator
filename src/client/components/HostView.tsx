@@ -49,20 +49,23 @@ import {
 import {
   type AiMode,
   BROWSER_PRESETS,
-  type FallbackEvent,
   type HostAiSettings,
   HostSpeechPipeline,
   LOCAL_LLM_PRESETS,
   LOCAL_LLM_PRESET_IDS,
   type LocalEndpointProbe,
+  type LocalFailureEvent,
   type LocalLlmPreset,
   loadHostAiSettings,
   saveHostAiSettings,
   testLocalEndpoint,
 } from "../lib/host-ai.ts";
-import type { Strings } from "../lib/i18n.ts";
+import type { LocalTarget, Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
-import type { WorkerProgressMessage } from "../workers/worker-utils.ts";
+import {
+  type WorkerProgressMessage,
+  isHfModelCached,
+} from "../workers/worker-utils.ts";
 import { LinkIcon, ShareQrModal } from "./QrCode.tsx";
 import {
   CloseIcon,
@@ -106,6 +109,15 @@ const HOST_SIDEBAR_MAX_WIDTH = 520;
 const HOST_MAIN_MIN_WIDTH = 320;
 const DEFAULT_HOST_FONT_SCALE = 1.1;
 const DEFAULT_HOST_PASSCODE = "8491";
+const LOCAL_POLL_INTERVAL_MS = 2_000;
+
+function pickLocalTarget(
+  sttMatches: boolean,
+  translateMatches: boolean,
+): LocalTarget {
+  if (sttMatches && translateMatches) return "both";
+  return sttMatches ? "stt" : "translate";
+}
 
 function clampSidebarWidth(
   width: number,
@@ -324,7 +336,12 @@ export function HostView({
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [interim, setInterim] = useState<InterimCaption | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [fallbackNotice, setFallbackNotice] = useState<FallbackEvent | null>(
+  const [pendingMode, setPendingMode] = useState<AiMode | null>(null);
+  const [handoffError, setHandoffError] = useState<string | null>(null);
+  const [localFailure, setLocalFailure] = useState<LocalFailureEvent | null>(
+    null,
+  );
+  const [localNotice, setLocalNotice] = useState<LocalFailureEvent | null>(
     null,
   );
 
@@ -351,7 +368,12 @@ export function HostView({
   const [textInput, setTextInput] = useState("");
   const [sendingText, setSendingText] = useState(false);
 
-  const [preloadedKey, setPreloadedKey] = useState<string | null>(null);
+  const [browserReady, setBrowserReady] = useState<{
+    stt: boolean;
+    translate: boolean;
+  }>({ stt: false, translate: false });
+  const [browserModelsCached, setBrowserModelsCached] = useState(false);
+  const [preloadError, setPreloadError] = useState<string | null>(null);
   const [preloadStatus, setPreloadStatus] = useState<{
     label: string;
     percent: number | null;
@@ -416,7 +438,16 @@ export function HostView({
     moved: boolean;
   } | null>(null);
   const preloadingRef = useRef(false);
-  const preloadedKeyRef = useRef<string | null>(null);
+  const preloadGenRef = useRef(0);
+  const browserReadyRef = useRef(browserReady);
+  const pendingModeRef = useRef<AiMode | null>(null);
+  const localProbeRef = useRef(localProbe);
+  const localFailureRef = useRef<LocalFailureEvent | null>(null);
+  const micPipelineReadyRef = useRef(false);
+  const translateReadyRef = useRef(false);
+  const commitModeRef = useRef<
+    (nextMode: AiMode, releaseBrowser: "idle" | "now" | "none") => void
+  >(() => {});
   const localProbeGenRef = useRef(0);
   const preloadTimerRef = useRef<number | null>(null);
   const pendingPreloadStatusRef = useRef<{
@@ -430,6 +461,29 @@ export function HostView({
 
   directionRef.current = direction;
   aiSettingsRef.current = aiSettings;
+  browserReadyRef.current = browserReady;
+  pendingModeRef.current = pendingMode;
+  localProbeRef.current = localProbe;
+  localFailureRef.current = localFailure;
+
+  const showingStudio = live && !showSetup;
+  const showingSetup = !showingStudio;
+  const localSttReady =
+    Boolean(localProbe.stt?.ok) && localFailure?.stage !== "stt";
+  const localTranslateReady =
+    Boolean(localProbe.translate?.ok) && localFailure?.stage !== "translate";
+  const localAllReady = localSttReady && localTranslateReady;
+  const browserAllReady = browserReady.stt && browserReady.translate;
+  const sttReady =
+    aiSettings.mode === "local" ? localSttReady : browserReady.stt;
+  const translateReady =
+    aiSettings.mode === "local" ? localTranslateReady : browserReady.translate;
+  const micPipelineReady = sttReady && translateReady;
+  const micPaused = micActive && !micPipelineReady;
+  const displayedAiMode = pendingMode ?? aiSettings.mode;
+
+  micPipelineReadyRef.current = micPipelineReady;
+  translateReadyRef.current = translateReady;
 
   const emitListeningInterim = (
     srcLang: Lang,
@@ -474,6 +528,7 @@ export function HostView({
         setInterim(null);
       },
       onPublish: (result) => {
+        setLocalNotice(null);
         setActiveBackendLabel(result.backendLabel);
         const sent =
           roomClientRef.current?.send({
@@ -490,7 +545,55 @@ export function HostView({
           setError(stringsRef.current.offlineError);
         }
       },
-      onFallback: (event) => setFallbackNotice(event),
+      onLocalFailure: (event) => {
+        if (event.kind === "timeout" || event.kind === "empty") {
+          setLocalNotice(event);
+          return;
+        }
+        pipelineRef.current?.clearPendingWork();
+        if (hasListeningInterimRef.current) {
+          hasListeningInterimRef.current = false;
+          const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+          roomClientRef.current?.send({
+            type: "interim",
+            srcLang,
+            tgtLang,
+            sourceText: "",
+            translatedText: "",
+          });
+        }
+        setInterim(null);
+
+        // If switching to Browser already started, commit immediately so we pause cleanly until Browser loads.
+        if (pendingModeRef.current === "browser") {
+          commitModeRef.current("browser", "none");
+          return;
+        }
+
+        micPipelineReadyRef.current = false;
+        if (event.stage === "translate") {
+          translateReadyRef.current = false;
+        }
+        if (event.kind === "loading" || event.kind === "unreachable") {
+          const failedProbe: LocalEndpointProbe = {
+            ok: false,
+            status: event.kind,
+            ...(event.loadingPhase ? { loadingPhase: event.loadingPhase } : {}),
+            message: event.detail,
+          };
+          const nextProbe = {
+            ...localProbeRef.current,
+            [event.stage]: failedProbe,
+          };
+          localProbeRef.current = nextProbe;
+          setLocalProbe(nextProbe);
+          localFailureRef.current = null;
+          setLocalFailure(null);
+          return;
+        }
+        localFailureRef.current = event;
+        setLocalFailure(event);
+      },
       onError: (message) => {
         hasListeningInterimRef.current = false;
         setInterim(null);
@@ -612,49 +715,108 @@ export function HostView({
     saveHostAiSettings(aiSettings);
   }, [aiSettings]);
 
-  const probeLocalEndpoints = useCallback(async (): Promise<void> => {
-    const gen = ++localProbeGenRef.current;
-    const { localSttUrl, localTranslateUrl } = aiSettingsRef.current;
-    setProbingLocal(true);
-    try {
-      const [stt, translate] = await Promise.all([
-        testLocalEndpoint(localSttUrl, { allowHealthFallback: true }),
-        testLocalEndpoint(localTranslateUrl),
-      ]);
-      if (gen !== localProbeGenRef.current) return;
-      setLocalProbe({ stt, translate });
-    } finally {
-      if (gen === localProbeGenRef.current) {
-        setProbingLocal(false);
+  const probeLocalEndpoints = useCallback(
+    async (options?: { silent?: boolean }): Promise<void> => {
+      const gen = ++localProbeGenRef.current;
+      const { localSttUrl, localTranslateUrl } = aiSettingsRef.current;
+      if (!options?.silent) setProbingLocal(true);
+      try {
+        const [stt, translate] = await Promise.all([
+          testLocalEndpoint(localSttUrl, { allowHealthFallback: true }),
+          testLocalEndpoint(localTranslateUrl),
+        ]);
+        if (gen !== localProbeGenRef.current) return;
+        const next = { stt, translate };
+        localProbeRef.current = next;
+        setLocalProbe(next);
+      } finally {
+        if (!options?.silent && gen === localProbeGenRef.current) {
+          setProbingLocal(false);
+        }
       }
-    }
-  }, []);
+    },
+    [],
+  );
 
-  const wasLocalModeRef = useRef(false);
+  const localActiveOrPending =
+    aiSettings.mode === "local" || pendingMode === "local";
+  const wasLocalActiveRef = useRef(false);
   useEffect(() => {
-    if (aiSettings.mode !== "local") {
-      wasLocalModeRef.current = false;
+    if (!localActiveOrPending) {
+      wasLocalActiveRef.current = false;
+      // Clear stale probes on exit so a later Browser -> Local switch always verifies live endpoints.
+      localProbeRef.current = {};
+      setLocalProbe((prev) => (prev.stt || prev.translate ? {} : prev));
       return;
     }
-    if (!wasLocalModeRef.current) {
-      wasLocalModeRef.current = true;
+    if (!wasLocalActiveRef.current) {
+      wasLocalActiveRef.current = true;
       void probeLocalEndpoints();
       return;
     }
+    // Clear stale ready probes when editing URLs so staged cutover waits for the new target.
+    localProbeRef.current = {};
+    setLocalProbe({});
     const timer = window.setTimeout(() => {
       void probeLocalEndpoints();
     }, 300);
     return () => clearTimeout(timer);
   }, [
-    aiSettings.mode,
+    localActiveOrPending,
     aiSettings.localSttUrl,
     aiSettings.localTranslateUrl,
     probeLocalEndpoints,
   ]);
 
+  const needsLocalPoll =
+    localActiveOrPending &&
+    (!localProbe.stt ||
+      !localProbe.translate ||
+      localProbe.stt.status === "loading" ||
+      localProbe.stt.status === "unreachable" ||
+      localProbe.translate.status === "loading" ||
+      localProbe.translate.status === "unreachable");
+
   useEffect(() => {
-    pipelineRef.current?.clearFallback();
-    setFallbackNotice((prev) => (prev ? null : prev));
+    if (!needsLocalPoll) return;
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const schedule = () => {
+      if (cancelled || document.hidden) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        void probeLocalEndpoints({ silent: true }).finally(() => {
+          if (!cancelled && !document.hidden) schedule();
+        });
+      }, LOCAL_POLL_INTERVAL_MS);
+    };
+
+    const onVisibility = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (document.hidden) return;
+      void probeLocalEndpoints({ silent: true }).finally(() => {
+        if (!cancelled && !document.hidden) schedule();
+      });
+    };
+
+    schedule();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [needsLocalPoll, probeLocalEndpoints]);
+
+  useEffect(() => {
+    pipelineRef.current?.resetLocalState();
+    localFailureRef.current = null;
+    setLocalFailure((prev) => (prev ? null : prev));
+    setLocalNotice((prev) => (prev ? null : prev));
   }, [
     aiSettings.mode,
     aiSettings.localSttUrl,
@@ -663,6 +825,24 @@ export function HostView({
     aiSettings.localTranslateUrl,
     aiSettings.localTranslateModel,
   ]);
+
+  useEffect(() => {
+    if (browserAllReady) {
+      setBrowserModelsCached(true);
+      return;
+    }
+    let cancelled = false;
+    const preset = BROWSER_PRESETS[aiSettings.browserPreset];
+    void Promise.all([
+      isHfModelCached(preset.whisperModel),
+      isHfModelCached(preset.translatorModel),
+    ]).then(([sttCached, translateCached]) => {
+      if (!cancelled) setBrowserModelsCached(sttCached && translateCached);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [aiSettings.browserPreset, browserAllReady]);
 
   useEffect(() => {
     let cancelled = false;
@@ -875,6 +1055,12 @@ export function HostView({
 
   useEffect(() => {
     const onProgress = (event: WorkerProgressMessage) => {
+      if (
+        aiSettingsRef.current.mode !== "browser" &&
+        pendingModeRef.current !== "browser"
+      ) {
+        return;
+      }
       const label =
         event.label ??
         (event.task === "stt"
@@ -897,53 +1083,227 @@ export function HostView({
     };
   }, [reportModelPhase]);
 
-  function isPreloadedFor(
-    settings: HostAiSettings,
-    key: string | null,
-  ): boolean {
-    return key === settings.browserPreset;
-  }
+  const modelsReady = browserAllReady;
 
-  const modelsReady = isPreloadedFor(aiSettings, preloadedKey);
+  const releaseBrowserWorkers = useCallback(
+    (kind: "idle" | "now") => {
+      preloadGenRef.current += 1;
+      preloadingRef.current = false;
+      const cleared = { stt: false, translate: false };
+      browserReadyRef.current = cleared;
+      setBrowserReady(cleared);
+      setPreloadError(null);
+      updatePreloadStatus(null, true);
+      if (kind === "idle") {
+        sttClient.terminateWhenIdle();
+        translateClient.terminateWhenIdle();
+      } else {
+        sttClient.terminateNow("Cancelled model preload.");
+        translateClient.terminateNow("Cancelled model preload.");
+      }
+    },
+    [updatePreloadStatus],
+  );
 
-  async function preloadModels(): Promise<void> {
+  const commitMode = useCallback(
+    (nextMode: AiMode, releaseBrowser: "idle" | "now" | "none") => {
+      const nextSettings: HostAiSettings = {
+        ...aiSettingsRef.current,
+        mode: nextMode,
+      };
+      // Sync refs before worker termination so no new utterance queues onto a terminating Browser worker.
+      aiSettingsRef.current = nextSettings;
+      pendingModeRef.current = null;
+      localFailureRef.current = null;
+      if (nextMode === "browser") {
+        micPipelineReadyRef.current =
+          browserReadyRef.current.stt && browserReadyRef.current.translate;
+        translateReadyRef.current = browserReadyRef.current.translate;
+      } else {
+        const probe = localProbeRef.current;
+        micPipelineReadyRef.current = Boolean(
+          probe.stt?.ok && probe.translate?.ok,
+        );
+        translateReadyRef.current = Boolean(probe.translate?.ok);
+      }
+
+      setPendingMode(null);
+      setHandoffError(null);
+      setLocalFailure(null);
+      setLocalNotice(null);
+      setPreloadError(null);
+      setAiSettings(nextSettings);
+      pipelineRef.current?.resetLocalState();
+
+      if (nextMode === "local" && releaseBrowser !== "none") {
+        releaseBrowserWorkers(releaseBrowser);
+      }
+      if (nextMode === "browser" && browserReadyRef.current.translate) {
+        const preset = BROWSER_PRESETS[nextSettings.browserPreset];
+        setActiveBackendLabel(preset.translatorLabel);
+      } else if (nextMode === "local") {
+        const model = nextSettings.localTranslateModel.trim();
+        setActiveBackendLabel(
+          model || LOCAL_LLM_PRESETS[nextSettings.localLlmPreset].label,
+        );
+      }
+    },
+    [releaseBrowserWorkers],
+  );
+  commitModeRef.current = commitMode;
+
+  const cancelPendingMode = useCallback(() => {
+    const wasPending = pendingModeRef.current;
+    pendingModeRef.current = null;
+    setPendingMode(null);
+    setHandoffError(null);
+    if (wasPending === "browser" && aiSettingsRef.current.mode !== "browser") {
+      releaseBrowserWorkers("now");
+    }
+  }, [releaseBrowserWorkers]);
+
+  const requestModeSwitch = useCallback(
+    (targetMode: AiMode) => {
+      if (targetMode === aiSettingsRef.current.mode) {
+        cancelPendingMode();
+        return;
+      }
+      if (targetMode === "browser" && webgpuAvailable === false) {
+        commitMode("browser", "none");
+        return;
+      }
+      const probe = localProbeRef.current;
+      const localNowReady =
+        Boolean(probe.stt?.ok) &&
+        Boolean(probe.translate?.ok) &&
+        localFailureRef.current === null;
+      const browserNowReady =
+        browserReadyRef.current.stt && browserReadyRef.current.translate;
+      const activeUsable =
+        aiSettingsRef.current.mode === "local"
+          ? localNowReady
+          : browserNowReady;
+      const targetReady =
+        targetMode === "local" ? localNowReady : browserNowReady;
+
+      if (targetReady) {
+        commitMode(targetMode, targetMode === "local" ? "idle" : "none");
+        return;
+      }
+      if (activeUsable) {
+        pendingModeRef.current = targetMode;
+        setPendingMode(targetMode);
+        setHandoffError(null);
+        setPreloadError(null);
+        return;
+      }
+      commitMode(targetMode, targetMode === "local" ? "now" : "none");
+    },
+    [cancelPendingMode, commitMode, webgpuAvailable],
+  );
+
+  const preloadModels = useCallback(async (): Promise<void> => {
     const settings = aiSettingsRef.current;
+    const wantBrowser =
+      settings.mode === "browser" || pendingModeRef.current === "browser";
     if (
-      settings.mode !== "browser" ||
+      !wantBrowser ||
       webgpuAvailable === false ||
       preloadingRef.current ||
-      isPreloadedFor(settings, preloadedKeyRef.current)
+      (browserReadyRef.current.stt && browserReadyRef.current.translate)
     ) {
       return;
     }
-    const presetKey = settings.browserPreset;
-    const preset = BROWSER_PRESETS[presetKey];
+    const gen = ++preloadGenRef.current;
+    const preset = BROWSER_PRESETS[settings.browserPreset];
     ensurePersistentStorage();
     preloadingRef.current = true;
+    setPreloadError(null);
     updatePreloadStatus(
-      { label: strings.preparingModels, percent: null },
+      { label: stringsRef.current.preparingModels, percent: null },
       true,
     );
     try {
-      await preloadVad((percent, status) =>
-        reportModelPhase("Silero VAD", percent, status),
-      );
-      await sttClient.load(preset.whisperModel);
-      await translateClient.load(preset.translatorEngine);
-      preloadedKeyRef.current = presetKey;
-      setPreloadedKey(presetKey);
-      if (aiSettingsRef.current.browserPreset === presetKey) {
+      await preloadVad((percent, status) => {
+        if (gen === preloadGenRef.current) {
+          reportModelPhase("Silero VAD", percent, status);
+        }
+      });
+      if (gen !== preloadGenRef.current) return;
+      if (!browserReadyRef.current.stt) {
+        await sttClient.load(preset.whisperModel);
+        if (gen !== preloadGenRef.current) return;
+        const nextReady = { ...browserReadyRef.current, stt: true };
+        browserReadyRef.current = nextReady;
+        setBrowserReady(nextReady);
+      }
+      if (!browserReadyRef.current.translate) {
+        await translateClient.load(preset.translatorEngine);
+        if (gen !== preloadGenRef.current) return;
+        const nextReady = { ...browserReadyRef.current, translate: true };
+        browserReadyRef.current = nextReady;
+        setBrowserReady(nextReady);
+      }
+      setBrowserModelsCached(true);
+      if (aiSettingsRef.current.mode === "browser") {
         setActiveBackendLabel(preset.translatorLabel);
       }
     } catch (err) {
-      // Workers may have disposed the previous preset before failing.
-      preloadedKeyRef.current = null;
-      setPreloadedKey(null);
-      setError(err instanceof Error ? err.message : String(err));
+      if (gen !== preloadGenRef.current) return;
+      const reason = err instanceof Error ? err.message : String(err);
+      if (
+        pendingModeRef.current === "browser" &&
+        aiSettingsRef.current.mode === "local"
+      ) {
+        pendingModeRef.current = null;
+        setPendingMode(null);
+        setHandoffError(reason);
+      } else {
+        setPreloadError(reason);
+      }
     } finally {
-      preloadingRef.current = false;
-      updatePreloadStatus(null);
+      if (gen === preloadGenRef.current) {
+        preloadingRef.current = false;
+        updatePreloadStatus(null);
+      }
     }
+  }, [
+    ensurePersistentStorage,
+    reportModelPhase,
+    updatePreloadStatus,
+    webgpuAvailable,
+  ]);
+
+  const shouldPreloadBrowser =
+    ((showingStudio && aiSettings.mode === "browser") ||
+      pendingMode === "browser") &&
+    webgpuAvailable === true &&
+    !browserAllReady &&
+    !preloadError;
+
+  useEffect(() => {
+    if (!shouldPreloadBrowser) return;
+    void preloadModels();
+  }, [shouldPreloadBrowser, preloadModels]);
+
+  useEffect(() => {
+    if (pendingMode === "browser" && browserAllReady) {
+      commitMode("browser", "none");
+    }
+  }, [pendingMode, browserAllReady, commitMode]);
+
+  useEffect(() => {
+    if (pendingMode === "local" && localAllReady) {
+      commitMode("local", "idle");
+    }
+  }, [pendingMode, localAllReady, commitMode]);
+
+  function handleRetryLocal(): void {
+    localFailureRef.current = null;
+    setLocalFailure(null);
+    setLocalNotice(null);
+    pipelineRef.current?.resetLocalState();
+    void probeLocalEndpoints();
   }
 
   async function handleTestLocal(target: "stt" | "translate"): Promise<void> {
@@ -954,7 +1314,9 @@ export function HostView({
       allowHealthFallback: target === "stt",
     });
     setLocalTestStatus({ target, ...result });
-    setLocalProbe((prev) => ({ ...prev, [target]: result }));
+    const next = { ...localProbeRef.current, [target]: result };
+    localProbeRef.current = next;
+    setLocalProbe(next);
   }
 
   function formatLocalStatus(probe?: LocalEndpointProbe): string {
@@ -968,11 +1330,18 @@ export function HostView({
         ? `${strings.localStatusReady} · ${probe.detectedModel}`
         : strings.localStatusReady;
     }
-    if (probe.message === "Loading model…") return probe.message;
-    if (probe.blocked) {
+    if (probe.status === "loading") {
+      return probe.loadingPhase === "downloading"
+        ? strings.localStatusDownloading
+        : strings.localStatusLoading;
+    }
+    if (probe.status === "unreachable") {
       return location.protocol === "https:"
         ? strings.localStatusBlocked
         : strings.localStatusOffline;
+    }
+    if (probe.status === "invalid-url") {
+      return strings.localStatusInvalidUrl;
     }
     return probe.message || strings.localStatusOffline;
   }
@@ -982,6 +1351,11 @@ export function HostView({
     startingMicRef.current = true;
     const gen = ++micGenRef.current;
     setError(null);
+
+    if (aiSettingsRef.current.mode === "browser" && preloadError) {
+      setPreloadError(null);
+      void preloadModels();
+    }
 
     let capture: VadAudioCapture | null = null;
     try {
@@ -998,12 +1372,13 @@ export function HostView({
           }
         },
         onInterim: (audio) => {
+          if (!micPipelineReadyRef.current) return;
           const activeDir = directionRef.current;
           const { srcLang, tgtLang } = resolveDirection(activeDir);
           pipelineRef.current?.enqueueInterim(
             audio,
             activeDir,
-            () => gen === micGenRef.current,
+            () => gen === micGenRef.current && micPipelineReadyRef.current,
             (text) => {
               const cleaned = cleanTranscriptText(text, srcLang);
               if (!cleaned) return;
@@ -1012,6 +1387,7 @@ export function HostView({
           );
         },
         onUtterance: (audio, flushed) => {
+          if (!micPipelineReadyRef.current) return;
           pipelineRef.current?.enqueueAudio(
             audio,
             directionRef.current,
@@ -1077,7 +1453,14 @@ export function HostView({
   async function handleSendText(event: React.FormEvent): Promise<void> {
     event.preventDefault();
     const text = textInput.trim();
-    if (!text || sendingText || !pipelineRef.current) return;
+    if (
+      !text ||
+      sendingText ||
+      !pipelineRef.current ||
+      !translateReadyRef.current
+    ) {
+      return;
+    }
     setSendingText(true);
     setError(null);
     try {
@@ -1526,7 +1909,7 @@ export function HostView({
 
   const aiFields = (
     <section className="sheet-group">
-      {aiSettings.mode === "browser" &&
+      {displayedAiMode === "browser" &&
       (preloadStatus || modelsReady || activeBackendLabel) ? (
         <div className="preload-row">
           {preloadStatus ? (
@@ -1560,20 +1943,17 @@ export function HostView({
             key={mode}
             type="button"
             className={
-              aiSettings.mode === mode ? "seg-btn seg-active" : "seg-btn"
+              displayedAiMode === mode ? "seg-btn seg-active" : "seg-btn"
             }
-            aria-pressed={aiSettings.mode === mode}
-            onClick={() => {
-              setFallbackNotice(null);
-              updateAiSettings({ mode });
-            }}
+            aria-pressed={displayedAiMode === mode}
+            onClick={() => requestModeSwitch(mode)}
           >
             {label}
           </button>
         ))}
       </div>
 
-      {aiSettings.mode === "browser" ? (
+      {displayedAiMode === "browser" ? (
         <div className="mode-panel">
           <div className="field-inline">
             <span className="field-label">{strings.browserPresetLabel}</span>
@@ -1623,7 +2003,8 @@ export function HostView({
             </div>
           </div>
           {location.protocol === "https:" &&
-          (localProbe.stt?.blocked || localProbe.translate?.blocked) ? (
+          (localProbe.stt?.status === "unreachable" ||
+            localProbe.translate?.status === "unreachable") ? (
             <p className="hint-text">{strings.localNetworkBlockedHint}</p>
           ) : null}
           <div className="field-row">
@@ -2126,8 +2507,6 @@ export function HostView({
     .filter((room) => room.isHost)
     .map((room) => room.roomId);
 
-  const showingStudio = live && !showSetup;
-  const showingSetup = !showingStudio;
   const navLabels: Record<HostNavSection, string> = {
     rooms: strings.navRooms,
     audio: strings.hostAudioShort,
@@ -2676,6 +3055,433 @@ export function HostView({
     </aside>
   );
 
+  const isHttps = location.protocol === "https:";
+  const switchToBrowserLabel =
+    browserAllReady || browserModelsCached
+      ? strings.switchToBrowser
+      : strings.switchToBrowserDownload;
+  const switchToBrowserBtn =
+    webgpuAvailable !== false ? (
+      <button
+        type="button"
+        className="btn-chip"
+        onClick={() => requestModeSwitch("browser")}
+      >
+        {switchToBrowserLabel}
+      </button>
+    ) : null;
+  const switchToLocalBtn = (
+    <button
+      type="button"
+      className="btn-chip"
+      onClick={() => requestModeSwitch("local")}
+    >
+      {strings.switchToLocal}
+    </button>
+  );
+  const preloadStatusText = preloadStatus
+    ? preloadStatus.percent !== null
+      ? `${preloadStatus.label}: ${preloadStatus.percent}%`
+      : preloadStatus.label
+    : strings.preparingModels;
+  const preloadProgressTrack = preloadStatus ? (
+    <div
+      className="preload-progress-track"
+      role="progressbar"
+      aria-label={preloadStatus.label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={preloadStatus.percent ?? undefined}
+    >
+      <div
+        key={preloadStatus.label}
+        className={
+          preloadStatus.percent === null
+            ? "preload-progress-fill preload-progress-indeterminate"
+            : "preload-progress-fill"
+        }
+        style={
+          preloadStatus.percent !== null
+            ? { width: `${preloadStatus.percent}%` }
+            : undefined
+        }
+      />
+    </div>
+  ) : null;
+
+  const studioReadinessBanner = (() => {
+    if (!showingStudio) return null;
+
+    if (pendingMode === "browser") {
+      return (
+        <div className="banner-info banner-stack no-print" role="status">
+          <div className="banner-with-actions">
+            <span>{strings.handoffToBrowserBanner(preloadStatusText)}</span>
+            <div className="banner-actions">
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={cancelPendingMode}
+              >
+                {strings.cancel}
+              </button>
+            </div>
+          </div>
+          {preloadProgressTrack}
+        </div>
+      );
+    }
+
+    if (pendingMode === "local") {
+      const sttP = localProbe.stt;
+      const trP = localProbe.translate;
+      let text = strings.handoffToLocalCheckingBanner;
+      let isWarn = false;
+      let checkLabel = strings.checkNow;
+      if (sttP || trP) {
+        const bad =
+          sttP?.status === "invalid-url" || sttP?.status === "error"
+            ? sttP
+            : trP?.status === "invalid-url" || trP?.status === "error"
+              ? trP
+              : null;
+        const sttUnreach = sttP?.status === "unreachable";
+        const trUnreach = trP?.status === "unreachable";
+        const sttLoad = sttP?.status === "loading";
+        const trLoad = trP?.status === "loading";
+        if (bad) {
+          isWarn = true;
+          checkLabel = strings.retry;
+          text = strings.handoffToLocalErrorBanner(bad.message);
+        } else if (sttUnreach || trUnreach) {
+          isWarn = true;
+          checkLabel = strings.retry;
+          text = strings.handoffToLocalUnreachableBanner(
+            pickLocalTarget(Boolean(sttUnreach), Boolean(trUnreach)),
+            isHttps,
+          );
+        } else if (sttLoad || trLoad) {
+          const phase =
+            sttP?.loadingPhase === "downloading" ||
+            trP?.loadingPhase === "downloading"
+              ? "downloading"
+              : "loading";
+          text = strings.handoffToLocalLoadingBanner(
+            pickLocalTarget(Boolean(sttLoad), Boolean(trLoad)),
+            phase,
+          );
+        }
+      }
+      return (
+        <div
+          className={`${isWarn ? "banner-warn" : "banner-info"} banner-with-actions no-print`}
+          role="status"
+        >
+          <span>{text}</span>
+          <div className="banner-actions">
+            <button
+              type="button"
+              className="btn-chip"
+              disabled={probingLocal}
+              onClick={() => void probeLocalEndpoints()}
+            >
+              {checkLabel}
+            </button>
+            <button
+              type="button"
+              className="btn-chip"
+              onClick={cancelPendingMode}
+            >
+              {strings.cancel}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (aiSettings.mode === "local") {
+      if (localFailure) {
+        const text =
+          localFailure.kind === "invalid-url"
+            ? strings.localInvalidUrlBanner(localFailure.stage, micActive)
+            : strings.localHardErrorBanner(
+                localFailure.stage,
+                localFailure.detail,
+                micActive,
+              );
+        return (
+          <div
+            className="banner-error banner-with-actions no-print"
+            role="alert"
+          >
+            <span>{text}</span>
+            <div className="banner-actions">
+              <button
+                type="button"
+                className="btn-chip"
+                disabled={probingLocal}
+                onClick={handleRetryLocal}
+              >
+                {strings.retry}
+              </button>
+              {switchToBrowserBtn}
+            </div>
+          </div>
+        );
+      }
+
+      if (!localAllReady) {
+        const sttP = localProbe.stt;
+        const trP = localProbe.translate;
+        if (!sttP && !trP) {
+          return (
+            <div
+              className="banner-warn banner-with-actions no-print"
+              role="status"
+            >
+              <span>{strings.localCheckingBanner(micActive)}</span>
+              {switchToBrowserBtn ? (
+                <div className="banner-actions">{switchToBrowserBtn}</div>
+              ) : null}
+            </div>
+          );
+        }
+
+        const sttInvalid = sttP?.status === "invalid-url";
+        const trInvalid = trP?.status === "invalid-url";
+        if (sttInvalid || trInvalid) {
+          return (
+            <div
+              className="banner-error banner-with-actions no-print"
+              role="alert"
+            >
+              <span>
+                {strings.localInvalidUrlBanner(
+                  pickLocalTarget(Boolean(sttInvalid), Boolean(trInvalid)),
+                  micActive,
+                )}
+              </span>
+              <div className="banner-actions">
+                <button
+                  type="button"
+                  className="btn-chip"
+                  disabled={probingLocal}
+                  onClick={handleRetryLocal}
+                >
+                  {strings.retry}
+                </button>
+                {switchToBrowserBtn}
+              </div>
+            </div>
+          );
+        }
+
+        const errStage =
+          sttP?.status === "error"
+            ? ("stt" as const)
+            : trP?.status === "error"
+              ? ("translate" as const)
+              : null;
+        if (errStage) {
+          const detail =
+            (errStage === "stt" ? sttP?.message : trP?.message) ?? "HTTP error";
+          return (
+            <div
+              className="banner-error banner-with-actions no-print"
+              role="alert"
+            >
+              <span>
+                {strings.localHardErrorBanner(errStage, detail, micActive)}
+              </span>
+              <div className="banner-actions">
+                <button
+                  type="button"
+                  className="btn-chip"
+                  disabled={probingLocal}
+                  onClick={handleRetryLocal}
+                >
+                  {strings.retry}
+                </button>
+                {switchToBrowserBtn}
+              </div>
+            </div>
+          );
+        }
+
+        const sttUnreach = sttP?.status === "unreachable";
+        const trUnreach = trP?.status === "unreachable";
+        if (sttUnreach || trUnreach) {
+          return (
+            <div
+              className="banner-warn banner-with-actions no-print"
+              role="alert"
+            >
+              <span>
+                {strings.localUnreachableBanner(
+                  pickLocalTarget(Boolean(sttUnreach), Boolean(trUnreach)),
+                  isHttps,
+                  micActive,
+                )}
+              </span>
+              <div className="banner-actions">
+                <button
+                  type="button"
+                  className="btn-chip"
+                  disabled={probingLocal}
+                  onClick={handleRetryLocal}
+                >
+                  {strings.retry}
+                </button>
+                {switchToBrowserBtn}
+              </div>
+            </div>
+          );
+        }
+
+        const sttLoad = sttP?.status === "loading" || !sttP?.ok;
+        const trLoad = trP?.status === "loading" || !trP?.ok;
+        const phase =
+          sttP?.loadingPhase === "downloading" ||
+          trP?.loadingPhase === "downloading"
+            ? "downloading"
+            : "loading";
+        return (
+          <div
+            className="banner-warn banner-with-actions no-print"
+            role="status"
+          >
+            <span>
+              {strings.localLoadingBanner(
+                pickLocalTarget(sttLoad, trLoad),
+                phase,
+                micActive,
+              )}
+            </span>
+            <div className="banner-actions">
+              <button
+                type="button"
+                className="btn-chip"
+                disabled={probingLocal}
+                onClick={handleRetryLocal}
+              >
+                {strings.checkNow}
+              </button>
+              {switchToBrowserBtn}
+            </div>
+          </div>
+        );
+      }
+
+      if (handoffError) {
+        return (
+          <div
+            className="banner-warn banner-with-actions no-print"
+            role="alert"
+          >
+            <span>{strings.handoffToBrowserFailedBanner(handoffError)}</span>
+            <div className="banner-actions">
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => requestModeSwitch("browser")}
+              >
+                {strings.retry}
+              </button>
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => setHandoffError(null)}
+              >
+                {strings.dismiss}
+              </button>
+            </div>
+          </div>
+        );
+      }
+
+      if (
+        localNotice &&
+        (localNotice.kind === "timeout" || localNotice.kind === "empty")
+      ) {
+        return (
+          <div
+            className="banner-warn banner-with-actions no-print"
+            role="alert"
+          >
+            <span>
+              {strings.localLineSkippedNotice(
+                localNotice.stage,
+                localNotice.kind,
+              )}
+            </span>
+            <div className="banner-actions">
+              <button
+                type="button"
+                className="btn-chip"
+                onClick={() => setLocalNotice(null)}
+              >
+                {strings.dismiss}
+              </button>
+            </div>
+          </div>
+        );
+      }
+
+      return null;
+    }
+
+    // Active mode === "browser"
+    if (webgpuAvailable === false) {
+      return (
+        <div className="banner-error banner-with-actions no-print" role="alert">
+          <span>{strings.webGpuRequiredHint}</span>
+          <div className="banner-actions">{switchToLocalBtn}</div>
+        </div>
+      );
+    }
+
+    if (preloadError) {
+      return (
+        <div className="banner-error banner-with-actions no-print" role="alert">
+          <span>
+            {strings.browserPreloadErrorBanner(preloadError, micActive)}
+          </span>
+          <div className="banner-actions">
+            <button
+              type="button"
+              className="btn-chip"
+              onClick={() => {
+                setPreloadError(null);
+                void preloadModels();
+              }}
+            >
+              {strings.retry}
+            </button>
+            {switchToLocalBtn}
+          </div>
+        </div>
+      );
+    }
+
+    if (!browserAllReady) {
+      return (
+        <div className="banner-warn banner-stack no-print" role="status">
+          <div className="banner-with-actions">
+            <span>
+              {micActive
+                ? strings.browserMicPausedBanner(preloadStatusText)
+                : preloadStatusText}
+            </span>
+            <div className="banner-actions">{switchToLocalBtn}</div>
+          </div>
+          {preloadProgressTrack}
+        </div>
+      );
+    }
+
+    return null;
+  })();
+
   const banners = (
     <>
       {authSession && connState === "reconnecting" ? (
@@ -2697,36 +3503,10 @@ export function HostView({
           </div>
         </div>
       ) : null}
-      {fallbackNotice ? (
-        <div className="banner-warn banner-with-actions no-print" role="alert">
-          <span>
-            {strings.fallbackNotice(
-              fallbackNotice.stage,
-              fallbackNotice.message,
-            )}
-          </span>
-          <div className="banner-actions">
-            <button
-              type="button"
-              className="btn-chip"
-              onClick={() => {
-                pipelineRef.current?.clearFallback(fallbackNotice.stage);
-                setFallbackNotice(null);
-              }}
-            >
-              {strings.retry}
-            </button>
-            <button
-              type="button"
-              className="btn-chip"
-              onClick={() => setFallbackNotice(null)}
-            >
-              {strings.dismiss}
-            </button>
-          </div>
-        </div>
-      ) : null}
-      {aiSettings.mode === "browser" && webgpuAvailable === false ? (
+      {studioReadinessBanner}
+      {!showingStudio &&
+      aiSettings.mode === "browser" &&
+      webgpuAvailable === false ? (
         <div className="banner-error no-print" role="alert">
           {strings.webGpuRequiredHint}
         </div>
@@ -2749,28 +3529,7 @@ export function HostView({
           </span>
         ) : null}
       </div>
-      <div
-        className="preload-progress-track"
-        role="progressbar"
-        aria-label={preloadStatus.label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={preloadStatus.percent ?? undefined}
-      >
-        <div
-          key={preloadStatus.label}
-          className={
-            preloadStatus.percent === null
-              ? "preload-progress-fill preload-progress-indeterminate"
-              : "preload-progress-fill"
-          }
-          style={
-            preloadStatus.percent !== null
-              ? { width: `${preloadStatus.percent}%` }
-              : undefined
-          }
-        />
-      </div>
+      {preloadProgressTrack}
     </div>
   ) : null;
 
@@ -2873,13 +3632,24 @@ export function HostView({
                     </span>
                   </button>
                   {micActive ? (
-                    <div className="meter-track" aria-hidden="true">
-                      <div
-                        ref={meterFillRef}
-                        className="meter-fill"
-                        style={{ width: "0%" }}
-                      />
-                    </div>
+                    <>
+                      <div className="meter-track" aria-hidden="true">
+                        <div
+                          ref={meterFillRef}
+                          className={
+                            micPaused
+                              ? "meter-fill meter-fill-paused"
+                              : "meter-fill"
+                          }
+                          style={{ width: "0%" }}
+                        />
+                      </div>
+                      {micPaused ? (
+                        <span className="status-badge badge-warn" role="status">
+                          {strings.micPausedBadge}
+                        </span>
+                      ) : null}
+                    </>
                   ) : null}
                 </div>
 
@@ -2907,8 +3677,6 @@ export function HostView({
               onClear={handleClearTranscript}
             />
 
-            {preloadBanner}
-
             <form
               className="composer-bar no-print"
               onSubmit={(e) => void handleSendText(e)}
@@ -2921,14 +3689,18 @@ export function HostView({
                 type="text"
                 value={textInput}
                 onChange={(event) => setTextInput(event.target.value)}
-                placeholder={strings.textInputPlaceholder}
+                placeholder={
+                  translateReady
+                    ? strings.textInputPlaceholder
+                    : strings.textInputWaitingPlaceholder
+                }
                 maxLength={MAX_TEXT_LENGTH}
                 enterKeyHint="send"
               />
               <button
                 type="submit"
                 className="btn-primary"
-                disabled={!textInput.trim() || sendingText}
+                disabled={!textInput.trim() || sendingText || !translateReady}
               >
                 {strings.sendText}
               </button>

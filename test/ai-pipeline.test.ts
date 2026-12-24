@@ -8,6 +8,7 @@ import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
   type HostAiSettings,
   HostSpeechPipeline,
+  type LocalFailureEvent,
   loadHostAiSettings,
   saveHostAiSettings,
   testLocalEndpoint,
@@ -986,8 +987,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
           getSettings: () => makeSettings(),
           onClauseBuffered: ({ sourceText }) => buffered.push(sourceText),
           onPublish: (seg) => published.push(seg.sourceText),
-          onFallback: (ev) => {
-            throw new Error(ev.message);
+          onLocalFailure: (ev) => {
+            throw new Error(ev.detail);
           },
           onError: (msg) => {
             throw new Error(msg);
@@ -1058,8 +1059,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         {
           getSettings: () => makeSettings(),
           onPublish: (seg) => published.push(seg.sourceText),
-          onFallback: (ev) => {
-            throw new Error(ev.message);
+          onLocalFailure: (ev) => {
+            throw new Error(ev.detail);
           },
           onError: (msg) => {
             throw new Error(msg);
@@ -1191,6 +1192,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     const probe = await testLocalEndpoint("http://localhost:8080/v1");
     expect(probe).toEqual({
       ok: true,
+      status: "ready",
       message: "Connected (qwen3-8b-q4_k_m.gguf)",
       detectedModel: "qwen3-8b-q4_k_m.gguf",
     });
@@ -1199,8 +1201,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     const pipeline = new HostSpeechPipeline({
       getSettings: () => makeSettings({ mode: "local" }),
       onPublish: (seg) => published.push(seg.translatedText),
-      onFallback: (ev) => {
-        throw new Error(`Unexpected fallback: ${ev.message}`);
+      onLocalFailure: (ev) => {
+        throw new Error(`Unexpected local failure: ${ev.detail}`);
       },
       onError: (msg) => {
         throw new Error(msg);
@@ -1242,20 +1244,29 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       await testLocalEndpoint("http://localhost:8081/v1", {
         allowHealthFallback: true,
       }),
-    ).toEqual({ ok: true, message: "Connected (whisper-server)" });
+    ).toEqual({
+      ok: true,
+      status: "ready",
+      message: "Connected (whisper-server)",
+    });
 
     healthStatus = 503;
     expect(
       await testLocalEndpoint("http://localhost:8081/v1", {
         allowHealthFallback: true,
       }),
-    ).toEqual({ ok: false, message: "Loading model…" });
+    ).toEqual({
+      ok: false,
+      status: "loading",
+      loadingPhase: "loading",
+      message: "Loading model…",
+    });
 
     const pipeline = new HostSpeechPipeline({
       getSettings: () => makeSettings({ mode: "local" }),
       onPublish: () => undefined,
-      onFallback: (ev) => {
-        throw new Error(`Unexpected fallback: ${ev.message}`);
+      onLocalFailure: (ev) => {
+        throw new Error(`Unexpected local failure: ${ev.detail}`);
       },
       onError: (msg) => {
         throw new Error(msg);
@@ -1318,8 +1329,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         }),
       onPublish: (seg) =>
         published.push({ text: seg.translatedText, label: seg.backendLabel }),
-      onFallback: (ev) => {
-        throw new Error(`Unexpected fallback: ${ev.message}`);
+      onLocalFailure: (ev) => {
+        throw new Error(`Unexpected local failure: ${ev.detail}`);
       },
       onError: (msg) => {
         throw new Error(msg);
@@ -1350,8 +1361,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         }),
       onPublish: (seg) =>
         published.push({ text: seg.translatedText, label: seg.backendLabel }),
-      onFallback: (ev) => {
-        throw new Error(`Unexpected fallback: ${ev.message}`);
+      onLocalFailure: (ev) => {
+        throw new Error(`Unexpected local failure: ${ev.detail}`);
       },
       onError: (msg) => {
         throw new Error(msg);
@@ -1388,8 +1399,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       },
     ]);
 
-    // clearFallback("translate") resets strict-Jinja caching so switching back to a pass-through server works.
-    strictPipeline.clearFallback("translate");
+    // resetLocalState() resets strict-Jinja caching so switching back to a pass-through server works.
+    strictPipeline.resetLocalState();
     await strictPipeline.sendManualText("사랑", "ko-en");
     const retriedMsgs = seenBodies[4].messages as Array<{
       role: string;
@@ -1435,8 +1446,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
           cancelled += 1;
         },
         onPublish: () => resolvePublished(),
-        onFallback: (ev) => {
-          throw new Error(ev.message);
+        onLocalFailure: (ev) => {
+          throw new Error(ev.detail);
         },
         onError: (msg) => {
           errors.push(msg);
@@ -1472,38 +1483,158 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     }
   });
 
-  test("latches local fallback to Browser WebGPU until clearFallback() is called", async () => {
-    const translateSpy = spyOn(translateClient, "translate").mockResolvedValue({
-      text: "Browser fallback",
+  test("classifies local server failures without auto-falling back to Browser WebGPU", async () => {
+    const sttSpy = spyOn(sttClient, "transcribe").mockResolvedValue({
+      text: "Browser STT should not run",
     });
-    let fetchCalls = 0;
-    const fallbacks: string[] = [];
+    const translateSpy = spyOn(translateClient, "translate").mockResolvedValue({
+      text: "Browser translation should not run",
+    });
+    const failures: LocalFailureEvent[] = [];
     const published: string[] = [];
+    let cancelled = 0;
+
+    let scenario:
+      "downloading" | "unreachable" | "timeout" | "http404" | "empty" =
+      "downloading";
     globalThis.fetch = (() => {
-      fetchCalls += 1;
-      return Promise.reject(new Error("Connection refused"));
+      switch (scenario) {
+        case "downloading":
+          return Promise.resolve(
+            Response.json(
+              { error: { message: "Downloading models…" } },
+              { status: 503 },
+            ),
+          );
+        case "unreachable":
+          return Promise.reject(new TypeError("Failed to fetch"));
+        case "timeout": {
+          const err = new Error("Timed out");
+          err.name = "TimeoutError";
+          return Promise.reject(err);
+        }
+        case "http404":
+          return Promise.resolve(
+            Response.json(
+              { error: { message: "Model not found" } },
+              { status: 404 },
+            ),
+          );
+        case "empty":
+          return Promise.resolve(
+            Response.json({ choices: [{ message: { content: "" } }] }),
+          );
+      }
     }) as unknown as typeof fetch;
 
     try {
+      expect(await testLocalEndpoint("http://localhost:8080/v1")).toEqual({
+        ok: false,
+        status: "loading",
+        loadingPhase: "downloading",
+        message: "Downloading models…",
+      });
+
       const pipeline = new HostSpeechPipeline({
         getSettings: () => makeSettings({ mode: "local" }),
+        onTranslatingCancel: () => {
+          cancelled += 1;
+        },
         onPublish: (seg) => published.push(seg.translatedText),
-        onFallback: (ev) => fallbacks.push(ev.stage),
+        onLocalFailure: (ev) => failures.push(ev),
+        onError: (msg) => {
+          throw new Error(`Unexpected generic error: ${msg}`);
+        },
+      });
+
+      for (const next of [
+        "downloading",
+        "unreachable",
+        "timeout",
+        "http404",
+        "empty",
+      ] as const) {
+        scenario = next;
+        const sent = await pipeline.sendManualText("은혜", "ko-en");
+        expect(sent).toBe(false);
+      }
+
+      expect(sttSpy).not.toHaveBeenCalled();
+      expect(translateSpy).not.toHaveBeenCalled();
+      expect(published).toHaveLength(0);
+      expect(cancelled).toBe(5);
+      expect(failures).toEqual([
+        {
+          stage: "translate",
+          kind: "loading",
+          loadingPhase: "downloading",
+          httpStatus: 503,
+          detail: "Downloading models…",
+        },
+        {
+          stage: "translate",
+          kind: "unreachable",
+          detail: "Failed to fetch",
+        },
+        {
+          stage: "translate",
+          kind: "timeout",
+          detail: "Request timed out.",
+        },
+        {
+          stage: "translate",
+          kind: "http",
+          httpStatus: 404,
+          detail: "Model not found",
+        },
+        {
+          stage: "translate",
+          kind: "empty",
+          detail: "Empty translation response.",
+        },
+      ]);
+    } finally {
+      sttSpy.mockRestore();
+      translateSpy.mockRestore();
+    }
+  });
+
+  test("clearPendingWork cancels queued jobs and resolves dropped sendManualText cleanly", async () => {
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const seen: string[] = [];
+    const translateSpy = spyOn(translateClient, "translate").mockImplementation(
+      async (_engine, text) => {
+        seen.push(text);
+        if (seen.length === 1) await firstGate;
+        return { text: `EN:${text}` };
+      },
+    );
+    const published: string[] = [];
+
+    try {
+      const pipeline = new HostSpeechPipeline({
+        getSettings: () => makeSettings(),
+        onPublish: (seg) => published.push(seg.translatedText),
+        onLocalFailure: (ev) => {
+          throw new Error(ev.detail);
+        },
         onError: (msg) => {
           throw new Error(msg);
         },
       });
 
-      await pipeline.sendManualText("첫째", "ko-en");
-      await pipeline.sendManualText("둘째", "ko-en");
-      expect(fetchCalls).toBe(1);
-      expect(fallbacks).toEqual(["translate"]);
-      expect(published).toEqual(["Browser fallback", "Browser fallback"]);
+      const first = pipeline.sendManualText("첫째", "ko-en");
+      const second = pipeline.sendManualText("둘째", "ko-en");
+      pipeline.clearPendingWork();
+      releaseFirst();
 
-      pipeline.clearFallback("translate");
-      await pipeline.sendManualText("셋째", "ko-en");
-      expect(fetchCalls).toBe(2);
-      expect(fallbacks).toEqual(["translate", "translate"]);
+      expect(await second).toBe(false);
+      expect(await first).toBe(true);
+      expect(seen).toEqual(["첫째"]);
+      expect(published).toEqual(["EN:첫째"]);
     } finally {
       translateSpy.mockRestore();
     }
@@ -1522,8 +1653,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       const pipeline = new HostSpeechPipeline({
         getSettings: () => makeSettings(),
         onPublish: (seg) => published.push(seg.translatedText),
-        onFallback: (ev) => {
-          throw new Error(ev.message);
+        onLocalFailure: (ev) => {
+          throw new Error(ev.detail);
         },
         onError: (msg) => {
           throw new Error(msg);

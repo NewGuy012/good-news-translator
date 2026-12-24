@@ -1,7 +1,8 @@
 import type { PresetRoomId } from "../../shared/protocol.ts";
-import type { LocalLlmPreset } from "./host-ai.ts";
+import type { LocalLlmPreset, LocalLoadingPhase } from "./host-ai.ts";
 
 export type UiLang = "en" | "ko";
+export type LocalTarget = "both" | "stt" | "translate";
 
 export type ModelCreditKey =
   "whisper-turbo" | "cohere-2" | "qwen3-4b" | "gemma4-26b" | "silero-vad";
@@ -124,8 +125,11 @@ export interface Strings {
   localSetupHint: (preset: LocalLlmPreset) => string;
   localStatusChecking: string;
   localStatusReady: string;
+  localStatusLoading: string;
+  localStatusDownloading: string;
   localStatusOffline: string;
   localStatusBlocked: string;
+  localStatusInvalidUrl: string;
   localNetworkBlockedHint: string;
   localAdvancedToggle: string;
   thisServiceHeading: string;
@@ -162,7 +166,47 @@ export interface Strings {
   glossaryCategoryBooks: string;
   glossaryBadgeWeekly: string;
   glossaryBadgeChurch: string;
-  fallbackNotice: (stage: "stt" | "translate", reason: string) => string;
+  micPausedBadge: string;
+  checkNow: string;
+  cancel: string;
+  switchToBrowser: string;
+  switchToBrowserDownload: string;
+  switchToLocal: string;
+  localCheckingBanner: (micActive: boolean) => string;
+  localLoadingBanner: (
+    target: LocalTarget,
+    phase: LocalLoadingPhase,
+    micActive: boolean,
+  ) => string;
+  localUnreachableBanner: (
+    target: LocalTarget,
+    isHttps: boolean,
+    micActive: boolean,
+  ) => string;
+  localInvalidUrlBanner: (target: LocalTarget, micActive: boolean) => string;
+  localHardErrorBanner: (
+    stage: "stt" | "translate",
+    detail: string,
+    micActive: boolean,
+  ) => string;
+  localLineSkippedNotice: (
+    stage: "stt" | "translate",
+    kind: "timeout" | "empty",
+  ) => string;
+  browserMicPausedBanner: (statusText: string) => string;
+  browserPreloadErrorBanner: (reason: string, micActive: boolean) => string;
+  handoffToBrowserBanner: (statusText: string) => string;
+  handoffToLocalCheckingBanner: string;
+  handoffToLocalLoadingBanner: (
+    target: LocalTarget,
+    phase: LocalLoadingPhase,
+  ) => string;
+  handoffToLocalUnreachableBanner: (
+    target: LocalTarget,
+    isHttps: boolean,
+  ) => string;
+  handoffToLocalErrorBanner: (detail: string) => string;
+  handoffToBrowserFailedBanner: (reason: string) => string;
   retry: string;
   dismiss: string;
   direction: string;
@@ -170,6 +214,7 @@ export interface Strings {
   targetLangLabel: string;
   swapDirection: string;
   textInputPlaceholder: string;
+  textInputWaitingPlaceholder: string;
   sendText: string;
   modelsReady: string;
   translatorEngine: string;
@@ -343,8 +388,11 @@ const EN: Strings = {
       : `Recommended: 8–16 GB laptop/desktop (~4.0 GB RAM with Nano STT). Run STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=${preset} bun run local-ai to start local STT (:8081) and Qwen3-4B (:8080).`,
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
+  localStatusLoading: "Loading model…",
+  localStatusDownloading: "Downloading models…",
   localStatusOffline: "Not running",
   localStatusBlocked: "Unreachable / blocked",
+  localStatusInvalidUrl: "Invalid URL",
   localNetworkBlockedHint:
     "If local-ai is running, allow Apps on device (not just Local network) in Site settings (address bar icon), or open http://localhost:8787/host.",
   localAdvancedToggle: "Advanced",
@@ -390,8 +438,94 @@ const EN: Strings = {
   glossaryCategoryBooks: "Bible Books",
   glossaryBadgeWeekly: "Weekly",
   glossaryBadgeChurch: "Church",
-  fallbackNotice: (stage, reason) =>
-    `Local ${stage === "stt" ? "speech recognition" : "translation"} fell back to Browser: ${reason}`,
+  micPausedBadge: "Paused",
+  checkNow: "Check now",
+  cancel: "Cancel",
+  switchToBrowser: "Switch to Browser",
+  switchToBrowserDownload: "Switch to Browser (~4.4 GB)",
+  switchToLocal: "Switch to Local Server",
+  localCheckingBanner: (micActive) =>
+    micActive
+      ? "Mic paused — checking local AI server. Level meter is live; translation will start automatically once ready."
+      : "Checking local AI server…",
+  localLoadingBanner: (target, phase, micActive) => {
+    const label =
+      target === "both"
+        ? "Local STT & LLM"
+        : target === "stt"
+          ? "Local STT"
+          : "Local LLM";
+    const action =
+      phase === "downloading" ? "downloading models" : "loading models";
+    return micActive
+      ? `Mic paused — ${label} is ${action}. Level meter is live; translation will start automatically once ready.`
+      : `${label} is ${action}. Checking automatically…`;
+  },
+  localUnreachableBanner: (target, isHttps, micActive) => {
+    const label =
+      target === "both"
+        ? "Local STT & LLM"
+        : target === "stt"
+          ? "Local STT"
+          : "Local LLM";
+    if (isHttps) {
+      return micActive
+        ? `Mic paused — cannot reach ${label}. Make sure bun run local-ai is running and allow "Apps on device" in Site settings; translation will resume automatically.`
+        : `Cannot reach ${label}. Start bun run local-ai and allow "Apps on device" in Site settings (address bar icon).`;
+    }
+    return micActive
+      ? `Mic paused — ${label} is not running. Start it with bun run local-ai; translation will resume automatically.`
+      : `${label} is not running. Start it with bun run local-ai on this computer.`;
+  },
+  localInvalidUrlBanner: (target, micActive) => {
+    const label =
+      target === "both"
+        ? "Local STT & LLM"
+        : target === "stt"
+          ? "Local STT"
+          : "Local LLM";
+    return `${micActive ? "Mic paused — " : ""}${label} URL is invalid. Use http://localhost:<port>/v1 or https:// in AI settings.`;
+  },
+  localHardErrorBanner: (stage, detail, micActive) =>
+    `${micActive ? "Mic paused — " : ""}Local ${stage === "stt" ? "speech recognition" : "translation"} failed (${detail}). Check the server or model name in AI settings.`,
+  localLineSkippedNotice: (stage, kind) =>
+    kind === "empty"
+      ? "Local translation returned an empty response — that line was skipped."
+      : `Local ${stage === "stt" ? "speech recognition" : "translation"} timed out — that line was skipped.`,
+  browserMicPausedBanner: (statusText) =>
+    `Mic paused — ${statusText}. Level meter is live; translation will start automatically once ready.`,
+  browserPreloadErrorBanner: (reason, micActive) =>
+    `${micActive ? "Mic paused — " : ""}Failed to load Browser models: ${reason}`,
+  handoffToBrowserBanner: (statusText) =>
+    `Switching to Browser — ${statusText} (still translating on Local Server)`,
+  handoffToLocalCheckingBanner:
+    "Switching to Local Server — checking connection (still translating on Browser)…",
+  handoffToLocalLoadingBanner: (target, phase) => {
+    const label =
+      target === "both"
+        ? "Local STT & LLM"
+        : target === "stt"
+          ? "Local STT"
+          : "Local LLM";
+    const action =
+      phase === "downloading" ? "downloading models" : "loading models";
+    return `Switching to Local Server — ${label} is ${action} (still translating on Browser)`;
+  },
+  handoffToLocalUnreachableBanner: (target, isHttps) => {
+    const label =
+      target === "both"
+        ? "Local STT & LLM"
+        : target === "stt"
+          ? "Local STT"
+          : "Local LLM";
+    return isHttps
+      ? `Switching to Local Server — waiting for ${label} (still translating on Browser). Start bun run local-ai and allow "Apps on device" in Site settings.`
+      : `Switching to Local Server — waiting for ${label} (still translating on Browser). Start bun run local-ai on this computer.`;
+  },
+  handoffToLocalErrorBanner: (detail) =>
+    `Switching to Local Server — ${detail} (still translating on Browser)`,
+  handoffToBrowserFailedBanner: (reason) =>
+    `Couldn't switch to Browser (${reason}) — staying on Local Server.`,
   retry: "Retry",
   dismiss: "Dismiss",
   direction: "Direction",
@@ -399,6 +533,8 @@ const EN: Strings = {
   targetLangLabel: "Target language",
   swapDirection: "Swap languages",
   textInputPlaceholder: "Type a verse or announcement to translate & send…",
+  textInputWaitingPlaceholder:
+    "Waiting for translator to load… (you can type now)",
   sendText: "Send",
   modelsReady: "Models Ready",
   translatorEngine: "Translator",
@@ -584,8 +720,11 @@ const KO: Strings = {
       : `권장 사양: 8–16 GB 노트북/데스크톱 (Nano STT 기준 ~4.0 GB RAM). STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=${preset} bun run local-ai 를 실행하면 로컬 STT(:8081)와 Qwen3-4B(:8080)가 시작됩니다.`,
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
+  localStatusLoading: "모델 로딩 중…",
+  localStatusDownloading: "모델 다운로드 중…",
   localStatusOffline: "실행 중 아님",
   localStatusBlocked: "연결 불가 / 차단됨",
+  localStatusInvalidUrl: "잘못된 URL",
   localNetworkBlockedHint:
     "local-ai가 실행 중이라면 사이트 설정(주소창 아이콘)에서 로컬 네트워크뿐 아니라 기기의 앱(Apps on device)을 허용하거나 http://localhost:8787/host 를 여세요.",
   localAdvancedToggle: "고급 설정",
@@ -631,8 +770,96 @@ const KO: Strings = {
   glossaryCategoryBooks: "성경 66권",
   glossaryBadgeWeekly: "주간",
   glossaryBadgeChurch: "교회",
-  fallbackNotice: (stage, reason) =>
-    `로컬 ${stage === "stt" ? "음성 인식" : "번역"} 실패로 브라우저로 자동 전환됨: ${reason}`,
+  micPausedBadge: "일시 중지",
+  checkNow: "지금 확인",
+  cancel: "취소",
+  switchToBrowser: "브라우저로 전환",
+  switchToBrowserDownload: "브라우저로 전환 (~4.4 GB)",
+  switchToLocal: "로컬 서버로 전환",
+  localCheckingBanner: (micActive) =>
+    micActive
+      ? "마이크 일시 중지 — 로컬 AI 서버를 확인 중입니다. 입력 레벨은 활성화되어 있으며 준비되면 자동으로 번역을 시작합니다."
+      : "로컬 AI 서버 확인 중…",
+  localLoadingBanner: (target, phase, micActive) => {
+    const label =
+      target === "both"
+        ? "로컬 STT 및 LLM"
+        : target === "stt"
+          ? "로컬 STT"
+          : "로컬 LLM";
+    const action =
+      phase === "downloading"
+        ? "모델을 다운로드하는 중입니다"
+        : "모델을 불러오는 중입니다";
+    return micActive
+      ? `마이크 일시 중지 — ${label}에서 ${action}. 준비되면 자동으로 번역을 시작합니다.`
+      : `${label}에서 ${action}. 자동으로 확인 중…`;
+  },
+  localUnreachableBanner: (target, isHttps, micActive) => {
+    const label =
+      target === "both"
+        ? "로컬 STT 및 LLM"
+        : target === "stt"
+          ? "로컬 STT"
+          : "로컬 LLM";
+    if (isHttps) {
+      return micActive
+        ? `마이크 일시 중지 — ${label}에 연결할 수 없습니다. bun run local-ai 실행 여부와 사이트 설정의 "기기의 앱(Apps on device)" 허용을 확인하세요. 연결되면 자동으로 재개됩니다.`
+        : `${label}에 연결할 수 없습니다. bun run local-ai를 실행하고 주소창 사이트 설정에서 "기기의 앱(Apps on device)"을 허용하세요.`;
+    }
+    return micActive
+      ? `마이크 일시 중지 — ${label}가 실행 중이 아닙니다. bun run local-ai로 시작하면 자동으로 번역을 재개합니다.`
+      : `${label}가 실행 중이 아닙니다. 이 컴퓨터에서 bun run local-ai를 실행하세요.`;
+  },
+  localInvalidUrlBanner: (target, micActive) => {
+    const label =
+      target === "both"
+        ? "로컬 STT 및 LLM"
+        : target === "stt"
+          ? "로컬 STT"
+          : "로컬 LLM";
+    return `${micActive ? "마이크 일시 중지 — " : ""}${label} URL이 올바르지 않습니다. AI 설정에서 http://localhost:<포트>/v1 또는 https:// 주소를 입력하세요.`;
+  },
+  localHardErrorBanner: (stage, detail, micActive) =>
+    `${micActive ? "마이크 일시 중지 — " : ""}로컬 ${stage === "stt" ? "음성 인식" : "번역"} 오류 (${detail}). AI 설정에서 서버와 모델 이름을 확인하세요.`,
+  localLineSkippedNotice: (stage, kind) =>
+    kind === "empty"
+      ? "로컬 번역 응답이 비어 있어 해당 문장을 건너뛰었습니다."
+      : `로컬 ${stage === "stt" ? "음성 인식" : "번역"} 시간이 초과되어 해당 문장을 건너뛰었습니다.`,
+  browserMicPausedBanner: (statusText) =>
+    `마이크 일시 중지 — ${statusText}. 준비되면 자동으로 번역을 시작합니다.`,
+  browserPreloadErrorBanner: (reason, micActive) =>
+    `${micActive ? "마이크 일시 중지 — " : ""}브라우저 모델 로드 실패: ${reason}`,
+  handoffToBrowserBanner: (statusText) =>
+    `브라우저로 전환 준비 중 — ${statusText} (로컬 서버로 계속 번역 중)`,
+  handoffToLocalCheckingBanner:
+    "로컬 서버로 전환 준비 중 — 연결 확인 중 (브라우저로 계속 번역 중)…",
+  handoffToLocalLoadingBanner: (target, phase) => {
+    const label =
+      target === "both"
+        ? "로컬 STT 및 LLM"
+        : target === "stt"
+          ? "로컬 STT"
+          : "로컬 LLM";
+    const action =
+      phase === "downloading" ? "모델을 다운로드하는 중" : "모델을 불러오는 중";
+    return `로컬 서버로 전환 준비 중 — ${label}에서 ${action} (브라우저로 계속 번역 중)`;
+  },
+  handoffToLocalUnreachableBanner: (target, isHttps) => {
+    const label =
+      target === "both"
+        ? "로컬 STT 및 LLM"
+        : target === "stt"
+          ? "로컬 STT"
+          : "로컬 LLM";
+    return isHttps
+      ? `로컬 서버로 전환 준비 중 — ${label} 대기 중 (브라우저로 계속 번역 중). bun run local-ai 실행 및 사이트 설정 "기기의 앱" 허용을 확인하세요.`
+      : `로컬 서버로 전환 준비 중 — ${label} 대기 중 (브라우저로 계속 번역 중). 이 컴퓨터에서 bun run local-ai를 실행하세요.`;
+  },
+  handoffToLocalErrorBanner: (detail) =>
+    `로컬 서버로 전환 준비 중 — ${detail} (브라우저로 계속 번역 중)`,
+  handoffToBrowserFailedBanner: (reason) =>
+    `브라우저로 전환하지 못했습니다 (${reason}) — 로컬 서버를 유지합니다.`,
   retry: "재시도",
   dismiss: "닫기",
   direction: "번역 방향",
@@ -640,6 +867,7 @@ const KO: Strings = {
   targetLangLabel: "번역 언어",
   swapDirection: "언어 맞바꾸기",
   textInputPlaceholder: "성경 구절이나 광고를 입력해 번역 및 전송…",
+  textInputWaitingPlaceholder: "번역 모델 준비 중… (미리 입력할 수 있습니다)",
   sendText: "전송",
   modelsReady: "모델 준비 완료",
   translatorEngine: "번역 엔진",

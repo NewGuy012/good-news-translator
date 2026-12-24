@@ -55,9 +55,20 @@ export interface HostAiSettings {
   localTranslateModel: string;
 }
 
-export interface FallbackEvent {
+export type LocalEndpointStatus =
+  "ready" | "loading" | "unreachable" | "invalid-url" | "error";
+
+export type LocalLoadingPhase = "downloading" | "loading";
+
+export type LocalErrorKind =
+  "loading" | "unreachable" | "timeout" | "invalid-url" | "empty" | "http";
+
+export interface LocalFailureEvent {
   stage: "stt" | "translate";
-  message: string;
+  kind: LocalErrorKind;
+  loadingPhase?: LocalLoadingPhase;
+  httpStatus?: number;
+  detail: string;
 }
 
 const SETTINGS_STORAGE_KEY = "gnt-host-ai-settings-v3";
@@ -76,12 +87,14 @@ export const BROWSER_PRESETS: Record<
   {
     whisperModel: WhisperModelId;
     translatorEngine: WorkerTranslatorEngine;
+    translatorModel: string;
     translatorLabel: string;
   }
 > = {
   default: {
     whisperModel: "onnx-community/whisper-large-v3-turbo",
     translatorEngine: "qwen3",
+    translatorModel: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
     translatorLabel: "Qwen3-4B",
   },
 };
@@ -163,9 +176,26 @@ export function saveHostAiSettings(settings: HostAiSettings): void {
 
 export interface LocalEndpointProbe {
   ok: boolean;
+  status: LocalEndpointStatus;
   message: string;
+  loadingPhase?: LocalLoadingPhase;
+  httpStatus?: number;
   detectedModel?: string;
-  blocked?: boolean;
+}
+
+function detectLoadingPhase(message: string): LocalLoadingPhase {
+  return /download/i.test(message) ? "downloading" : "loading";
+}
+
+function makeLoadingProbe(detail: string): LocalEndpointProbe {
+  const loadingPhase = detectLoadingPhase(detail);
+  return {
+    ok: false,
+    status: "loading",
+    loadingPhase,
+    message:
+      loadingPhase === "downloading" ? "Downloading models…" : "Loading model…",
+  };
 }
 
 export async function testLocalEndpoint(
@@ -176,6 +206,7 @@ export async function testLocalEndpoint(
   if (!baseUrl) {
     return {
       ok: false,
+      status: "invalid-url",
       message:
         "Use http://localhost:<port>/v1 or https:// for local endpoints.",
     };
@@ -186,7 +217,7 @@ export async function testLocalEndpoint(
     });
     if (!res.ok) {
       if (res.status === 503) {
-        return { ok: false, message: "Loading model…" };
+        return makeLoadingProbe(await readErrorMessage(res));
       }
       // Native whisper-server exposes /health instead of /v1/models.
       if (res.status === 404 && options?.allowHealthFallback) {
@@ -198,14 +229,23 @@ export async function testLocalEndpoint(
             status?: unknown;
           } | null;
           if (data?.status === "ok") {
-            return { ok: true, message: "Connected (whisper-server)" };
+            return {
+              ok: true,
+              status: "ready",
+              message: "Connected (whisper-server)",
+            };
           }
         }
         if (healthRes.status === 503) {
-          return { ok: false, message: "Loading model…" };
+          return makeLoadingProbe(await readErrorMessage(healthRes));
         }
       }
-      return { ok: false, message: `HTTP ${res.status} from ${baseUrl}` };
+      return {
+        ok: false,
+        status: "error",
+        httpStatus: res.status,
+        message: `HTTP ${res.status} from ${baseUrl}`,
+      };
     }
     let detectedModel: string | undefined;
     try {
@@ -219,6 +259,7 @@ export async function testLocalEndpoint(
     }
     return {
       ok: true,
+      status: "ready",
       message: detectedModel
         ? `Connected (${detectedModel})`
         : `Connected (${baseUrl})`,
@@ -227,7 +268,7 @@ export async function testLocalEndpoint(
   } catch {
     return {
       ok: false,
-      blocked: true,
+      status: "unreachable",
       message:
         "Unreachable or blocked by browser (allow Apps on device in Site settings / CORS).",
     };
@@ -238,13 +279,71 @@ async function readErrorMessage(res: Response): Promise<string> {
   try {
     const data = (await res.json()) as {
       error?: string | { message?: string };
+      status?: unknown;
     };
-    if (typeof data.error === "string") return data.error;
-    if (typeof data.error?.message === "string") return data.error.message;
+    if (typeof data.error === "string" && data.error.trim()) {
+      return data.error.trim();
+    }
+    if (
+      typeof data.error === "object" &&
+      typeof data.error?.message === "string" &&
+      data.error.message.trim()
+    ) {
+      return data.error.message.trim();
+    }
+    if (typeof data.status === "string" && data.status.trim()) {
+      return data.status.trim();
+    }
   } catch {
     // Ignore non-JSON error bodies.
   }
   return `HTTP ${res.status}`;
+}
+
+class LocalRequestError extends Error {
+  readonly kind: LocalErrorKind;
+  readonly loadingPhase?: LocalLoadingPhase;
+  readonly httpStatus?: number;
+
+  constructor(
+    kind: LocalErrorKind,
+    message: string,
+    extra?: { loadingPhase?: LocalLoadingPhase; httpStatus?: number },
+  ) {
+    super(message);
+    this.name = "LocalRequestError";
+    this.kind = kind;
+    this.loadingPhase = extra?.loadingPhase;
+    this.httpStatus = extra?.httpStatus;
+  }
+}
+
+async function fetchLocal(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.name === "TimeoutError" || err.name === "AbortError")
+    ) {
+      throw new LocalRequestError("timeout", "Request timed out.");
+    }
+    throw new LocalRequestError(
+      "unreachable",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
+async function throwHttpLocalError(res: Response): Promise<never> {
+  const detail = await readErrorMessage(res);
+  if (res.status === 503) {
+    throw new LocalRequestError("loading", detail, {
+      loadingPhase: detectLoadingPhase(detail),
+      httpStatus: 503,
+    });
+  }
+  throw new LocalRequestError("http", detail, { httpStatus: res.status });
 }
 
 async function transcribeLocal(params: {
@@ -256,7 +355,10 @@ async function transcribeLocal(params: {
 }): Promise<string> {
   const baseUrl = validateLocalBaseUrl(params.settings.localSttUrl);
   if (!baseUrl) {
-    throw new Error("Invalid local STT URL (use localhost or https://).");
+    throw new LocalRequestError(
+      "invalid-url",
+      "Invalid local STT URL (use localhost or https://).",
+    );
   }
   const wav = new Blob([encodeWavMono(params.audio, 16_000)], {
     type: "audio/wav",
@@ -269,12 +371,12 @@ async function transcribeLocal(params: {
     form.set("model", params.settings.localSttModel.trim());
   }
   form.set("response_format", "json");
-  const res = await fetch(`${baseUrl}/audio/transcriptions`, {
+  const res = await fetchLocal(`${baseUrl}/audio/transcriptions`, {
     method: "POST",
     body: form,
     signal: AbortSignal.timeout(params.timeoutMs),
   });
-  if (!res.ok) throw new Error(await readErrorMessage(res));
+  if (!res.ok) await throwHttpLocalError(res);
   const data = (await res.json()) as { text?: unknown };
   return typeof data.text === "string" ? data.text.trim() : "";
 }
@@ -283,7 +385,7 @@ async function postChatCompletion(
   baseUrl: string,
   payload: Record<string, unknown>,
 ): Promise<Response> {
-  return fetch(`${baseUrl}/chat/completions`, {
+  return fetchLocal(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
@@ -301,7 +403,8 @@ async function translateLocal(params: {
 }): Promise<{ text: string; backendLabel: string }> {
   const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
   if (!baseUrl) {
-    throw new Error(
+    throw new LocalRequestError(
+      "invalid-url",
       "Invalid local translation URL (use localhost or https://).",
     );
   }
@@ -351,7 +454,9 @@ async function translateLocal(params: {
           params.strictTranslateGemmaUrls.add(baseUrl);
           res = await postChatCompletion(baseUrl, strictPayload);
         } else {
-          throw new Error(message);
+          throw new LocalRequestError("http", message, {
+            httpStatus: res.status,
+          });
         }
       }
     }
@@ -376,7 +481,7 @@ async function translateLocal(params: {
     });
   }
 
-  if (!res.ok) throw new Error(await readErrorMessage(res));
+  if (!res.ok) await throwHttpLocalError(res);
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: unknown } }>;
   };
@@ -410,7 +515,7 @@ interface PipelineCallbacks {
   }) => void;
   onTranslatingCancel?: () => void;
   onPublish: (segment: PipelineSegmentResult) => void;
-  onFallback: (event: FallbackEvent) => void;
+  onLocalFailure: (event: LocalFailureEvent) => void;
   onError: (message: string) => void;
 }
 
@@ -451,6 +556,13 @@ class SerialQueue {
     void this.drain();
   }
 
+  clear(): void {
+    const dropped = this.pending.splice(0);
+    for (const job of dropped) {
+      job.onDrop?.();
+    }
+  }
+
   private async drain(): Promise<void> {
     if (this.running) return;
     this.running = true;
@@ -484,7 +596,6 @@ export class HostSpeechPipeline {
   private readonly maxBufferedChunks: number;
   private readonly maxBufferedChars: number;
   private interimInFlight = false;
-  private fallbackStages = new Set<"stt" | "translate">();
   private readonly strictTranslateGemmaUrls = new Set<string>();
   private readonly callbacks: PipelineCallbacks;
 
@@ -546,16 +657,33 @@ export class HostSpeechPipeline {
     return `${prefix} ${trimmed}`;
   }
 
-  clearFallback(stage?: "stt" | "translate"): void {
-    if (stage === "translate") {
-      this.fallbackStages.delete("translate");
-      this.strictTranslateGemmaUrls.clear();
-    } else if (stage) {
-      this.fallbackStages.delete(stage);
-    } else {
-      this.fallbackStages.clear();
-      this.strictTranslateGemmaUrls.clear();
+  clearPendingWork(): void {
+    this.clearClauseTimer();
+    this.pendingClause = null;
+    this.sttQueue.clear();
+    this.translateQueue.clear();
+  }
+
+  resetLocalState(): void {
+    this.strictTranslateGemmaUrls.clear();
+  }
+
+  private emitLocalFailure(stage: "stt" | "translate", err: unknown): void {
+    if (err instanceof LocalRequestError) {
+      this.callbacks.onLocalFailure({
+        stage,
+        kind: err.kind,
+        ...(err.loadingPhase ? { loadingPhase: err.loadingPhase } : {}),
+        ...(err.httpStatus !== undefined ? { httpStatus: err.httpStatus } : {}),
+        detail: err.message,
+      });
+      return;
     }
+    this.callbacks.onLocalFailure({
+      stage,
+      kind: "http",
+      detail: err instanceof Error ? err.message : String(err),
+    });
   }
 
   resetContext(): void {
@@ -587,7 +715,7 @@ export class HostSpeechPipeline {
     audio: Float32Array,
     direction: Direction,
     settings: HostAiSettings,
-  ): Promise<string> {
+  ): Promise<string | null> {
     const { srcLang } = resolveDirection(direction);
     const prompt = buildSermonSttPrompt(
       srcLang,
@@ -598,7 +726,7 @@ export class HostSpeechPipeline {
       settings.weeklyGlossary,
     );
 
-    if (settings.mode === "local" && !this.fallbackStages.has("stt")) {
+    if (settings.mode === "local") {
       try {
         return await transcribeLocal({
           audio,
@@ -608,11 +736,8 @@ export class HostSpeechPipeline {
           timeoutMs: LOCAL_STT_TIMEOUT_MS,
         });
       } catch (err) {
-        this.fallbackStages.add("stt");
-        this.callbacks.onFallback({
-          stage: "stt",
-          message: err instanceof Error ? err.message : String(err),
-        });
+        this.emitLocalFailure("stt", err);
+        return null;
       }
     }
 
@@ -631,11 +756,11 @@ export class HostSpeechPipeline {
     srcLang: Lang,
     tgtLang: Lang,
     settings: HostAiSettings,
-  ): Promise<{ text: string; backendLabel: string }> {
+  ): Promise<{ text: string; backendLabel: string } | null> {
     if (srcLang === tgtLang) {
       return { text, backendLabel: "Passthrough" };
     }
-    if (settings.mode === "local" && !this.fallbackStages.has("translate")) {
+    if (settings.mode === "local") {
       try {
         const result = await translateLocal({
           text,
@@ -648,13 +773,10 @@ export class HostSpeechPipeline {
         if (result.text) {
           return result;
         }
-        throw new Error("Empty translation response.");
+        throw new LocalRequestError("empty", "Empty translation response.");
       } catch (err) {
-        this.fallbackStages.add("translate");
-        this.callbacks.onFallback({
-          stage: "translate",
-          message: err instanceof Error ? err.message : String(err),
-        });
+        this.emitLocalFailure("translate", err);
+        return null;
       }
     }
 
@@ -698,23 +820,23 @@ export class HostSpeechPipeline {
       tgtLang,
       sourceText: boundedSource,
     });
-    let translatedText: string;
-    let backendLabel: string;
+    let result: { text: string; backendLabel: string } | null;
     try {
-      ({ text: translatedText, backendLabel } = await this.runTranslate(
+      result = await this.runTranslate(
         boundedSource,
         srcLang,
         tgtLang,
         settings,
-      ));
+      );
     } catch (err) {
       this.callbacks.onTranslatingCancel?.();
       throw err;
     }
-    if (!isActive()) {
+    if (!result || !isActive()) {
       this.callbacks.onTranslatingCancel?.();
       return false;
     }
+    const { text: translatedText, backendLabel } = result;
 
     const boundedTarget = translatedText.trim().slice(0, MAX_TEXT_LENGTH);
     const segmentId = crypto.randomUUID();
@@ -761,7 +883,7 @@ export class HostSpeechPipeline {
       onInterim(display);
     };
 
-    if (settings.mode === "local" && !this.fallbackStages.has("stt")) {
+    if (settings.mode === "local") {
       if (this.interimInFlight) return;
       this.interimInFlight = true;
       void transcribeLocal({
@@ -773,7 +895,7 @@ export class HostSpeechPipeline {
       })
         .then(emit)
         .catch(() => {
-          // Ignore transient interim errors without latching fallback mid-utterance.
+          // Ignore transient interim errors without interrupting live speech.
         })
         .finally(() => {
           this.interimInFlight = false;
@@ -810,7 +932,7 @@ export class HostSpeechPipeline {
         const settings = this.callbacks.getSettings();
         const { srcLang, tgtLang } = resolveDirection(direction);
         const raw = await this.runStt(audio, direction, settings);
-        if (!isActive()) return;
+        if (raw === null || !isActive()) return;
         const cleaned = applyConservativeSttCorrections(
           cleanTranscriptText(raw, srcLang),
           srcLang,

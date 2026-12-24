@@ -772,8 +772,15 @@ input[type="range"] {
   gap: 10px;
 }
 
+.banner-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .banner-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -2957,6 +2964,10 @@ input[type="range"] {
   border-radius: 999px;
   background: linear-gradient(90deg, var(--live), var(--accent));
   transition: width 80ms linear;
+}
+
+.meter-fill-paused {
+  background: var(--warn);
 }
 
 .broadcast-meta {
