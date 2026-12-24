@@ -1,6 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { startCorsProxy } from "../scripts/local-ai.ts";
+import {
+  type ServerPhase,
+  buildLlamaServerArgs,
+  buildSttServerArgs,
+  detectDownloadLogLine,
+  getUnavailableMessageForPhase,
+  recordRestartAttempt,
+  startCorsProxy,
+} from "../scripts/local-ai.ts";
 import {
   MAX_SEGMENTS,
   PING_FRAME,
@@ -947,8 +955,8 @@ describe("TranslationRoom Durable Object", () => {
   });
 });
 
-describe("local-ai CORS proxy security boundary", () => {
-  test("enforces Origin/Sec-Fetch-Site allowlist, PNA preflight, method limits, header stripping, and 503 loading fallback", async () => {
+describe("local-ai launcher and CORS proxy", () => {
+  test("enforces Origin/Sec-Fetch-Site allowlist, PNA preflight Max-Age, method limits, header stripping, and dynamic 503 phase", async () => {
     const upstream = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -958,16 +966,18 @@ describe("local-ai CORS proxy security boundary", () => {
             origin: req.headers.get("origin"),
             secFetchSite: req.headers.get("sec-fetch-site"),
             secFetchMode: req.headers.get("sec-fetch-mode"),
+            keepAlive: req.headers.get("keep-alive"),
           },
           { headers: { "access-control-allow-origin": "*" } },
         );
       },
     });
+    let phase: ServerPhase = "downloading";
     const proxy = startCorsProxy(
       0,
       upstream.port!,
       new Set(["https://app.example"]),
-      () => "Downloading models…",
+      () => getUnavailableMessageForPhase(phase),
     );
     const base = `http://127.0.0.1:${proxy.port}`;
     try {
@@ -982,6 +992,7 @@ describe("local-ai CORS proxy security boundary", () => {
       expect(
         preflight.headers.get("access-control-allow-private-network"),
       ).toBe("true");
+      expect(preflight.headers.get("access-control-max-age")).toBe("600");
       expect(preflight.headers.get("cross-origin-resource-policy")).toBe(
         "cross-origin",
       );
@@ -991,6 +1002,7 @@ describe("local-ai CORS proxy security boundary", () => {
           Origin: "https://app.example",
           "Sec-Fetch-Site": "cross-site",
           "Sec-Fetch-Mode": "cors",
+          "Keep-Alive": "timeout=5",
         },
       });
       expect(allowed.status).toBe(200);
@@ -1001,6 +1013,7 @@ describe("local-ai CORS proxy security boundary", () => {
         origin: null,
         secFetchSite: null,
         secFetchMode: null,
+        keepAlive: null,
       });
 
       const badOrigin = await fetch(`${base}/v1/models`, {
@@ -1020,19 +1033,110 @@ describe("local-ai CORS proxy security boundary", () => {
       expect(badMethod.status).toBe(405);
 
       await upstream.stop(true);
-      const loading = await fetch(`${base}/v1/models`, {
+      const downloading = await fetch(`${base}/v1/models`, {
         headers: { Origin: "https://app.example" },
       });
-      expect(loading.status).toBe(503);
-      expect(loading.headers.get("access-control-allow-origin")).toBe(
+      expect(downloading.status).toBe(503);
+      expect(downloading.headers.get("access-control-allow-origin")).toBe(
         "https://app.example",
       );
-      expect(await loading.json()).toEqual({
+      expect(await downloading.json()).toEqual({
         error: { message: "Downloading models…" },
+      });
+
+      phase = "restarting";
+      const restarting = await fetch(`${base}/v1/models`, {
+        headers: { Origin: "https://app.example" },
+      });
+      expect(restarting.status).toBe(503);
+      expect(await restarting.json()).toEqual({
+        error: { message: "Loading model…" },
       });
     } finally {
       await upstream.stop(true);
       await proxy.stop(true);
     }
+  });
+
+  test("builds tuned LLM/STT server args and enforces restart backoff and log detection", () => {
+    const llmArgs = buildLlamaServerArgs({
+      modelPath: "/models/gemma.gguf",
+      port: 18080,
+      ctxSize: "2048",
+      disableThinking: true,
+      swaFull: true,
+      kvType: "f16",
+      offline: true,
+    });
+    expect(llmArgs).toContain("-m");
+    expect(llmArgs).toContain("/models/gemma.gguf");
+    expect(llmArgs).not.toContain("-hf");
+    expect(llmArgs).toContain("--no-webui");
+    expect(llmArgs).toContain("--offline");
+    expect(llmArgs).toContain("--swa-full");
+    expect(llmArgs).toContain("--cache-ram");
+    expect(llmArgs[llmArgs.indexOf("--cache-ram") + 1]).toBe("256");
+    expect(llmArgs[llmArgs.indexOf("--cache-type-k") + 1]).toBe("f16");
+    expect(llmArgs[llmArgs.indexOf("-ngl") + 1]).toBe("all");
+
+    const cohereArgs = buildSttServerArgs({
+      engine: "llama",
+      port: 18081,
+      ctxSize: "2048",
+      modelPath: "/models/cohere.gguf",
+      offline: true,
+    });
+    expect(cohereArgs).toContain("-m");
+    expect(cohereArgs).toContain("/models/cohere.gguf");
+    expect(cohereArgs).toContain("--no-webui");
+    expect(cohereArgs).toContain("--offline");
+    expect(cohereArgs[cohereArgs.indexOf("--cache-type-k") + 1]).toBe("q8_0");
+    expect(cohereArgs[cohereArgs.indexOf("--cache-ram") + 1]).toBe("0");
+    expect(cohereArgs[cohereArgs.indexOf("-ngl") + 1]).toBe("all");
+    expect(cohereArgs[cohereArgs.indexOf("--temp") + 1]).toBe("0");
+
+    const whisperArgs = buildSttServerArgs({
+      engine: "whisper",
+      port: 18081,
+      modelPath: "/cache/whisper.bin",
+      vadModelPath: "/cache/vad.bin",
+    });
+    expect(whisperArgs).toContain("--vad");
+    expect(whisperArgs[whisperArgs.indexOf("--vad-model") + 1]).toBe(
+      "/cache/vad.bin",
+    );
+
+    expect(
+      detectDownloadLogLine(
+        "common_download_file_single_online: downloading from https://huggingface.co/... to ...",
+      ),
+    ).toBe(true);
+    expect(detectDownloadLogLine("main: model loaded")).toBe(false);
+    expect(getUnavailableMessageForPhase("ready")).toBe(
+      "Local server unavailable",
+    );
+
+    const history: number[] = [];
+    expect(recordRestartAttempt(history, 1_000)).toEqual({
+      allow: true,
+      delayMs: 1_000,
+    });
+    expect(recordRestartAttempt(history, 5_000)).toEqual({
+      allow: true,
+      delayMs: 2_000,
+    });
+    expect(recordRestartAttempt(history, 10_000)).toEqual({
+      allow: true,
+      delayMs: 4_000,
+    });
+    expect(recordRestartAttempt(history, 20_000)).toEqual({
+      allow: false,
+      delayMs: 0,
+    });
+    // Once the first crash falls outside the 60 s window, recovery is allowed again.
+    expect(recordRestartAttempt(history, 62_000)).toEqual({
+      allow: true,
+      delayMs: 4_000,
+    });
   });
 });
