@@ -1,76 +1,28 @@
 import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 
 export const LLM_PRESETS = {
   "gemma4-26b-a4b": {
     repo: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS",
-    ctxSize: "4096",
+    ctxSize: "2048",
     chatTemplate: null,
     disableThinking: true,
     swaFull: true,
   },
   "qwen3-4b": {
     repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
-    ctxSize: "4096",
+    ctxSize: "2048",
     chatTemplate: null,
     disableThinking: false,
     swaFull: false,
   },
 } as const;
 type LlmPreset = keyof typeof LLM_PRESETS;
+type KvType = "f16" | "q8_0" | "q4_0";
 
-interface LlamaServerArgsOptions {
-  modelPath?: string;
-  hfRepo?: string;
-  port: number;
-  ctxSize: string;
-  chatTemplate?: string | null;
-  disableThinking?: boolean;
-  swaFull?: boolean;
-  cacheReuse?: number;
-  kvType?: "f16" | "q8_0" | "q4_0";
-  flashAttn?: "on" | "off" | "auto";
-}
-
-export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
-  const kvType = opts.kvType ?? "q8_0";
-  const cacheReuse = opts.cacheReuse ?? 256;
-  const flashAttn = opts.flashAttn ?? "on";
-  return [
-    ...(opts.modelPath ? ["-m", opts.modelPath] : ["-hf", opts.hfRepo ?? ""]),
-    "--host",
-    "127.0.0.1",
-    "--port",
-    String(opts.port),
-    "--no-mmproj",
-    "--jinja",
-    ...(opts.chatTemplate ? ["--chat-template", opts.chatTemplate] : []),
-    ...(opts.disableThinking
-      ? ["--chat-template-kwargs", '{"enable_thinking":false}']
-      : []),
-    ...(opts.swaFull ? ["--swa-full"] : []),
-    "-c",
-    opts.ctxSize,
-    "-np",
-    "1",
-    "-fa",
-    flashAttn,
-    "--cache-reuse",
-    String(cacheReuse),
-    "--cache-type-k",
-    kvType,
-    "--cache-type-v",
-    kvType,
-    "-ngl",
-    "99",
-    "--cors-origins",
-    "localhost",
-  ];
-}
-
-const STT_PRESETS = {
+export const STT_PRESETS = {
   "cohere-transcribe-2.0": {
     engine: "llama" as const,
     repo: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
@@ -94,6 +46,41 @@ const STT_PRESETS = {
 } as const;
 type SttPreset = keyof typeof STT_PRESETS;
 
+export type ServerPhase =
+  "downloading" | "loading" | "ready" | "restarting" | "stopped";
+
+interface LlamaServerArgsOptions {
+  modelPath?: string;
+  hfRepo?: string;
+  port: number;
+  ctxSize: string;
+  chatTemplate?: string | null;
+  disableThinking?: boolean;
+  swaFull?: boolean;
+  cacheReuse?: number;
+  cacheRamMib?: number;
+  kvType?: KvType;
+  flashAttn?: "on" | "off" | "auto";
+  offline?: boolean;
+}
+
+type SttServerArgsOptions =
+  | {
+      engine: "llama";
+      port: number;
+      ctxSize: string;
+      modelPath?: string;
+      hfRepo?: string;
+      offline?: boolean;
+    }
+  | {
+      engine: "whisper";
+      port: number;
+      modelPath: string;
+      vadModelPath: string;
+    };
+
+const VALID_KV_TYPES = new Set<KvType>(["f16", "q8_0", "q4_0"]);
 const WHISPER_VAD_FILE = "ggml-silero-v6.2.0.bin";
 const WHISPER_VAD_URL = `https://huggingface.co/ggml-org/whisper-vad/resolve/main/${WHISPER_VAD_FILE}`;
 const CACHE_DIR = join(homedir(), ".cache", "good-news-translator");
@@ -101,8 +88,149 @@ const DEFAULT_CORS_ORIGINS =
   "https://good-news-translator.juyoung-m-yoo.workers.dev,http://localhost:8787,http://127.0.0.1:8787";
 const PROXY_ALLOW_HEADERS = "content-type, authorization";
 const PROXY_ALLOW_METHODS = "GET, POST, OPTIONS";
+const CORS_MAX_AGE_SECONDS = "600";
+const STRIP_REQ_HEADERS = [
+  "host",
+  "origin",
+  "accept-encoding",
+  "connection",
+  "keep-alive",
+  "proxy-connection",
+  "te",
+  "transfer-encoding",
+  "upgrade",
+  // Strip Sec-Fetch-* after verifying Origin so llama-server accepts proxied requests.
+  "sec-fetch-site",
+  "sec-fetch-mode",
+  "sec-fetch-dest",
+];
+const STRIP_RES_HEADERS = [
+  "access-control-allow-origin",
+  "access-control-allow-methods",
+  "access-control-allow-headers",
+  "access-control-allow-credentials",
+  "access-control-allow-private-network",
+  "access-control-max-age",
+  "cross-origin-resource-policy",
+  "vary",
+];
 
-// Top-level CLI validation runs inside main() so callers can import presets/args without side effects.
+export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
+  const kvType = opts.kvType ?? "q8_0";
+  return [
+    ...(opts.modelPath ? ["-m", opts.modelPath] : ["-hf", opts.hfRepo ?? ""]),
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(opts.port),
+    "--no-mmproj",
+    "--no-webui",
+    ...(opts.offline ? ["--offline"] : []),
+    "--jinja",
+    ...(opts.chatTemplate ? ["--chat-template", opts.chatTemplate] : []),
+    ...(opts.disableThinking
+      ? ["--chat-template-kwargs", '{"enable_thinking":false}']
+      : []),
+    ...(opts.swaFull ? ["--swa-full"] : []),
+    "-c",
+    opts.ctxSize,
+    "-np",
+    "1",
+    "-fa",
+    opts.flashAttn ?? "on",
+    "--cache-reuse",
+    String(opts.cacheReuse ?? 256),
+    "--cache-ram",
+    String(opts.cacheRamMib ?? 256),
+    "--cache-type-k",
+    kvType,
+    "--cache-type-v",
+    kvType,
+    "-ngl",
+    "all",
+    "--cors-origins",
+    "localhost",
+  ];
+}
+
+export function buildSttServerArgs(opts: SttServerArgsOptions): string[] {
+  if (opts.engine === "whisper") {
+    // Silero VAD (250 ms pad) stops silence/organ hallucinations in ~7 ms; -sns -nf -nt prevent retry spikes.
+    return [
+      "-m",
+      opts.modelPath,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(opts.port),
+      "--inference-path",
+      "/v1/audio/transcriptions",
+      "--vad",
+      "--vad-model",
+      opts.vadModelPath,
+      "-vp",
+      "250",
+      "-vt",
+      "0.45",
+      "-sns",
+      "-nf",
+      "-nt",
+    ];
+  }
+  // Greedy decoding (--temp 0) avoids sampling noise; q8_0 KV + --cache-ram 0 trim RSS with identical accuracy.
+  return [
+    ...(opts.modelPath ? ["-m", opts.modelPath] : ["-hf", opts.hfRepo ?? ""]),
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(opts.port),
+    "--no-webui",
+    ...(opts.offline ? ["--offline"] : []),
+    "-c",
+    opts.ctxSize,
+    "-np",
+    "1",
+    "-fa",
+    "on",
+    "--cache-type-k",
+    "q8_0",
+    "--cache-type-v",
+    "q8_0",
+    "--cache-ram",
+    "0",
+    "-ngl",
+    "all",
+    "--temp",
+    "0",
+    "--cors-origins",
+    "localhost",
+  ];
+}
+
+export function getUnavailableMessageForPhase(phase: ServerPhase): string {
+  if (phase === "downloading") return "Downloading models…";
+  if (phase === "loading" || phase === "restarting") return "Loading model…";
+  return "Local server unavailable";
+}
+
+export function detectDownloadLogLine(line: string): boolean {
+  return /\bdownloading\s+from\b|\bdownloading\b.*(?:gguf|huggingface|model)/i.test(
+    line,
+  );
+}
+
+export function recordRestartAttempt(
+  timestamps: number[],
+  nowMs: number,
+  maxRestarts = 3,
+  windowMs = 60_000,
+): { allow: boolean; delayMs: number } {
+  const cutoff = nowMs - windowMs;
+  while (timestamps.length > 0 && timestamps[0] < cutoff) timestamps.shift();
+  if (timestamps.length >= maxRestarts) return { allow: false, delayMs: 0 };
+  timestamps.push(nowMs);
+  return { allow: true, delayMs: 1_000 * 2 ** (timestamps.length - 1) };
+}
 
 export function findBinary(name: string): string | null {
   const fromPath = Bun.which(name);
@@ -114,15 +242,38 @@ export function findBinary(name: string): string | null {
   return null;
 }
 
+const parseEnvFlag = (raw: string | undefined): boolean =>
+  /^(?:1|true)$/i.test(raw?.trim() ?? "");
+
+function parseBoundedInt(
+  raw: string,
+  label: string,
+  min: number,
+  max: number,
+): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    console.error(`Invalid ${label} "${raw}". Expected ${min}–${max}.`);
+    process.exit(1);
+  }
+  return value;
+}
+
 async function ensureDownloaded(
   destPath: string,
   url: string,
   label: string,
+  offline: boolean,
 ): Promise<void> {
   if (existsSync(destPath)) return;
+  if (offline) {
+    throw new Error(
+      `${label} not found at ${destPath} (OFFLINE=1 prevents downloads). Run once online to cache it.`,
+    );
+  }
   await mkdir(dirname(destPath), { recursive: true });
   const tmpPath = `${destPath}.tmp`;
-  console.log(`Downloading ${label} to ${destPath}…`);
+  console.log(`[STT] Downloading ${label} to ${destPath}…`);
   try {
     const res = await fetch(url);
     if (!res.ok || !res.body) {
@@ -130,20 +281,11 @@ async function ensureDownloaded(
     }
     await Bun.write(tmpPath, res);
     await rename(tmpPath, destPath);
-    console.log(`${label} downloaded.`);
+    console.log(`[STT] ${label} downloaded.`);
   } catch (err) {
     await rm(tmpPath, { force: true });
     throw err;
   }
-}
-
-function parsePort(raw: string, label: string): number {
-  const port = Number(raw);
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    console.error(`Invalid ${label} "${raw}". Expected 1–65535.`);
-    process.exit(1);
-  }
-  return port;
 }
 
 export async function pickFreeLoopbackPorts(count: number): Promise<number[]> {
@@ -179,6 +321,7 @@ function buildCorsHeaders(origin: string | null): Headers {
     headers.set("Access-Control-Allow-Methods", PROXY_ALLOW_METHODS);
     headers.set("Access-Control-Allow-Headers", PROXY_ALLOW_HEADERS);
     headers.set("Access-Control-Allow-Private-Network", "true");
+    headers.set("Access-Control-Max-Age", CORS_MAX_AGE_SECONDS);
   }
   return headers;
 }
@@ -197,10 +340,9 @@ export function startCorsProxy(
     idleTimeout: 60,
     async fetch(req) {
       const origin = req.headers.get("origin");
-      const secFetchSite = req.headers.get("sec-fetch-site");
       if (
         (origin && !allowedOrigins.has(origin)) ||
-        (!origin && secFetchSite === "cross-site")
+        (!origin && req.headers.get("sec-fetch-site") === "cross-site")
       ) {
         return new Response("Forbidden origin", { status: 403 });
       }
@@ -221,13 +363,7 @@ export function startCorsProxy(
 
       const url = new URL(req.url);
       const forwardHeaders = new Headers(req.headers);
-      forwardHeaders.delete("host");
-      forwardHeaders.delete("origin");
-      forwardHeaders.delete("accept-encoding");
-      // Strip Sec-Fetch-* after verifying Origin so llama-server accepts the proxied request.
-      forwardHeaders.delete("sec-fetch-site");
-      forwardHeaders.delete("sec-fetch-mode");
-      forwardHeaders.delete("sec-fetch-dest");
+      for (const name of STRIP_REQ_HEADERS) forwardHeaders.delete(name);
       try {
         const upstream = await fetch(
           `${upstreamBase}${url.pathname}${url.search}`,
@@ -242,17 +378,7 @@ export function startCorsProxy(
           },
         );
         const resHeaders = new Headers(upstream.headers);
-        for (const name of [
-          "access-control-allow-origin",
-          "access-control-allow-methods",
-          "access-control-allow-headers",
-          "access-control-allow-credentials",
-          "access-control-allow-private-network",
-          "cross-origin-resource-policy",
-          "vary",
-        ]) {
-          resHeaders.delete(name);
-        }
+        for (const name of STRIP_RES_HEADERS) resHeaders.delete(name);
         corsHeaders.forEach((value, key) => resHeaders.set(key, value));
         return new Response(upstream.body, {
           status: upstream.status,
@@ -260,6 +386,7 @@ export function startCorsProxy(
           headers: resHeaders,
         });
       } catch {
+        if (req.signal.aborted) return new Response(null, { status: 499 });
         corsHeaders.set("content-type", "application/json");
         return new Response(
           JSON.stringify({ error: { message: getUnavailableMessage() } }),
@@ -270,6 +397,195 @@ export function startCorsProxy(
   });
 }
 
+interface ManagedServerOptions {
+  tag: "LLM" | "STT";
+  label: string;
+  bin: string;
+  args: string[];
+  internalPort: number;
+  verbose: boolean;
+  setPhase: (phase: ServerPhase) => void;
+  prepare?: () => Promise<void>;
+  isStopping: () => boolean;
+  onFatal: (reason: string, code: number) => void;
+}
+
+function startManagedServer(opts: ManagedServerOptions) {
+  let phase: ServerPhase = "loading";
+  let everReady = false;
+  let loggedDownload = false;
+  let child: ReturnType<typeof Bun.spawn> | null = null;
+  const recentLogs: string[] = [];
+  const restartTimes: number[] = [];
+
+  let resolveReady!: (ms: number) => void;
+  const ready = new Promise<number>((resolve) => {
+    resolveReady = resolve;
+  });
+
+  const setPhase = (next: ServerPhase): void => {
+    phase = next;
+    opts.setPhase(next);
+  };
+
+  async function drainStream(
+    stream: ReadableStream<Uint8Array> | number | undefined,
+  ): Promise<void> {
+    if (!stream || typeof stream === "number") return;
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    const onLine = (raw: string): void => {
+      const line = raw.trim();
+      if (!line) return;
+      recentLogs.push(line);
+      if (recentLogs.length > 30) recentLogs.shift();
+      if (opts.verbose) console.log(`[${opts.tag}] ${line}`);
+      if (phase === "ready") return;
+      if (detectDownloadLogLine(line)) {
+        setPhase("downloading");
+        if (!opts.verbose && !loggedDownload) {
+          loggedDownload = true;
+          console.log(`[${opts.tag}] Downloading model…`);
+        }
+      } else if (
+        phase === "downloading" &&
+        /\b(?:llama_model_load|load_model|loading model)\b/i.test(line)
+      ) {
+        setPhase("loading");
+      }
+    };
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split(/\r\n|\n|\r/);
+        buf = parts.pop() ?? "";
+        for (const part of parts) onLine(part);
+      }
+      if (buf) onLine(buf);
+    } catch {
+      // Stream closed during teardown.
+    }
+  }
+
+  async function pollHealth(
+    proc: ReturnType<typeof Bun.spawn>,
+    bootStart: number,
+  ): Promise<void> {
+    const url = `http://127.0.0.1:${opts.internalPort}/health`;
+    while (child === proc && !opts.isStopping()) {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+        if (res.ok && child === proc && !opts.isStopping()) {
+          const elapsedMs = performance.now() - bootStart;
+          const wasReady = everReady;
+          everReady = true;
+          setPhase("ready");
+          if (wasReady) {
+            console.log(
+              `[${opts.tag}] Recovered and ready (${(elapsedMs / 1_000).toFixed(1)}s).`,
+            );
+          } else {
+            resolveReady(elapsedMs);
+          }
+          return;
+        }
+      } catch {
+        // Server still booting.
+      }
+      await Bun.sleep(250);
+    }
+  }
+
+  async function launch(): Promise<void> {
+    if (opts.isStopping()) return;
+    if (!everReady && opts.prepare) {
+      try {
+        await opts.prepare();
+      } catch (err) {
+        setPhase("stopped");
+        const msg = err instanceof Error ? err.message : String(err);
+        opts.onFatal(`${opts.label} setup failed: ${msg}`, 1);
+        return;
+      }
+    }
+    if (opts.isStopping()) return;
+
+    const bootStart = performance.now();
+    recentLogs.length = 0;
+    if (!everReady) setPhase("loading");
+    const proc = Bun.spawn([opts.bin, ...opts.args], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    child = proc;
+    const drain = Promise.allSettled([
+      drainStream(proc.stdout),
+      drainStream(proc.stderr),
+    ]);
+    void pollHealth(proc, bootStart);
+
+    const code = await proc.exited;
+    await Promise.race([drain, Bun.sleep(200)]);
+    if (child === proc) child = null;
+    if (opts.isStopping()) {
+      setPhase("stopped");
+      return;
+    }
+
+    const tail = recentLogs.slice(-15).join("\n");
+    if (!everReady) {
+      setPhase("stopped");
+      if (tail) console.error(`[${opts.tag}] Last output:\n${tail}`);
+      const reason = `${opts.label} exited during startup (code ${code}).`;
+      opts.onFatal(reason, code || 1);
+      return;
+    }
+
+    const attempt = recordRestartAttempt(restartTimes, Date.now());
+    if (!attempt.allow) {
+      setPhase("stopped");
+      if (tail) console.error(`[${opts.tag}] Last output:\n${tail}`);
+      opts.onFatal(
+        `${opts.label} crashed repeatedly (last exit code ${code}). Stopping…`,
+        code || 1,
+      );
+      return;
+    }
+
+    setPhase("restarting");
+    console.error(
+      `[${opts.tag}] ${opts.label} exited unexpectedly (code ${code}); restarting in ${attempt.delayMs / 1_000}s…`,
+    );
+    if (tail && !opts.verbose) {
+      console.error(`[${opts.tag}] Last output:\n${tail}`);
+    }
+    await Bun.sleep(attempt.delayMs);
+    if (!opts.isStopping()) void launch();
+  }
+
+  void launch();
+
+  return {
+    ready,
+    stop: (signal?: NodeJS.Signals): Promise<number> => {
+      setPhase("stopped");
+      const proc = child;
+      if (!proc) return Promise.resolve(0);
+      try {
+        proc.kill(signal);
+      } catch {
+        // Already exited.
+      }
+      return proc.exited;
+    },
+  };
+}
+
+// Top-level CLI validation runs inside main() so callers can import helpers without side effects.
 async function main(): Promise<void> {
   const rawLlmPreset =
     process.env.LLM_PRESET?.trim().toLowerCase() || "gemma4-26b-a4b";
@@ -282,7 +598,6 @@ async function main(): Promise<void> {
   const llmPreset = rawLlmPreset as LlmPreset;
   const selectedLlm = LLM_PRESETS[llmPreset];
 
-  // Respect explicit WHISPER_MODEL / WHISPER_MODEL_URL env overrides when STT_PRESET is unset.
   const hasWhisperOverride = Boolean(
     process.env.WHISPER_MODEL?.trim() || process.env.WHISPER_MODEL_URL?.trim(),
   );
@@ -298,10 +613,59 @@ async function main(): Promise<void> {
   const sttPreset = rawSttPreset as SttPreset;
   const selectedStt = STT_PRESETS[sttPreset];
 
-  const llmPort = process.env.LLM_PORT?.trim() || "8080";
-  const sttPort = process.env.STT_PORT?.trim() || "8081";
+  const offline = parseEnvFlag(process.env.OFFLINE);
+  const verbose = parseEnvFlag(process.env.LOCAL_AI_VERBOSE);
+  const publicLlmPort = parseBoundedInt(
+    process.env.LLM_PORT?.trim() || "8080",
+    "LLM_PORT",
+    1,
+    65_535,
+  );
+  const publicSttPort = parseBoundedInt(
+    process.env.STT_PORT?.trim() || "8081",
+    "STT_PORT",
+    1,
+    65_535,
+  );
+  if (publicLlmPort === publicSttPort) {
+    console.error(
+      `LLM_PORT and STT_PORT cannot both be ${publicLlmPort}. Choose distinct ports.`,
+    );
+    process.exit(1);
+  }
+
+  const llmCtxSize = process.env.LLM_CTX_SIZE?.trim()
+    ? String(
+        parseBoundedInt(
+          process.env.LLM_CTX_SIZE.trim(),
+          "LLM_CTX_SIZE",
+          512,
+          131_072,
+        ),
+      )
+    : selectedLlm.ctxSize;
+
+  const rawKvType = process.env.LLM_KV_TYPE?.trim().toLowerCase() || "q8_0";
+  if (!VALID_KV_TYPES.has(rawKvType as KvType)) {
+    console.error(
+      `Invalid LLM_KV_TYPE "${rawKvType}". Expected f16, q8_0, or q4_0.`,
+    );
+    process.exit(1);
+  }
+  const llmKvType = rawKvType as KvType;
+
   const llmRepo = process.env.LLM_REPO?.trim() || selectedLlm.repo;
   const llmModelPath = process.env.LLM_MODEL?.trim() || "";
+  const sttModelPath = process.env.STT_MODEL?.trim() || "";
+  for (const [label, path] of [
+    ["LLM_MODEL", llmModelPath],
+    ["STT_MODEL", sttModelPath],
+  ] as const) {
+    if (path && !existsSync(path)) {
+      console.error(`${label} file not found: ${path}`);
+      process.exit(1);
+    }
+  }
   const sttRepo =
     process.env.STT_REPO?.trim() ||
     (selectedStt.engine === "llama" ? selectedStt.repo : "");
@@ -329,9 +693,16 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  let sttBin: string;
-  let sttArgs: string[];
-  let sttDisplayModel: string;
+  if (
+    !llmModelPath &&
+    llmPreset === "gemma4-26b-a4b" &&
+    totalmem() < 22 * 1024 ** 3
+  ) {
+    console.warn(
+      `Warning: ${llmPreset} needs ~17 GB RAM (detected ${Math.round(totalmem() / 1024 ** 3)} GB). For 8–16 GB machines, use:\n` +
+        `  STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=qwen3-4b bun run local-ai`,
+    );
+  }
 
   const allowedOrigins = new Set(
     corsOrigins
@@ -339,187 +710,198 @@ async function main(): Promise<void> {
       .map((origin) => origin.trim().replace(/\/+$/, ""))
       .filter(Boolean),
   );
-
-  const publicLlmPort = parsePort(llmPort, "LLM_PORT");
-  const publicSttPort = parsePort(sttPort, "STT_PORT");
-  if (publicLlmPort === publicSttPort) {
-    console.error(
-      `LLM_PORT and STT_PORT cannot both be ${publicLlmPort}. Choose distinct ports.`,
-    );
-    process.exit(1);
-  }
   const [internalLlmPort, internalSttPort] = await pickFreeLoopbackPorts(2);
+  const phases: Record<"LLM" | "STT", ServerPhase> = {
+    LLM: "loading",
+    STT: "loading",
+  };
 
   // Bind CORS proxies before downloads/spawns so the browser receives 503 status instead of Failed to fetch.
-  let startupMessage = "Loading model…";
-  const proxies = [
-    startCorsProxy(
-      publicLlmPort,
-      internalLlmPort,
-      allowedOrigins,
-      () => startupMessage,
-    ),
-    startCorsProxy(
-      publicSttPort,
-      internalSttPort,
-      allowedOrigins,
-      () => startupMessage,
-    ),
-  ];
+  const proxies: Array<ReturnType<typeof Bun.serve>> = [];
+  for (const [listenPort, upstreamPort, tag] of [
+    [publicLlmPort, internalLlmPort, "LLM"],
+    [publicSttPort, internalSttPort, "STT"],
+  ] as const) {
+    try {
+      proxies.push(
+        startCorsProxy(listenPort, upstreamPort, allowedOrigins, () =>
+          getUnavailableMessageForPhase(phases[tag]),
+        ),
+      );
+    } catch (err) {
+      for (const proxy of proxies) void proxy.stop(true);
+      if ((err as { code?: string })?.code === "EADDRINUSE") {
+        console.error(
+          `Port ${listenPort} (${tag}) is already in use — stop the other process or set LLM_PORT / STT_PORT.`,
+        );
+        process.exit(1);
+      }
+      throw err;
+    }
+  }
 
   const llamaArgs = buildLlamaServerArgs({
     modelPath: llmModelPath || undefined,
     hfRepo: llmRepo,
     port: internalLlmPort,
-    ctxSize: selectedLlm.ctxSize,
+    ctxSize: llmCtxSize,
     chatTemplate: selectedLlm.chatTemplate,
     disableThinking: selectedLlm.disableThinking,
     swaFull: selectedLlm.swaFull,
+    kvType: llmKvType,
+    offline,
   });
+
+  let sttBin: string;
+  let sttArgs: string[];
+  let sttDisplayModel: string;
+  let sttPrepare: (() => Promise<void>) | undefined;
 
   if (selectedStt.engine === "whisper") {
     const whisperModelPath =
-      process.env.WHISPER_MODEL?.trim() || join(CACHE_DIR, selectedStt.file);
+      process.env.WHISPER_MODEL?.trim() ||
+      sttModelPath ||
+      join(CACHE_DIR, selectedStt.file);
     const whisperModelUrl =
       process.env.WHISPER_MODEL_URL?.trim() || selectedStt.url;
     const whisperVadPath = join(CACHE_DIR, WHISPER_VAD_FILE);
-    startupMessage = "Downloading models…";
-    try {
-      await Promise.all([
-        ensureDownloaded(whisperModelPath, whisperModelUrl, "Whisper model"),
-        ensureDownloaded(whisperVadPath, WHISPER_VAD_URL, "Silero VAD model"),
-      ]);
-    } catch (err) {
-      for (const proxy of proxies) void proxy.stop(true);
-      throw err;
-    }
-    startupMessage = "Loading model…";
     sttBin = whisperBin!;
-    // Silero VAD with 250 ms speech padding eliminates silence/organ hallucinations in ~7 ms
-    // without clipping initial consonants; -sns -nf -nt suppresses non-speech tags and retry spikes.
-    sttArgs = [
-      "-m",
-      whisperModelPath,
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(internalSttPort),
-      "--inference-path",
-      "/v1/audio/transcriptions",
-      "--vad",
-      "--vad-model",
-      whisperVadPath,
-      "-vp",
-      "250",
-      "-vt",
-      "0.45",
-      "-sns",
-      "-nf",
-      "-nt",
-    ];
+    sttArgs = buildSttServerArgs({
+      engine: "whisper",
+      port: internalSttPort,
+      modelPath: whisperModelPath,
+      vadModelPath: whisperVadPath,
+    });
     sttDisplayModel = whisperModelPath;
+    sttPrepare = async () => {
+      if (!existsSync(whisperModelPath) || !existsSync(whisperVadPath)) {
+        phases.STT = "downloading";
+      }
+      await Promise.all([
+        ensureDownloaded(
+          whisperModelPath,
+          whisperModelUrl,
+          "Whisper model",
+          offline,
+        ),
+        ensureDownloaded(
+          whisperVadPath,
+          WHISPER_VAD_URL,
+          "Silero VAD model",
+          offline,
+        ),
+      ]);
+      phases.STT = "loading";
+    };
   } else {
     sttBin = llamaBin;
-    // Use deterministic greedy decoding (--temp 0) so /v1/audio/transcriptions doesn't sample at default temp 0.8.
-    sttArgs = [
-      "-hf",
-      sttRepo,
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(internalSttPort),
-      "-c",
-      selectedStt.ctxSize,
-      "-np",
-      "1",
-      "-fa",
-      "on",
-      "-ngl",
-      "99",
-      "--temp",
-      "0",
-      "--cors-origins",
-      "localhost",
-    ];
-    sttDisplayModel = sttRepo;
+    sttArgs = buildSttServerArgs({
+      engine: "llama",
+      port: internalSttPort,
+      ctxSize: selectedStt.ctxSize,
+      modelPath: sttModelPath || undefined,
+      hfRepo: sttRepo,
+      offline,
+    });
+    sttDisplayModel = sttModelPath || sttRepo;
   }
 
+  const modeTags = [
+    ...(offline ? ["offline"] : []),
+    ...(verbose ? ["verbose"] : []),
+  ];
   console.log(
-    `Starting local AI:\n` +
-      `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset})\n` +
+    `Starting local AI${modeTags.length > 0 ? ` (${modeTags.join(", ")})` : ""}:\n` +
+      `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset}, ctx: ${llmCtxSize}, kv: ${llmKvType})\n` +
       `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset})\n` +
       `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
       `Tip: If your browser blocks or prompts for localhost access, allow "Apps on device" (Site settings) and reload.\n` +
       `Press Ctrl+C to stop both servers.`,
   );
 
-  const children = [
-    Bun.spawn([llamaBin, ...llamaArgs], {
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-    }),
-    Bun.spawn([sttBin, ...sttArgs], {
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-    }),
-  ];
-
   let stopping = false;
-  let signalExitCode: number | null = null;
-  let resolveSignal!: (code: number) => void;
-  const signalPromise = new Promise<number>((resolve) => {
-    resolveSignal = resolve;
+  let resolveDone!: (exitCode: number) => void;
+  const donePromise = new Promise<number>((resolve) => {
+    resolveDone = resolve;
   });
-
-  function stopAll(): void {
+  const finish = (code: number): void => {
     if (stopping) return;
     stopping = true;
-    for (const proxy of proxies) {
-      void proxy.stop(true);
-    }
-    for (const child of children) {
-      try {
-        child.kill();
-      } catch {
-        // Child may already be exited.
-      }
-    }
-  }
+    resolveDone(code);
+  };
+  const onFatal = (reason: string, code: number): void => {
+    if (stopping) return;
+    console.error(reason);
+    finish(code);
+  };
+
+  const llmServer = startManagedServer({
+    tag: "LLM",
+    label: "llama-server (LLM)",
+    bin: llamaBin,
+    args: llamaArgs,
+    internalPort: internalLlmPort,
+    verbose,
+    setPhase: (p) => {
+      phases.LLM = p;
+    },
+    isStopping: () => stopping,
+    onFatal,
+  });
+  const sttServer = startManagedServer({
+    tag: "STT",
+    label:
+      selectedStt.engine === "whisper"
+        ? "whisper-server (STT)"
+        : "llama-server (STT)",
+    bin: sttBin,
+    args: sttArgs,
+    internalPort: internalSttPort,
+    verbose,
+    setPhase: (p) => {
+      phases.STT = p;
+    },
+    prepare: sttPrepare,
+    isStopping: () => stopping,
+    onFatal,
+  });
+
+  void Promise.all([llmServer.ready, sttServer.ready]).then(
+    ([llmMs, sttMs]) => {
+      if (stopping) return;
+      console.log(
+        `Ready — LLM :${publicLlmPort} (${(llmMs / 1_000).toFixed(1)}s) · STT :${publicSttPort} (${(sttMs / 1_000).toFixed(1)}s)`,
+      );
+    },
+  );
 
   const handleSignal = (code: number): void => {
-    if (stopping) process.exit(code);
-    signalExitCode = code;
-    stopAll();
-    resolveSignal(code);
+    if (stopping) {
+      void llmServer.stop("SIGKILL");
+      void sttServer.stop("SIGKILL");
+      process.exit(code);
+    }
+    finish(code);
   };
   process.on("SIGINT", () => handleSignal(130));
   process.on("SIGTERM", () => handleSignal(143));
 
-  const first = await Promise.race([
-    ...children.map((child, idx) =>
-      child.exited.then((code) => ({
-        name:
-          idx === 0
-            ? "llama-server (LLM)"
-            : selectedStt.engine === "whisper"
-              ? "whisper-server (STT)"
-              : "llama-server (STT)",
-        code,
-      })),
-    ),
-    signalPromise.then((code) => ({ name: "signal", code })),
-  ]);
-  if (!stopping) {
-    console.error(`${first.name} exited with code ${first.code}. Stopping…`);
-    stopAll();
-  }
+  const exitCode = await donePromise;
+  for (const proxy of proxies) void proxy.stop(true);
+  const stopPromises = [llmServer.stop(), sttServer.stop()];
+  let allExited = false;
   await Promise.race([
-    Promise.allSettled(children.map((child) => child.exited)),
+    Promise.allSettled(stopPromises).then(() => {
+      allExited = true;
+    }),
     Bun.sleep(3_000),
   ]);
-  process.exit(signalExitCode ?? first.code);
+  if (!allExited) {
+    void llmServer.stop("SIGKILL");
+    void sttServer.stop("SIGKILL");
+    await Promise.race([Promise.allSettled(stopPromises), Bun.sleep(500)]);
+  }
+  process.exit(exitCode);
 }
 
 if (import.meta.main) {
