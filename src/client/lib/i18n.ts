@@ -75,10 +75,12 @@ export interface Strings {
   sortRoomsNewest: string;
   sortRoomsOldest: string;
   noActiveRooms: string;
+  roomsExpireNote: (hours: number) => string;
   refreshRooms: string;
   rejoinRoomButton: string;
   deleteShort: string;
   deleteAllRooms: string;
+  deleteAllShort: string;
   confirmDeleteRoom: (roomId: string) => string;
   confirmDeleteAllRooms: (count: number) => string;
   roomPasscodeRequired: string;
@@ -113,6 +115,8 @@ export interface Strings {
   browserPresetLabel: string;
   presetDefault: string;
   presetDefaultHint: string;
+  aiModelsInfoHeading: string;
+  aiModelsInfoLink: string;
   webGpuRequiredHint: string;
   localSttUrl: string;
   localSttModel: string;
@@ -123,6 +127,8 @@ export interface Strings {
   localTranslateModelPlaceholder: string;
   testConnection: string;
   localSetupHint: (preset: LocalLlmPreset) => string;
+  localStartHeading: string;
+  localStartHint: string;
   localStatusChecking: string;
   localStatusReady: string;
   localStatusLoading: string;
@@ -245,7 +251,6 @@ export interface Strings {
   licensesColCreator: string;
   licensesColHardware: string;
   licensesColLicense: string;
-  modelHardwareNote: string;
   modelHardware: Record<ModelCreditKey, string>;
   footerVerses: readonly string[];
 }
@@ -271,7 +276,7 @@ const EN: Strings = {
   hostPasscodePlaceholder: "Enter room passcode",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   onDeviceNote:
-    "STT and translation run locally on the AV booth computer, and phones speak live translations using their built-in voice — no cloud API keys or phone downloads needed.",
+    "AI runs locally on the booth computer only (no API keys); phones use built-in voice. Benchmarks: Apple M5 Pro (24 GB). Browser Default caches Whisper Turbo + Qwen3-4B (~4.19 GB).",
   liveBadge: "LIVE",
   waitingBadge: "Waiting",
   connectingBadge: "Connecting",
@@ -326,10 +331,13 @@ const EN: Strings = {
   sortRoomsNewest: "Newest created",
   sortRoomsOldest: "Oldest created",
   noActiveRooms: "No active rooms.",
+  roomsExpireNote: (hours) =>
+    `Active rooms expire and are deleted after ${hours}h idle without a host.`,
   refreshRooms: "Refresh",
   rejoinRoomButton: "Rejoin Room",
   deleteShort: "Delete",
   deleteAllRooms: "Delete all rooms",
+  deleteAllShort: "Delete All",
   confirmDeleteRoom: (roomId) =>
     `Delete room /${roomId}? Listeners will be cleared and this room ID will be freed.`,
   confirmDeleteAllRooms: (count) =>
@@ -369,6 +377,8 @@ const EN: Strings = {
   presetDefault: "Default",
   presetDefaultHint:
     "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB DL, ~4.19 GB cached). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
+  aiModelsInfoHeading: "Model Details",
+  aiModelsInfoLink: "View specs, hardware & licenses in Info →",
   webGpuRequiredHint:
     "WebGPU required (Chrome/Edge) — use Local Server or a WebGPU browser.",
   localSttUrl: "Local STT URL",
@@ -384,8 +394,11 @@ const EN: Strings = {
   testConnection: "Test",
   localSetupHint: (preset) =>
     preset === "gemma4-26b-a4b"
-      ? "Recommended: 24 GB+ Apple Silicon Mac (~17.3 GB RAM). Run bun run local-ai on this computer to start Cohere 2.0 STT (:8081) and Gemma 4 26B-A4B (:8080)."
-      : `Recommended: 8–16 GB laptop/desktop (~4.0 GB RAM with Nano STT). Run STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=${preset} bun run local-ai to start local STT (:8081) and Qwen3-4B (:8080).`,
+      ? "Recommended: 24 GB+ Apple Silicon Mac (~17.3 GB RAM). Starts Cohere 2.0 STT (:8081) and Gemma 4 26B-A4B (:8080)."
+      : "Recommended: 8–16 GB laptop/desktop (~4.0 GB RAM with Nano STT). Starts local STT (:8081) and Qwen3-4B (:8080).",
+  localStartHeading: "Start Local Server",
+  localStartHint:
+    "Requires Bun and llama.cpp (brew install llama.cpp). Run in the project folder on this computer — status updates automatically once ready.",
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusLoading: "Loading model…",
@@ -416,7 +429,7 @@ const EN: Strings = {
     `All ${bookCount} Bible books (with spoken aliases) and ${termCount} KRV/NKRV ↔ NIV/ESV church terms are built in automatically. Weekly terms override Church Glossary.`,
   glossaryColTerm: "Term",
   glossaryColTranslation: "Translation",
-  glossaryAddText: "Edit terms",
+  glossaryAddText: "Add",
   glossaryViewTable: "Table",
   glossaryImport: "Import",
   glossaryExport: "Export",
@@ -560,8 +573,6 @@ const EN: Strings = {
   licensesColCreator: "Creator",
   licensesColHardware: "Hardware",
   licensesColLicense: "License",
-  modelHardwareNote:
-    "Booth computer only — listener phones run no AI. Benchmarks measured on Apple M5 Pro (24 GB). Browser Default loads Whisper Turbo + Qwen3-4B together (~4.19 GB cached).",
   modelHardware: {
     "whisper-turbo": "16 GB+ · WebGPU",
     "cohere-2": "24 GB+ (Nano: 8–16 GB)",
@@ -596,7 +607,7 @@ const KO: Strings = {
   hostPasscodePlaceholder: "방 암호 입력",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   onDeviceNote:
-    "음성 인식·번역은 방송실 컴퓨터에서 로컬로 실행되며, 성도 기기에서는 내장 음성으로 번역을 읽어 줍니다. 클라우드 API 키나 다운로드가 필요 없습니다.",
+    "AI는 방송실 컴퓨터에서만 로컬 실행되며(API 키 불필요), 휴대전화는 내장 음성을 사용합니다. 벤치마크: Apple M5 Pro (24 GB). 브라우저 기본 모드는 Whisper Turbo + Qwen3-4B(~4.19 GB)를 캐시합니다.",
   liveBadge: "LIVE",
   waitingBadge: "대기 중",
   connectingBadge: "연결 중",
@@ -651,10 +662,13 @@ const KO: Strings = {
   sortRoomsNewest: "최신 생성순",
   sortRoomsOldest: "오래된 순",
   noActiveRooms: "운영 중인 방이 없습니다.",
+  roomsExpireNote: (hours) =>
+    `운영 중인 방은 호스트 연결 없이 ${hours}시간 비활성 시 자동 만료·삭제됩니다.`,
   refreshRooms: "새로고침",
   rejoinRoomButton: "방 다시 입장",
   deleteShort: "삭제",
   deleteAllRooms: "모든 방 삭제",
+  deleteAllShort: "전체 삭제",
   confirmDeleteRoom: (roomId) =>
     `/${roomId} 방을 삭제하시겠습니까? 청취자 자막이 지워지고 이 방 코드가 해제됩니다.`,
   confirmDeleteAllRooms: (count) =>
@@ -695,6 +709,8 @@ const KO: Strings = {
   presetDefault: "기본",
   presetDefaultHint:
     "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB 다운로드, ~4.19 GB 캐시). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
+  aiModelsInfoHeading: "모델 정보",
+  aiModelsInfoLink: "Info에서 사양·권장 사양·라이선스 보기 →",
   webGpuRequiredHint: "WebGPU 필요 (Chrome/Edge) — 로컬 서버를 사용하세요.",
   localSttUrl: "로컬 STT URL",
   localSttModel: "로컬 STT 모델",
@@ -709,8 +725,11 @@ const KO: Strings = {
   testConnection: "테스트",
   localSetupHint: (preset) =>
     preset === "gemma4-26b-a4b"
-      ? "권장 사양: 24 GB+ Apple Silicon Mac (~17.3 GB RAM). 이 컴퓨터에서 bun run local-ai 를 실행하면 Cohere 2.0 STT(:8081)와 Gemma 4 26B-A4B(:8080)가 시작됩니다."
-      : `권장 사양: 8–16 GB 노트북/데스크톱 (Nano STT 기준 ~4.0 GB RAM). STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=${preset} bun run local-ai 를 실행하면 로컬 STT(:8081)와 Qwen3-4B(:8080)가 시작됩니다.`,
+      ? "권장 사양: 24 GB+ Apple Silicon Mac (~17.3 GB RAM). Cohere 2.0 STT(:8081)와 Gemma 4 26B-A4B(:8080)가 시작됩니다."
+      : "권장 사양: 8–16 GB 노트북/데스크톱 (Nano STT 기준 ~4.0 GB RAM). 로컬 STT(:8081)와 Qwen3-4B(:8080)가 시작됩니다.",
+  localStartHeading: "로컬 서버 시작",
+  localStartHint:
+    "Bun과 llama.cpp (brew install llama.cpp)가 필요합니다. 이 컴퓨터의 프로젝트 폴더에서 실행하면 준비 시 자동으로 연결됩니다.",
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusLoading: "모델 로딩 중…",
@@ -862,8 +881,6 @@ const KO: Strings = {
   licensesColCreator: "제작",
   licensesColHardware: "권장 사양",
   licensesColLicense: "라이선스",
-  modelHardwareNote:
-    "송출 컴퓨터 기준이며 청취자 휴대전화에서는 AI가 실행되지 않습니다. 벤치마크 기준: Apple M5 Pro (24 GB). 브라우저 기본 모드는 Whisper Turbo + Qwen3-4B(~4.19 GB 캐시)를 함께 로드합니다.",
   modelHardware: {
     "whisper-turbo": "16 GB+ · WebGPU",
     "cohere-2": "24 GB+ (Nano: 8–16 GB)",

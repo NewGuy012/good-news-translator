@@ -114,15 +114,15 @@ const LIBRARY_CREDITS: readonly CreditEntry[] = [
   { name: "Wrangler", creator: "Cloudflare", license: "MIT / Apache-2.0" },
 ];
 
-function InfoIcon({ size = 18 }: { size?: number }) {
+function InfoIcon() {
   return (
     <svg
-      width={size}
-      height={size}
+      width="18"
+      height="18"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={size < 18 ? "2" : "1.9"}
+      strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -436,6 +436,10 @@ export function App() {
             }}
             showSetup={hostShowSetup}
             onShowSetupChange={setHostShowSetup}
+            onOpenModelInfo={() => {
+              setInfoTab("models");
+              setShowInfo(true);
+            }}
           />
         </Suspense>
       ) : (
@@ -565,10 +569,7 @@ export function App() {
           onClose={() => setShowInfo(false)}
         >
           <div className="modal-body">
-            <div className="banner-info">
-              <InfoIcon size={16} />
-              <span>{strings.onDeviceNote}</span>
-            </div>
+            <p className="hint-text">{strings.onDeviceNote}</p>
 
             <div
               className="segmented segmented-2 info-tabs"
@@ -685,11 +686,6 @@ export function App() {
                         </tbody>
                       </table>
                     </div>
-                    {tab === "models" ? (
-                      <p className="hint-text model-hardware-note">
-                        {strings.modelHardwareNote}
-                      </p>
-                    ) : null}
                   </div>
                 );
               })}

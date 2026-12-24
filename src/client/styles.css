@@ -746,12 +746,6 @@ input[type="range"] {
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
-.banner-info svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--accent-text);
-}
-
 .banner-warn {
   background: var(--warn-soft);
   color: var(--text);
@@ -1995,18 +1989,27 @@ input[type="range"] {
   font-weight: 500;
 }
 
-.licenses-table a {
+.licenses-table a,
+.inline-link-btn {
   color: var(--accent-text);
   font-weight: 600;
   text-decoration: none;
 }
 
-.licenses-table a:hover {
+.licenses-table a:hover,
+.inline-link-btn:hover {
   text-decoration: underline;
 }
 
-.model-hardware-note {
-  margin: 8px 0 0;
+.inline-link-btn {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  font-size: 0.84rem;
+  text-align: left;
+  cursor: pointer;
 }
 
 /* ---------- Host Console ---------- */
@@ -2421,6 +2424,12 @@ input[type="range"] {
   text-align: center;
 }
 
+.rooms-expiry-note {
+  margin-top: 6px;
+  padding: 0 4px;
+  font-size: 0.78rem;
+}
+
 .sidebar-room-item {
   position: relative;
   display: flex;
@@ -2583,8 +2592,12 @@ input[type="range"] {
 }
 
 .sidebar-delete-all {
-  /* Matches .sidebar-room-delete right: 6px plus .sidebar-room-item's 1px border. */
-  margin-right: 7px;
+  width: auto;
+  gap: 4px;
+  padding: 0 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .sidebar-room-delete {
@@ -2657,6 +2670,26 @@ input[type="range"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.local-cmd-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.local-cmd-code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  color: var(--text);
 }
 
 .local-advanced {
@@ -3286,10 +3319,14 @@ input[type="range"] {
   }
 
   .sidebar-sort-btn,
-  .sidebar-delete-all,
   .sidebar-room-delete {
     width: 44px;
     height: 44px;
+  }
+
+  .sidebar-delete-all {
+    height: 44px;
+    padding: 0 12px;
   }
 
   .sidebar-room-delete {

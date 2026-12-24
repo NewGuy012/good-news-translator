@@ -29,6 +29,7 @@ import {
   MAX_TEXT_LENGTH,
   MAX_TOPIC_LENGTH,
   PRESET_ROOMS,
+  ROOM_TTL_MS,
   type RoomStatus,
   SUPPORTED_LANGUAGES,
   type TranscriptSegment,
@@ -73,8 +74,10 @@ import {
   MicIcon,
   TranscriptFeed,
   clampFontScale,
+  copyTextToClipboard,
   downloadTextFile,
   formatLocalTime,
+  useCopyFeedback,
 } from "./TranscriptFeed.tsx";
 
 interface HostViewProps {
@@ -83,6 +86,7 @@ interface HostViewProps {
   onRoomChange: (roomId: string) => void;
   showSetup: boolean;
   onShowSetupChange: (show: boolean) => void;
+  onOpenModelInfo: () => void;
 }
 
 interface AuthSession {
@@ -322,6 +326,7 @@ export function HostView({
   onRoomChange,
   showSetup,
   onShowSetupChange,
+  onOpenModelInfo,
 }: HostViewProps) {
   const [roomInput, setRoomInput] = useState(initialRoomId);
   const [passcode, setPasscode] = useState("");
@@ -361,6 +366,8 @@ export function HostView({
     stt?: LocalEndpointProbe;
     translate?: LocalEndpointProbe;
   }>({});
+  const { copied: copiedLocalCmd, triggerCopy: triggerCopyLocalCmd } =
+    useCopyFeedback();
   const [probingLocal, setProbingLocal] = useState(false);
 
   const [direction, setDirection] = useState<Direction>(DEFAULT_DIRECTION);
@@ -1907,240 +1914,279 @@ export function HostView({
     </>
   );
 
-  const aiFields = (
-    <section className="sheet-group">
-      {displayedAiMode === "browser" &&
-      (preloadStatus || modelsReady || activeBackendLabel) ? (
-        <div className="preload-row">
-          {preloadStatus ? (
-            <span className="pill-meta" role="status">
-              {preloadStatus.percent !== null
-                ? `${preloadStatus.label}: ${preloadStatus.percent}%`
-                : preloadStatus.label}
-            </span>
-          ) : modelsReady ? (
-            <span className="pill-meta">✓ {strings.modelsReady}</span>
-          ) : null}
-          {activeBackendLabel ? (
-            <span className="pill-meta">
-              {strings.translatorEngine}: {activeBackendLabel}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-      <div
-        className="segmented mode-switch"
-        role="group"
-        aria-label={strings.aiModeLabel}
-      >
-        {(
-          [
-            ["browser", strings.aiModeBrowser],
-            ["local", strings.aiModeLocal],
-          ] as Array<[AiMode, string]>
-        ).map(([mode, label]) => (
-          <button
-            key={mode}
-            type="button"
-            className={
-              displayedAiMode === mode ? "seg-btn seg-active" : "seg-btn"
-            }
-            aria-pressed={displayedAiMode === mode}
-            onClick={() => requestModeSwitch(mode)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+  const localStartCommand =
+    aiSettings.localLlmPreset === "gemma4-26b-a4b"
+      ? "bun run local-ai"
+      : `STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=${aiSettings.localLlmPreset} bun run local-ai`;
 
-      {displayedAiMode === "browser" ? (
-        <div className="mode-panel">
-          <div className="field-inline">
-            <span className="field-label">{strings.browserPresetLabel}</span>
-            <span className="pill-meta">{strings.presetDefault}</span>
+  const aiFields = (
+    <>
+      <section className="sheet-group">
+        {displayedAiMode === "browser" &&
+        (preloadStatus || modelsReady || activeBackendLabel) ? (
+          <div className="preload-row">
+            {preloadStatus ? (
+              <span className="pill-meta" role="status">
+                {preloadStatus.percent !== null
+                  ? `${preloadStatus.label}: ${preloadStatus.percent}%`
+                  : preloadStatus.label}
+              </span>
+            ) : modelsReady ? (
+              <span className="pill-meta">✓ {strings.modelsReady}</span>
+            ) : null}
+            {activeBackendLabel ? (
+              <span className="pill-meta">
+                {strings.translatorEngine}: {activeBackendLabel}
+              </span>
+            ) : null}
           </div>
-          <p className="hint-text">{strings.presetDefaultHint}</p>
-          {webgpuAvailable === false ? (
-            <p className="error-text" role="alert">
-              {strings.webGpuRequiredHint}
-            </p>
-          ) : null}
-        </div>
-      ) : (
-        <div className="mode-panel">
-          <div className="local-status-list">
-            <div className="local-status-row">
-              <span className="local-status-label">
-                <span
-                  className={
-                    localProbe.stt?.ok
-                      ? "status-dot status-dot-live"
-                      : "status-dot status-dot-idle"
-                  }
-                  aria-hidden="true"
-                />
-                STT
-              </span>
-              <span className="local-status-value">
-                {formatLocalStatus(localProbe.stt)}
-              </span>
-            </div>
-            <div className="local-status-row">
-              <span className="local-status-label">
-                <span
-                  className={
-                    localProbe.translate?.ok
-                      ? "status-dot status-dot-live"
-                      : "status-dot status-dot-idle"
-                  }
-                  aria-hidden="true"
-                />
-                LLM
-              </span>
-              <span className="local-status-value">
-                {formatLocalStatus(localProbe.translate)}
-              </span>
-            </div>
-          </div>
-          {location.protocol === "https:" &&
-          (localProbe.stt?.status === "unreachable" ||
-            localProbe.translate?.status === "unreachable") ? (
-            <p className="hint-text">{strings.localNetworkBlockedHint}</p>
-          ) : null}
-          <div className="field-row">
-            <div className="field-inline">
-              <label htmlFor="local-llm-preset">
-                {strings.localLlmPresetLabel}
-              </label>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={strings.refreshRooms}
-                title={strings.refreshRooms}
-                disabled={probingLocal}
-                onClick={() => void probeLocalEndpoints()}
-              >
-                <RefreshIcon />
-              </button>
-            </div>
-            <select
-              id="local-llm-preset"
-              value={aiSettings.localLlmPreset}
-              onChange={(event) =>
-                updateAiSettings({
-                  localLlmPreset: event.target.value as LocalLlmPreset,
-                })
+        ) : null}
+        <div
+          className="segmented mode-switch"
+          role="group"
+          aria-label={strings.aiModeLabel}
+        >
+          {(
+            [
+              ["browser", strings.aiModeBrowser],
+              ["local", strings.aiModeLocal],
+            ] as Array<[AiMode, string]>
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={
+                displayedAiMode === mode ? "seg-btn seg-active" : "seg-btn"
               }
+              aria-pressed={displayedAiMode === mode}
+              onClick={() => requestModeSwitch(mode)}
             >
-              {LOCAL_LLM_PRESET_IDS.map((presetId) => (
-                <option key={presetId} value={presetId}>
-                  {strings.localLlmPresetLabels[presetId] ??
-                    LOCAL_LLM_PRESETS[presetId].label}
-                </option>
-              ))}
-            </select>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {displayedAiMode === "browser" ? (
+          <div className="mode-panel">
+            <div className="field-inline">
+              <span className="field-label">{strings.browserPresetLabel}</span>
+              <span className="pill-meta">{strings.presetDefault}</span>
+            </div>
+            <p className="hint-text">{strings.presetDefaultHint}</p>
+            {webgpuAvailable === false ? (
+              <p className="error-text" role="alert">
+                {strings.webGpuRequiredHint}
+              </p>
+            ) : null}
           </div>
-          <p className="hint-text">
-            {strings.localSetupHint(aiSettings.localLlmPreset)}
-          </p>
-          <details className="local-advanced">
-            <summary>{strings.localAdvancedToggle}</summary>
-            <div className="local-advanced-fields">
-              <div className="field-row">
-                <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
-                <div className="input-with-btn">
+        ) : (
+          <div className="mode-panel">
+            <div className="local-status-list">
+              <div className="local-status-row">
+                <span className="local-status-label">
+                  <span
+                    className={
+                      localProbe.stt?.ok
+                        ? "status-dot status-dot-live"
+                        : "status-dot status-dot-idle"
+                    }
+                    aria-hidden="true"
+                  />
+                  STT
+                </span>
+                <span className="local-status-value">
+                  {formatLocalStatus(localProbe.stt)}
+                </span>
+              </div>
+              <div className="local-status-row">
+                <span className="local-status-label">
+                  <span
+                    className={
+                      localProbe.translate?.ok
+                        ? "status-dot status-dot-live"
+                        : "status-dot status-dot-idle"
+                    }
+                    aria-hidden="true"
+                  />
+                  LLM
+                </span>
+                <span className="local-status-value">
+                  {formatLocalStatus(localProbe.translate)}
+                </span>
+              </div>
+            </div>
+            {location.protocol === "https:" &&
+            (localProbe.stt?.status === "unreachable" ||
+              localProbe.translate?.status === "unreachable") ? (
+              <p className="hint-text">{strings.localNetworkBlockedHint}</p>
+            ) : null}
+            <div className="field-row">
+              <div className="field-inline">
+                <label htmlFor="local-llm-preset">
+                  {strings.localLlmPresetLabel}
+                </label>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={strings.refreshRooms}
+                  title={strings.refreshRooms}
+                  disabled={probingLocal}
+                  onClick={() => void probeLocalEndpoints()}
+                >
+                  <RefreshIcon />
+                </button>
+              </div>
+              <select
+                id="local-llm-preset"
+                value={aiSettings.localLlmPreset}
+                onChange={(event) =>
+                  updateAiSettings({
+                    localLlmPreset: event.target.value as LocalLlmPreset,
+                  })
+                }
+              >
+                {LOCAL_LLM_PRESET_IDS.map((presetId) => (
+                  <option key={presetId} value={presetId}>
+                    {strings.localLlmPresetLabels[presetId] ??
+                      LOCAL_LLM_PRESETS[presetId].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="hint-text">
+              {strings.localSetupHint(aiSettings.localLlmPreset)}
+            </p>
+            <div className="field-row">
+              <span className="field-label">{strings.localStartHeading}</span>
+              <div className="local-cmd-box">
+                <code className="local-cmd-code">{localStartCommand}</code>
+                <button
+                  type="button"
+                  className="btn-chip"
+                  onClick={() =>
+                    void triggerCopyLocalCmd(() =>
+                      copyTextToClipboard(localStartCommand),
+                    )
+                  }
+                >
+                  {copiedLocalCmd ? strings.copied : strings.copyTranscript}
+                </button>
+              </div>
+              <p className="hint-text">{strings.localStartHint}</p>
+            </div>
+            <details className="local-advanced">
+              <summary>{strings.localAdvancedToggle}</summary>
+              <div className="local-advanced-fields">
+                <div className="field-row">
+                  <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
+                  <div className="input-with-btn">
+                    <input
+                      id="local-stt-url"
+                      type="text"
+                      inputMode="url"
+                      value={aiSettings.localSttUrl}
+                      onChange={(event) =>
+                        updateAiSettings({ localSttUrl: event.target.value })
+                      }
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                    />
+                    <button
+                      type="button"
+                      className="btn-chip"
+                      onClick={() => void handleTestLocal("stt")}
+                    >
+                      {strings.testConnection}
+                    </button>
+                  </div>
+                </div>
+                <div className="field-row">
+                  <label htmlFor="local-stt-model">
+                    {strings.localSttModel}
+                  </label>
                   <input
-                    id="local-stt-url"
+                    id="local-stt-model"
                     type="text"
-                    inputMode="url"
-                    value={aiSettings.localSttUrl}
+                    value={aiSettings.localSttModel}
                     onChange={(event) =>
-                      updateAiSettings({ localSttUrl: event.target.value })
+                      updateAiSettings({ localSttModel: event.target.value })
                     }
                     autoCapitalize="none"
                     autoCorrect="off"
                   />
-                  <button
-                    type="button"
-                    className="btn-chip"
-                    onClick={() => void handleTestLocal("stt")}
-                  >
-                    {strings.testConnection}
-                  </button>
                 </div>
-              </div>
-              <div className="field-row">
-                <label htmlFor="local-stt-model">{strings.localSttModel}</label>
-                <input
-                  id="local-stt-model"
-                  type="text"
-                  value={aiSettings.localSttModel}
-                  onChange={(event) =>
-                    updateAiSettings({ localSttModel: event.target.value })
-                  }
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                />
-              </div>
-              <div className="field-row">
-                <label htmlFor="local-translate-url">
-                  {strings.localTranslateUrl}
-                </label>
-                <div className="input-with-btn">
+                <div className="field-row">
+                  <label htmlFor="local-translate-url">
+                    {strings.localTranslateUrl}
+                  </label>
+                  <div className="input-with-btn">
+                    <input
+                      id="local-translate-url"
+                      type="text"
+                      inputMode="url"
+                      value={aiSettings.localTranslateUrl}
+                      onChange={(event) =>
+                        updateAiSettings({
+                          localTranslateUrl: event.target.value,
+                        })
+                      }
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                    />
+                    <button
+                      type="button"
+                      className="btn-chip"
+                      onClick={() => void handleTestLocal("translate")}
+                    >
+                      {strings.testConnection}
+                    </button>
+                  </div>
+                </div>
+                <div className="field-row">
+                  <label htmlFor="local-translate-model">
+                    {strings.localTranslateModel}
+                  </label>
                   <input
-                    id="local-translate-url"
+                    id="local-translate-model"
                     type="text"
-                    inputMode="url"
-                    value={aiSettings.localTranslateUrl}
+                    value={aiSettings.localTranslateModel}
+                    placeholder={strings.localTranslateModelPlaceholder}
                     onChange={(event) =>
                       updateAiSettings({
-                        localTranslateUrl: event.target.value,
+                        localTranslateModel: event.target.value,
                       })
                     }
                     autoCapitalize="none"
                     autoCorrect="off"
                   />
-                  <button
-                    type="button"
-                    className="btn-chip"
-                    onClick={() => void handleTestLocal("translate")}
-                  >
-                    {strings.testConnection}
-                  </button>
                 </div>
+                {localTestStatus ? (
+                  <p
+                    className={localTestStatus.ok ? "hint-text" : "error-text"}
+                    role={localTestStatus.ok ? "status" : "alert"}
+                  >
+                    {localTestStatus.target === "stt" ? "STT: " : "LLM: "}
+                    {localTestStatus.message}
+                  </p>
+                ) : null}
               </div>
-              <div className="field-row">
-                <label htmlFor="local-translate-model">
-                  {strings.localTranslateModel}
-                </label>
-                <input
-                  id="local-translate-model"
-                  type="text"
-                  value={aiSettings.localTranslateModel}
-                  placeholder={strings.localTranslateModelPlaceholder}
-                  onChange={(event) =>
-                    updateAiSettings({
-                      localTranslateModel: event.target.value,
-                    })
-                  }
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                />
-              </div>
-              {localTestStatus ? (
-                <p
-                  className={localTestStatus.ok ? "hint-text" : "error-text"}
-                  role={localTestStatus.ok ? "status" : "alert"}
-                >
-                  {localTestStatus.target === "stt" ? "STT: " : "LLM: "}
-                  {localTestStatus.message}
-                </p>
-              ) : null}
-            </div>
-          </details>
-        </div>
-      )}
-    </section>
+            </details>
+          </div>
+        )}
+      </section>
+
+      <section className="sheet-group">
+        <h3>{strings.aiModelsInfoHeading}</h3>
+        <button
+          type="button"
+          className="inline-link-btn"
+          aria-haspopup="dialog"
+          onClick={onOpenModelInfo}
+        >
+          {strings.aiModelsInfoLink}
+        </button>
+      </section>
+    </>
   );
 
   const builtInTermCount = useMemo(
@@ -3005,6 +3051,7 @@ export function HostView({
                     onClick={() => void handleDeleteAllRooms(deletableRoomIds)}
                   >
                     <TrashIcon />
+                    <span>{strings.deleteAllShort}</span>
                   </button>
                 ) : null}
               </div>
@@ -3020,6 +3067,9 @@ export function HostView({
                       {strings.noActiveRooms}
                     </p>
                   )}
+                  <p className="hint-text rooms-expiry-note">
+                    {strings.roomsExpireNote(ROOM_TTL_MS / 3_600_000)}
+                  </p>
                 </div>
               ) : null}
             </div>
