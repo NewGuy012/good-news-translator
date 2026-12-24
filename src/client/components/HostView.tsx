@@ -121,6 +121,7 @@ const HOST_SIDEBAR_MIN_WIDTH = 220;
 const HOST_SIDEBAR_MAX_WIDTH = 520;
 const HOST_MAIN_MIN_WIDTH = 320;
 const DEFAULT_HOST_FONT_SCALE = 1.1;
+const DEFAULT_HOST_PASSCODE = "8491";
 const LOCAL_POLL_INTERVAL_MS = 2_000;
 
 function getOwn<T>(record: Record<string, T>, key: string): T | undefined {
@@ -1556,7 +1557,7 @@ export function HostView({
     }
 
     const useDefaultPasscode = !trimmedPasscode;
-    const effectivePasscode = trimmedPasscode || crypto.randomUUID();
+    const effectivePasscode = trimmedPasscode || DEFAULT_HOST_PASSCODE;
     setClaiming(true);
     try {
       const res = await fetch("/api/rooms", {

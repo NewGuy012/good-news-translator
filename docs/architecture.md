@@ -166,7 +166,7 @@ Custom `translategemma` model names also work with TranslateGemma prompting. Com
 
 Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object:
 
-- **Auth:** Passcodes hash with SHA-256 (`gnt-v1:<roomId>:<passcode>`), sent via `Sec-WebSocket-Protocol` (`auth.<hash>`) or `x-host-token`. Blank booth passcodes generate a random UUID stored locally for seamless rejoin. Optional `HOST_PASSCODE` secret restricts hosting; >10 auth failures/min per room return `429` with `Retry-After`.
+- **Auth:** Passcodes hash with SHA-256 (`gnt-v1:<roomId>:<passcode>`), sent via `Sec-WebSocket-Protocol` (`auth.<hash>`) or `x-host-token`. Optional `HOST_PASSCODE` secret restricts hosting; >10 auth failures/min per room return `429` with `Retry-After`.
 - **Keepalive & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` while hibernated. `RoomClient` enforces an 8 s timeout (4 s on wake), backs off up to 10 s, verifies host credentials via `GET /api/rooms/:roomId` (`x-host-token`) after failed reconnects so expired/reclaimed hosts exit cleanly, and reconnects on visibility/online/bfcache (`pageshow`) changes.
 - **Storage:** Deduplicated by `id`, capped at **200** segments (and `768 KB` per WS `snapshot`), deleted by alarm after **2 hours** idle with no host. Binary WS frames are rejected.
 
