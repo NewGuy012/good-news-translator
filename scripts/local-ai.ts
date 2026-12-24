@@ -7,14 +7,12 @@ export const LLM_PRESETS = {
   "gemma4-26b-a4b": {
     repo: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS",
     ctxSize: "2048",
-    chatTemplate: null,
     disableThinking: true,
     swaFull: true,
   },
   "qwen3-4b": {
     repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
     ctxSize: "2048",
-    chatTemplate: null,
     disableThinking: false,
     swaFull: false,
   },
@@ -22,7 +20,7 @@ export const LLM_PRESETS = {
 type LlmPreset = keyof typeof LLM_PRESETS;
 type KvType = "f16" | "q8_0" | "q4_0";
 
-export const STT_PRESETS = {
+const STT_PRESETS = {
   "cohere-transcribe-2.0": {
     engine: "llama" as const,
     repo: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
@@ -58,9 +56,7 @@ interface LlamaServerArgsOptions {
   disableThinking?: boolean;
   swaFull?: boolean;
   cacheReuse?: number;
-  cacheRamMib?: number;
   kvType?: KvType;
-  flashAttn?: "on" | "off" | "auto";
   offline?: boolean;
 }
 
@@ -137,11 +133,11 @@ export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
     "-np",
     "1",
     "-fa",
-    opts.flashAttn ?? "on",
+    "on",
     "--cache-reuse",
     String(opts.cacheReuse ?? 256),
     "--cache-ram",
-    String(opts.cacheRamMib ?? 256),
+    "256",
     "--cache-type-k",
     kvType,
     "--cache-type-v",
@@ -264,6 +260,7 @@ async function ensureDownloaded(
   url: string,
   label: string,
   offline: boolean,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (existsSync(destPath)) return;
   if (offline) {
@@ -275,7 +272,7 @@ async function ensureDownloaded(
   const tmpPath = `${destPath}.tmp`;
   console.log(`[STT] Downloading ${label} to ${destPath}…`);
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal });
     if (!res.ok || !res.body) {
       throw new Error(`HTTP ${res.status} downloading ${url}`);
     }
@@ -478,6 +475,7 @@ function startManagedServer(opts: ManagedServerOptions) {
     while (child === proc && !opts.isStopping()) {
       try {
         const res = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+        await res.body?.cancel();
         if (res.ok && child === proc && !opts.isStopping()) {
           const elapsedMs = performance.now() - bootStart;
           const wasReady = everReady;
@@ -499,16 +497,24 @@ function startManagedServer(opts: ManagedServerOptions) {
     }
   }
 
+  let activePrepare: Promise<void> | null = null;
+
   async function launch(): Promise<void> {
     if (opts.isStopping()) return;
     if (!everReady && opts.prepare) {
+      const prepareTask = opts.prepare();
+      activePrepare = prepareTask;
       try {
-        await opts.prepare();
+        await prepareTask;
       } catch (err) {
         setPhase("stopped");
-        const msg = err instanceof Error ? err.message : String(err);
-        opts.onFatal(`${opts.label} setup failed: ${msg}`, 1);
+        if (!opts.isStopping()) {
+          const msg = err instanceof Error ? err.message : String(err);
+          opts.onFatal(`${opts.label} setup failed: ${msg}`, 1);
+        }
         return;
+      } finally {
+        if (activePrepare === prepareTask) activePrepare = null;
       }
     }
     if (opts.isStopping()) return;
@@ -516,11 +522,19 @@ function startManagedServer(opts: ManagedServerOptions) {
     const bootStart = performance.now();
     recentLogs.length = 0;
     if (!everReady) setPhase("loading");
-    const proc = Bun.spawn([opts.bin, ...opts.args], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    let proc: ReturnType<typeof Bun.spawn>;
+    try {
+      proc = Bun.spawn([opts.bin, ...opts.args], {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    } catch (err) {
+      setPhase("stopped");
+      const msg = err instanceof Error ? err.message : String(err);
+      opts.onFatal(`Failed to spawn ${opts.label}: ${msg}`, 1);
+      return;
+    }
     child = proc;
     const drain = Promise.allSettled([
       drainStream(proc.stdout),
@@ -574,7 +588,11 @@ function startManagedServer(opts: ManagedServerOptions) {
     stop: (signal?: NodeJS.Signals): Promise<number> => {
       setPhase("stopped");
       const proc = child;
-      if (!proc) return Promise.resolve(0);
+      if (!proc) {
+        return activePrepare
+          ? activePrepare.catch(() => {}).then(() => 0)
+          : Promise.resolve(0);
+      }
       try {
         proc.kill(signal);
       } catch {
@@ -745,13 +763,13 @@ async function main(): Promise<void> {
     hfRepo: llmRepo,
     port: internalLlmPort,
     ctxSize: llmCtxSize,
-    chatTemplate: selectedLlm.chatTemplate,
     disableThinking: selectedLlm.disableThinking,
     swaFull: selectedLlm.swaFull,
     kvType: llmKvType,
     offline,
   });
 
+  const shutdownController = new AbortController();
   let sttBin: string;
   let sttArgs: string[];
   let sttDisplayModel: string;
@@ -783,12 +801,14 @@ async function main(): Promise<void> {
           whisperModelUrl,
           "Whisper model",
           offline,
+          shutdownController.signal,
         ),
         ensureDownloaded(
           whisperVadPath,
           WHISPER_VAD_URL,
           "Silero VAD model",
           offline,
+          shutdownController.signal,
         ),
       ]);
       phases.STT = "loading";
@@ -827,6 +847,7 @@ async function main(): Promise<void> {
   const finish = (code: number): void => {
     if (stopping) return;
     stopping = true;
+    shutdownController.abort();
     resolveDone(code);
   };
   const onFatal = (reason: string, code: number): void => {

@@ -34,7 +34,9 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
   const dev = options?.dev ?? false;
   const start = performance.now();
 
-  rmSync(DIST, { recursive: true, force: true });
+  if (!dev) {
+    rmSync(DIST, { recursive: true, force: true });
+  }
   mkdirSync(DIST_CLIENT, { recursive: true });
 
   const [aiWorkersBuild, workletBuild, workerBuild] = await Promise.all([

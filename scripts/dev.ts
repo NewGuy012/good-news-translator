@@ -40,7 +40,11 @@ function scheduleRebuild(): void {
 const watchers = ["src", "public"].map((dir) =>
   watch(join(ROOT, dir), { recursive: true }, scheduleRebuild),
 );
-watchers.push(watch(join(ROOT, "index.html"), scheduleRebuild));
+watchers.push(
+  watch(ROOT, (_event, filename) => {
+    if (filename === "index.html") scheduleRebuild();
+  }),
+);
 
 const wrangler = Bun.spawn(["bunx", "wrangler", "dev"], {
   cwd: ROOT,
@@ -49,21 +53,40 @@ const wrangler = Bun.spawn(["bunx", "wrangler", "dev"], {
   stderr: "inherit",
 });
 
-function cleanup(): void {
+let shuttingDown = false;
+
+function closeWatchers(): void {
   if (timer) clearTimeout(timer);
   for (const watcher of watchers) watcher.close();
-  wrangler.kill();
 }
 
-process.on("SIGINT", () => {
-  cleanup();
-  process.exit(130);
-});
-process.on("SIGTERM", () => {
-  cleanup();
-  process.exit(143);
-});
+async function shutdown(code: number): Promise<never> {
+  if (shuttingDown) {
+    wrangler.kill("SIGKILL");
+    process.exit(code);
+  }
+  shuttingDown = true;
+  closeWatchers();
+  wrangler.kill();
+  let exited = false;
+  await Promise.race([
+    wrangler.exited.then(() => {
+      exited = true;
+    }),
+    Bun.sleep(3_000),
+  ]);
+  if (!exited) {
+    wrangler.kill("SIGKILL");
+    await Promise.race([wrangler.exited, Bun.sleep(500)]);
+  }
+  process.exit(code);
+}
+
+process.on("SIGINT", () => void shutdown(130));
+process.on("SIGTERM", () => void shutdown(143));
 
 const exitCode = await wrangler.exited;
-cleanup();
-process.exit(exitCode);
+if (!shuttingDown) {
+  closeWatchers();
+  process.exit(exitCode);
+}

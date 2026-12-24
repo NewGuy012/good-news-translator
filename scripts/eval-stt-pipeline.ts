@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   PreTrainedModel,
   PretrainedConfig,
@@ -16,6 +16,7 @@ import {
 } from "../src/shared/ai.ts";
 import { encodeWavMono } from "../src/shared/audio-codec.ts";
 import type { Lang } from "../src/shared/protocol.ts";
+import { writeJsonFile } from "./eval-metrics.ts";
 import {
   DEFAULT_CACHE_DIR,
   type PromptMode,
@@ -23,14 +24,17 @@ import {
   applyHighPass85Hz,
   applyTieredSanctuaryAcoustics,
   buildPromptForMode,
+  computeRms,
   fmtPct,
   makeOrganChord,
   maybePostCorrect,
   normalizeAudioForStt,
+  parsePromptMode,
   prepareDataset,
   readWavSamples,
   scoreErrorRate,
   synthesizeSpeechWav,
+  transcribeWavBytes,
 } from "./eval-stt-lib.ts";
 
 const VAD_MODEL_ID = "onnx-community/silero-vad";
@@ -41,11 +45,16 @@ const STATE_SIZE = 2 * 1 * 128;
 interface StreamSpec {
   id: string;
   lang: Lang;
-  noisy: boolean;
   reference: string;
-  wavPath: string;
-  durationSec: number;
-  withPrompt: boolean;
+  pcm: Float32Array;
+}
+
+function parseFiniteNumber(flag: string, raw: string): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) {
+    throw new Error(`Invalid numeric value for ${flag}: "${raw}".`);
+  }
+  return n;
 }
 
 interface StreamResult {
@@ -93,7 +102,7 @@ function parseArgs(argv: string[]) {
     if (a === "--url" && argv[i + 1]) url = argv[++i];
     else if (a === "--preset" && argv[i + 1]) preset = argv[++i];
     else if (a === "--prompt-mode" && argv[i + 1]) {
-      promptMode = argv[++i] as PromptMode;
+      promptMode = parsePromptMode(argv[++i]);
     } else if (a === "--cache-dir" && argv[i + 1]) cacheDir = argv[++i];
     else if (a === "--out" && argv[i + 1]) outPath = argv[++i];
     else if (a === "--no-hpf") hpf = false;
@@ -102,30 +111,36 @@ function parseArgs(argv: string[]) {
     else if (a === "--post-correct") postCorrect = true;
     else if (a === "--show") showTranscripts = true;
     else if (a === "--hang-ms" && argv[i + 1]) {
-      hangList = argv[++i]
+      const raw = argv[++i];
+      hangList = raw
         .split(",")
         .map((x) => Number(x.trim()))
         .filter((x) => Number.isFinite(x) && x >= 100);
+      if (hangList.length === 0) {
+        throw new Error(
+          `Invalid --hang-ms "${raw}". Provide one or more values >= 100.`,
+        );
+      }
     } else if (a === "--start-prob" && argv[i + 1]) {
-      speechStartProb = Number(argv[++i]);
+      speechStartProb = parseFiniteNumber(a, argv[++i]);
     } else if (a === "--cont-prob" && argv[i + 1]) {
-      speechContProb = Number(argv[++i]);
+      speechContProb = parseFiniteNumber(a, argv[++i]);
     } else if (a === "--pre-roll" && argv[i + 1]) {
-      preRollFrames = Number(argv[++i]);
+      preRollFrames = parseFiniteNumber(a, argv[++i]);
     } else if (a === "--trail" && argv[i + 1]) {
-      trailingSilenceFrames = Number(argv[++i]);
+      trailingSilenceFrames = parseFiniteNumber(a, argv[++i]);
     } else if (a === "--soft-max-ms" && argv[i + 1]) {
-      softMaxMs = Number(argv[++i]);
+      softMaxMs = parseFiniteNumber(a, argv[++i]);
     } else if (a === "--soft-pause-ms" && argv[i + 1]) {
-      softPauseMs = Number(argv[++i]);
+      softPauseMs = parseFiniteNumber(a, argv[++i]);
     } else if (a === "--hard-max-ms" && argv[i + 1]) {
-      hardMaxMs = Number(argv[++i]);
+      hardMaxMs = parseFiniteNumber(a, argv[++i]);
     } else if (a === "--overlap-ms" && argv[i + 1]) {
-      overlapMs = Number(argv[++i]);
+      overlapMs = parseFiniteNumber(a, argv[++i]);
     } else if (a === "--min-voiced" && argv[i + 1]) {
-      minVoicedFrames = Number(argv[++i]);
+      minVoicedFrames = parseFiniteNumber(a, argv[++i]);
     } else if (a === "--min-ratio" && argv[i + 1]) {
-      minVoicedRatio = Number(argv[++i]);
+      minVoicedRatio = parseFiniteNumber(a, argv[++i]);
     }
   }
   return {
@@ -277,58 +292,32 @@ async function prepareStreams(cacheDir: string): Promise<StreamSpec[]> {
     ref("edge-amen-en"),
   ].join(" ");
 
-  const specs: Array<{
-    id: string;
-    lang: Lang;
-    noisy: boolean;
-    pcm: Float32Array;
-    reference: string;
-  }> = [
+  return [
     {
       id: "stream-ko-clean",
       lang: "ko",
-      noisy: false,
       pcm: concatPcm(koParts),
       reference: koRef,
     },
     {
       id: "stream-ko-noisy",
       lang: "ko",
-      noisy: true,
       pcm: koNoisyPcm,
       reference: koNoisyRef,
     },
     {
       id: "stream-ko-runon",
       lang: "ko",
-      noisy: false,
       pcm: koRunonPcm,
       reference: koRunonRef,
     },
     {
       id: "stream-en-sanctuary",
       lang: "en",
-      noisy: true,
       pcm: enPcm,
       reference: enRef,
     },
   ];
-
-  const out: StreamSpec[] = [];
-  for (const s of specs) {
-    const wavPath = join(streamDir, `${s.id}.wav`);
-    await Bun.write(wavPath, encodeWavMono(s.pcm, SAMPLE_RATE));
-    out.push({
-      id: s.id,
-      lang: s.lang,
-      noisy: s.noisy,
-      reference: s.reference,
-      wavPath,
-      durationSec: s.pcm.length / SAMPLE_RATE,
-      withPrompt: true,
-    });
-  }
-  return out;
 }
 
 type VadRunner = (inputs: Record<string, Tensor>) => Promise<{
@@ -336,12 +325,6 @@ type VadRunner = (inputs: Record<string, Tensor>) => Promise<{
   stateN?: Tensor;
   state?: Tensor;
 }>;
-
-function disposeTensor(
-  tensor: { dispose?: () => void } | null | undefined,
-): void {
-  if (typeof tensor?.dispose === "function") tensor.dispose();
-}
 
 async function scoreStreamWithSilero(
   vad: VadRunner,
@@ -359,9 +342,7 @@ async function scoreStreamWithSilero(
   try {
     for (let i = 0; i + FRAME_SAMPLES <= pcm.length; i += FRAME_SAMPLES) {
       const frame = pcm.slice(i, i + FRAME_SAMPLES);
-      let sumSq = 0;
-      for (let k = 0; k < frame.length; k++) sumSq += frame[k] * frame[k];
-      const rms = Math.sqrt(sumSq / frame.length);
+      const rms = computeRms(frame);
 
       const windowSamples = new Float32Array(CONTEXT_SAMPLES + frame.length);
       windowSamples.set(context, 0);
@@ -376,20 +357,20 @@ async function scoreStreamWithSilero(
         const outputs = await vad({ input, state, sr: srTensor });
         const nextState = outputs.stateN ?? outputs.state;
         if (nextState && nextState !== state) {
-          disposeTensor(state);
+          state.dispose?.();
           state = nextState;
         }
         const prob = Number(outputs.output.data[0] ?? 0);
-        disposeTensor(outputs.output);
+        outputs.output.dispose?.();
         scored.push({ frame, rms, prob });
       } finally {
-        disposeTensor(input);
+        input.dispose?.();
       }
     }
     return scored;
   } finally {
-    disposeTensor(state);
-    disposeTensor(srTensor);
+    state.dispose?.();
+    srTensor.dispose?.();
   }
 }
 
@@ -401,27 +382,13 @@ async function transcribeChunk(
   normalize: boolean,
 ): Promise<{ rawText: string; latencyMs: number }> {
   const processed = normalize ? normalizeAudioForStt(audio) : audio;
-  const wavBytes = encodeWavMono(processed, SAMPLE_RATE);
-  const form = new FormData();
-  form.set("file", new Blob([wavBytes], { type: "audio/wav" }), "chunk.wav");
-  form.set("language", lang);
-  if (prompt) form.set("prompt", prompt);
-  form.set("response_format", "json");
-  const t0 = performance.now();
-  const res = await fetch(`${baseUrl}/audio/transcriptions`, {
-    method: "POST",
-    body: form,
-    signal: AbortSignal.timeout(60_000),
+  return transcribeWavBytes({
+    baseUrl,
+    wavBytes: encodeWavMono(processed, SAMPLE_RATE),
+    filename: "chunk.wav",
+    lang,
+    prompt,
   });
-  const latencyMs = performance.now() - t0;
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
-  }
-  const data = await res.json<{ text?: unknown }>();
-  return {
-    rawText: typeof data.text === "string" ? data.text.trim() : "",
-    latencyMs,
-  };
 }
 
 async function main(): Promise<void> {
@@ -445,12 +412,12 @@ async function main(): Promise<void> {
     Array<{ frame: Float32Array; rms: number; prob: number }>
   >();
   for (const stream of streams) {
-    let pcm = await readWavSamples(stream.wavPath);
-    if (args.hpf) pcm = applyHighPass85Hz(pcm, SAMPLE_RATE);
+    const pcm = args.hpf
+      ? applyHighPass85Hz(stream.pcm, SAMPLE_RATE)
+      : stream.pcm;
     streamFrames.set(stream.id, await scoreStreamWithSilero(vad, pcm));
   }
 
-  // Warmup STT server with a short clip.
   await transcribeChunk(
     baseUrl,
     new Float32Array(SAMPLE_RATE),
@@ -508,9 +475,11 @@ async function main(): Promise<void> {
       const vadWaitList: number[] = [];
 
       for (const chunk of emitted) {
-        const prompt = stream.withPrompt
-          ? buildPromptForMode(args.promptMode, stream.lang, lastSource)
-          : "";
+        const prompt = buildPromptForMode(
+          args.promptMode,
+          stream.lang,
+          lastSource,
+        );
         const { rawText, latencyMs } = await transcribeChunk(
           baseUrl,
           chunk.audio,
@@ -596,11 +565,14 @@ async function main(): Promise<void> {
   }
 
   if (args.outPath) {
-    await mkdir(dirname(args.outPath), { recursive: true });
-    await Bun.write(
-      args.outPath,
-      `${JSON.stringify({ preset: args.preset, promptMode: args.promptMode, hpf: args.hpf, normalize: args.normalize, postCorrect: args.postCorrect, results: allResults }, null, 2)}\n`,
-    );
+    await writeJsonFile(args.outPath, {
+      preset: args.preset,
+      promptMode: args.promptMode,
+      hpf: args.hpf,
+      normalize: args.normalize,
+      postCorrect: args.postCorrect,
+      results: allResults,
+    });
     console.log(`\nSaved streaming results to ${args.outPath}`);
   }
 }

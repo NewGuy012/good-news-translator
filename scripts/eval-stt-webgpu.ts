@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { writeJsonFile } from "./eval-metrics.ts";
 import {
   type AudioSample,
   DEFAULT_CACHE_DIR,
+  EDGE_RECENT_SOURCE,
   type EvalResultItem,
   type EvalSummary,
   type Profile,
@@ -13,10 +15,13 @@ import {
   buildPromptForMode,
   buildSummary,
   loadPreparedWavBytes,
+  parsePromptMode,
   prepareDataset,
   printSummary,
   scoreEvalSample,
 } from "./eval-stt-lib.ts";
+
+const ROOT = join(import.meta.dir, "..");
 
 const EDGE_BIN =
   "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge";
@@ -52,7 +57,7 @@ function parseArgs(argv: string[]) {
     else if (a === "--decoder-dtype" && argv[i + 1]) decoderDtype = argv[++i];
     else if (a === "--dtype" && argv[i + 1]) uniformDtype = argv[++i];
     else if (a === "--prompt-mode" && argv[i + 1]) {
-      promptMode = argv[++i] as PromptMode;
+      promptMode = parsePromptMode(argv[++i]);
     } else if (a === "--profile" && argv[i + 1]) {
       profile = argv[++i] === "full" ? "full" : "fast";
     } else if (a === "--suite" && argv[i + 1]) suite = argv[++i] as SuiteFilter;
@@ -83,89 +88,18 @@ function parseArgs(argv: string[]) {
   };
 }
 
-function buildBrowserHarnessSource(transformersEntry: string): string {
+function buildBrowserHarnessSource(
+  transformersEntry: string,
+  audioCodecEntry: string,
+  workerUtilsEntry: string,
+): string {
   return `
 import { env, pipeline } from ${JSON.stringify(transformersEntry)};
+import { decodeWavMono } from ${JSON.stringify(audioCodecEntry)};
+import { transcribeWhisperWithPrompt } from ${JSON.stringify(workerUtilsEntry)};
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
-
-const WHISPER_MAX_AUDIO_SAMPLES = 16000 * 30;
-const WHISPER_MAX_PROMPT_TOKENS = 160;
-const WHISPER_DEFAULT_MAX_TARGET = 448;
-const WHISPER_MAX_NEW_TOKENS = 224;
-
-function decodeWav16k(buf) {
-  const view = new DataView(buf);
-  let offset = 12;
-  let dataOffset = 44;
-  let dataBytes = Math.max(0, buf.byteLength - 44);
-  while (offset + 8 <= buf.byteLength) {
-    const id = String.fromCharCode(
-      view.getUint8(offset), view.getUint8(offset + 1),
-      view.getUint8(offset + 2), view.getUint8(offset + 3),
-    );
-    const size = view.getUint32(offset + 4, true);
-    if (id === "data") {
-      dataOffset = offset + 8;
-      dataBytes = Math.min(size, buf.byteLength - dataOffset);
-      break;
-    }
-    offset += 8 + size + (size % 2);
-  }
-  const n = Math.floor(dataBytes / 2);
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i++) out[i] = view.getInt16(dataOffset + i * 2, true) / 32768;
-  return out;
-}
-
-async function transcribeWhisperWithPrompt(asr, audio, srcLang, prompt) {
-  const trimmedPrompt = prompt.trim();
-  if (!trimmedPrompt || audio.length > WHISPER_MAX_AUDIO_SAMPLES) return null;
-  const genConfig = asr.model.generation_config;
-  const tokenizer = asr.tokenizer;
-  if (!genConfig || !tokenizer?.convert_tokens_to_ids || !tokenizer?.encode) return null;
-  const startOfPrev = tokenizer.convert_tokens_to_ids("<|startofprev|>");
-  const startOfTranscript = genConfig.decoder_start_token_id;
-  const langId = genConfig.lang_to_id?.[\`<|\${srcLang}|>\`];
-  const taskId = genConfig.task_to_id?.transcribe;
-  const noTimestampsId = genConfig.no_timestamps_token_id;
-  if ([startOfPrev, startOfTranscript, langId, taskId, noTimestampsId].some((x) => typeof x !== "number")) return null;
-
-  let promptSlice = trimmedPrompt;
-  let promptIds = tokenizer.encode(promptSlice, { add_special_tokens: false });
-  while (promptIds.length > WHISPER_MAX_PROMPT_TOKENS && promptSlice.length > 1) {
-    const ratio = WHISPER_MAX_PROMPT_TOKENS / promptIds.length;
-    const targetLen = Math.max(1, Math.min(promptSlice.length - 1, Math.floor(promptSlice.length * ratio * 0.95)));
-    const cut = promptSlice.slice(-targetLen);
-    const spaceIdx = cut.indexOf(" ");
-    promptSlice = spaceIdx > 0 && spaceIdx < cut.length - 4 ? cut.slice(spaceIdx + 1).trim() : cut.trim();
-    if (!promptSlice) break;
-    promptIds = tokenizer.encode(promptSlice, { add_special_tokens: false });
-  }
-  if (promptIds.length === 0 || promptIds.length > WHISPER_MAX_PROMPT_TOKENS) return null;
-
-  const initTokens = [startOfPrev, ...promptIds, startOfTranscript, langId, taskId, noTimestampsId];
-  const maxTarget = genConfig.max_length ?? WHISPER_DEFAULT_MAX_TARGET;
-  const maxNewTokens = Math.min(WHISPER_MAX_NEW_TOKENS, Math.max(32, maxTarget - initTokens.length));
-  const features = await asr.processor(audio);
-  let outTensor = null;
-  try {
-    outTensor = await asr.model.generate({
-      inputs: features.input_features,
-      decoder_input_ids: initTokens,
-      max_new_tokens: maxNewTokens,
-      return_timestamps: false,
-    });
-    const rows = outTensor.tolist();
-    const seq = Array.isArray(rows) ? (Array.isArray(rows[0]) ? rows[0] : rows) : [];
-    const genIds = seq.slice(initTokens.length).filter((id) => typeof id === "number" || typeof id === "bigint");
-    return tokenizer.decode(genIds, { skip_special_tokens: true }).trim();
-  } finally {
-    outTensor?.dispose?.();
-    features.input_features?.dispose?.();
-  }
-}
 
 async function log(msg) {
   console.log("[eval-webgpu] " + msg);
@@ -217,8 +151,11 @@ async function run() {
     const results = [];
     for (let i = 0; i < manifest.length; i++) {
       const item = manifest[i];
-      const wavBuf = await (await fetch("/wav/" + encodeURIComponent(item.id))).arrayBuffer();
-      const audio = decodeWav16k(wavBuf);
+      const wavRes = await fetch("/wav/" + encodeURIComponent(item.id));
+      if (!wavRes.ok) {
+        throw new Error("Failed to fetch WAV " + item.id + " (HTTP " + wavRes.status + ")");
+      }
+      const audio = decodeWavMono(await wavRes.arrayBuffer());
       const t0 = performance.now();
       let rawText = "";
       if (isWhisper && item.prompt) {
@@ -290,7 +227,6 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // Bundle browser harness dynamically into a temp file.
   const tmpDir = join(
     homedir(),
     ".cache",
@@ -301,14 +237,21 @@ async function main(): Promise<void> {
   await mkdir(PROFILE_DIR, { recursive: true });
   const entryPath = join(tmpDir, "runner.js");
   const transformersEntry = join(
-    process.cwd(),
+    ROOT,
     "node_modules",
     "@huggingface",
     "transformers",
     "dist",
     "transformers.web.js",
   );
-  await Bun.write(entryPath, buildBrowserHarnessSource(transformersEntry));
+  await Bun.write(
+    entryPath,
+    buildBrowserHarnessSource(
+      transformersEntry,
+      join(ROOT, "src", "shared", "audio-codec.ts"),
+      join(ROOT, "src", "client", "workers", "worker-utils.ts"),
+    ),
+  );
   const built = await Bun.build({
     entrypoints: [entryPath],
     target: "browser",
@@ -329,11 +272,7 @@ async function main(): Promise<void> {
       ? buildPromptForMode(
           args.promptMode,
           s.lang,
-          s.suite === "edge"
-            ? s.lang === "ko"
-              ? "너희는 그 은혜에 의하여 믿음으로 말미암아 구원을 받았으니"
-              : "Let us open our Bibles to Romans 8:28."
-            : "",
+          s.suite === "edge" ? EDGE_RECENT_SOURCE[s.lang] : "",
         )
       : "",
   }));
@@ -444,18 +383,55 @@ async function main(): Promise<void> {
     });
   }, 12 * 60_000);
 
-  let report: Parameters<typeof resolveReport>[0];
-  try {
-    report = await reportPromise;
-  } finally {
+  let cleanedUp = false;
+  const cleanup = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
     clearTimeout(timeoutId);
     try {
       browser.kill();
     } catch {
       // Already exited.
     }
+    let exited = false;
+    await Promise.race([
+      browser.exited.then(() => {
+        exited = true;
+      }),
+      Bun.sleep(3_000),
+    ]);
+    if (!exited) {
+      try {
+        browser.kill("SIGKILL");
+      } catch {
+        // Already exited.
+      }
+      await Promise.race([browser.exited, Bun.sleep(500)]);
+    }
     await server.stop(true);
     await rm(tmpDir, { recursive: true, force: true });
+  };
+  const onSignal = (code: number) => {
+    void cleanup().finally(() => process.exit(code));
+  };
+  const onSigint = () => onSignal(130);
+  const onSigterm = () => onSignal(143);
+  process.once("SIGINT", onSigint);
+  process.once("SIGTERM", onSigterm);
+
+  let report: Parameters<typeof resolveReport>[0];
+  try {
+    report = await Promise.race([
+      reportPromise,
+      browser.exited.then((code) => ({
+        ok: false as const,
+        error: `Edge exited before reporting results (code ${code}).`,
+      })),
+    ]);
+  } finally {
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+    await cleanup();
   }
 
   if (!report.ok || !report.results) {
@@ -495,8 +471,7 @@ async function main(): Promise<void> {
 
   printSummary(summary, args.showAll);
   if (args.outPath) {
-    await mkdir(dirname(args.outPath), { recursive: true });
-    await Bun.write(args.outPath, `${JSON.stringify(summary, null, 2)}\n`);
+    await writeJsonFile(args.outPath, summary);
     console.log(`Saved WebGPU results to ${args.outPath}`);
   }
 }

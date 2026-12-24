@@ -7,19 +7,19 @@ import {
 } from "@huggingface/transformers";
 import {
   type Direction,
-  type Lang,
   SUPPORTED_LANGUAGES,
   resolveDirection,
 } from "../../shared/protocol.ts";
 import {
   BROWSER_MODELS,
   type WebGpuCapabilities,
+  type WhisperPipelineLike,
   type WorkerProgressMessage,
   type WorkerRpcResponse,
   detectWebGpuCapabilities,
-  disposeTensor,
   isHfModelCached,
   makeProgressReporter,
+  transcribeWhisperWithPrompt,
 } from "./worker-utils.ts";
 
 env.allowLocalModels = false;
@@ -34,11 +34,6 @@ export type SttRequest =
       direction: Direction;
       prompt?: string;
     };
-
-const WHISPER_MAX_AUDIO_SAMPLES = 16_000 * 30;
-const WHISPER_MAX_PROMPT_TOKENS = 160;
-const WHISPER_DEFAULT_MAX_TARGET = 448;
-const WHISPER_MAX_NEW_TOKENS = 224;
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -134,131 +129,6 @@ function extractAsrText(output: unknown): string {
   return "";
 }
 
-interface WhisperGenConfigLike {
-  decoder_start_token_id?: number;
-  no_timestamps_token_id?: number;
-  max_length?: number;
-  lang_to_id?: Record<string, number>;
-  task_to_id?: Record<string, number>;
-}
-
-async function transcribeWithPrompt(
-  asr: AutomaticSpeechRecognitionPipeline,
-  audio: Float32Array,
-  srcLang: Lang,
-  prompt: string,
-): Promise<string | null> {
-  const trimmedPrompt = prompt.trim();
-  if (!trimmedPrompt || audio.length > WHISPER_MAX_AUDIO_SAMPLES) return null;
-
-  const genConfig = (
-    asr.model as unknown as { generation_config?: WhisperGenConfigLike }
-  ).generation_config;
-  const tokenizer = asr.tokenizer as unknown as {
-    convert_tokens_to_ids(token: string): number | null | undefined;
-    encode(text: string, options?: { add_special_tokens?: boolean }): number[];
-    decode(
-      tokenIds: Array<number | bigint>,
-      options?: { skip_special_tokens?: boolean },
-    ): string;
-  };
-  if (
-    !genConfig ||
-    typeof tokenizer.convert_tokens_to_ids !== "function" ||
-    typeof tokenizer.encode !== "function"
-  ) {
-    return null;
-  }
-
-  const startOfPrev = tokenizer.convert_tokens_to_ids("<|startofprev|>");
-  const startOfTranscript = genConfig.decoder_start_token_id;
-  const langId = genConfig.lang_to_id?.[`<|${srcLang}|>`];
-  const taskId = genConfig.task_to_id?.transcribe;
-  const noTimestampsId = genConfig.no_timestamps_token_id;
-  if (
-    typeof startOfPrev !== "number" ||
-    typeof startOfTranscript !== "number" ||
-    typeof langId !== "number" ||
-    typeof taskId !== "number" ||
-    typeof noTimestampsId !== "number"
-  ) {
-    return null;
-  }
-
-  // Trim at character/word boundaries before encoding so multi-byte UTF-8 Hangul tokens
-  // are never sliced mid-character when capping prompt length.
-  let promptSlice = trimmedPrompt;
-  let promptIds = tokenizer.encode(promptSlice, { add_special_tokens: false });
-  while (
-    promptIds.length > WHISPER_MAX_PROMPT_TOKENS &&
-    promptSlice.length > 1
-  ) {
-    const excessRatio = WHISPER_MAX_PROMPT_TOKENS / promptIds.length;
-    const targetLen = Math.max(
-      1,
-      Math.min(
-        promptSlice.length - 1,
-        Math.floor(promptSlice.length * excessRatio * 0.95),
-      ),
-    );
-    const cut = promptSlice.slice(-targetLen);
-    const spaceIdx = cut.indexOf(" ");
-    promptSlice =
-      spaceIdx > 0 && spaceIdx < cut.length - 4
-        ? cut.slice(spaceIdx + 1).trim()
-        : cut.trim();
-    if (!promptSlice) break;
-    promptIds = tokenizer.encode(promptSlice, { add_special_tokens: false });
-  }
-  if (promptIds.length === 0 || promptIds.length > WHISPER_MAX_PROMPT_TOKENS) {
-    return null;
-  }
-
-  const initTokens = [
-    startOfPrev,
-    ...promptIds,
-    startOfTranscript,
-    langId,
-    taskId,
-    noTimestampsId,
-  ];
-  const maxTarget = genConfig.max_length ?? WHISPER_DEFAULT_MAX_TARGET;
-  const maxNewTokens = Math.min(
-    WHISPER_MAX_NEW_TOKENS,
-    Math.max(32, maxTarget - initTokens.length),
-  );
-
-  const features = (await asr.processor(audio)) as {
-    input_features: { dispose?: () => void };
-  };
-  let outputTensor: { tolist(): unknown; dispose?: () => void } | null = null;
-  try {
-    outputTensor = (await asr.model.generate({
-      inputs: features.input_features as never,
-      decoder_input_ids: initTokens,
-      max_new_tokens: maxNewTokens,
-      return_timestamps: false,
-    })) as { tolist(): unknown; dispose?: () => void };
-
-    const rows = outputTensor.tolist();
-    const sequence = Array.isArray(rows)
-      ? Array.isArray(rows[0])
-        ? rows[0]
-        : rows
-      : [];
-    const generatedIds = sequence
-      .slice(initTokens.length)
-      .filter(
-        (id): id is number | bigint =>
-          typeof id === "number" || typeof id === "bigint",
-      );
-    return tokenizer.decode(generatedIds, { skip_special_tokens: true }).trim();
-  } finally {
-    disposeTensor(outputTensor);
-    disposeTensor(features.input_features);
-  }
-}
-
 workerScope.addEventListener("message", (event: MessageEvent<SttRequest>) => {
   void handleMessage(event.data);
 });
@@ -280,8 +150,8 @@ async function handleMessage(req: SttRequest): Promise<void> {
         const { srcLang } = resolveDirection(req.direction);
         // No BPE repetition penalties: they distort repeated Korean UTF-8 byte prefixes.
         const promptedText = req.prompt
-          ? await transcribeWithPrompt(
-              asr,
+          ? await transcribeWhisperWithPrompt(
+              asr as unknown as WhisperPipelineLike,
               req.audio,
               srcLang,
               req.prompt,

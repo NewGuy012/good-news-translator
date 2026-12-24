@@ -1,13 +1,12 @@
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
 import {
   buildSermonTranslationMessages,
   validateLocalBaseUrl,
 } from "../src/shared/ai.ts";
-import { percentile } from "./eval-metrics.ts";
+import { percentile, writeJsonFile } from "./eval-metrics.ts";
 import {
   type AudioSample,
   DEFAULT_CACHE_DIR,
+  EDGE_RECENT_SOURCE,
   type EvalResultItem,
   type Profile,
   type PromptMode,
@@ -18,10 +17,12 @@ import {
   buildSummary,
   loadCustomDir,
   loadPreparedWavBytes,
+  parsePromptMode,
   prepareDataset,
   printSummary,
   runCompare,
   scoreEvalSample,
+  transcribeWavBytes,
 } from "./eval-stt-lib.ts";
 
 function parseArgs(argv: string[]) {
@@ -51,7 +52,7 @@ function parseArgs(argv: string[]) {
     else if (arg === "--with-llm" && argv[i + 1]) llmUrl = argv[++i];
     else if (arg === "--preset" && argv[i + 1]) preset = argv[++i];
     else if (arg === "--prompt-mode" && argv[i + 1]) {
-      promptMode = argv[++i] as PromptMode;
+      promptMode = parsePromptMode(argv[++i]);
     } else if (arg === "--profile" && argv[i + 1]) {
       profile = argv[++i] === "fast" ? "fast" : "full";
     } else if (arg === "--suite" && argv[i + 1]) {
@@ -155,13 +156,17 @@ async function runContentionProbe(
     "예수님의 보혈로 우리가 죄사함을 받았습니다.",
     "스바냐 3장 17절에는 너의 하나님 여호와가 너의 가운데 계시니라.",
   ];
-  let stopLlm = false;
+  const llmAbort = new AbortController();
+  const llmState: { completed: number; error: Error | null } = {
+    completed: 0,
+    error: null,
+  };
   const llmLoop = (async () => {
     let idx = 0;
-    while (!stopLlm) {
+    while (!llmAbort.signal.aborted) {
       const text = llmPayloads[idx++ % llmPayloads.length];
       try {
-        await fetch(`${llmBaseUrl}/chat/completions`, {
+        const res = await fetch(`${llmBaseUrl}/chat/completions`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -176,25 +181,43 @@ async function runContentionProbe(
             max_tokens: 128,
             chat_template_kwargs: { enable_thinking: false },
           }),
-          signal: AbortSignal.timeout(30_000),
-        }).then((r) => r.text());
-      } catch {
+          signal: AbortSignal.any([
+            llmAbort.signal,
+            AbortSignal.timeout(30_000),
+          ]),
+        });
+        if (!res.ok) {
+          throw new Error(
+            `Contention LLM HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`,
+          );
+        }
+        await res.text();
+        llmState.completed += 1;
+      } catch (err) {
+        if (!llmAbort.signal.aborted) {
+          llmState.error = err instanceof Error ? err : new Error(String(err));
+        }
         break;
       }
     }
   })();
 
-  await Bun.sleep(150);
   const latencies: number[] = [];
-  for (const sample of probe) {
-    const prompt = sample.withPrompt
-      ? buildPromptForMode(promptMode, sample.lang, "")
-      : "";
-    const { latencyMs } = await transcribeFn(sample, prompt);
-    latencies.push(latencyMs);
+  try {
+    await Bun.sleep(150);
+    if (llmState.error && llmState.completed === 0) throw llmState.error;
+    for (const sample of probe) {
+      const prompt = sample.withPrompt
+        ? buildPromptForMode(promptMode, sample.lang, "")
+        : "";
+      const { latencyMs } = await transcribeFn(sample, prompt);
+      latencies.push(latencyMs);
+    }
+  } finally {
+    llmAbort.abort();
+    await llmLoop;
   }
-  stopLlm = true;
-  await llmLoop;
+  if (llmState.error && llmState.completed === 0) throw llmState.error;
 
   const contentionMeanMs =
     latencies.reduce((a, b) => a + b, 0) / latencies.length;
@@ -250,33 +273,14 @@ async function main(): Promise<void> {
       );
       wavCache.set(sample.id, wavBytes);
     }
-    const form = new FormData();
-    form.set(
-      "file",
-      new Blob([wavBytes], { type: "audio/wav" }),
-      `${sample.id}.wav`,
-    );
-    form.set("language", sample.lang);
-    if (prompt) form.set("prompt", prompt);
-    form.set("response_format", "json");
-    for (const [k, v] of Object.entries(args.extraForm)) {
-      form.set(k, v);
-    }
-    const t0 = performance.now();
-    const res = await fetch(`${baseUrl}/audio/transcriptions`, {
-      method: "POST",
-      body: form,
-      signal: AbortSignal.timeout(60_000),
+    return transcribeWavBytes({
+      baseUrl,
+      wavBytes,
+      filename: `${sample.id}.wav`,
+      lang: sample.lang,
+      prompt,
+      extraForm: args.extraForm,
     });
-    const latencyMs = performance.now() - t0;
-    if (!res.ok) {
-      throw new Error(
-        `HTTP ${res.status} on ${sample.id}: ${(await res.text()).slice(0, 200)}`,
-      );
-    }
-    const data = await res.json<{ text?: unknown }>();
-    const rawText = typeof data.text === "string" ? data.text.trim() : "";
-    return { rawText, latencyMs };
   };
 
   for (let w = 0; w < args.warmup; w++) {
@@ -292,10 +296,7 @@ async function main(): Promise<void> {
     if (sample.suite === "sermon") {
       if (lastSuiteLang && lastSuiteLang !== suiteLang) recentSource = "";
     } else if (sample.suite === "edge") {
-      recentSource =
-        sample.lang === "ko"
-          ? "너희는 그 은혜에 의하여 믿음으로 말미암아 구원을 받았으니"
-          : "Let us open our Bibles to Romans 8:28.";
+      recentSource = EDGE_RECENT_SOURCE[sample.lang];
     } else {
       recentSource = "";
     }
@@ -358,8 +359,7 @@ async function main(): Promise<void> {
   printSummary(summary, args.showAll);
 
   if (args.outPath) {
-    await mkdir(dirname(args.outPath), { recursive: true });
-    await Bun.write(args.outPath, `${JSON.stringify(summary, null, 2)}\n`);
+    await writeJsonFile(args.outPath, summary);
     console.log(`Saved results to ${args.outPath}`);
   }
 }

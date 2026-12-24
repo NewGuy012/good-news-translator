@@ -39,3 +39,31 @@ export function encodeWavMono(
   }
   return buffer;
 }
+
+export function decodeWavMono(buffer: ArrayBuffer): Float32Array {
+  const view = new DataView(buffer);
+  let offset = 12;
+  let dataOffset = 44;
+  let dataBytes = Math.max(0, buffer.byteLength - 44);
+  while (offset + 8 <= buffer.byteLength) {
+    const id = String.fromCharCode(
+      view.getUint8(offset),
+      view.getUint8(offset + 1),
+      view.getUint8(offset + 2),
+      view.getUint8(offset + 3),
+    );
+    const size = view.getUint32(offset + 4, true);
+    if (id === "data") {
+      dataOffset = offset + 8;
+      dataBytes = Math.min(size, buffer.byteLength - dataOffset);
+      break;
+    }
+    offset += 8 + size + (size % 2);
+  }
+  const sampleCount = Math.floor(dataBytes / 2);
+  const out = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    out[i] = view.getInt16(dataOffset + i * 2, true) / 32768;
+  }
+  return out;
+}

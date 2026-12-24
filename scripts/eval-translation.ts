@@ -1,5 +1,4 @@
-import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   type TranslationContextItem,
   buildHyMtPrompt,
@@ -20,6 +19,7 @@ import {
   extractServerTimings,
   runJudgePass,
   summarizeStats,
+  writeJsonFile,
 } from "./eval-metrics.ts";
 import {
   type EvalArc,
@@ -104,10 +104,10 @@ function getPresetSpec(preset: string): BenchPresetSpec | null {
     return {
       repo: p.repo,
       ctxSize: p.ctxSize,
-      chatTemplate: p.chatTemplate,
+      chatTemplate: null,
       disableThinking: p.disableThinking,
       swaFull: p.swaFull,
-      defaultPromptMode: preset.includes("translategemma") ? "tg" : "sermon",
+      defaultPromptMode: "sermon",
     };
   }
   return Object.hasOwn(BENCH_ONLY_PRESETS, preset)
@@ -138,6 +138,7 @@ interface EvalResultItem {
   glossaryMatched: string[];
   glossaryMissed: string[];
   forbiddenHits: string[];
+  hasRequiredNumbers: boolean;
   missingNumbers: string[];
   lengthRatio: number;
   lengthOk: boolean;
@@ -450,8 +451,10 @@ function aggregateItems(items: readonly EvalResultItem[]): SplitAggregate {
   for (const item of items) {
     glossaryHits += item.glossaryMatched.length;
     glossaryTotal += item.glossaryMatched.length + item.glossaryMissed.length;
-    if (item.missingNumbers.length === 0) numbersCleanCount += 1;
-    numbersTotal += 1;
+    if (item.hasRequiredNumbers) {
+      numbersTotal += 1;
+      if (item.missingNumbers.length === 0) numbersCleanCount += 1;
+    }
     if (item.tgtLang === "ko") {
       registerTotal += 1;
       if (item.registerClean) registerCleanCount += 1;
@@ -494,19 +497,30 @@ function aggregateItems(items: readonly EvalResultItem[]): SplitAggregate {
 
 async function waitForServerHealth(
   origin: string,
+  exited: Promise<number>,
   timeoutMs = 180_000,
 ): Promise<void> {
+  const state: { exitCode: number | null } = { exitCode: null };
+  void exited.then((code) => {
+    state.exitCode = code;
+  });
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (state.exitCode !== null) {
+      throw new Error(
+        `llama-server exited before becoming healthy (code ${state.exitCode}).`,
+      );
+    }
     try {
       const res = await fetch(`${origin}/health`, {
         signal: AbortSignal.timeout(2_000),
       });
+      await res.body?.cancel();
       if (res.ok) return;
     } catch {
       // Server still booting or loading weights.
     }
-    await Bun.sleep(500);
+    await Promise.race([Bun.sleep(500), exited]);
   }
   throw new Error(`Timed out waiting for llama-server at ${origin}/health`);
 }
@@ -558,19 +572,59 @@ async function withSpawnedLlama<T>(
     if (!proc.stderr) return;
     const reader = proc.stderr.getReader();
     const decoder = new TextDecoder();
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      const text = decoder.decode(value, { stream: true });
-      stderrChunks.push(text);
-      if (stderrChunks.length > 40) stderrChunks.shift();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const text = decoder.decode(value, { stream: true });
+        stderrChunks.push(text);
+        if (stderrChunks.length > 40) stderrChunks.shift();
+      }
+    } catch {
+      // Stream closed on process termination.
+    } finally {
+      reader.releaseLock();
     }
   })();
+
+  let stopped = false;
+  const stopProc = async () => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      proc.kill();
+    } catch {
+      // Already exited.
+    }
+    let exited = false;
+    await Promise.race([
+      proc.exited.then(() => {
+        exited = true;
+      }),
+      Bun.sleep(5_000),
+    ]);
+    if (!exited) {
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // Already exited.
+      }
+      await Promise.race([proc.exited, Bun.sleep(500)]);
+    }
+    await Promise.race([stderrTask, Bun.sleep(500)]);
+  };
+  const onSignal = (code: number) => {
+    void stopProc().finally(() => process.exit(code));
+  };
+  const onSigint = () => onSignal(130);
+  const onSigterm = () => onSignal(143);
+  process.once("SIGINT", onSigint);
+  process.once("SIGTERM", onSigterm);
 
   const origin = `http://127.0.0.1:${port}`;
   const baseUrl = `${origin}/v1`;
   try {
-    await waitForServerHealth(origin);
+    await waitForServerHealth(origin, proc.exited);
     const detectedModel = await fetchDetectedModel(baseUrl, preset);
     return await fn(baseUrl, detectedModel);
   } catch (err) {
@@ -580,13 +634,9 @@ async function withSpawnedLlama<T>(
       { cause: err },
     );
   } finally {
-    try {
-      proc.kill();
-    } catch {
-      // Already exited.
-    }
-    await Promise.race([proc.exited, Bun.sleep(5_000)]);
-    await Promise.race([stderrTask, Bun.sleep(500)]);
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+    await stopProc();
   }
 }
 
@@ -782,6 +832,7 @@ async function runEvaluation(params: {
           promptMs: r.timings.promptMs,
           predictedMs: r.timings.predictedMs,
           tokensPerSec: r.timings.predictedPerSec,
+          hasRequiredNumbers: Boolean(item.requiredNumbers?.length),
           ...check,
         });
       }
@@ -1055,8 +1106,7 @@ async function applyJudgeToSummaries(
         result,
       ];
       if (t.outPath) {
-        await mkdir(dirname(t.outPath), { recursive: true });
-        await Bun.write(t.outPath, `${JSON.stringify(t.summary, null, 2)}\n`);
+        await writeJsonFile(t.outPath, t.summary);
       }
       console.log(
         `  [judge] ${t.summary.label} by ${result.judgeModel}: avg=${result.average.toFixed(2)}/5 (faith=${result.faithfulness.toFixed(2)} noHall=${result.noHallucination.toFixed(2)} reg=${result.register.toFixed(2)} flu=${result.fluency.toFixed(2)}, scored=${result.scoredCount}, fail=${result.failedCount})`,
@@ -1087,9 +1137,22 @@ async function saveSummary(
   summary: EvalSummary,
   outPath: string,
 ): Promise<void> {
-  await mkdir(dirname(outPath), { recursive: true });
-  await Bun.write(outPath, `${JSON.stringify(summary, null, 2)}\n`);
+  await writeJsonFile(outPath, summary);
   console.log(`Saved results to ${outPath}`);
+}
+
+async function finishSingleEval(
+  summary: EvalSummary,
+  args: ReturnType<typeof parseArgs>,
+): Promise<void> {
+  printSummary(summary, args.showAll);
+  if (args.outPath) await saveSummary(summary, args.outPath);
+  if (args.judgePreset || args.judgeUrl) {
+    await applyJudgeToSummaries(
+      [{ summary, outPath: args.outPath || undefined }],
+      args,
+    );
+  }
 }
 
 async function main(): Promise<void> {
@@ -1149,14 +1212,7 @@ async function main(): Promise<void> {
       (baseUrl, detectedModel) =>
         runEvaluation({ baseUrl, preset: args.preset, detectedModel, args }),
     );
-    printSummary(summary, args.showAll);
-    if (args.outPath) await saveSummary(summary, args.outPath);
-    if (args.judgePreset || args.judgeUrl) {
-      await applyJudgeToSummaries(
-        [{ summary, outPath: args.outPath || undefined }],
-        args,
-      );
-    }
+    await finishSingleEval(summary, args);
     return;
   }
 
@@ -1180,14 +1236,7 @@ async function main(): Promise<void> {
     detectedModel,
     args,
   });
-  printSummary(summary, args.showAll);
-  if (args.outPath) await saveSummary(summary, args.outPath);
-  if (args.judgePreset || args.judgeUrl) {
-    await applyJudgeToSummaries(
-      [{ summary, outPath: args.outPath || undefined }],
-      args,
-    );
-  }
+  await finishSingleEval(summary, args);
 }
 
 await main();

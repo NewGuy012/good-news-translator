@@ -1,5 +1,15 @@
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { Lang } from "../src/shared/protocol.ts";
 import type { EvalItem } from "./eval-suite.ts";
+
+export async function writeJsonFile(
+  outPath: string,
+  data: unknown,
+): Promise<void> {
+  await mkdir(dirname(outPath), { recursive: true });
+  await Bun.write(outPath, `${JSON.stringify(data, null, 2)}\n`);
+}
 
 export interface LatencyStats {
   mean: number;
@@ -61,10 +71,18 @@ const DEFAULT_LENGTH_BOUNDS: Record<Lang, { min: number; max: number }> = {
   ko: { min: 0.25, max: 1.6 },
 };
 
+const PLACEHOLDER_PATTERN = /\[name\]/i;
+const STOP_TOKEN_PATTERN =
+  /<\|(?:eot_id|im_end|endofturn|end_of_text)\|>|<end_of_turn>|<\/s>/i;
+const PREAMBLE_FORBIDDEN_PATTERN =
+  /^(?:sure|certainly|here is|here's|i'm sorry|of course[,!])/i;
+const PREAMBLE_FORMAT_PATTERN =
+  /^(?:sure|certainly|here is|here's|i'm sorry|hello!)/i;
+
 const GLOBAL_FORBIDDEN_OUTPUT = [
-  /\[name\]/i,
-  /<\|(?:eot_id|im_end|endofturn|end_of_text)\|>|<end_of_turn>|<\/s>/i,
-  /^(?:sure|certainly|here is|here's|i'm sorry|of course[,!])/i,
+  PLACEHOLDER_PATTERN,
+  STOP_TOKEN_PATTERN,
+  PREAMBLE_FORBIDDEN_PATTERN,
 ];
 
 const KO_CASUAL_ENDING_PATTERN =
@@ -174,11 +192,7 @@ function isScriptClean(output: string, tgtLang: Lang): boolean {
 function isFormatClean(raw: string, output: string): boolean {
   if (!output.trim()) return false;
   if (/<think>|<\|channel>/i.test(raw)) return false;
-  if (
-    /<\|(?:eot_id|im_end|endofturn|end_of_text)\|>|<end_of_turn>|<\/s>|\[name\]/i.test(
-      output,
-    )
-  ) {
+  if (STOP_TOKEN_PATTERN.test(output) || PLACEHOLDER_PATTERN.test(output)) {
     return false;
   }
   if (
@@ -188,9 +202,7 @@ function isFormatClean(raw: string, output: string): boolean {
   ) {
     return false;
   }
-  if (
-    /^(?:sure|certainly|here is|here's|i'm sorry|hello!)/i.test(output.trim())
-  ) {
+  if (PREAMBLE_FORMAT_PATTERN.test(output.trim())) {
     return false;
   }
   return true;
@@ -241,10 +253,11 @@ function checkRequiredNumbers(
   const missing: string[] = [];
   for (const req of requiredNumbers) {
     const normalized = normalizeNumericToken(req);
+    const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const ordinal = ORDINAL_WORDS[normalized];
     const pattern = ordinal
-      ? `(?:(?<!\\d)${normalized}(?!\\d)|\\b(?:${ordinal})\\b)`
-      : `(?<!\\d)${normalized}(?!\\d)`;
+      ? `(?:(?<!\\d)${escaped}(?!\\d)|\\b(?:${ordinal})\\b)`
+      : `(?<!\\d)${escaped}(?!\\d)`;
     if (!new RegExp(pattern, "i").test(compactOut)) missing.push(req);
   }
   return missing;

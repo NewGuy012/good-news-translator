@@ -7,16 +7,36 @@ import {
   buildSermonSttPrompt,
   cleanTranscriptText,
 } from "../src/shared/ai.ts";
-import { encodeWavMono } from "../src/shared/audio-codec.ts";
+import { decodeWavMono, encodeWavMono } from "../src/shared/audio-codec.ts";
 import type { Lang } from "../src/shared/protocol.ts";
-import { percentile } from "./eval-metrics.ts";
+import { summarizeStats } from "./eval-metrics.ts";
 import { findBinary } from "./local-ai.ts";
 
 export type SuiteFilter =
   "all" | "sermon" | "noisy" | "real" | "edge" | "long" | "custom";
 export type Profile = "fast" | "full";
-export type PromptMode =
-  "app" | "none" | "tail" | "glossary-only" | "compact-tail-first" | "prose";
+const PROMPT_MODES = [
+  "app",
+  "none",
+  "tail",
+  "glossary-only",
+  "compact-tail-first",
+  "prose",
+] as const;
+export type PromptMode = (typeof PROMPT_MODES)[number];
+const VALID_PROMPT_MODES = new Set<string>(PROMPT_MODES);
+
+export function parsePromptMode(raw: string): PromptMode {
+  if (VALID_PROMPT_MODES.has(raw)) return raw as PromptMode;
+  throw new Error(
+    `Invalid --prompt-mode "${raw}". Expected one of: ${PROMPT_MODES.join(", ")}.`,
+  );
+}
+
+export const EDGE_RECENT_SOURCE: Record<Lang, string> = {
+  ko: "너희는 그 은혜에 의하여 믿음으로 말미암아 구원을 받았으니",
+  en: "Let us open our Bibles to Romans 8:28.",
+};
 type AcousticTier = "moderate" | "harsh" | "organ";
 
 export interface AudioSample {
@@ -76,7 +96,7 @@ export interface EvalSummary {
   version: number;
   preset: string;
   model: string;
-  runtime: "local" | "webgpu" | "pipeline";
+  runtime: "local" | "webgpu";
   profile: Profile;
   promptMode: PromptMode;
   suite: SuiteFilter;
@@ -148,7 +168,7 @@ interface SermonLine {
   fast?: boolean;
 }
 
-const MANIFEST_VERSION = 2;
+const MANIFEST_VERSION = 3;
 export const SAMPLE_RATE = 16_000;
 export const DEFAULT_CACHE_DIR = join(
   homedir(),
@@ -162,7 +182,6 @@ export const SERMON_GLOSSARY =
   "김목사님 = Pastor Kim\n은혜교회 = Grace Church\n새생명침례교회 = New Life Baptist Church\n정현우 담임목사님 = Senior Pastor Hyunwoo Jung\n스바냐 = Zephaniah\n하박국 = Habakkuk";
 
 const SERMON_LINES: readonly SermonLine[] = [
-  // Original 20 KO sermon lines
   {
     id: "ko-01",
     tag: "greeting",
@@ -355,7 +374,6 @@ const SERMON_LINES: readonly SermonLine[] = [
     expectedTerms: ["말씀", "주시옵소서", "아멘"],
     termCategory: "core",
   },
-  // 8 new KO rare-book, custom-name, liturgy, and code-switching lines
   {
     id: "ko-21",
     tag: "rare-habakkuk",
@@ -439,7 +457,6 @@ const SERMON_LINES: readonly SermonLine[] = [
     expectedTerms: ["fellowship|펠로우십", "youth group|유스 그룹|유스그룹"],
     termCategory: "code-switch",
   },
-  // 14 EN sermon lines (expanded from 3)
   {
     id: "en-01",
     tag: "en-scripture",
@@ -833,9 +850,11 @@ const EN_NUMBER_WORD_PATTERN =
 
 async function runProcess(cmd: string[]): Promise<void> {
   const proc = Bun.spawn(cmd, { stdout: "ignore", stderr: "pipe" });
-  const code = await proc.exited;
+  const [code, stderr] = await Promise.all([
+    proc.exited,
+    new Response(proc.stderr).text(),
+  ]);
   if (code !== 0) {
-    const stderr = await new Response(proc.stderr).text();
     throw new Error(
       `Command failed (${code}): ${cmd.join(" ")}\n${stderr.trim()}`,
     );
@@ -937,32 +956,48 @@ export async function synthesizeSpeechWav(
 }
 
 export async function readWavSamples(wavPath: string): Promise<Float32Array> {
-  const buf = await Bun.file(wavPath).arrayBuffer();
-  const view = new DataView(buf);
-  let offset = 12;
-  let dataOffset = 44;
-  let dataBytes = Math.max(0, buf.byteLength - 44);
-  while (offset + 8 <= buf.byteLength) {
-    const id = String.fromCharCode(
-      view.getUint8(offset),
-      view.getUint8(offset + 1),
-      view.getUint8(offset + 2),
-      view.getUint8(offset + 3),
-    );
-    const size = view.getUint32(offset + 4, true);
-    if (id === "data") {
-      dataOffset = offset + 8;
-      dataBytes = Math.min(size, buf.byteLength - dataOffset);
-      break;
+  return decodeWavMono(await Bun.file(wavPath).arrayBuffer());
+}
+
+export async function transcribeWavBytes(opts: {
+  baseUrl: string;
+  wavBytes: ArrayBuffer;
+  filename: string;
+  lang: Lang;
+  prompt?: string;
+  extraForm?: Record<string, string>;
+}): Promise<{ rawText: string; latencyMs: number }> {
+  const form = new FormData();
+  form.set(
+    "file",
+    new Blob([opts.wavBytes], { type: "audio/wav" }),
+    opts.filename,
+  );
+  form.set("language", opts.lang);
+  if (opts.prompt) form.set("prompt", opts.prompt);
+  form.set("response_format", "json");
+  if (opts.extraForm) {
+    for (const [k, v] of Object.entries(opts.extraForm)) {
+      form.set(k, v);
     }
-    offset += 8 + size + (size % 2);
   }
-  const sampleCount = Math.floor(dataBytes / 2);
-  const out = new Float32Array(sampleCount);
-  for (let i = 0; i < sampleCount; i++) {
-    out[i] = view.getInt16(dataOffset + i * 2, true) / 32768;
+  const t0 = performance.now();
+  const res = await fetch(`${opts.baseUrl}/audio/transcriptions`, {
+    method: "POST",
+    body: form,
+    signal: AbortSignal.timeout(60_000),
+  });
+  const latencyMs = performance.now() - t0;
+  if (!res.ok) {
+    throw new Error(
+      `HTTP ${res.status} on ${opts.filename}: ${(await res.text()).slice(0, 200)}`,
+    );
   }
-  return out;
+  const data = await res.json<{ text?: unknown }>();
+  return {
+    rawText: typeof data.text === "string" ? data.text.trim() : "",
+    latencyMs,
+  };
 }
 
 async function getWavDurationSec(wavPath: string): Promise<number> {
@@ -1071,7 +1106,7 @@ function makeRmsScaledOrgan(
   return out;
 }
 
-function computeRms(pcm: Float32Array): number {
+export function computeRms(pcm: Float32Array): number {
   let sumSq = 0;
   for (let i = 0; i < pcm.length; i++) sumSq += pcm[i] * pcm[i];
   return Math.sqrt(sumSq / Math.max(1, pcm.length));
@@ -1335,7 +1370,6 @@ export async function prepareDataset(
   console.log(`Preparing deterministic v2 STT benchmark audio in ${cacheDir}…`);
   const samples: AudioSample[] = [];
 
-  // 1. Sermon domain suite (46 lines: 28 KO + 14 EN + 4 prosody/rate stress).
   console.log(
     `  [1/5] Synthesizing ${SERMON_LINES.length} sermon domain clips (edge-tts)…`,
   );
@@ -1367,7 +1401,6 @@ export async function prepareDataset(
   });
   samples.push(...sermonSamples);
 
-  // 2. Tiered sanctuary acoustics (36 clips: moderate, harsh/distant, organ pad).
   console.log(
     `  [2/5] Generating ${NOISY_SPECS.length} tiered sanctuary acoustic clips…`,
   );
@@ -1401,7 +1434,6 @@ export async function prepareDataset(
     });
   }
 
-  // 3. Real human speech (clean human-verified transcripts: Zeroth-KO, KSS, LibriSpeech, People's Speech).
   // Stride across splits for speaker diversity; use KSS + People's Speech instead of noisy auto-transcribed Minds14.
   console.log(
     "  [3/5] Downloading real human clips (Zeroth-KO + KSS + LibriSpeech + People's Speech)…",
@@ -1461,7 +1493,7 @@ export async function prepareDataset(
         lang: "ko",
         text,
         audioUrl,
-        fast: n <= 12 && added < 4,
+        fast: added < 4,
       });
       added += 1;
     }
@@ -1582,7 +1614,6 @@ export async function prepareDataset(
   });
   samples.push(...realSamples);
 
-  // 4. Hallucination & short-utterance edge cases (8 non-speech + 8 short utterances).
   console.log("  [4/5] Creating 16 hallucination & short-utterance clips…");
   const syntheticEdges: Array<{
     id: string;
@@ -1682,7 +1713,6 @@ export async function prepareDataset(
     });
   }
 
-  // 5. Long-form multi-clause passages (8 clips, ~10-16 s each).
   console.log(`  [5/5] Synthesizing ${LONG_LINES.length} long-form clips…`);
   const longSamples = new Array<AudioSample>(LONG_LINES.length);
   await runPool(LONG_LINES, 3, async (line, idx) => {
@@ -1887,33 +1917,37 @@ export function buildPromptForMode(
   lang: Lang,
   recentSource: string,
 ): string {
-  if (mode === "none") return "";
-  if (mode === "app") {
-    return buildSermonSttPrompt(
-      lang,
-      SERMON_GLOSSARY,
-      recentSource,
-      SERMON_TOPIC,
-    );
+  switch (mode) {
+    case "none":
+      return "";
+    case "app":
+      return buildSermonSttPrompt(
+        lang,
+        SERMON_GLOSSARY,
+        recentSource,
+        SERMON_TOPIC,
+      );
+    case "tail":
+      return recentSource.trim().slice(-120);
+    case "glossary-only":
+      return buildSermonSttPrompt(lang, SERMON_GLOSSARY, "", SERMON_TOPIC);
+    case "compact-tail-first": {
+      const tail = recentSource.trim().slice(-80);
+      const terms =
+        lang === "ko"
+          ? "에베소서 2장, 은혜교회, 김목사님, 하박국, 스바냐, 보혈, 회개, 여호와, 독생자, 권사님, 집사님, 중보기도"
+          : "Ephesians 2, Grace Church, Pastor Kim, Habakkuk, Zephaniah, Romans 8:28, Holy Spirit, Jesus Christ";
+      return tail ? `${tail} ${terms}` : terms;
+    }
+    case "prose": {
+      const prose =
+        lang === "ko"
+          ? "은혜교회 김목사님과 새생명침례교회 정현우 담임목사님의 주일 예배 설교입니다. 본문은 에베소서 2장, 하박국 2장, 스바냐 3장 말씀입니다."
+          : "Sunday sermon at Grace Church by Pastor Kim and Senior Pastor Hyunwoo Jung on Ephesians 2, Habakkuk 2:4, Zephaniah 3:17, and Romans 8:28.";
+      const tail = recentSource.trim().slice(-80);
+      return tail ? `${prose} ${tail}` : prose;
+    }
   }
-  if (mode === "tail") return recentSource.trim().slice(-120);
-  if (mode === "glossary-only") {
-    return buildSermonSttPrompt(lang, SERMON_GLOSSARY, "", SERMON_TOPIC);
-  }
-  if (mode === "compact-tail-first") {
-    const tail = recentSource.trim().slice(-80);
-    const terms =
-      lang === "ko"
-        ? "에베소서 2장, 은혜교회, 김목사님, 하박국, 스바냐, 보혈, 회개, 여호와, 독생자, 권사님, 집사님, 중보기도"
-        : "Ephesians 2, Grace Church, Pastor Kim, Habakkuk, Zephaniah, Romans 8:28, Holy Spirit, Jesus Christ";
-    return tail ? `${tail} ${terms}` : terms;
-  }
-  const prose =
-    lang === "ko"
-      ? "은혜교회 김목사님과 새생명침례교회 정현우 담임목사님의 주일 예배 설교입니다. 본문은 에베소서 2장, 하박국 2장, 스바냐 3장 말씀입니다."
-      : "Sunday sermon at Grace Church by Pastor Kim and Senior Pastor Hyunwoo Jung on Ephesians 2, Habakkuk 2:4, Zephaniah 3:17, and Romans 8:28.";
-  const tail = recentSource.trim().slice(-80);
-  return tail ? `${prose} ${tail}` : prose;
 }
 
 export function maybePostCorrect(
@@ -2020,6 +2054,7 @@ export function buildSummary(params: {
     sermonItems.filter((r) => r.lang === "en"),
   );
 
+  const latencyStats = summarizeStats(latencies);
   return {
     version: MANIFEST_VERSION,
     preset: params.preset,
@@ -2037,11 +2072,10 @@ export function buildSummary(params: {
     runs: params.runs,
     totalItems: results.length,
     totalAudioSec,
-    meanMs:
-      latencies.reduce((a, b) => a + b, 0) / Math.max(1, latencies.length),
-    p50Ms: percentile(latencies, 50),
-    p95Ms: percentile(latencies, 95),
-    maxMs: latencies.length > 0 ? Math.max(...latencies) : 0,
+    meanMs: latencyStats.mean,
+    p50Ms: latencyStats.p50,
+    p95Ms: latencyStats.p95,
+    maxMs: latencyStats.max,
     avgRtfx: totalAudioSec / Math.max(0.001, totalLatencySec),
     ...(params.loadMs !== undefined ? { loadMs: params.loadMs } : {}),
     ...(params.warmupMs !== undefined ? { warmupMs: params.warmupMs } : {}),
