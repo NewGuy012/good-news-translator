@@ -378,7 +378,7 @@ const EN: Strings = {
   presetDefaultHint:
     "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB DL, ~4.19 GB cached). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
   aiModelsInfoHeading: "Model Details",
-  aiModelsInfoLink: "View specs, hardware & licenses in Info →",
+  aiModelsInfoLink: "View model info →",
   webGpuRequiredHint:
     "WebGPU required (Chrome/Edge) — use Local Server or a WebGPU browser.",
   localSttUrl: "Local STT URL",
@@ -710,7 +710,7 @@ const KO: Strings = {
   presetDefaultHint:
     "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.36 GB 다운로드, ~4.19 GB 캐시). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
   aiModelsInfoHeading: "모델 정보",
-  aiModelsInfoLink: "Info에서 사양·권장 사양·라이선스 보기 →",
+  aiModelsInfoLink: "모델 정보 보기 →",
   webGpuRequiredHint: "WebGPU 필요 (Chrome/Edge) — 로컬 서버를 사용하세요.",
   localSttUrl: "로컬 STT URL",
   localSttModel: "로컬 STT 모델",

@@ -2347,7 +2347,8 @@ input[type="range"] {
 }
 
 .sidebar-section[open] .sidebar-section-chevron,
-.sidebar-section-summary[aria-expanded="true"] .sidebar-section-chevron {
+.sidebar-section-summary[aria-expanded="true"] .sidebar-section-chevron,
+.local-advanced[open] > summary .sidebar-section-chevron {
   transform: rotate(90deg);
 }
 
@@ -2701,12 +2702,28 @@ input[type="range"] {
 .local-advanced > summary {
   display: flex;
   align-items: center;
+  gap: 6px;
   padding: 6px 0;
+  border-radius: 6px;
   cursor: pointer;
+  list-style: none;
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--text-muted);
   user-select: none;
+  transition: color 140ms ease;
+}
+
+.local-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.local-advanced > summary:hover {
+  color: var(--text);
+}
+
+.local-advanced > summary:hover .sidebar-section-chevron {
+  color: var(--text-muted);
 }
 
 .local-advanced-fields {

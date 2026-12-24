@@ -2075,7 +2075,10 @@ export function HostView({
               <p className="hint-text">{strings.localStartHint}</p>
             </div>
             <details className="local-advanced">
-              <summary>{strings.localAdvancedToggle}</summary>
+              <summary>
+                <ChevronIcon />
+                <span>{strings.localAdvancedToggle}</span>
+              </summary>
               <div className="local-advanced-fields">
                 <div className="field-row">
                   <label htmlFor="local-stt-url">{strings.localSttUrl}</label>
@@ -2176,7 +2179,7 @@ export function HostView({
       </section>
 
       <section className="sheet-group">
-        <h3>{strings.aiModelsInfoHeading}</h3>
+        <span className="field-label">{strings.aiModelsInfoHeading}</span>
         <button
           type="button"
           className="inline-link-btn"
