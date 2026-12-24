@@ -3,6 +3,7 @@ import {
   type ChangeEvent as ReactChangeEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -74,6 +75,8 @@ import {
 interface HostViewProps {
   initialRoomId: string;
   strings: Strings;
+  onGoHome: () => void;
+  topBar: ReactNode;
   onRoomChange: (roomId: string) => void;
   showSetup: boolean;
   onShowSetupChange: (show: boolean) => void;
@@ -304,6 +307,8 @@ async function fetchRoomStatus(
 export function HostView({
   initialRoomId,
   strings,
+  onGoHome,
+  topBar,
   onRoomChange,
   showSetup,
   onShowSetupChange,
@@ -2099,6 +2104,51 @@ export function HostView({
 
   const navRail = (
     <nav className="host-rail no-print" aria-label={strings.hostConsoleTitle}>
+      <div className="host-rail-header">
+        <button
+          type="button"
+          className="brand-link host-rail-brand"
+          aria-label={strings.appName}
+          title={strings.appName}
+          onClick={onGoHome}
+        >
+          <img
+            src="/icon.svg"
+            alt=""
+            width={28}
+            height={28}
+            className="brand-icon"
+          />
+          <span className="brand-name host-rail-label">{strings.appName}</span>
+        </button>
+        <button
+          type="button"
+          className="host-rail-btn host-rail-toggle"
+          aria-expanded={sidebarOpen}
+          aria-controls="host-sidebar"
+          aria-label={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
+          title={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
+          onClick={() => setSidebarOpen((prev) => !prev)}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            {sidebarOpen ? (
+              <path d="m11 17-5-5 5-5M18 17l-5-5 5-5" />
+            ) : (
+              <path d="m6 17 5-5-5-5M13 17l5-5-5-5" />
+            )}
+          </svg>
+        </button>
+      </div>
       {HOST_NAV_SECTIONS.map((section) => {
         const active = activeNav === section;
         const label = navLabels[section];
@@ -2189,31 +2239,6 @@ export function HostView({
           </button>
         );
       })}
-      <button
-        type="button"
-        className="host-rail-btn host-rail-toggle"
-        aria-expanded={sidebarOpen}
-        aria-controls="host-sidebar"
-        aria-label={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
-        title={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
-        onClick={() => setSidebarOpen((prev) => !prev)}
-      >
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="3" width="18" height="18" rx="2" />
-          <path d="M9 3v18" />
-          <path d={sidebarOpen ? "m16 15-3-3 3-3" : "m14 9 3 3-3 3"} />
-        </svg>
-      </button>
     </nav>
   );
 
@@ -2724,6 +2749,7 @@ export function HostView({
     <>
       <div className={layoutClass} style={layoutStyle}>
         {navRail}
+        {topBar}
         {sidePanel}
 
         {showingStudio ? (
