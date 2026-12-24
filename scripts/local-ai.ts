@@ -188,6 +188,7 @@ function startCorsProxy(
   listenPort: number,
   upstreamPort: number,
   allowedOrigins: Set<string>,
+  getUnavailableMessage: () => string,
 ) {
   const upstreamBase = `http://127.0.0.1:${upstreamPort}`;
   return Bun.serve({
@@ -261,7 +262,7 @@ function startCorsProxy(
       } catch {
         corsHeaders.set("content-type", "application/json");
         return new Response(
-          JSON.stringify({ error: { message: "Loading model…" } }),
+          JSON.stringify({ error: { message: getUnavailableMessage() } }),
           { status: 503, headers: corsHeaders },
         );
       }
@@ -349,6 +350,23 @@ async function main(): Promise<void> {
   }
   const [internalLlmPort, internalSttPort] = await pickFreeLoopbackPorts(2);
 
+  // Bind CORS proxies before downloads/spawns so the browser receives 503 status instead of Failed to fetch.
+  let startupMessage = "Loading model…";
+  const proxies = [
+    startCorsProxy(
+      publicLlmPort,
+      internalLlmPort,
+      allowedOrigins,
+      () => startupMessage,
+    ),
+    startCorsProxy(
+      publicSttPort,
+      internalSttPort,
+      allowedOrigins,
+      () => startupMessage,
+    ),
+  ];
+
   const llamaArgs = buildLlamaServerArgs({
     modelPath: llmModelPath || undefined,
     hfRepo: llmRepo,
@@ -365,10 +383,17 @@ async function main(): Promise<void> {
     const whisperModelUrl =
       process.env.WHISPER_MODEL_URL?.trim() || selectedStt.url;
     const whisperVadPath = join(CACHE_DIR, WHISPER_VAD_FILE);
-    await Promise.all([
-      ensureDownloaded(whisperModelPath, whisperModelUrl, "Whisper model"),
-      ensureDownloaded(whisperVadPath, WHISPER_VAD_URL, "Silero VAD model"),
-    ]);
+    startupMessage = "Downloading models…";
+    try {
+      await Promise.all([
+        ensureDownloaded(whisperModelPath, whisperModelUrl, "Whisper model"),
+        ensureDownloaded(whisperVadPath, WHISPER_VAD_URL, "Silero VAD model"),
+      ]);
+    } catch (err) {
+      for (const proxy of proxies) void proxy.stop(true);
+      throw err;
+    }
+    startupMessage = "Loading model…";
     sttBin = whisperBin!;
     // Silero VAD with 250 ms speech padding eliminates silence/organ hallucinations in ~7 ms
     // without clipping initial consonants; -sns -nf -nt suppresses non-speech tags and retry spikes.
@@ -418,11 +443,6 @@ async function main(): Promise<void> {
     ];
     sttDisplayModel = sttRepo;
   }
-
-  const proxies = [
-    startCorsProxy(publicLlmPort, internalLlmPort, allowedOrigins),
-    startCorsProxy(publicSttPort, internalSttPort, allowedOrigins),
-  ];
 
   console.log(
     `Starting local AI:\n` +

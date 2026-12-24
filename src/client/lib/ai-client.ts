@@ -45,6 +45,7 @@ export class WorkerRpcClient<
   private highQueue: Array<QueuedJob<Req>> = [];
   private lowJob: QueuedJob<Req> | null = null;
   private activeId: number | null = null;
+  private terminatePending = false;
   private listeners = new Set<(event: WorkerProgressMessage) => void>();
   private readonly createWorker: () => Worker;
   private readonly label: string;
@@ -70,6 +71,49 @@ export class WorkerRpcClient<
     }
   }
 
+  private failAll(message: string): void {
+    const pendingEntries = Array.from(this.pending.values());
+    const queuedJobs = this.highQueue;
+    const droppedLow = this.lowJob;
+    this.pending.clear();
+    this.highQueue = [];
+    this.lowJob = null;
+    this.activeId = null;
+    this.terminatePending = false;
+    for (const entry of pendingEntries) {
+      entry.reject(new Error(message));
+    }
+    for (const job of queuedJobs) {
+      job.reject(new Error(message));
+    }
+    if (droppedLow) {
+      droppedLow.resolve({ text: "" });
+    }
+  }
+
+  terminateWhenIdle(): void {
+    if (this.lowJob) {
+      this.lowJob.resolve({ text: "" });
+      this.lowJob = null;
+    }
+    if (!this.worker) return;
+    if (this.activeId === null && this.highQueue.length === 0) {
+      this.terminatePending = false;
+      const worker = this.worker;
+      this.worker = null;
+      worker.terminate();
+      return;
+    }
+    this.terminatePending = true;
+  }
+
+  terminateNow(reason = `${this.label} worker terminated.`): void {
+    const worker = this.worker;
+    this.worker = null;
+    worker?.terminate();
+    this.failAll(reason);
+  }
+
   private getWorker(): Worker {
     if (this.worker) return this.worker;
     const worker = this.createWorker();
@@ -91,37 +135,25 @@ export class WorkerRpcClient<
       }
       if (this.activeId === msg.id) {
         this.activeId = null;
+        if (this.terminatePending && this.highQueue.length === 0) {
+          this.terminatePending = false;
+          this.worker = null;
+          worker.terminate();
+          return;
+        }
         this.pump();
       }
     });
-    const failAll = (message: string) => {
-      const pendingEntries = Array.from(this.pending.values());
-      const queuedJobs = this.highQueue;
-      const droppedLow = this.lowJob;
-      this.pending.clear();
-      this.highQueue = [];
-      this.lowJob = null;
-      this.activeId = null;
-      for (const entry of pendingEntries) {
-        entry.reject(new Error(message));
-      }
-      for (const job of queuedJobs) {
-        job.reject(new Error(message));
-      }
-      if (droppedLow) {
-        droppedLow.resolve({ text: "" });
-      }
-    };
     worker.addEventListener("error", (event) => {
       worker.terminate();
       if (this.worker !== worker) return;
       this.worker = null;
       this.onCrash?.();
-      failAll(event.message || `${this.label} worker crashed.`);
+      this.failAll(event.message || `${this.label} worker crashed.`);
     });
     worker.addEventListener("messageerror", () => {
       if (this.worker !== worker) return;
-      failAll(`${this.label} worker sent an unreadable message.`);
+      this.failAll(`${this.label} worker sent an unreadable message.`);
     });
     this.worker = worker;
     return worker;
@@ -151,6 +183,7 @@ export class WorkerRpcClient<
     priority: "high" | "low" = "high",
     transfer: Transferable[] = [],
   ): Promise<T> {
+    this.terminatePending = false;
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       const job: QueuedJob<Req> = {
@@ -227,6 +260,8 @@ export const sttClient = {
     direction: Direction,
     prompt?: string,
   ) => sendTranscribe("low", modelId, audio, direction, prompt),
+  terminateWhenIdle: () => sttRpc.terminateWhenIdle(),
+  terminateNow: (reason?: string) => sttRpc.terminateNow(reason),
 };
 
 export const translateClient = {
@@ -261,4 +296,6 @@ export const translateClient = {
       ...(options?.topic ? { topic: options.topic } : {}),
       ...(options?.notes ? { notes: options.notes } : {}),
     }),
+  terminateWhenIdle: () => translateRpc.terminateWhenIdle(),
+  terminateNow: (reason?: string) => translateRpc.terminateNow(reason),
 };

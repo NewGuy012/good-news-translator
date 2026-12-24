@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { sttClient, translateClient } from "../src/client/lib/ai-client.ts";
+import {
+  WorkerRpcClient,
+  sttClient,
+  translateClient,
+} from "../src/client/lib/ai-client.ts";
 import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
   type HostAiSettings,
@@ -1582,5 +1586,94 @@ describe("createProgressCallback", () => {
       [100, "initializing"],
       [100, "ready"],
     ]);
+  });
+});
+
+describe("WorkerRpcClient termination", () => {
+  type TestReq = { id: number; type: "work" | "interim" };
+  type TestRes =
+    | { id: number; ok: true; data: { text: string } }
+    | { id: number; ok: false; error: string };
+
+  function makeFakeWorker() {
+    let listener: ((event: MessageEvent<TestRes>) => void) | null = null;
+    const posted: TestReq[] = [];
+    let terminated = 0;
+    const worker = {
+      addEventListener(
+        type: string,
+        fn: (event: MessageEvent<TestRes>) => void,
+      ) {
+        if (type === "message") listener = fn;
+      },
+      postMessage(msg: TestReq) {
+        posted.push(msg);
+      },
+      terminate() {
+        terminated += 1;
+      },
+    } as unknown as Worker;
+    return {
+      worker,
+      posted,
+      get terminated() {
+        return terminated;
+      },
+      reply(msg: TestRes) {
+        listener?.({ data: msg } as MessageEvent<TestRes>);
+      },
+    };
+  }
+
+  test("terminateWhenIdle waits for in-flight high job, drops queued interim, and honors new calls", async () => {
+    const workers: Array<ReturnType<typeof makeFakeWorker>> = [];
+    const client = new WorkerRpcClient<TestReq, TestRes>(() => {
+      const next = makeFakeWorker();
+      workers.push(next);
+      return next.worker;
+    }, "Test");
+
+    const first = client.call<{ text: string }>({ type: "work" }, "high");
+    const interim = client.call<{ text: string }>({ type: "interim" }, "low");
+    expect(workers).toHaveLength(1);
+    const w1 = workers[0];
+
+    client.terminateWhenIdle();
+    // Interim preview is dropped immediately while active high job still runs.
+    expect(await interim).toEqual({ text: "" });
+    expect(w1.terminated).toBe(0);
+
+    // A new call cancels pending termination; worker stays alive until re-requested.
+    const second = client.call<{ text: string }>({ type: "work" }, "high");
+    w1.reply({ id: w1.posted[0].id, ok: true, data: { text: "one" } });
+    expect(await first).toEqual({ text: "one" });
+    expect(w1.terminated).toBe(0);
+
+    client.terminateWhenIdle();
+    w1.reply({ id: w1.posted[1].id, ok: true, data: { text: "two" } });
+    expect(await second).toEqual({ text: "two" });
+    expect(w1.terminated).toBe(1);
+
+    // Subsequent call spawns a fresh worker cleanly.
+    const third = client.call<{ text: string }>({ type: "work" }, "high");
+    expect(workers).toHaveLength(2);
+    const w2 = workers[1];
+    w2.reply({ id: w2.posted[0].id, ok: true, data: { text: "three" } });
+    expect(await third).toEqual({ text: "three" });
+    client.terminateWhenIdle();
+    expect(w2.terminated).toBe(1);
+  });
+
+  test("terminateNow immediately terminates worker and rejects in-flight calls", async () => {
+    const fake = makeFakeWorker();
+    const client = new WorkerRpcClient<TestReq, TestRes>(
+      () => fake.worker,
+      "Test",
+    );
+
+    const inflight = client.call<{ text: string }>({ type: "work" }, "high");
+    client.terminateNow("Cancelled preload");
+    expect(fake.terminated).toBe(1);
+    await expect(inflight).rejects.toThrow("Cancelled preload");
   });
 });
