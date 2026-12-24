@@ -15,14 +15,24 @@ describe("room state", () => {
     const tokenB = await hashHostToken("sunday", "intruder");
 
     const initial = createRoomMeta("sunday", now);
-    const firstClaim = claimRoom(initial, tokenA, now);
+    const firstClaim = claimRoom(initial, tokenA, now, ROOM_TTL_MS, true);
     expect(firstClaim.ok).toBe(true);
     if (!firstClaim.ok) return;
     expect(firstClaim.meta.live).toBe(false);
 
     expect(verifyHostToken(firstClaim.meta, tokenA)).toBe(true);
     expect(verifyHostToken(firstClaim.meta, tokenB)).toBe(false);
-    expect(claimRoom(firstClaim.meta, tokenB, now + 1000).ok).toBe(false);
+    expect(claimRoom(firstClaim.meta, tokenB, now + 1000)).toMatchObject({
+      ok: false,
+      reason: "passcode_mismatch",
+    });
+    // Default/create-only claims must not silently rejoin an already-hosted room even if the passcode matches.
+    expect(
+      claimRoom(firstClaim.meta, tokenA, now + 1000, ROOM_TTL_MS, true),
+    ).toMatchObject({
+      ok: false,
+      reason: "already_hosted",
+    });
 
     const sameHost = claimRoom(firstClaim.meta, tokenA, now + 1000);
     expect(sameHost.ok).toBe(true);
@@ -33,7 +43,13 @@ describe("room state", () => {
 
     const later = now + ROOM_TTL_MS + 1;
     expect(isRoomExpired(firstClaim.meta, later)).toBe(true);
-    const nextWeekClaim = claimRoom(firstClaim.meta, tokenB, later);
+    const nextWeekClaim = claimRoom(
+      firstClaim.meta,
+      tokenB,
+      later,
+      ROOM_TTL_MS,
+      true,
+    );
     expect(nextWeekClaim.ok).toBe(true);
     if (nextWeekClaim.ok) {
       expect(nextWeekClaim.reset).toBe(true);

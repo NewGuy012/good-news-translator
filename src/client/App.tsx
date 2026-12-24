@@ -346,83 +346,77 @@ export function App() {
     </>
   );
 
-  const renderTopBar = (extraClass?: string) => (
-    <header
-      className={
-        extraClass ? `top-bar ${extraClass} no-print` : "top-bar no-print"
-      }
-    >
-      <button
-        type="button"
-        className="brand-link"
-        aria-label={strings.homeBackLabel}
-        onClick={() => navigate("/")}
-      >
-        <img
-          src="/icon.svg"
-          alt=""
-          width={28}
-          height={28}
-          className="brand-icon"
-        />
-        <span className="brand-name">{strings.appName}</span>
-      </button>
-
-      <nav className="header-nav" aria-label={strings.navPrimary}>
-        <button
-          type="button"
-          className={
-            route.kind === "home" ? "icon-btn icon-btn-active" : "icon-btn"
-          }
-          aria-current={route.kind === "home" ? "page" : undefined}
-          onClick={() => navigate("/")}
-        >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
-            <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z" />
-            <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3Z" />
-          </svg>
-          <span>{strings.navHome}</span>
-        </button>
-        <button
-          type="button"
-          className={
-            route.kind === "host" ? "icon-btn icon-btn-active" : "icon-btn"
-          }
-          aria-current={route.kind === "host" ? "page" : undefined}
-          onClick={() => {
-            if (route.kind === "host") {
-              setHostShowSetup(true);
-              return;
-            }
-            navigate("/host");
-          }}
-        >
-          <MicIcon size={16} />
-          <span>{strings.navHost}</span>
-        </button>
-      </nav>
-
-      <div className="header-actions">{utilityActions}</div>
-    </header>
-  );
-
   return (
     <div className="app-root">
       <a href="#main-content" className="skip-link no-print">
         {strings.skipToContent}
       </a>
-      {route.kind === "home" ? renderTopBar() : null}
+      {route.kind !== "listener" ? (
+        <header className="top-bar no-print">
+          <button
+            type="button"
+            className="brand-link"
+            aria-label={strings.homeBackLabel}
+            onClick={() => navigate("/")}
+          >
+            <img
+              src="/icon.svg"
+              alt=""
+              width={28}
+              height={28}
+              className="brand-icon"
+            />
+            <span className="brand-name">{strings.appName}</span>
+          </button>
+
+          <nav className="header-nav" aria-label={strings.navPrimary}>
+            <button
+              type="button"
+              className={
+                route.kind === "home" ? "icon-btn icon-btn-active" : "icon-btn"
+              }
+              aria-current={route.kind === "home" ? "page" : undefined}
+              onClick={() => navigate("/")}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+                <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z" />
+                <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3Z" />
+              </svg>
+              <span>{strings.navHome}</span>
+            </button>
+            <button
+              type="button"
+              className={
+                route.kind === "host" ? "icon-btn icon-btn-active" : "icon-btn"
+              }
+              aria-current={route.kind === "host" ? "page" : undefined}
+              onClick={() => {
+                if (route.kind === "host") {
+                  setHostShowSetup(true);
+                  return;
+                }
+                navigate("/host");
+              }}
+            >
+              <MicIcon size={16} />
+              <span>{strings.navHost}</span>
+            </button>
+          </nav>
+
+          <div className="header-actions">{utilityActions}</div>
+        </header>
+      ) : null}
 
       {route.kind === "listener" ? (
         <ListenerView
@@ -432,19 +426,10 @@ export function App() {
           headerActions={utilityActions}
         />
       ) : route.kind === "host" ? (
-        <Suspense
-          fallback={
-            <>
-              {renderTopBar()}
-              <main id="main-content" className="page-shell" />
-            </>
-          }
-        >
+        <Suspense fallback={<main id="main-content" className="page-shell" />}>
           <HostView
             initialRoomId={route.roomId}
             strings={strings}
-            onGoHome={() => navigate("/")}
-            topBar={renderTopBar("host-top-bar")}
             onRoomChange={(roomId) => {
               history.replaceState(null, "", `/host/${roomId}`);
               setRoute({ kind: "host", roomId });

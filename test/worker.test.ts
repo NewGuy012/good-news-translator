@@ -263,6 +263,59 @@ describe("cloudflare worker router", () => {
     expect((body as { tokenHash: string }).tokenHash).toHaveLength(64);
   });
 
+  test("allows createOnly with default passcode for new rooms, but requires explicit passcode to rejoin", async () => {
+    activeHarness = createRoomHarness();
+    const { room } = activeHarness;
+    const env = createMockEnv({
+      ROOM: {
+        idFromName: (name: string) => name,
+        get: () => ({
+          fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+            room.fetch(
+              input instanceof Request ? input : new Request(input, init),
+            ),
+        }),
+      } as unknown as WorkerEnv["ROOM"],
+    });
+
+    const created = await worker.fetch(
+      new Request("https://example.test/api/rooms", {
+        method: "POST",
+        body: JSON.stringify({
+          roomId: "sunday",
+          passcode: "8491",
+          createOnly: true,
+        }),
+      }),
+      env,
+    );
+    expect(created.status).toBe(200);
+
+    // Rejoining an already-hosted room with createOnly (blank passcode fallback) must fail with 409.
+    const blockedRejoin = await worker.fetch(
+      new Request("https://example.test/api/rooms", {
+        method: "POST",
+        body: JSON.stringify({
+          roomId: "sunday",
+          passcode: "8491",
+          createOnly: true,
+        }),
+      }),
+      env,
+    );
+    expect(blockedRejoin.status).toBe(409);
+
+    // Explicitly entering the passcode (without createOnly) succeeds.
+    const explicitRejoin = await worker.fetch(
+      new Request("https://example.test/api/rooms", {
+        method: "POST",
+        body: JSON.stringify({ roomId: "sunday", passcode: "8491" }),
+      }),
+      env,
+    );
+    expect(explicitRejoin.status).toBe(200);
+  });
+
   test("validates GET and DELETE /api/rooms/:roomId", async () => {
     const token = await hashHostToken("sunday", "pass");
     const env = createMockEnv();

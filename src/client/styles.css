@@ -2060,15 +2060,9 @@ input[type="range"] {
 .host-lobby-layout {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr) minmax(0, 2fr);
-  grid-template-rows: auto minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   overflow: hidden;
-}
-
-.host-top-bar {
-  grid-column: 2 / -1;
-  grid-row: 1;
 }
 
 .host-lobby-layout.host-sidebar-resized {
@@ -2085,50 +2079,23 @@ input[type="range"] {
 }
 
 .host-rail {
-  grid-column: 1;
-  grid-row: 1 / -1;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
-  padding: 0 8px calc(12px + env(safe-area-inset-bottom))
-    max(8px, env(safe-area-inset-left));
+  gap: 6px;
+  padding: 12px 6px calc(12px + env(safe-area-inset-bottom))
+    max(6px, env(safe-area-inset-left));
   background: var(--surface);
   border-right: 1px solid var(--border);
   overflow-x: hidden;
   overflow-y: auto;
 }
 
-.host-rail-header {
-  height: calc(var(--header-h) + env(safe-area-inset-top));
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 0 -8px 4px;
-  padding: env(safe-area-inset-top) 8px 0 15px;
-  border-bottom: 1px solid var(--border);
-}
-
-.host-rail-brand {
-  height: 100%;
-  min-width: 0;
-  padding: 0 4px 0 0;
-  border-radius: 8px;
-  gap: 10px;
-}
-
-.host-rail-brand .brand-name {
-  font-size: 0.9rem;
-  white-space: nowrap;
-}
-
 .host-rail-btn {
   position: relative;
-  height: 40px;
+  height: 38px;
   flex-shrink: 0;
-  padding: 0 14px 0 11px;
+  padding: 0 10px 0 9px;
   border: none;
   border-radius: 10px;
   background: transparent;
@@ -2137,8 +2104,8 @@ input[type="range"] {
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
-  font-size: 0.86rem;
+  gap: 7px;
+  font-size: 0.8rem;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -2148,14 +2115,14 @@ input[type="range"] {
 }
 
 .host-rail-btn svg {
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
 }
 
 .host-rail-toggle {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  justify-content: center;
+  margin-top: auto;
+  padding-left: 9px;
 }
 
 .host-rail-btn:hover {
@@ -2181,8 +2148,6 @@ input[type="range"] {
 }
 
 .host-sidebar {
-  grid-column: 2;
-  grid-row: 2;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -2412,8 +2377,6 @@ input[type="range"] {
 }
 
 .host-main {
-  grid-column: 3;
-  grid-row: 2;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -2745,10 +2708,6 @@ input[type="range"] {
 }
 
 @media (min-width: 769px) {
-  .host-top-bar .brand-link {
-    display: none;
-  }
-
   .host-lobby-layout.host-sidebar-closed {
     grid-template-columns: max-content minmax(0, 1fr);
   }
@@ -2757,31 +2716,8 @@ input[type="range"] {
     display: none;
   }
 
-  .host-sidebar-closed .host-main {
-    grid-column: 2;
-  }
-
   .host-sidebar-closed .host-rail {
     align-items: center;
-  }
-
-  .host-sidebar-closed .host-rail-header {
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
-    height: auto;
-    margin: 0 -8px;
-    padding: env(safe-area-inset-top) 0 0;
-    border-bottom: none;
-  }
-
-  .host-sidebar-closed .host-rail-brand {
-    width: 100%;
-    height: var(--header-h);
-    padding: 0;
-    border-radius: 0;
-    border-bottom: 1px solid var(--border);
-    justify-content: center;
   }
 
   .host-sidebar-closed .host-rail-btn {
@@ -2790,20 +2726,12 @@ input[type="range"] {
     justify-content: center;
   }
 
-  .host-sidebar-closed .host-rail-toggle {
-    height: 40px;
-  }
-
   .host-sidebar-closed .host-rail-label {
     display: none;
   }
 }
 
 @media (max-width: 768px) {
-  .host-rail-header {
-    display: none;
-  }
-
   .host-sidebar-mobile-close {
     display: inline-flex;
   }
@@ -2845,6 +2773,10 @@ input[type="range"] {
   }
 
   .host-rail-label {
+    display: none;
+  }
+
+  .host-rail-toggle {
     display: none;
   }
 
@@ -3349,9 +3281,7 @@ input[type="range"] {
     min-height: 44px;
   }
 
-  .host-rail-toggle,
-  .host-sidebar-closed .host-rail-btn,
-  .host-sidebar-closed .host-rail-toggle {
+  .host-sidebar-closed .host-rail-btn {
     width: 44px;
     height: 44px;
   }

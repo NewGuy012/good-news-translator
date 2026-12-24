@@ -3,7 +3,6 @@ import {
   type ChangeEvent as ReactChangeEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -78,8 +77,6 @@ import {
 interface HostViewProps {
   initialRoomId: string;
   strings: Strings;
-  onGoHome: () => void;
-  topBar: ReactNode;
   onRoomChange: (roomId: string) => void;
   showSetup: boolean;
   onShowSetupChange: (show: boolean) => void;
@@ -310,8 +307,6 @@ async function fetchRoomStatus(
 export function HostView({
   initialRoomId,
   strings,
-  onGoHome,
-  topBar,
   onRoomChange,
   showSetup,
   onShowSetupChange,
@@ -1151,6 +1146,13 @@ export function HostView({
       }
     }
 
+    if (!trimmedPasscode && roomStatuses[normalized]?.hosted) {
+      setError(strings.passcodeRequiredError);
+      passcodeInputRef.current?.focus();
+      return;
+    }
+
+    const useDefaultPasscode = !trimmedPasscode;
     const effectivePasscode = trimmedPasscode || DEFAULT_HOST_PASSCODE;
     setClaiming(true);
     try {
@@ -1160,6 +1162,7 @@ export function HostView({
         body: JSON.stringify({
           roomId: normalized,
           passcode: effectivePasscode,
+          ...(useDefaultPasscode ? { createOnly: true } : {}),
         }),
       });
       let data: {
@@ -1179,12 +1182,17 @@ export function HostView({
         // Non-JSON error body (e.g., gateway error page).
       }
       if (!res.ok || !data?.roomId || !data?.tokenHash) {
-        setError(
-          data?.error ??
-            (res.status >= 500
-              ? strings.roomClaimNetworkError
-              : strings.passcodeMismatch),
-        );
+        if (res.status === 409) {
+          setError(strings.passcodeRequiredError);
+          passcodeInputRef.current?.focus();
+        } else {
+          setError(
+            data?.error ??
+              (res.status >= 500
+                ? strings.roomClaimNetworkError
+                : strings.passcodeMismatch),
+          );
+        }
         void refreshRoomStatuses([normalized]);
         return;
       }
@@ -1231,7 +1239,7 @@ export function HostView({
     }
     onShowSetupChange(true);
     handleRoomInputChange(room.roomId);
-    passcodeInputRef.current?.focus();
+    window.setTimeout(() => passcodeInputRef.current?.focus(), 0);
   }
 
   async function deleteRoomRequest(
@@ -1241,12 +1249,12 @@ export function HostView({
       authSession?.roomId === targetRoomId
         ? authSession.tokenHash
         : readStoredToken(targetRoomId);
+    const trimmedPasscode = passcode.trim();
+    if (!storedToken && !trimmedPasscode) {
+      return strings.roomPasscodeRequired;
+    }
     const tokenHash =
-      storedToken ??
-      (await hashHostToken(
-        targetRoomId,
-        passcode.trim() || DEFAULT_HOST_PASSCODE,
-      ));
+      storedToken ?? (await hashHostToken(targetRoomId, trimmedPasscode));
     try {
       const res = await fetch(
         `/api/rooms/${encodeURIComponent(targetRoomId)}`,
@@ -1354,6 +1362,9 @@ export function HostView({
 
   function handleRoomInputChange(value: string): void {
     setRoomInput(value);
+    if (error === strings.passcodeRequiredError) {
+      setError(null);
+    }
     if (live) return;
     const normalized = normalizeRoomId(value);
     if (authSession && normalized !== authSession.roomId) {
@@ -2127,51 +2138,6 @@ export function HostView({
 
   const navRail = (
     <nav className="host-rail no-print" aria-label={strings.hostConsoleTitle}>
-      <div className="host-rail-header">
-        <button
-          type="button"
-          className="brand-link host-rail-brand"
-          aria-label={strings.homeBackLabel}
-          title={strings.homeBackLabel}
-          onClick={onGoHome}
-        >
-          <img
-            src="/icon.svg"
-            alt=""
-            width={28}
-            height={28}
-            className="brand-icon"
-          />
-          <span className="brand-name host-rail-label">{strings.appName}</span>
-        </button>
-        <button
-          type="button"
-          className="host-rail-btn host-rail-toggle"
-          aria-expanded={sidebarOpen}
-          aria-controls="host-sidebar"
-          aria-label={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
-          title={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
-          onClick={() => setSidebarOpen((prev) => !prev)}
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            {sidebarOpen ? (
-              <path d="m11 17-5-5 5-5M18 17l-5-5 5-5" />
-            ) : (
-              <path d="m6 17 5-5-5-5M13 17l5-5-5-5" />
-            )}
-          </svg>
-        </button>
-      </div>
       {HOST_NAV_SECTIONS.map((section) => {
         const active = activeNav === section;
         const label = navLabels[section];
@@ -2271,6 +2237,31 @@ export function HostView({
           </button>
         );
       })}
+      <button
+        type="button"
+        className="host-rail-btn host-rail-toggle"
+        aria-expanded={sidebarOpen}
+        aria-controls="host-sidebar"
+        aria-label={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
+        title={sidebarOpen ? strings.collapsePanel : strings.expandPanel}
+        onClick={() => setSidebarOpen((prev) => !prev)}
+      >
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <path d="M9 3v18" />
+          <path d={sidebarOpen ? "m16 15-3-3 3-3" : "m14 9 3 3-3 3"} />
+        </svg>
+      </button>
     </nav>
   );
 
@@ -2794,7 +2785,6 @@ export function HostView({
   return (
     <>
       <div className={layoutClass} style={layoutStyle}>
-        {topBar}
         {navRail}
         {sidePanel}
 
@@ -2992,11 +2982,20 @@ export function HostView({
                         type="password"
                         value={passcode}
                         maxLength={MAX_PASSCODE_LENGTH}
-                        onChange={(event) => setPasscode(event.target.value)}
+                        onChange={(event) => {
+                          setPasscode(event.target.value);
+                          if (error === strings.passcodeRequiredError) {
+                            setError(null);
+                          }
+                        }}
                         placeholder={
                           isSelectedUnlocked
                             ? strings.passcodeUnlockedPlaceholder
                             : strings.hostPasscodePlaceholder
+                        }
+                        aria-required={isSelectedHostedOther || undefined}
+                        aria-invalid={
+                          error === strings.passcodeRequiredError || undefined
                         }
                         autoComplete="current-password"
                         enterKeyHint="go"

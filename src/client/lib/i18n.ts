@@ -187,6 +187,7 @@ export interface Strings {
   printQr: string;
   close: string;
   hostErrorNoMic: string;
+  passcodeRequiredError: string;
   passcodeMismatch: string;
   roomClaimNetworkError: string;
   infoButton: string;
@@ -413,6 +414,7 @@ const EN: Strings = {
   printQr: "Print QR",
   close: "Close",
   hostErrorNoMic: "Microphone permission was denied or unavailable.",
+  passcodeRequiredError: "Enter the room passcode to rejoin.",
   passcodeMismatch: "Could not claim room. Check the passcode and try again.",
   roomClaimNetworkError:
     "Could not reach the server. Check your connection and try again.",
@@ -651,6 +653,7 @@ const KO: Strings = {
   printQr: "QR 인쇄",
   close: "닫기",
   hostErrorNoMic: "마이크 권한이 거부되었거나 장치를 사용할 수 없습니다.",
+  passcodeRequiredError: "방에 다시 입장하려면 암호를 입력해 주세요.",
   passcodeMismatch: "방에 연결하지 못했습니다. 암호를 확인해 주세요.",
   roomClaimNetworkError:
     "서버에 연결할 수 없습니다. 네트워크 상태를 확인 후 다시 시도해 주세요.",

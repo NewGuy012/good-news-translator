@@ -56,7 +56,14 @@ export function claimRoom(
   tokenHash: string,
   now: number,
   ttlMs = ROOM_TTL_MS,
-): { ok: true; reset: boolean; meta: RoomMeta } | { ok: false; error: string } {
+  createOnly = false,
+):
+  | { ok: true; reset: boolean; meta: RoomMeta }
+  | {
+      ok: false;
+      reason: "already_hosted" | "passcode_mismatch";
+      error: string;
+    } {
   const expired = isRoomExpired(meta, now, ttlMs);
   if (meta.hostTokenHash === null || expired) {
     return {
@@ -72,6 +79,13 @@ export function claimRoom(
       },
     };
   }
+  if (createOnly) {
+    return {
+      ok: false,
+      reason: "already_hosted",
+      error: "Room is already hosted. Enter its passcode to rejoin.",
+    };
+  }
   if (timingSafeEqual(meta.hostTokenHash, tokenHash)) {
     return {
       ok: true,
@@ -84,6 +98,7 @@ export function claimRoom(
   }
   return {
     ok: false,
+    reason: "passcode_mismatch",
     error: "Room is currently hosted with a different passcode.",
   };
 }

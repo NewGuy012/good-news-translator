@@ -331,10 +331,12 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       } catch {
         return Response.json({ error: "Invalid JSON body." }, { status: 400 });
       }
-      const tokenHash =
-        typeof body === "object" && body !== null && "tokenHash" in body
-          ? (body as Record<string, unknown>).tokenHash
+      const payload =
+        typeof body === "object" && body !== null
+          ? (body as Record<string, unknown>)
           : null;
+      const tokenHash = payload?.tokenHash ?? null;
+      const createOnly = payload?.createOnly === true;
       if (!isHexHash(tokenHash)) {
         return Response.json({ error: "Invalid host token." }, { status: 400 });
       }
@@ -343,9 +345,14 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         current.roomId ? current : { ...current, roomId },
         tokenHash,
         now,
+        ROOM_TTL_MS,
+        createOnly,
       );
       if (!result.ok) {
-        return Response.json({ error: result.error }, { status: 403 });
+        return Response.json(
+          { error: result.error },
+          { status: result.reason === "already_hosted" ? 409 : 403 },
+        );
       }
       if (result.reset) {
         for (const hostWs of this.ctx.getWebSockets("host")) {

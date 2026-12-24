@@ -75,6 +75,7 @@ async function handleCreateRoom(
     );
   }
   const body = parsed as Record<string, unknown>;
+  const createOnly = body.createOnly === true;
   const rawPasscode =
     typeof body.passcode === "string" ? body.passcode.trim() : "";
   if (!rawPasscode || rawPasscode.length > MAX_PASSCODE_LENGTH) {
@@ -112,7 +113,9 @@ async function handleCreateRoom(
       "content-type": "application/json",
       "x-room-id": roomId,
     },
-    body: JSON.stringify({ tokenHash }),
+    body: JSON.stringify(
+      createOnly ? { tokenHash, createOnly: true } : { tokenHash },
+    ),
   });
   if (!claimRes.ok) {
     return claimRes;
