@@ -26,7 +26,7 @@ Measured on an **Apple M5 Pro (24 GB)** with `llama-server 1.2.0` (Metal, `-fa o
   - `silenceHangMs` lowered `900 → 700 ms` (−172 ms lag, `0` spurious chunks); real **Silero VAD** fixed a 404 fallback in Browser mode.
   - Skipping Korean topic prose in English Whisper prompts raised noisy EN accuracy (`3.33% → 0.00%`).
   - Conservative church-term cleanup (`보열→보혈`, `회계→회개`, `교재→교제`) hit **0 / 101** false positives on real speech.
-  - Best runtime settings: `MAX_CONTEXT_SEGMENTS = 1`, `temperature = 0.15`, `q8_0` KV cache, `computeMaxTranslationTokens` (64–384).
+  - Best runtime settings: `MAX_CONTEXT_SEGMENTS = 1`, `temperature = 0.15`, `q8_0` KV cache, `computeMaxTranslationTokens` (64–384), plus `-c 2048` + `--cache-ram 256` on LLM and `q8_0` KV + `--cache-ram 0` on Cohere STT (−350 MB RSS with identical `72.4%` cache hits and accuracy; `-bs` backend sampling was slower on Apple Silicon unified memory).
 
 ## Test Suites
 

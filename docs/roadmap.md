@@ -57,7 +57,7 @@ _On 64 GB+, try `f16` KV cache and `mlx-lm` / `vllm-mlx`. Full `whisper-large-v3
 
 ```bash
 # Already supported with no code changes:
-LLM_REPO=unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0 bun run local-ai
+LLM_KV_TYPE=f16 LLM_REPO=unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0 bun run local-ai
 bun run eval-translation --spawn --preset gemma4-26b-a4b --hf unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0 --label gemma4-26b-q8 --suite all --runs 3 --out /tmp/eval-gemma4-26b-q8.json
 ```
 
@@ -79,8 +79,8 @@ The app remains **Korean → English** first, with support to add more languages
 
 Optional for sanctuaries without reliable internet; normal churches should keep the Cloudflare HTTPS relay (Wake Lock, PWA, QR codes). Audio already stays local — only caption text uses the relay.
 
-- **Today's zero-code run:** Pre-cache models (`bun run local-ai`), use a dedicated Wi-Fi router (client isolation OFF, booth on Ethernet), and run `bunx wrangler dev --ip 0.0.0.0 --port 8787` alongside `bun run local-ai`. Print Wi-Fi + `http://<booth-lan-ip>:8787/r/sunday` QR codes (plain HTTP skips Wake Lock / PWA install).
-- **Future code upgrades:** Add a tiny `Bun.serve` LAN relay (drop Wrangler), local `-m` model flags for Cohere STT in [local-ai.ts](../scripts/local-ai.ts), bundled `silero-vad`, and a configurable QR base URL in [HostView.tsx](../src/client/components/HostView.tsx).
+- **Today's zero-code run:** Pre-cache models (`bun run local-ai`), then boot offline with `OFFLINE=1 bun run local-ai` (or local `-m` paths via `LLM_MODEL` / `STT_MODEL`). Use a dedicated Wi-Fi router (client isolation OFF, booth on Ethernet) and run `bunx wrangler dev --ip 0.0.0.0 --port 8787`. Print Wi-Fi + `http://<booth-lan-ip>:8787/r/sunday` QR codes (plain HTTP skips Wake Lock / PWA install).
+- **Future code upgrades:** Add a tiny `Bun.serve` LAN relay (drop Wrangler), bundled `silero-vad`, and a configurable QR base URL in [HostView.tsx](../src/client/components/HostView.tsx).
 
 ---
 

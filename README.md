@@ -40,7 +40,22 @@
 3. Click **Share QR** to copy the room link or print the QR code.
 4. Set **Audio**, **AI**, and optional **Glossary** / sermon topic on the left rail, then click **Start Mic**.
 
-> In Browser mode, models download once on **Start Broadcast** and stay cached locally. See [Architecture](./docs/architecture.md) for optional **Local Server** setup.
+> In Browser mode, models download once on **Start Broadcast** and stay cached locally.
+
+### Local Server (Optional — Faster & Higher Quality)
+
+Run `llama.cpp` natively on the booth computer for ~1.4 s latency and `Gemma 4 26B-A4B` quality:
+
+1. **Install once:** [Bun](https://bun.sh) and `llama.cpp` (`brew install llama.cpp`). _(Only install `brew install whisper.cpp` if you opt into `STT_PRESET=whisper-*`.)_
+2. **Start the server** from this repo folder (first run downloads & caches models):
+
+   ```bash
+   bun run local-ai                                                            # Default (24 GB+ Mac)
+   STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=qwen3-4b bun run local-ai  # Fast (8–16 GB)
+   OFFLINE=1 bun run local-ai                                                  # Offline from cache
+   ```
+
+3. **Connect:** In the Broadcast console's **AI** panel, switch to **Local Server** — status updates automatically once ready. If the HTTPS page blocks `localhost`, allow **Apps on device** in Site settings and reload.
 
 ### Recommended Booth Hardware
 

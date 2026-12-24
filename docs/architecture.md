@@ -128,17 +128,17 @@ Emitted clips must be `>= 0.45 s` with `>= 6` voiced frames and `>= 20%` voiced 
 
 ### Local Server Helper (`bun run local-ai`)
 
-Starts local STT (`:8081`) and LLM (`:8080`, `q8_0` KV cache, `--cache-reuse 256`, `-c 4096`, `-fa on`, plus `--swa-full` for Gemma 4) behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`):
+Starts local STT (`:8081`, `q8_0` KV + `--cache-ram 0` for Cohere, or `whisper-server` + Silero VAD) and LLM (`:8080`, `q8_0` KV, `--cache-reuse 256`, `--cache-ram 256`, `-c 2048`, `-fa on`, `--no-webui`, `-ngl all`, plus `--swa-full` for Gemma 4) in parallel behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`):
 
 ```mermaid
 flowchart LR
   Browser["Booth Browser (HTTPS or localhost:8787)"]
 
   subgraph Helper["bun run local-ai (127.0.0.1)"]
-    ProxyStt["CORS + PNA Proxy (:8081)"]
-    ProxyLlm["CORS + PNA Proxy (:8080)"]
-    SttSrv["STT Server (llama-server or whisper-server + Silero VAD)"]
-    LlmSrv["LLM Server (llama-server, -c 4096, q8_0 KV)"]
+    ProxyStt["CORS + PNA Proxy (:8081, Max-Age 600s)"]
+    ProxyLlm["CORS + PNA Proxy (:8080, Max-Age 600s)"]
+    SttSrv["STT Server (llama-server q8_0 KV or whisper-server + Silero VAD)"]
+    LlmSrv["LLM Server (llama-server, -c 2048, q8_0 KV, --cache-ram 256)"]
     ProxyStt -- "ephemeral port" --> SttSrv
     ProxyLlm -- "ephemeral port" --> LlmSrv
   end
@@ -147,12 +147,16 @@ flowchart LR
   Browser -- "POST /v1/chat/completions" --> ProxyLlm
 ```
 
-Proxies validate `Origin` against `CORS_ORIGINS`, answer `OPTIONS` with `Access-Control-Allow-Private-Network: true`, and return `503` while loading.
+Proxies validate `Origin` against `CORS_ORIGINS`, cache `OPTIONS` preflights (`Access-Control-Max-Age: 600`) with `Access-Control-Allow-Private-Network: true`, and return per-server `503` loading/downloading status until `/health` passes. Startup errors fail fast with the child's log tail; mid-service crashes auto-restart only the crashed server (up to 3 times in 60 s with backoff), and shutdown escalates to `SIGKILL` after 3 s.
 
-| Env Var      | Presets                                                                                                           | Default                 |
-| ------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `STT_PRESET` | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, `whisper-large-v3-turbo` (+VAD), `whisper-large-v3` (+VAD) | `cohere-transcribe-2.0` |
-| `LLM_PRESET` | `gemma4-26b-a4b` (`UD-IQ4_XS`, 24 GB+ Macs), `qwen3-4b` (`Q4_K_M`, 8–16 GB)                                       | `gemma4-26b-a4b`        |
+| Env Var                        | Values / Presets                                                                                                  | Default                 |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `STT_PRESET`                   | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, `whisper-large-v3-turbo` (+VAD), `whisper-large-v3` (+VAD) | `cohere-transcribe-2.0` |
+| `LLM_PRESET`                   | `gemma4-26b-a4b` (`UD-IQ4_XS`, 24 GB+ Macs), `qwen3-4b` (`Q4_K_M`, 8–16 GB)                                       | `gemma4-26b-a4b`        |
+| `OFFLINE`                      | `1` / `true` — passes `--offline` to `llama-server` and disables Whisper downloads                                | off                     |
+| `LLM_MODEL` / `STT_MODEL`      | Local `.gguf` (or Whisper `.bin`) file path passed via `-m`                                                       | unset (`-hf` preset)    |
+| `LLM_CTX_SIZE` / `LLM_KV_TYPE` | Context tokens (`512–131072`) / KV cache type (`f16`, `q8_0`, `q4_0`)                                             | `2048` / `q8_0`         |
+| `LOCAL_AI_VERBOSE`             | `1` / `true` — stream full `[LLM]` / `[STT]` prefixed child logs                                                  | off (clean summary)     |
 
 Custom `translategemma` model names also work with TranslateGemma prompting. Compare off-the-shelf models, prompts, and inference settings with `bun run eval-stt` and `bun run eval-translation`.
 
