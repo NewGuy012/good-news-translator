@@ -48,15 +48,36 @@ Measured on an **Apple M5 Pro (24 GB)** with `llama-server 1.2.0` (Metal, `-fa o
 
 _Under concurrent `Gemma 4 26B-A4B` decode, `Cohere 2.0 Q8_0` ran 249 ms mean (+15 ms vs idle). All top presets hit 100% sentence punctuation and 0/101 false-positive fixes. Note: raw KO CER counts written-out numbers and transliterations; `Real EN` includes spontaneous speech fillers._
 
-### Browser WebGPU (Edge, 64-Clip `fast`)
+### Browser WebGPU (Edge, 72-Clip `fast`)
 
-| Model / Dtype                              | Download |   Load | Mean (p95)       |      RTFx |   Serm KO |   Serm EN | Terms     | Noisy Mod/Harsh/Org/EN       |   Real KO |   Real EN |
-| ------------------------------------------ | -------: | -----: | ---------------- | --------: | --------: | --------: | --------- | ---------------------------- | --------: | --------: |
-| **`Whisper Turbo` (`fp16`+`q4f16`, Def.)** | ~1.47 GB | 30.2 s | **686 ms** (881) |      8.4× | **2.78%** |     4.03% | **66/68** | 3.27%/8.86%/1.61%/**0.00%**  | **0.00%** |     4.62% |
-| `Whisper Turbo` (`q4f16`+`q4f16`)          |  ~564 MB | 12.6 s | 709 ms (906)     |      8.2× |     3.42% | **3.23%** | 63/68     | 3.92%/10.13%/3.23%/5.00%     |     0.46% |     4.62% |
-| `Cohere 03-2026` (`q4f16`, _v1 weights_)   | ~1.54 GB | 35.7 s | **209 ms** (354) | **27.6×** |     5.56% |     6.45% | 57/68     | 7.84%/10.13%/1.61%/**0.00%** |     1.84% | **3.08%** |
+| Model / Dtype                                           |    Download |       Load | Mean (p95)       |      RTFx |   Serm KO |   Serm EN | Terms     | Noisy Mod/Harsh/Org/EN              |   Real KO |   Real EN |
+| ------------------------------------------------------- | ----------: | ---------: | ---------------- | --------: | --------: | --------: | --------- | ----------------------------------- | --------: | --------: |
+| **`Whisper Turbo` (`fp16`+`q4f16`, Def.)**              |    ~1.47 GB |     30.2 s | **686 ms** (881) |      8.4× | **2.78%** |     4.03% | **66/68** | 3.27%/8.86%/1.61%/**0.00%**         | **0.00%** |     4.62% |
+| `Whisper Turbo` (`q4f16`+`q4f16`)                       |     ~564 MB |     12.6 s | 709 ms (906)     |      8.2× |     3.42% | **3.23%** | 63/68     | 3.92%/10.13%/3.23%/5.00%            |     0.46% |     4.62% |
+| `Cohere 03-2026` (`q4f16`, _v1 weights_)                |    ~1.54 GB |     35.7 s | **209 ms** (354) | **27.6×** |     5.56% |     6.45% | 57/68     | 7.84%/10.13%/1.61%/**0.00%**        |     1.84% | **3.08%** |
+| `Cohere 2.0 Nano` (`q4f16`, _`4.4.0-next.2` sandbox_)   | **~376 MB** | **16.2 s** | **218 ms** (459) | **27.2×** |     5.13% |     6.45% | 61/68     | 5.88%/5.06%/**0.00%**/1.67%         |     1.89% |     4.62% |
+| `Cohere Transcribe 2.0` (`q4f16`, _`4.4.0-next.2` sbx_) |    ~1.62 GB |     44.2 s | 388 ms (762)     |     15.3× |     4.70% |     5.65% | 63/68     | 3.27%/**0.00%**/**0.00%**/**0.00%** |     1.68% |     4.62% |
 
-_Silero VAD blocks silence/organ traps before Whisper. Cohere v1 proved `cohere_asr` runs **3.4× faster** in WebGPU — see [Roadmap Priority 1](./roadmap.md#priority-1--faster-smaller-browser-stt-cohere-transcribe-20)._
+_Silero VAD blocks silence/organ traps before Whisper. Both Cohere 2.0 models ran in an isolated `@huggingface/transformers@4.4.0-next.2` (`onnxruntime-web 1.31.1`, Edge Metal-3, `shader-f16=true`) sandbox with `0` console warnings/errors and `0` empty non-silent outputs (`--prompt-mode none --post-correct`; `fast` = 72 clips / 68 sermon terms, same subset previously labeled `64-Clip`). Higher raw KO CER is mainly written-out verse numbers (`2장 4절` → `두 장 사 절`). See [Roadmap Priority 1](./roadmap.md#priority-1--faster-smaller-browser-stt-cohere-transcribe-20)._
+
+<details>
+<summary>Cohere 2.0 WebGPU sandbox: 207-clip full, <code>q4</code> fallback, <code>clean</code> mode, and stability checks</summary>
+
+| Run (`4.4.0-next.2` Edge WebGPU)     | Clips | Cache / Load      | Mean (p95)       |  RTFx | Serm KO / EN  | Terms   | Noisy Mod/Harsh/Org/EN                | Real KO / EN  | Sil / Short       |
+| ------------------------------------ | ----: | ----------------- | ---------------- | ----: | ------------- | ------- | ------------------------------------- | ------------- | ----------------- |
+| `Nano` (`q4f16`, `full`)             |   207 | ~376 MB / 13.1 s  | **224 ms** (457) | 28.9× | 4.81% / 3.44% | 138/146 | 4.60% / 3.43% / 2.08% / 3.78%         | 1.48% / 7.52% | **8/8** / 6/8     |
+| `Cohere 2.0` (`q4f16`, `full`)       |   207 | ~1.62 GB / 42.6 s | 420 ms (822)     | 15.4× | 4.81% / 3.05% | 139/146 | 3.07% / **0.00%** / **0.00%** / 3.78% | 1.53% / 6.42% | **8/8** / **7/8** |
+| `Nano` (`q4`, `fast` fallback)       |    72 | ~544 MB / 13.7 s  | 214 ms (425)     | 27.6× | 5.13% / 6.45% | 61/68   | 5.88% / 5.06% / 0.00% / 1.67%         | 1.89% / 3.85% | 4/4 / 3/3         |
+| `Cohere 2.0` (`q4`, `fast` fallback) |    72 | ~2.29 GB / 54.7 s | 430 ms (859)     | 13.8× | 4.70% / 5.65% | 63/68   | 3.27% / 0.00% / 0.00% / 0.00%         | 1.68% / 4.62% | 4/4 / 3/3         |
+| `Nano` (`q4f16`, `clean` mode)       |    72 | warm / 13.0 s     | 213 ms (432)     | 27.8× | 5.13% / 6.45% | 61/68   | 5.88% / 5.06% / 0.00% / 1.67%         | 1.89% / 4.62% | 4/4 / 3/3         |
+| `Cohere 2.0` (`q4f16`, `clean` mode) |    72 | warm / 51.6 s     | 387 ms (765)     | 15.3× | 4.70% / 5.65% | 63/68   | 3.27% / 0.00% / 0.00% / 0.00%         | 1.68% / 4.62% | 4/4 / 3/3         |
+
+- **`q4f16` vs `q4`:** `0/72` transcript diffs on `Cohere 2.0` and `1/72` on `Nano` (`real-en-p01`); `q4f16` is 30% smaller and faster when `shader-f16` is available.
+- **`transcript_mode: 'clean'` A/B:** Identical `2/72` diffs on both models — removed repeated `"and"` (`real-en-o03`) and filler `"you know,"` (`real-en-p02`) with `0 ms` overhead and `0` KO/sermon regressions.
+- **Warm-cache reload & 2-shard check:** `Nano` cached `12` files (`376.1 MB`, `3.1 s` warm load, `match=true`); `Cohere 2.0` cached `13` files (`1,620.3 MB`, both `encoder_model_q4f16.onnx_data` and `_data_1` shards, `10.8 s` warm load, `match=true`).
+- **207-clip drift & JS heap:** `Nano` `ko-01: 265 → 205 ms`, `en-01: 131 → 127 ms` (`326.6 MB` load peak → `51–96 MB` steady); `Cohere 2.0` `ko-01: 464 → 412 ms`, `en-01: 257 → 246 ms` (**`1,480.1 MB` transient load peak** → `61–79 MB` steady; `2,077.8 MB` for `q4`). Both hit `textMatches=true` and `0` warnings/errors. Not yet tested: `Qwen3-4B` co-residence, 60–90 min GPU VRAM soak, and Chrome/Safari WebGPU.
+
+</details>
 
 <details>
 <summary>Full STT sweeps, rejected models, and streaming VAD lag</summary>

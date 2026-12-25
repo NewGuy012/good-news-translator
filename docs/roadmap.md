@@ -6,27 +6,34 @@ Planned upgrades in priority order — focusing first on **Korean → English** 
 
 ## Overview
 
-| Priority | Upgrade                                               | Mode            | Waiting On                                             |
-| -------- | ----------------------------------------------------- | --------------- | ------------------------------------------------------ |
-| **P1**   | Faster, smaller Browser STT (`Cohere Transcribe 2.0`) | Browser WebGPU  | `@huggingface/transformers@4.4.0` (`cohere_asr_v2`)    |
-| **P2**   | Prompt and inference tuning (Browser `Default`)       | Browser / Local | Ready now; newer 3B–4B / small-MoE ONNX for model swap |
-| **P3**   | Higher-capacity Local Server models (`Mac Studio`)    | Local Server    | Mac Studio upgrade (36–512 GB unified memory)          |
-| **P4**   | Multi-language support (beyond KO ↔ EN)               | All             | Need for additional church languages                   |
-| **P5**   | Offline / Local-LAN relay mode                        | Local / LAN     | Sanctuaries without reliable internet                  |
+| Priority | Upgrade                                               | Mode            | Waiting On                                                                    |
+| -------- | ----------------------------------------------------- | --------------- | ----------------------------------------------------------------------------- |
+| **P1**   | Faster, smaller Browser STT (`Cohere Transcribe 2.0`) | Browser WebGPU  | Stable `@huggingface/transformers@4.4.0` (WebGPU validated on `4.4.0-next.2`) |
+| **P2**   | Prompt and inference tuning (Browser `Default`)       | Browser / Local | Ready now; newer 3B–4B / small-MoE ONNX for model swap                        |
+| **P3**   | Higher-capacity Local Server models (`Mac Studio`)    | Local Server    | Mac Studio upgrade (36–512 GB unified memory)                                 |
+| **P4**   | Multi-language support (beyond KO ↔ EN)               | All             | Need for additional church languages                                          |
+| **P5**   | Offline / Local-LAN relay mode                        | Local / LAN     | Sanctuaries without reliable internet                                         |
 
 ---
 
 ## Priority 1 — Faster, Smaller Browser STT (`Cohere Transcribe 2.0`)
 
-Helps every Browser-mode user with zero extra hardware and frees VRAM for P2. WebGPU tests showed Cohere runs **3.4× faster** than Whisper Turbo (`209 ms` vs `686 ms` mean on v1 weights, which lagged on Korean).
+Helps every Browser-mode user with zero extra hardware and frees ~1.1 GB of cache/VRAM for P2 (with Nano). **Validated in an isolated Edge WebGPU sandbox on `@huggingface/transformers@4.4.0-next.2`** (`onnxruntime-web 1.31.1`, Metal-3, `shader-f16=true`; full numbers in [Benchmarks](./benchmark.md#browser-webgpu-edge-72-clip-fast)):
 
-| Candidate (Apache-2.0)                                                                                     | Size (`q4f16`) | Expected Win                                               |
-| ---------------------------------------------------------------------------------------------------------- | -------------: | ---------------------------------------------------------- |
-| [`cohere-transcribe-2.0-nano-ONNX`](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX) |    **~371 MB** | **4× smaller** than Whisper Turbo — frees ~1.1 GB of VRAM. |
-| [`cohere-transcribe-2.0-ONNX`](https://huggingface.co/onnx-community/cohere-transcribe-2.0-ONNX)           |       ~1.61 GB | Local v3 hit `0.00%` harsh/organ KO CER and `8/8` silence. |
+| Candidate (Apache-2.0)                                                                                     | Cache (`q4f16`) | Speed (`fast` / `full`) | Validated Outcome (`4.4.0-next.2` Sandbox)                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------- | --------------: | ----------------------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`cohere-transcribe-2.0-nano-ONNX`](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX) |     **~376 MB** |  **218 / 224 ms** (28×) | **Default candidate.** **3.1× faster** & **4× smaller** than Whisper Turbo; `8/8` silence, `6/8` short, `3.1 s` warm load, `0` warnings.                        |
+| [`cohere-transcribe-2.0-ONNX`](https://huggingface.co/onnx-community/cohere-transcribe-2.0-ONNX)           |        ~1.62 GB |      388 / 420 ms (15×) | **Optional high-noise preset.** `0.00%` harsh & `0.00%` organ CER (`full`), `8/8` silence, `7/8` short, `10.8 s` warm load; `1.48 GB` transient load heap peak. |
 
-- **Waiting on:** Stable `@huggingface/transformers@4.4.0` with `cohere_asr_v2` (currently on `^4.3.2`).
-- **Next steps:** Benchmark both models via `bun run eval-stt-webgpu --profile full` (`max_new_tokens: 256`), verify Korean accuracy and ~100–250 ms latency, and switch the default (keeping Whisper as an option since Cohere ignores `prompt` biasing).
+- **Confirmed working on Edge WebGPU:**
+  - `0` console warnings/errors and `0` empty non-silent outputs across 8 runs (72-clip `fast`, 207-clip `full`, `q4` fallback, and `transcript_mode: 'clean'`).
+  - **`q4f16` vs `q4`:** `0/72` diffs on 2.0 and `1/72` on Nano — safe to keep `shader-f16 ? "q4f16" : "q4"`.
+  - **Stability & multi-shard cache:** Flat latency and steady JS heap across 207 clips (`textMatches=true`), clean Cache API reload including 2.0's 2 encoder shards (`13` files).
+  - **`transcript_mode: 'clean'`:** Dropped filler/repetition (`"and, and"` / `"you know,"`) on `2/72` clips with `0 ms` overhead and `0` KO/sermon regressions — recommended default.
+  - **Tradeoff:** Raw KO CER (`4.81%` vs Whisper Turbo `2.78%`) mostly reflects written-out Korean numbers (`2장 4절` → `두 장 사 절`), and Cohere ignores `prompt` biasing (keep Whisper Turbo as an option for custom names/code-switching).
+- **Still waiting on / remaining checks:**
+  1. Stable `@huggingface/transformers@4.4.0` release on npm (production stays on `^4.3.2`).
+  2. Integration validation before flipping the default: co-residence with `Qwen3-4B` inside the ~4 GB WebGPU budget (especially 2.0's `1.48 GB` load heap spike), 60–90 min GPU VRAM soak, and Chrome/Safari WebGPU smoke checks (only Edge Metal-3 was tested).
 
 ---
 
