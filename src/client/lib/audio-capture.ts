@@ -28,6 +28,7 @@ class VadWorkerClient {
   private ready = false;
   private failed = false;
   private loadPromise: Promise<boolean> | null = null;
+  private loadGen = 0;
 
   constructor() {
     this.rpc = new WorkerRpcClient<VadCallRequest>(
@@ -50,18 +51,21 @@ class VadWorkerClient {
     if (this.ready && !this.failed) return Promise.resolve(true);
     if (this.loadPromise) return this.loadPromise;
     this.failed = false;
+    const gen = ++this.loadGen;
     const next = this.rpc
       .call<{ ready: boolean }>({ type: "load" })
       .then(() => {
+        if (gen !== this.loadGen) return false;
         this.ready = true;
         return true;
       })
       .catch(() => {
+        if (gen !== this.loadGen) return false;
         this.failed = true;
         return false;
       })
       .finally(() => {
-        this.loadPromise = null;
+        if (this.loadPromise === next) this.loadPromise = null;
       });
     this.loadPromise = next;
     return next;
@@ -76,6 +80,7 @@ class VadWorkerClient {
   }
 
   terminate(): void {
+    this.loadGen += 1;
     this.ready = false;
     this.failed = false;
     this.loadPromise = null;

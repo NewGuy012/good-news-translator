@@ -732,6 +732,14 @@ export function HostView({
         const next = { stt, translate };
         localProbeRef.current = next;
         setLocalProbe(next);
+        if (
+          !options?.silent &&
+          localFailureRef.current &&
+          next[localFailureRef.current.stage]?.ok
+        ) {
+          localFailureRef.current = null;
+          setLocalFailure(null);
+        }
       } finally {
         if (!options?.silent && gen === localProbeGenRef.current) {
           setProbingLocal(false);
@@ -829,6 +837,7 @@ export function HostView({
     localFailureRef.current = null;
     setLocalFailure((prev) => (prev ? null : prev));
     setLocalNotice((prev) => (prev ? null : prev));
+    setLocalTestStatus((prev) => (prev ? null : prev));
   }, [
     aiSettings.mode,
     aiSettings.localSttUrl,
@@ -1098,6 +1107,15 @@ export function HostView({
       browserReadyRef.current = next;
       setBrowserReady(next);
       preloadingRef.current = false;
+      if (aiSettingsRef.current.mode === "browser") {
+        micPipelineReadyRef.current = false;
+        if (stage === "translate") {
+          translateReadyRef.current = false;
+        }
+        pipelineRef.current?.clearPendingWork();
+        clearListeningInterim();
+        setInterim(null);
+      }
     };
     const u1 = sttClient.onProgress(onProgress);
     const u2 = translateClient.onProgress(onProgress);
@@ -1114,7 +1132,7 @@ export function HostView({
       }
       pendingPreloadStatusRef.current = null;
     };
-  }, [reportModelPhase]);
+  }, [clearListeningInterim, reportModelPhase]);
 
   useEffect(() => {
     return () => {
@@ -1284,6 +1302,7 @@ export function HostView({
       ) {
         pendingModeRef.current = null;
         setPendingMode(null);
+        releaseBrowserWorkers("now");
         setHandoffError(reason);
       } else {
         setPreloadError(reason);
@@ -1296,6 +1315,7 @@ export function HostView({
     }
   }, [
     ensurePersistentStorage,
+    releaseBrowserWorkers,
     reportModelPhase,
     updatePreloadStatus,
     webgpuAvailable,
@@ -1363,6 +1383,10 @@ export function HostView({
     const next = { ...localProbeRef.current, [target]: result };
     localProbeRef.current = next;
     setLocalProbe(next);
+    if (result.ok && localFailureRef.current?.stage === target) {
+      localFailureRef.current = null;
+      setLocalFailure(null);
+    }
   }
 
   function formatLocalStatus(probe?: LocalEndpointProbe): string {

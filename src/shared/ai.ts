@@ -1102,7 +1102,7 @@ const KO_SURNAME_TITLE_MAP = new Map<string, string>(
 );
 
 const KO_SURNAME_TITLE_PATTERN = new RegExp(
-  `(^|[\\s,.;:!?'"“”‘’()[\\]—–-])([${Object.keys(KO_SURNAME_ROMANIZATION).join("")}])(\\s*)(${[...KO_SURNAME_TITLE_MAP.keys()].sort((a, b) => b.length - a.length).join("|")})`,
+  `(^|[\\u0000\\s,.;:!?'"“”‘’()[\\]—–-])([${Object.keys(KO_SURNAME_ROMANIZATION).join("")}])(\\s*)(${[...KO_SURNAME_TITLE_MAP.keys()].sort((a, b) => b.length - a.length).join("|")})`,
   "g",
 );
 
