@@ -34,36 +34,30 @@ import {
   pickFreeLoopbackPorts,
 } from "./local-ai.ts";
 
-type PromptMode = "sermon";
 type KvType = "f16" | "q8_0" | "q4_0";
 
 interface BenchPresetSpec {
   repo: string;
   ctxSize: string;
-  chatTemplate: string | null;
   disableThinking: boolean;
   swaFull?: boolean;
-  defaultPromptMode?: PromptMode;
 }
 
 const BENCH_ONLY_PRESETS: Record<string, BenchPresetSpec> = {
   "qwen35-9b": {
     repo: "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
     ctxSize: "4096",
-    chatTemplate: null,
     disableThinking: true,
     swaFull: false,
   },
   "lfm25-24b-a2b": {
     repo: "ggml-org/LFM2.5-24B-A2B-GGUF:Q4_K_M",
     ctxSize: "8192",
-    chatTemplate: null,
     disableThinking: false,
   },
   "gemma4-e4b": {
     repo: "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M",
     ctxSize: "8192",
-    chatTemplate: null,
     disableThinking: true,
   },
 };
@@ -74,10 +68,8 @@ function getPresetSpec(preset: string): BenchPresetSpec | null {
     return {
       repo: p.repo,
       ctxSize: p.ctxSize,
-      chatTemplate: null,
       disableThinking: p.disableThinking,
       swaFull: p.swaFull,
-      defaultPromptMode: "sermon",
     };
   }
   return Object.hasOwn(BENCH_ONLY_PRESETS, preset)
@@ -144,7 +136,7 @@ interface EvalSummary {
   preset: string;
   label: string;
   model: string;
-  promptMode: PromptMode;
+  promptMode: "sermon";
   suite: SuiteSelection;
   runs: number;
   url: string;
@@ -177,7 +169,6 @@ interface CliArgs {
   url: string;
   preset: string;
   label: string;
-  promptModeArg: string;
   suite: SuiteSelection;
   category: string;
   outPath: string;
@@ -220,7 +211,6 @@ function parseArgs(argv: string[]): CliArgs {
     url: "http://localhost:8080/v1",
     preset: "gemma4-26b-a4b",
     label: "",
-    promptModeArg: "auto",
     suite: "all",
     category: "",
     outPath: "",
@@ -258,8 +248,6 @@ function parseArgs(argv: string[]): CliArgs {
     if (arg === "--url" && argv[i + 1]) args.url = next();
     else if (arg === "--preset" && argv[i + 1]) args.preset = next();
     else if (arg === "--label" && argv[i + 1]) args.label = next();
-    else if (arg === "--prompt-mode" && argv[i + 1])
-      args.promptModeArg = next();
     else if (arg === "--suite" && argv[i + 1]) {
       const val = next();
       if (
@@ -332,14 +320,6 @@ function parseArgs(argv: string[]): CliArgs {
     }
   }
   return args;
-}
-
-function resolvePromptMode(_preset: string, _modeArg: string): PromptMode {
-  return "sermon";
-}
-
-function resolveDefaultTemperature(_promptMode: PromptMode): number {
-  return 0.15;
 }
 
 function resolveMaxTokens(arg: string, text: string, tgtLang: Lang): number {
@@ -510,7 +490,6 @@ async function withSpawnedLlama<T>(
     hfRepo: opts.hfRepo || spec?.repo,
     port,
     ctxSize: opts.ctxSize || spec?.ctxSize || "8192",
-    chatTemplate: spec?.chatTemplate ?? null,
     disableThinking: spec?.disableThinking ?? false,
     swaFull: spec?.swaFull ?? false,
     cacheReuse: opts.cacheReuse ?? 256,
@@ -618,11 +597,9 @@ async function sendTranslationRequest(params: {
   item: EvalItem;
   arc: EvalArc;
   context: readonly TranslationContextItem[];
-  promptMode: PromptMode;
   args: CliArgs;
 }) {
-  const temperature =
-    params.args.temperature ?? resolveDefaultTemperature(params.promptMode);
+  const temperature = params.args.temperature ?? 0.15;
   const body: Record<string, unknown> = {
     max_tokens: resolveMaxTokens(
       params.args.maxTokensArg,
@@ -689,7 +666,6 @@ async function runEvaluation(params: {
   args: CliArgs;
 }): Promise<EvalSummary> {
   const { args } = params;
-  const promptMode = resolvePromptMode(params.preset, args.promptModeArg);
   const arcs = selectEvalArcs(args.suite);
   const filteredArcs = args.category
     ? arcs
@@ -712,7 +688,6 @@ async function runEvaluation(params: {
       item: firstArc.items[0],
       arc: firstArc,
       context: [],
-      promptMode,
       args,
     });
   }
@@ -727,7 +702,6 @@ async function runEvaluation(params: {
           item,
           arc,
           context: context.slice(-args.contextLimit),
-          promptMode,
           args,
         });
         if (args.contextLimit > 0) {
@@ -792,14 +766,14 @@ async function runEvaluation(params: {
   }
 
   const spec = getPresetSpec(params.preset);
-  const temperature = args.temperature ?? resolveDefaultTemperature(promptMode);
-  const effectiveTopP = args.topP ?? (promptMode === "sermon" ? 0.9 : null);
+  const temperature = args.temperature ?? 0.15;
+  const effectiveTopP = args.topP ?? 0.9;
 
   return {
     preset: params.preset,
     label: args.label || params.preset,
     model: params.detectedModel,
-    promptMode,
+    promptMode: "sermon",
     suite: args.suite,
     runs: args.runs,
     url: params.baseUrl,

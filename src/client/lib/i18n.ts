@@ -6,8 +6,7 @@ import { readStorage, writeStorage } from "./storage.ts";
 export type UiLang = "en" | "ko";
 export type LocalTarget = "both" | "stt" | "translate";
 
-export type ModelCreditKey =
-  "cohere-2" | "qwen3-4b" | "gemma4-26b" | "silero-vad";
+type ModelCreditKey = "cohere-2" | "qwen3-4b" | "gemma4-26b" | "silero-vad";
 
 export interface CreditEntry {
   name: string;
@@ -16,7 +15,7 @@ export interface CreditEntry {
   href?: string;
 }
 
-export interface ModelCreditEntry extends CreditEntry {
+interface ModelCreditEntry extends CreditEntry {
   href: string;
   hardwareKey: ModelCreditKey;
 }

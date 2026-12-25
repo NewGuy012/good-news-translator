@@ -20,21 +20,12 @@ import {
   MAX_TOPIC_LENGTH,
   resolveDirection,
 } from "../../shared/protocol.ts";
-import { BROWSER_MODELS } from "../workers/worker-utils.ts";
 import { sttClient, translateClient } from "./ai-client.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
 export type AiMode = "browser" | "local";
-export type LocalLlmPreset = "gemma4-26b-a4b" | "qwen3-4b";
-
-export const LOCAL_LLM_PRESETS: Record<LocalLlmPreset, { label: string }> = {
-  "gemma4-26b-a4b": { label: "Gemma 4 26B-A4B" },
-  "qwen3-4b": { label: "Qwen3-4B" },
-};
-
-export const LOCAL_LLM_PRESET_IDS = Object.keys(
-  LOCAL_LLM_PRESETS,
-) as LocalLlmPreset[];
+export const LOCAL_LLM_PRESET_IDS = ["gemma4-26b-a4b", "qwen3-4b"] as const;
+export type LocalLlmPreset = (typeof LOCAL_LLM_PRESET_IDS)[number];
 
 export interface HostAiSettings {
   mode: AiMode;
@@ -62,7 +53,6 @@ export interface LocalFailureEvent {
   stage: "stt" | "translate";
   kind: LocalErrorKind;
   loadingPhase?: LocalLoadingPhase;
-  httpStatus?: number;
   detail: string;
 }
 
@@ -76,8 +66,6 @@ const LOCAL_TRANSLATE_TIMEOUT_MS = 20_000;
 const DEFAULT_CLAUSE_FLUSH_TIMEOUT_MS = 1_800;
 const DEFAULT_MAX_BUFFERED_CHUNKS = 2;
 const DEFAULT_MAX_BUFFERED_CHARS = 160;
-
-export const BROWSER_DEFAULT_MODELS = BROWSER_MODELS;
 
 const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
@@ -149,7 +137,6 @@ export interface LocalEndpointProbe {
   status: LocalEndpointStatus;
   message: string;
   loadingPhase?: LocalLoadingPhase;
-  httpStatus?: number;
   detectedModel?: string;
 }
 
@@ -191,7 +178,6 @@ export async function testLocalEndpoint(
       return {
         ok: false,
         status: "error",
-        httpStatus: res.status,
         message: `HTTP ${res.status} from ${baseUrl}`,
       };
     }
@@ -251,18 +237,16 @@ async function readErrorMessage(res: Response): Promise<string> {
 class LocalRequestError extends Error {
   readonly kind: LocalErrorKind;
   readonly loadingPhase?: LocalLoadingPhase;
-  readonly httpStatus?: number;
 
   constructor(
     kind: LocalErrorKind,
     message: string,
-    extra?: { loadingPhase?: LocalLoadingPhase; httpStatus?: number },
+    extra?: { loadingPhase?: LocalLoadingPhase },
   ) {
     super(message);
     this.name = "LocalRequestError";
     this.kind = kind;
     this.loadingPhase = extra?.loadingPhase;
-    this.httpStatus = extra?.httpStatus;
   }
 }
 
@@ -288,10 +272,9 @@ async function throwHttpLocalError(res: Response): Promise<never> {
   if (res.status === 503) {
     throw new LocalRequestError("loading", detail, {
       loadingPhase: detectLoadingPhase(detail),
-      httpStatus: 503,
     });
   }
-  throw new LocalRequestError("http", detail, { httpStatus: res.status });
+  throw new LocalRequestError("http", detail);
 }
 
 async function transcribeLocal(params: {
@@ -333,7 +316,7 @@ async function translateLocal(params: {
   tgtLang: Lang;
   context: readonly TranslationContextItem[];
   settings: HostAiSettings;
-}): Promise<{ text: string; backendLabel: string }> {
+}): Promise<string> {
   const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
   if (!baseUrl) {
     throw new LocalRequestError(
@@ -342,7 +325,6 @@ async function translateLocal(params: {
     );
   }
   const model = params.settings.localTranslateModel.trim();
-  const presetMeta = LOCAL_LLM_PRESETS[params.settings.localLlmPreset];
   const messages = buildSermonTranslationMessages({
     text: params.text,
     srcLang: params.srcLang,
@@ -371,10 +353,7 @@ async function translateLocal(params: {
     choices?: Array<{ message?: { content?: unknown } }>;
   };
   const content = data.choices?.[0]?.message?.content;
-  return {
-    text: typeof content === "string" ? stripThinkingTags(content) : "",
-    backendLabel: presetMeta.label,
-  };
+  return typeof content === "string" ? stripThinkingTags(content) : "";
 }
 
 interface PipelineSegmentResult {
@@ -383,7 +362,6 @@ interface PipelineSegmentResult {
   tgtLang: Lang;
   sourceText: string;
   translatedText: string;
-  backendLabel: string;
 }
 
 interface PipelineCallbacks {
@@ -557,7 +535,6 @@ export class HostSpeechPipeline {
         stage,
         kind: err.kind,
         ...(err.loadingPhase ? { loadingPhase: err.loadingPhase } : {}),
-        ...(err.httpStatus !== undefined ? { httpStatus: err.httpStatus } : {}),
         detail: err.message,
       });
       return;
@@ -625,19 +602,17 @@ export class HostSpeechPipeline {
     srcLang: Lang,
     tgtLang: Lang,
     settings: HostAiSettings,
-  ): Promise<{ text: string; backendLabel: string } | null> {
+  ): Promise<string | null> {
     if (settings.mode === "local") {
       try {
-        const result = await translateLocal({
+        const translated = await translateLocal({
           text,
           srcLang,
           tgtLang,
           context: this.context,
           settings,
         });
-        if (result.text) {
-          return result;
-        }
+        if (translated) return translated;
         throw new LocalRequestError("empty", "Empty translation response.");
       } catch (err) {
         this.emitLocalFailure("translate", err);
@@ -652,10 +627,7 @@ export class HostSpeechPipeline {
       topic: settings.sermonTopic,
       notes: settings.sermonNotes,
     });
-    return {
-      text: result.text,
-      backendLabel: BROWSER_DEFAULT_MODELS.translatorLabel,
-    };
+    return result.text;
   }
 
   private async translateAndEmit(
@@ -681,9 +653,9 @@ export class HostSpeechPipeline {
       tgtLang,
       sourceText: boundedSource,
     });
-    let result: { text: string; backendLabel: string } | null;
+    let translatedText: string | null;
     try {
-      result = await this.runTranslate(
+      translatedText = await this.runTranslate(
         boundedSource,
         srcLang,
         tgtLang,
@@ -693,11 +665,10 @@ export class HostSpeechPipeline {
       this.callbacks.onTranslatingCancel?.();
       throw err;
     }
-    if (!result || !isActive()) {
+    if (translatedText === null || !isActive()) {
       this.callbacks.onTranslatingCancel?.();
       return false;
     }
-    const { text: translatedText, backendLabel } = result;
 
     const boundedTarget = translatedText.trim().slice(0, MAX_TEXT_LENGTH);
     const segmentId = crypto.randomUUID();
@@ -712,7 +683,6 @@ export class HostSpeechPipeline {
       tgtLang,
       sourceText: boundedSource,
       translatedText: boundedTarget,
-      backendLabel,
     });
     return true;
   }

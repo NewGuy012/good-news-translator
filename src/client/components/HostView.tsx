@@ -52,10 +52,8 @@ import {
 } from "../lib/audio-capture.ts";
 import {
   type AiMode,
-  BROWSER_DEFAULT_MODELS,
   type HostAiSettings,
   HostSpeechPipeline,
-  LOCAL_LLM_PRESETS,
   LOCAL_LLM_PRESET_IDS,
   type LocalEndpointProbe,
   type LocalFailureEvent,
@@ -72,6 +70,7 @@ import {
 } from "../lib/room-client.ts";
 import { readStorage, writeStorage } from "../lib/storage.ts";
 import {
+  BROWSER_MODELS,
   type WorkerProgressMessage,
   detectWebGpuCapabilities,
   isHfModelCached,
@@ -854,8 +853,8 @@ export function HostView({
     }
     let cancelled = false;
     void Promise.all([
-      isHfModelCached(BROWSER_DEFAULT_MODELS.sttModel),
-      isHfModelCached(BROWSER_DEFAULT_MODELS.translatorModel),
+      isHfModelCached(BROWSER_MODELS.sttModel),
+      isHfModelCached(BROWSER_MODELS.translatorModel),
     ]).then(([sttCached, translateCached]) => {
       if (!cancelled) setBrowserModelsCached(sttCached && translateCached);
     });
@@ -1957,7 +1956,7 @@ export function HostView({
 
   const browserBackendLabel =
     aiSettings.mode === "browser" && browserReady.translate
-      ? BROWSER_DEFAULT_MODELS.translatorLabel
+      ? BROWSER_MODELS.translatorLabel
       : null;
 
   const localEndpoints = [
@@ -2106,8 +2105,7 @@ export function HostView({
               >
                 {LOCAL_LLM_PRESET_IDS.map((presetId) => (
                   <option key={presetId} value={presetId}>
-                    {strings.localLlmPresetLabels[presetId] ??
-                      LOCAL_LLM_PRESETS[presetId].label}
+                    {strings.localLlmPresetLabels[presetId]}
                   </option>
                 ))}
               </select>

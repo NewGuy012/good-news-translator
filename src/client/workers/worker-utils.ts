@@ -1,4 +1,4 @@
-export interface WebGpuCapabilities {
+interface WebGpuCapabilities {
   webgpu: boolean;
   shaderF16: boolean;
 }

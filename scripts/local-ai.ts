@@ -39,7 +39,6 @@ interface LlamaServerArgsOptions {
   hfRepo?: string;
   port: number;
   ctxSize: string;
-  chatTemplate?: string | null;
   disableThinking?: boolean;
   swaFull?: boolean;
   cacheReuse?: number;
@@ -99,7 +98,6 @@ export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
     "--no-webui",
     ...(opts.offline ? ["--offline"] : []),
     "--jinja",
-    ...(opts.chatTemplate ? ["--chat-template", opts.chatTemplate] : []),
     ...(opts.disableThinking
       ? ["--chat-template-kwargs", '{"enable_thinking":false}']
       : []),
@@ -325,7 +323,6 @@ interface ManagedServerOptions {
   internalPort: number;
   verbose: boolean;
   setPhase: (phase: ServerPhase) => void;
-  prepare?: () => Promise<void>;
   isStopping: () => boolean;
   onFatal: (reason: string, code: number) => void;
 }
@@ -420,26 +417,7 @@ function startManagedServer(opts: ManagedServerOptions) {
     }
   }
 
-  let activePrepare: Promise<void> | null = null;
-
   async function launch(): Promise<void> {
-    if (opts.isStopping()) return;
-    if (!everReady && opts.prepare) {
-      const prepareTask = opts.prepare();
-      activePrepare = prepareTask;
-      try {
-        await prepareTask;
-      } catch (err) {
-        setPhase("stopped");
-        if (!opts.isStopping()) {
-          const msg = err instanceof Error ? err.message : String(err);
-          opts.onFatal(`${opts.label} setup failed: ${msg}`, 1);
-        }
-        return;
-      } finally {
-        if (activePrepare === prepareTask) activePrepare = null;
-      }
-    }
     if (opts.isStopping()) return;
 
     const bootStart = performance.now();
@@ -511,11 +489,7 @@ function startManagedServer(opts: ManagedServerOptions) {
     stop: (signal?: NodeJS.Signals): Promise<number> => {
       setPhase("stopped");
       const proc = child;
-      if (!proc) {
-        return activePrepare
-          ? activePrepare.catch(() => {}).then(() => 0)
-          : Promise.resolve(0);
-      }
+      if (!proc) return Promise.resolve(0);
       try {
         proc.kill(signal);
       } catch {

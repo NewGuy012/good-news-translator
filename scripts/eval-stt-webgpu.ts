@@ -6,16 +6,12 @@ import { writeJsonFile } from "./eval-metrics.ts";
 import {
   type AudioSample,
   DEFAULT_CACHE_DIR,
-  EDGE_RECENT_SOURCE,
   type EvalResultItem,
   type EvalSummary,
   type Profile,
-  type PromptMode,
   type SuiteFilter,
-  buildPromptForMode,
   buildSummary,
   loadPreparedWavBytes,
-  parsePromptMode,
   prepareDataset,
   printSummary,
   scoreEvalSample,
@@ -38,7 +34,6 @@ function parseArgs(argv: string[]) {
   let encoderDtype = "";
   let decoderDtype = "";
   let uniformDtype = "q4f16";
-  let promptMode: PromptMode = "none";
   let profile: Profile = "fast";
   let suite: SuiteFilter = "all";
   let cacheDir = DEFAULT_CACHE_DIR;
@@ -53,11 +48,16 @@ function parseArgs(argv: string[]) {
     const a = argv[i];
     if (a === "--preset" && argv[i + 1]) preset = argv[++i];
     else if (a === "--model" && argv[i + 1]) modelId = argv[++i];
-    else if (a === "--encoder-dtype" && argv[i + 1]) encoderDtype = argv[++i];
-    else if (a === "--decoder-dtype" && argv[i + 1]) decoderDtype = argv[++i];
-    else if (a === "--dtype" && argv[i + 1]) uniformDtype = argv[++i];
-    else if (a === "--prompt-mode" && argv[i + 1]) {
-      promptMode = parsePromptMode(argv[++i]);
+    else if (a === "--encoder-dtype" && argv[i + 1]) {
+      encoderDtype = argv[++i];
+      uniformDtype = "";
+    } else if (a === "--decoder-dtype" && argv[i + 1]) {
+      decoderDtype = argv[++i];
+      uniformDtype = "";
+    } else if (a === "--dtype" && argv[i + 1]) {
+      uniformDtype = argv[++i];
+      encoderDtype = "";
+      decoderDtype = "";
     } else if (a === "--profile" && argv[i + 1]) {
       profile = argv[++i] === "full" ? "full" : "fast";
     } else if (a === "--suite" && argv[i + 1]) suite = argv[++i] as SuiteFilter;
@@ -69,13 +69,16 @@ function parseArgs(argv: string[]) {
     else if (a === "--show-all") showAll = true;
     else if (a === "--headless") headless = true;
   }
+  if (!uniformDtype) {
+    encoderDtype ||= "q4f16";
+    decoderDtype ||= "q4f16";
+  }
   return {
     preset,
     modelId,
     encoderDtype,
     decoderDtype,
     uniformDtype,
-    promptMode,
     profile,
     suite,
     cacheDir,
@@ -237,17 +240,9 @@ async function main(): Promise<void> {
   }
   const bundleBytes = await built.outputs[0].arrayBuffer();
 
-  // Compute prompts per sample (note: without prior model output, pass static glossary/topic for deterministic harness).
   const manifest = selected.map((s) => ({
     id: s.id,
     lang: s.lang,
-    prompt: s.withPrompt
-      ? buildPromptForMode(
-          args.promptMode,
-          s.lang,
-          s.suite === "edge" ? EDGE_RECENT_SOURCE[s.lang] : "",
-        )
-      : "",
   }));
   const sampleById = new Map<string, AudioSample>(
     selected.map((s) => [s.id, s]),
@@ -427,7 +422,7 @@ async function main(): Promise<void> {
     model: args.modelId,
     runtime: "webgpu",
     profile: args.profile,
-    promptMode: args.promptMode,
+    promptMode: "none",
     suite: args.suite,
     hpf: args.hpf,
     normalize: args.normalize,

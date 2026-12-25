@@ -1233,7 +1233,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
           stage: "translate",
           kind: "loading",
           loadingPhase: "downloading",
-          httpStatus: 503,
           detail: "Downloading models…",
         },
         {
@@ -1249,7 +1248,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         {
           stage: "translate",
           kind: "http",
-          httpStatus: 404,
           detail: "Model not found",
         },
         {
