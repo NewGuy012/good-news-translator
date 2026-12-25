@@ -46,7 +46,7 @@
 
 Run `llama.cpp` natively on the booth computer for ~1.4 s latency and `Gemma 4 26B-A4B` quality:
 
-1. **Install once:** [Bun](https://bun.sh) and `llama.cpp` (`brew install llama.cpp`). _(Only install `brew install whisper.cpp` if you opt into `STT_PRESET=whisper-*`.)_
+1. **Install once:** [Bun](https://bun.sh) and `llama.cpp` (`brew install llama.cpp`).
 2. **Start the server** from this repo folder (first run downloads & caches models):
 
    ```bash
@@ -61,7 +61,7 @@ Run `llama.cpp` natively on the booth computer for ~1.4 s latency and `Gemma 4 2
 
 | Setup                          | Models                                      | Size / RAM    | Recommended Hardware                                                                                  |
 | ------------------------------ | ------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------- |
-| **Browser (WebGPU) — Default** | `Whisper Turbo` + `Qwen3-4B`                | ~4.4 GB cache | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                                                  |
+| **Browser (WebGPU) — Default** | `Cohere 2.0 Nano` + `Qwen3-4B`              | ~3.3 GB cache | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                                                  |
 | **Local Server — Fast**        | `Cohere Transcribe 2.0 Nano` + `Qwen3-4B`   | ~4.0 GB RAM   | 8–16 GB laptop/desktop (`STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=qwen3-4b bun run local-ai`) |
 | **Local Server — Default**     | `Cohere Transcribe 2.0` + `Gemma 4 26B-A4B` | ~17.3 GB RAM  | 24 GB+ Apple Silicon Mac (`bun run local-ai`)                                                         |
 

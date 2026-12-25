@@ -1,32 +1,30 @@
 # KO↔EN Speech-to-Text & Translation Benchmarks
 
-Measured on an **Apple M5 Pro (24 GB)** with `llama-server 1.2.0` (Metal, `-fa on`, `-np 1`), `whisper-server 1.9.6` (Metal), and **Microsoft Edge WebGPU** (`shader-f16=true`).
+Measured on an **Apple M5 Pro (24 GB)** with `llama-server 1.2.0` (Metal, `-fa on`, `-np 1`) and **Microsoft Edge WebGPU** (`shader-f16=true`, `@huggingface/transformers@4.4.0-next.2`, `onnxruntime-web 1.31.1`).
 
 > See also: [README](../README.md) · [Architecture](./architecture.md) · [Roadmap](./roadmap.md)
 
 ## Quick Comparison
 
-| Setup                              | Models (STT + Translation)                  | Speed (per line)            | Quality   | RAM / Cache   | Best For                                     |
-| ---------------------------------- | ------------------------------------------- | --------------------------- | --------- | ------------- | -------------------------------------------- |
-| **Local Server — Default**         | `cohere-transcribe-2.0` + `gemma4-26b-a4b`  | **~0.21 s + ~0.50 s**       | Best      | ~17.3 GB RAM  | 24 GB Mac — noisy sanctuaries & sermon KO↔EN |
-| **Local Server — Fast**            | `cohere-transcribe-2.0-nano` + `qwen3-4b`   | **~0.08 s + ~0.35–0.41 s**¹ | Very good | ~4.0 GB RAM   | 8–16 GB laptops or lowest latency            |
-| **Local Server — Custom-Name STT** | `whisper-large-v3-turbo` + `gemma4-26b-a4b` | **~0.32 s + ~0.50 s**       | Very good | ~15.9 GB RAM  | Churches needing Whisper prompt biasing      |
-| **Browser WebGPU — Default**       | `Whisper Turbo` + `Qwen3-4B`                | **~0.69 s + ~1.14 s**       | Very good | ~4.4 GB cache | Zero server setup with topic & glossary      |
+| Setup                        | Models (STT + Translation)                 | Speed (per line)       | Quality   | RAM / Cache   | Best For                                     |
+| ---------------------------- | ------------------------------------------ | ---------------------- | --------- | ------------- | -------------------------------------------- |
+| **Local Server — Default**   | `cohere-transcribe-2.0` + `gemma4-26b-a4b` | **~0.21 s + ~0.50 s**  | Best      | ~17.3 GB RAM  | 24 GB Mac — noisy sanctuaries & sermon KO↔EN |
+| **Local Server — Fast**      | `cohere-transcribe-2.0-nano` + `qwen3-4b`  | **~0.08 s + ~0.36 s**  | Very good | ~4.0 GB RAM   | 8–16 GB laptops or lowest latency            |
+| **Browser WebGPU — Default** | `Cohere 2.0 Nano` + `Qwen3-4B`             | **~0.21 s + ~0.77 s**¹ | Very good | ~3.3 GB cache | Zero server setup with topic & glossary      |
 
-¹ `Qwen3-4B` Local Server ran `349 ms` cool / `410 ms` sustained. Browser cache holds `whisper-large-v3-turbo` (~1.47 GB) + `Qwen3-4B-Instruct-2507-ONNX` (~2.89 GB) ≈ **~4.4 GB** (`4,193 MiB`) on disk.
+¹ Browser cache holds `cohere-transcribe-2.0-nano-ONNX` (`376.1 MB`) + `Qwen3-4B-Instruct-2507-ONNX` (`2,898.7 MB`) + `silero-vad` (`2.2 MB`) ≈ **3.28 GB** on disk (`5.45 s` warm 3-worker reload).
 
 ## Key Takeaways
 
-- **End-to-end pause-to-caption:** **~1.4 s** on Local Server Default (`0.7 s` VAD + `0.21 s` STT + `0.50 s` MT) vs **~2.5–3.1 s** on Browser WebGPU (`0.7 s` VAD + `0.65–0.8 s` STT + `1.1–1.6 s` MT).
-- **WebGPU bottleneck:** **59%** of `Qwen3-4B` latency (`672 / 1,142 ms`) is prompt prefill/TTFT because Transformers.js does not reuse KV cache across calls (vs `98 ms` in `llama-server`).
-- **Quality gap:** `Gemma 4 26B-A4B` scores **100.0% Holdout** and **99.6% glossary**. `Qwen3-4B` hits **100% EN→KO** but trails on KO→EN (`church-title`, `pro-drop`, `stt-noise`).
-- **Policy:** No model fine-tuning — quality gains focus on prompt tuning, inference tuning, and off-the-shelf model upgrades (see [Roadmap Priority 2](./roadmap.md#priority-2--prompt-and-inference-tuning-browser-default)).
-- **Shipped tuning wins:**
-  - `--swa-full` raised KV-cache hits (`52% → 68%` on Gemma 4, `1% → 73%` on TranslateGemma) and cut prefill **46–67%**.
+- **End-to-end pause-to-caption:** **~1.4 s** on Local Server Default (`0.7 s` VAD + `0.21 s` STT + `0.50 s` MT) vs **~1.7 s** on Browser WebGPU (`0.7 s` VAD + `0.21 s` STT + `0.77 s` MT — down from `~2.5–3.1 s` before P1 & P2!).
+- **P1 Browser STT win:** Switching `Whisper Turbo` → `Cohere 2.0 Nano` (`q4f16`, `transcript_mode: "clean"`) cut STT latency **3.25×** (`686 → 211 ms`), shrank disk cache by **~1.1 GB** (`4,193 MiB → 3,282 MB`), cut 3-worker steady `phys_footprint` **−31%** (`16,292 → 11,271 MB`), and improved harsh-noise CER (`8.86% → 5.06%` fast / `3.43%` full).
+- **P2 Translation + KV-cache win:** Dynamic Korean surname+title matching (36 surnames × 17 titles) and leaner static rules cut prompt tokens **~21–24%** (`390 → 312` avg, `428 → 332` KO→EN). `Gemma 4 26B-A4B` hit **`288/288 (100.0%)`**, and `Qwen3-4B` jumped `church-title` **`0% → 100%`** (`96.5%` Local, `95.8%` WebGPU, `100%` EN→KO). Static `system`-prompt KV-cache reuse in `translate.worker.ts` cut WebGPU TTFT **−53%** (`641 → 299 ms`, `652 → 147 ms` warm single-line) and mean latency **−31%** (`1,106 → 765 ms`) with `0/96` transcript diffs.
+- **Policy:** No model fine-tuning — quality gains focus on prompt tuning, inference tuning, and off-the-shelf model upgrades (see [Roadmap](./roadmap.md)).
+- **Earlier shipped tuning wins:**
+  - `--swa-full` raised KV-cache hits (`52% → 68%` on Gemma 4) and cut prefill **46–67%**.
   - `silenceHangMs` lowered `900 → 700 ms` (−172 ms lag, `0` spurious chunks); real **Silero VAD** fixed a 404 fallback in Browser mode.
-  - Skipping Korean topic prose in English Whisper prompts raised noisy EN accuracy (`3.33% → 0.00%`).
   - Conservative church-term cleanup (`보열→보혈`, `회계→회개`, `교재→교제`) hit **0 / 101** false positives on real speech.
-  - Best runtime settings: `MAX_CONTEXT_SEGMENTS = 1`, `temperature = 0.15` on Local Server (greedy `do_sample: false` on Browser WebGPU), `q8_0` KV cache, `computeMaxTranslationTokens` (64–384), plus `-c 2048` + `--cache-ram 256` on LLM and `q8_0` KV + `--cache-ram 0` on Cohere STT (−350 MB RSS with identical `72.4%` cache hits and accuracy; `-bs` backend sampling was slower on Apple Silicon unified memory).
+  - Best runtime settings: `MAX_CONTEXT_SEGMENTS = 1`, `temperature = 0.15` on Local Server (greedy `do_sample: false` on Browser WebGPU), `q8_0` KV cache, `computeMaxTranslationTokens` (64–384), plus `-c 2048` + `--cache-ram 256` on LLM and `q8_0` KV + `--cache-ram 0` on Cohere STT (−350 MB RSS; `-bs` backend sampling was slower on Apple Silicon unified memory).
 
 ## Test Suites
 
@@ -35,30 +33,26 @@ Measured on an **Apple M5 Pro (24 GB)** with `llama-server 1.2.0` (Metal, `-fa o
 
 ---
 
-## Speech-to-Text Results (`v3`)
+## Speech-to-Text Results (`v4`)
 
-### Local Server (207 Clips, Active Presets)
+### Local Server (207 Clips, Active Cohere-Only Presets)
 
 | Model / Quant                              | Size     | Mean (p95)               | RTFx           |   Serm KO |   Serm EN | Terms       | Noisy Mod/Harsh/Org/EN            |   Real KO |   Real EN | Silence | Short   |
 | ------------------------------------------ | -------- | ------------------------ | -------------- | --------: | --------: | ----------- | --------------------------------- | --------: | --------: | ------- | ------- |
-| **`Cohere Transcribe 2.0` (`Q8_0`, Def.)** | ~2.15 GB | **209–243 ms** (434–517) | **26.7–31.0×** | **3.58%** |     3.05% | **140/146** | **2.30% / 0.00% / 0.00%** / 3.78% | **1.48%** |     6.42% | **8/8** | 7/8     |
-| **`Cohere 2.0 Nano` (`Q8_0`, Fast)**       | ~451 MB  | **81 ms** (141 ms)       | **79.8×**      |     4.53% |     3.05% | 139/146     | 4.35% / 3.43% / 1.67% / 4.32%     | **1.28%** |     6.64% | 6/8     | 6/8     |
-| **`Whisper v3 Turbo` (`q8_0` + VAD)**      | ~874 MB  | **323 ms** (421 ms)      | 20.0×          |     4.53% | **2.29%** | **140/146** | 3.32% / 3.43% / 3.33% / **1.62%** |     2.41% | **4.87%** | **8/8** | 7/8     |
-| **`Whisper Large v3` (`q5_0` + VAD)**      | ~1.08 GB | 592 ms (935 ms)          | 10.9×          |     3.96% | **2.29%** | 139/146     | 3.07% / 3.43% / 2.50% / **1.62%** |     1.77% |     6.86% | **8/8** | **8/8** |
+| **`Cohere Transcribe 2.0` (`Q8_0`, Def.)** | ~2.15 GB | **209–243 ms** (434–517) | **26.7–31.0×** | **3.58%** | **3.05%** | **140/146** | **2.30% / 0.00% / 0.00%** / 3.78% | **1.48%** | **6.42%** | **8/8** | **7/8** |
+| **`Cohere 2.0 Nano` (`Q8_0`, Fast)**       | ~451 MB  | **81 ms** (141 ms)       | **79.8×**      |     4.53% | **3.05%** | 139/146     | 4.35% / 3.43% / 1.67% / 4.32%     | **1.28%** |     6.64% | 6/8     | 6/8     |
 
-_Under concurrent `Gemma 4 26B-A4B` decode, `Cohere 2.0 Q8_0` ran 249 ms mean (+15 ms vs idle). All top presets hit 100% sentence punctuation and 0/101 false-positive fixes. Note: raw KO CER counts written-out numbers and transliterations; `Real EN` includes spontaneous speech fillers._
+_Under concurrent `Gemma 4 26B-A4B` decode, `Cohere 2.0 Q8_0` ran 249 ms mean (+15 ms vs idle). All active presets hit 100% sentence punctuation and 0/101 false-positive fixes. Note: raw KO CER counts written-out numbers and transliterations; `Real EN` includes spontaneous speech fillers._
 
 ### Browser WebGPU (Edge, 72-Clip `fast`)
 
-| Model / Dtype                                           |    Download |       Load | Mean (p95)       |      RTFx |   Serm KO |   Serm EN | Terms     | Noisy Mod/Harsh/Org/EN              |   Real KO |   Real EN |
-| ------------------------------------------------------- | ----------: | ---------: | ---------------- | --------: | --------: | --------: | --------- | ----------------------------------- | --------: | --------: |
-| **`Whisper Turbo` (`fp16`+`q4f16`, Def.)**              |    ~1.47 GB |     30.2 s | **686 ms** (881) |      8.4× | **2.78%** |     4.03% | **66/68** | 3.27%/8.86%/1.61%/**0.00%**         | **0.00%** |     4.62% |
-| `Whisper Turbo` (`q4f16`+`q4f16`)                       |     ~564 MB |     12.6 s | 709 ms (906)     |      8.2× |     3.42% | **3.23%** | 63/68     | 3.92%/10.13%/3.23%/5.00%            |     0.46% |     4.62% |
-| `Cohere 03-2026` (`q4f16`, _v1 weights_)                |    ~1.54 GB |     35.7 s | **209 ms** (354) | **27.6×** |     5.56% |     6.45% | 57/68     | 7.84%/10.13%/1.61%/**0.00%**        |     1.84% | **3.08%** |
-| `Cohere 2.0 Nano` (`q4f16`, _`4.4.0-next.2` sandbox_)   | **~376 MB** | **16.2 s** | **218 ms** (459) | **27.2×** |     5.13% |     6.45% | 61/68     | 5.88%/5.06%/**0.00%**/1.67%         |     1.89% |     4.62% |
-| `Cohere Transcribe 2.0` (`q4f16`, _`4.4.0-next.2` sbx_) |    ~1.62 GB |     44.2 s | 388 ms (762)     |     15.3× |     4.70% |     5.65% | 63/68     | 3.27%/**0.00%**/**0.00%**/**0.00%** |     1.68% |     4.62% |
+| Model / Dtype                                               |    Download |       Load | Mean (p95)       |      RTFx |   Serm KO | Serm EN | Terms     | Noisy Mod/Harsh/Org/EN              |   Real KO | Real EN |
+| ----------------------------------------------------------- | ----------: | ---------: | ---------------- | --------: | --------: | ------: | --------- | ----------------------------------- | --------: | ------: |
+| **`Cohere 2.0 Nano` (`q4f16`, `clean`, Def.)**              | **~376 MB** | **11.3 s** | **211 ms** (446) | **28.2×** |     5.13% |   6.45% | 61/68     | 5.88%/5.06%/**0.00%**/1.67%         |     1.89% |   4.62% |
+| `Cohere Transcribe 2.0` (`q4f16`, _`4.4.0-next.2` sandbox_) |    ~1.62 GB |     44.2 s | 388 ms (762)     |     15.3× |     4.70% |   5.65% | 63/68     | 3.27%/**0.00%**/**0.00%**/**0.00%** |     1.68% |   4.62% |
+| `Whisper Turbo` (`fp16`+`q4f16`, _removed `v3` baseline_)   |    ~1.47 GB |     30.2 s | 686 ms (881)     |      8.4× | **2.78%** |   4.03% | **66/68** | 3.27%/8.86%/1.61%/**0.00%**         | **0.00%** |   4.62% |
 
-_Silero VAD blocks silence/organ traps before Whisper. Both Cohere 2.0 models ran in an isolated `@huggingface/transformers@4.4.0-next.2` (`onnxruntime-web 1.31.1`, Edge Metal-3, `shader-f16=true`) sandbox with `0` console warnings/errors and `0` empty non-silent outputs (`--prompt-mode none --post-correct`; `fast` = 72 clips / 68 sermon terms, same subset previously labeled `64-Clip`). Higher raw KO CER is mainly written-out verse numbers (`2장 4절` → `두 장 사 절`). See [Roadmap Priority 1](./roadmap.md#priority-1--faster-smaller-browser-stt-cohere-transcribe-20)._
+_`Cohere 2.0 Nano` runs on pinned `@huggingface/transformers@4.4.0-next.2` (`onnxruntime-web 1.31.1`, `transcript_mode: "clean"`, `--post-correct`) with `0` console warnings/errors, `4/4` silence, `3/3` short, and `100%` punctuation. Higher raw KO CER is mainly written-out verse numbers (`2장 4절` → `두 장 사 절`)._
 
 <details>
 <summary>Cohere 2.0 WebGPU sandbox: 207-clip full, <code>q4</code> fallback, <code>clean</code> mode, and stability checks</summary>
@@ -117,35 +111,62 @@ _Silero VAD blocks silence/organ traps before Whisper. Both Cohere 2.0 models ra
 
 ---
 
-## Translation Results (`v3`, 96 Items)
+## Translation Results (`v4`, 96 Items)
 
 M5 Pro latency targets: **Default ≤ 600 ms mean / ≤ 1,000 ms p95** · **Fast ≤ 400 ms mean / ≤ 700 ms p95**.
 
-| Model / Quant                                   | Runs | Mean (v2 → v3)          | p95     | Prefill       | Cache      | tok/s     |  Dev Pass | HO chrF++ |    HO Pass |     Gloss |      Judge Avg¹ |
-| ----------------------------------------------- | ---: | ----------------------- | ------- | ------------- | ---------- | --------- | --------: | --------: | ---------: | --------: | --------------: |
-| **`Gemma 4 26B-A4B`** (`UD-IQ4_XS`, Default)    |    3 | 594 → **497 ms** (−16%) | **789** | 204 → **110** | 52→**68%** | 59.0      | **97.9%** |  **73.2** | **100.0%** | **99.6%** | **4.93 / 4.96** |
-| **`Qwen3-4B`** (`Q4_K_M`, Fast)                 |    3 | 389 → **410 ms**²       | **618** | 110 → **98**  | 58→**68%** | 74.0²     |     93.8% |      56.2 |      91.0% |     96.6% |     4.39 / 4.49 |
-| `Qwen 3.5 9B` (`Q4_K_M`, _removed_)             |    2 | 732 → 738 ms            | 1082    | 258 → 217     | 53→62%     | 42.6      |     87.5% |      64.4 |      89.6% |     93.2% |     4.70 / 4.80 |
-| `HY-MT1.5-1.8B` (`Q4_K_M`, _bench-only_)        |    3 | 202 → **199 ms**        | **321** | 33 → **17**   | 19→**71%** | **142.3** |     70.8% |      53.1 |      68.8% |     85.8% |     4.49 / 4.59 |
-| `TranslateGemma 3 4B` (`Q4_K_M`, _removed_)     |    3 | 468 → **370 ms**        | **591** | 154 → **51**  | 1→**73%**  | 73.6      |     73.6% |      54.2 |      84.0% |     91.9% |               — |
-| `TranslateGemma 3 12B` (`i1-Q4_K_M`, _removed_) |    2 | 1260 → **973 ms**       | 1528    | 507 → **176** | 1→**66%**  | 29.7      |     90.6% |      62.4 |      87.5% |     96.0% |               — |
-| `LFM2.5-24B-A2B` (`Q4_K_M`, _excluded_)         |    1 | 2198 ms                 | 3945    | 303 ms        | 28%        | 108.4     |     18.8% |      28.2 |      25.0% |     70.3% |               — |
+### Local Server (96 Items × 3 Runs, Active Presets)
 
-¹ Blind Holdout 1–5 avg scored by `gemma4-26b-a4b` / `qwen35-9b`. ² `Qwen3-4B` hit `349 ms / 80.2 tok/s` cool on single-run dev and **87/87 (100%)** on EN→KO. `LFM2.5` leaked reasoning text.
+| Model / Quant                                | Runs | Mean (v3 → v4)          | p95        | Prefill        | Cache | tok/s |   Dev Pass | HO chrF++ |    HO Pass |      Gloss |      EN→KO |
+| -------------------------------------------- | ---: | ----------------------- | ---------- | -------------- | ----: | ----: | ---------: | --------: | ---------: | ---------: | ---------: |
+| **`Gemma 4 26B-A4B`** (`UD-IQ4_XS`, Default) |    3 | 497 → **503 ms**        | **773 ms** | 110 → 113 ms   |   67% |  58.7 | **100.0%** |  **72.9** | **100.0%** | **100.0%** | **100.0%** |
+| **`Qwen3-4B`** (`Q4_K_M`, Fast)              |    3 | 410 → **363 ms** (−11%) | **575 ms** | 98 → **83 ms** |   66% |  82.7 |  **98.6%** |  **57.8** |  **94.4%** |  **99.1%** | **100.0%** |
 
-### Browser WebGPU (`Default`: `Whisper Turbo` + `Qwen3-4B`, Edge 159)
+_Dynamic surname+title matching and tighter rules cut average prompt tokens from `~390 → ~312` (`KO→EN`: `428 → 329–332`, `−23%`). `Gemma 4 26B-A4B` scored **`288/288 (100.0%)`** across every category, split, glossary check, and register check. `Qwen3-4B` jumped `church-title` **`0% → 100%` (`9/9`)**, `scripture-quote` **`93% → 100%` (`42/42`)**, and `stt-noise` **`86% → 90%` (`19/21`)** while keeping `EN→KO` at `87/87 (100.0%)`._
 
-Both models resident together in separate Web Workers (**~4.4 GB** / `4,193 MiB` cached, `135.5 s` cold download+warmup, **0 crashes / 0 `device.lost`**):
+### Browser WebGPU (`Default`: `Cohere 2.0 Nano` + `Qwen3-4B`, Edge 159, `4.4.0-next.2`)
 
-| Slice       |   n |   Mean ms | p95 ms |  TTFT mean | Decode |    tok/s | chrF++ |  Det-Pass |     Gloss | Hall-Free |
-| ----------- | --: | --------: | -----: | ---------: | -----: | -------: | -----: | --------: | --------: | --------: |
-| **Overall** |  96 | **1,142** |  1,575 | **672 ms** | 471 ms | **49.7** |   58.7 | **91.7%** | **95.8%** |     99.0% |
-| Dev         |  48 |     1,130 |  1,622 |     684 ms | 445 ms |     49.6 |   61.2 |     91.7% |     94.7% |    100.0% |
-| Holdout     |  48 |     1,155 |  1,450 |     659 ms | 496 ms |     49.7 |   56.3 |     91.7% |     96.9% |     97.9% |
-| KO→EN       |  67 |     1,116 |  1,501 |     704 ms | 413 ms |     49.4 |   66.0 |     89.6% |     94.5% |     98.5% |
-| EN→KO       |  29 |     1,202 |  1,622 |     598 ms | 604 ms |     50.2 |   41.9 |     96.6% |     98.8% |    100.0% |
+Real bundled production workers (`vad.worker`, `stt.worker`, `translate.worker`) resident together with static `system`-prompt KV-cache reuse (**3.28 GB** cached, **`5.45 s` warm reload**, **`13,931 MB` peak / `11,271 MB` steady** `phys_footprint`, **0 warnings / 0 errors / 0 `device.lost`**):
 
-_Matches Local Server `Qwen3-4B Q4_K_M` quality (`56.3` vs `56.2` Holdout `chrF++`). Solo STT with `Qwen3-4B` resident runs `637–818 ms` steady._
+| Slice       |   n | Mean ms | p95 ms | TTFT mean¹ |   chrF++ |   Det-Pass |      Gloss | Hall-Free |
+| ----------- | --: | ------: | -----: | ---------: | -------: | ---------: | ---------: | --------: |
+| **Overall** |  96 | **765** |  1,146 | **299 ms** | **60.2** |  **95.8%** |  **98.5%** |     99.0% |
+| Dev         |  48 |     743 |  1,185 |     302 ms |     63.5 |      95.8% |      98.5% |    100.0% |
+| Holdout     |  48 |     786 |  1,136 |     295 ms |     56.9 |      95.8% |      98.5% |     97.9% |
+| KO→EN       |  67 |     717 |  1,109 |     305 ms |     68.0 |      94.0% |      97.8% |     98.5% |
+| EN→KO       |  29 |     875 |  1,252 |     283 ms |     42.1 | **100.0%** | **100.0%** |    100.0% |
+
+¹ TTFT measured on the standalone Gate 2B probe (`641 → 299 ms` avg, `652 → 147 ms` warm single-line, `0/96` transcript diffs vs no-cache generation, flat 100-turn footprint `12,863 → 12,923 MB`).
+
+- **Concurrent `2 s` interim STT + MT contention:** KO `524 + 1,177 ms` (`+2%` MT vs `1,152 ms` sequential; down from `1,251 + 1,685 ms` on Whisper Turbo), EN `549 + 617 ms`.
+- **KV invalidation (`Alpha → Beta → Alpha`):** `match=true` (`"Today's message is grace."` with clean EN→KO switch in between).
+- **E2E `Cohere 2.0 Nano → Qwen3-4B` verse-number check:** `ko-03` → `Ephesians 2:8-9`, `ko-13` → `Romans 8:28`, `ko-14` (`요한복음 세 장 십육 절`) → `John 3:16`, `ko-21` (`하박국 두 장 사절`) → `Habakkuk 2:4`; `ko-22` spelled out `"third chapter, seventeenth verse"` and multi-verse `ko-23` (`다섯 장 십육 절에서 십팔 절... 세 장 이십이 절`) mis-grouped `"chapters 5 to 16, verses 18"` / `"chapters 3 to 22"` (note: `예레미야에가` was auto-fixed to `예레미야애가`).
+- **10-minute continuous 3-worker Edge WebGPU soak (Gate 4):** `557` full `VAD → STT → post-correct → MT` iterations (`ko-01/03/13/14/18`, `en-01/02/08`): `0` warnings, `0` errors, `0` `device.lost`, `ok=true` at every 60 s sample, flat `phys_footprint` (`13,481 MB` at 2 min → `13,569 MB` at 10 min, `+0.65%`; initial warm-load spike `17,590 MB` settled immediately), JS heap `11.6 → 8.6 MB`.
+
+**P2 Browser WebGPU model-watch screening (96 items, `q4f16`, text-only, `4.4.0-next.2`):**
+
+| Model (`q4f16`)                           |      Cache | Steady FP | Mean (p95)      |   TTFT |         Pass (HO) |      EN→KO |     Gloss | Verdict                                                                 |
+| ----------------------------------------- | ---------: | --------: | --------------- | -----: | ----------------: | ---------: | --------: | ----------------------------------------------------------------------- |
+| **`Qwen3-4B-Instruct-2507`** (+ KV reuse) | `2,899 MB` | 12,196 MB | **765 (1,138)** | 299 ms | **95.8% (95.8%)** | **100.0%** | **98.5%** | **Kept** (best quality, EN→KO, and formatting)                          |
+| `Qwen3.5-4B-ONNX-OPT` (no KV)             | `2,821 MB` |  6,966 MB | 1,048 (1,381)   | 522 ms |     85.4% (83.3%) |      75.9% |     92.4% | Rejected — spaced Korean refs (`8 장 28 절`), dropped `3층`, slower     |
+| `gemma-4-E2B-it-ONNX` (no KV)             | `3,131 MB` |  8,581 MB | **614 (885)**   | 263 ms |     84.4% (81.3%) |      82.8% |     93.5% | Rejected — leaked prior context on `en-01`, spelled out digits & verses |
+
+<details>
+<summary>Historical `v3` translation sweep &amp; previous `4.3.2` Browser WebGPU baseline</summary>
+
+| Model / Quant                                   | Runs | Mean (v2 → v3)      | p95  | Prefill   | Cache  | tok/s | Dev Pass | HO chrF++ | HO Pass | Gloss |  Judge Avg¹ |
+| ----------------------------------------------- | ---: | ------------------- | ---- | --------- | ------ | ----- | -------: | --------: | ------: | ----: | ----------: |
+| `Gemma 4 26B-A4B` (`UD-IQ4_XS`, `v3`)           |    3 | 594 → 497 ms (−16%) | 789  | 204 → 110 | 52→68% | 59.0  |    97.9% |      73.2 |  100.0% | 99.6% | 4.93 / 4.96 |
+| `Qwen3-4B` (`Q4_K_M`, `v3`)                     |    3 | 389 → 410 ms²       | 618  | 110 → 98  | 58→68% | 74.0² |    93.8% |      56.2 |   91.0% | 96.6% | 4.39 / 4.49 |
+| `Qwen 3.5 9B` (`Q4_K_M`, _removed_)             |    2 | 732 → 738 ms        | 1082 | 258 → 217 | 53→62% | 42.6  |    87.5% |      64.4 |   89.6% | 93.2% | 4.70 / 4.80 |
+| `HY-MT1.5-1.8B` (`Q4_K_M`, _removed_)           |    3 | 202 → 199 ms        | 321  | 33 → 17   | 19→71% | 142.3 |    70.8% |      53.1 |   68.8% | 85.8% | 4.49 / 4.59 |
+| `TranslateGemma 3 4B` (`Q4_K_M`, _removed_)     |    3 | 468 → 370 ms        | 591  | 154 → 51  | 1→73%  | 73.6  |    73.6% |      54.2 |   84.0% | 91.9% |           — |
+| `TranslateGemma 3 12B` (`i1-Q4_K_M`, _removed_) |    2 | 1260 → 973 ms       | 1528 | 507 → 176 | 1→66%  | 29.7  |    90.6% |      62.4 |   87.5% | 96.0% |           — |
+| `LFM2.5-24B-A2B` (`Q4_K_M`, _excluded_)         |    1 | 2198 ms             | 3945 | 303 ms    | 28%    | 108.4 |    18.8% |      28.2 |   25.0% | 70.3% |           — |
+
+¹ Blind Holdout 1–5 avg scored by `gemma4-26b-a4b` / `qwen35-9b`. ² Previous `4.3.2` Browser WebGPU baseline (`Whisper Turbo` + `Qwen3-4B`, no KV reuse): `4,193 MiB` cache, `19,193 MB` peak / `16,292 MB` steady footprint, `1,142 ms` mean / `1,575 ms` p95 / `672 ms` TTFT, `91.7%` Det-Pass, `56.3` HO `chrF++`, `95.8%` gloss, `96.6%` EN→KO, `1,251 + 1,685 ms` contention.
+
+</details>
 
 <details>
 <summary>Quantization sweeps, per-category accuracy, and WebGPU GPU contention</summary>
@@ -272,21 +293,18 @@ Every candidate `llama-server` and `whisper-server` flag was A/B benchmarked bef
 bun run local-ai
 # Fast 8–16 GB setup:
 STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=qwen3-4b bun run local-ai
-# Prompt-steerable Whisper STT (requires brew install whisper.cpp):
-STT_PRESET=whisper-large-v3-turbo bun run local-ai
 
-# STT (207 clips; --profile fast for 64)
+# STT (207 clips; --profile fast for 72)
 bun run eval-stt --preset cohere-transcribe-2.0 --profile full --prompt-mode none --post-correct --out /tmp/stt-cohere2.json
-bun run eval-stt --preset whisper-large-v3-turbo --profile full --prompt-mode app --post-correct --out /tmp/stt-whisper.json
-bun run eval-stt --compare /tmp/stt-cohere2.json /tmp/stt-whisper.json
+bun run eval-stt --preset cohere-transcribe-2.0-nano --profile full --prompt-mode none --post-correct --out /tmp/stt-nano.json
+bun run eval-stt --compare /tmp/stt-cohere2.json /tmp/stt-nano.json
 
 # Streaming VAD, contention probe, and Browser WebGPU STT
 bun run eval-stt-pipeline --preset cohere-transcribe-2.0 --prompt-mode none --hang-ms 700 --post-correct
 bun run eval-stt --preset cohere-transcribe-2.0 --profile fast --prompt-mode none --with-llm http://localhost:8080/v1
-bun run eval-stt-webgpu --preset webgpu-whisper-turbo --profile fast --prompt-mode app --post-correct --out /tmp/webgpu.json
+bun run eval-stt-webgpu --profile fast --post-correct --out /tmp/webgpu-stt-nano.json
 
-# Translation (96 items) and blind judge
-bun run eval-translation --sweep gemma4-26b-a4b qwen3-4b qwen35-9b hymt-1.8b --suite all --runs 3 --out-dir /tmp/eval-sweep
+# Translation (96 items) and comparison
+bun run eval-translation --sweep gemma4-26b-a4b qwen3-4b --suite all --runs 3 --out-dir /tmp/eval-sweep
 bun run eval-translation --compare /tmp/eval-sweep/eval-*.json
-bun run eval-translation --judge-preset qwen35-9b --judge-split holdout --judge-files /tmp/eval-sweep/eval-gemma4-26b-a4b.json /tmp/eval-sweep/eval-qwen3-4b.json
 ```
