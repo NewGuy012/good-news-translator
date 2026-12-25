@@ -38,7 +38,7 @@ Actionable now with no fine-tuning or new hardware. Browser mode stays inside a 
 - **Plan:**
   1. **Prompt tuning:** Refine system rules, church titles, pro-drop cues, glossary matching, and STT cleanup; validate on the 96-item suite with zero EN→KO regression.
   2. **Inference tuning:** Cut prefill via KV-cache reuse (when Transformers.js supports it) and leaner static prompts; tune decoding and VAD thresholds.
-  3. **Model watch:** Benchmark compatible next-gen 3B–4B / small-MoE ONNX models (`Qwen3.5` / `Gemma 4` successors) on the 96-item suite before replacing `Qwen3-4B`.
+  3. **Model watch:** Benchmark compatible next-gen 3B–4B / small-MoE ONNX models (`Qwen3.5` / `Gemma 4` successors) on the 96-item suite before replacing `Qwen3-4B` (use `-OPT` external-data ONNX exports such as `Qwen3.5-*-ONNX-OPT` with `tokenizer_encode_kwargs: { enable_thinking: false }` — unoptimized `Qwen3.5` exports hit ~8.1 s WebGPU TTFT and monolithic 1.1–1.99 GB `.onnx` files hit WASM32 `std::bad_alloc`).
 
 ---
 
@@ -92,3 +92,5 @@ Optional for sanctuaries without reliable internet; normal churches should keep 
 - **`Qwen3-ASR 1.7B`:** Weak in harsh noise (`8.86%` KO / `16.67%` EN); leaked `嗯。` on silence.
 - **Korean-only Whisper fine-tunes:** Hurt English accuracy in bidirectional services.
 - **Non-commercial Korean 30B+ (`Kanana-2`, `EXAONE 4.0`, `Solar Pro 2`):** Licensing restricts default presets.
+- **`HY-MT1.5-1.8B` as a shipped preset:** Tencent's HY-MT1.5 license explicitly excludes South Korea, the EU, and the UK (kept benchmark-only).
+- **Smartphone Browser WebGPU "Light" preset (sub-4B ONNX):** `onnxruntime-web` holds weights in both WASM linear memory and WebGPU buffers (`~3.5–3.9×` disk size: `5.2–5.4 GB` `phys_footprint` even for `624 MB` `Whisper Small + Qwen3-0.6B-OPT` and `6.5–7.0 GB` for `1.86 GB` `Whisper Turbo q4f16 + Qwen3.5-2B-OPT`), exceeding iOS Safari's swapless `~1.5–2.5 GB` Jetsam tab cap on iPhones while sub-4B models drop sermon fidelity (`Qwen3.5-2B-OPT` `59.4%` Det-Pass / `45.5` Holdout `chrF++`; `≤1.5B` models `0–41.7%`; `Whisper Small` `7.26%` Serm KO CER — see [Benchmarks](./benchmark.md)).

@@ -81,6 +81,7 @@ _Silero VAD blocks silence/organ traps before Whisper. Cohere v1 proved `cohere_
 - Whisper `-ac 1024/768/512`: dropped/truncated long clips.
 - Cohere `--normalize` / `--prompt-mode app`: regressed real KO; Cohere ignores `prompt` (0 diffs / 207 clips).
 - `lite-whisper-large-v3-turbo-*-ONNX`: missing `generation_config.json` token IDs.
+- `onnx-community/whisper-small` (WebGPU `q4`+`q4` ~285 MB / `fp16`+`q4` ~390 MB): `7.26%` Serm KO CER (`13.7–14.4%` moderate noise, `6.1–7.8%` real KO), mangled church terms (`에베소서→앱에서서`, `믿음→리듬`), and `2/4` silence clean (`whisper-small-ONNX` fails in `transformers@4.3.2` with missing `cache_position`).
 
 **Streaming `silenceHangMs` (`Silero VAD → Cohere 2.0 Q8_0`, 0 spurious chunks):**
 
@@ -168,6 +169,43 @@ _Matches Local Server `Qwen3-4B Q4_K_M` quality (`56.3` vs `56.2` Holdout `chrF+
 | EN full 4.2 s + short MT  | `652` → `1,077–1,080 ms` | `545–561` → `958–984 ms`  | 1,080 ms |
 
 _\*First-clip STT included shader compile; steady 5–7 s KO clips ran `692–722 ms` solo._
+
+</details>
+
+<details>
+<summary>Smartphone / Light WebGPU preset investigation (sub-4B ONNX &amp; unified memory)</summary>
+
+Investigated whether a smaller Browser WebGPU preset (`@huggingface/transformers@4.3.2`, Edge `q4f16`) could run on smartphones as an emergency AV-booth fallback.
+
+**Sub-4B WebGPU translation sweep (96 items; `enable_thinking: false` via `tokenizer_encode_kwargs` where supported):**
+
+| Model (`q4f16`)                   | Packaging / Disk     |    Mean (p95) | TTFT / Decode | tok/s | KO→EN chrF++ | HO chrF++ | Det-Pass (HO)     |     Gloss | Hall-Free | Notes                                                 |
+| --------------------------------- | -------------------- | ------------: | ------------: | ----: | -----------: | --------: | ----------------- | --------: | --------: | ----------------------------------------------------- |
+| `Qwen3-4B-Instruct-2507` _(Def.)_ | `EXT_DATA` 2,756 MB  |  1,142 (1575) |  672 / 471 ms |  49.7 |     **66.0** |  **56.3** | **91.7% (91.7%)** | **95.8%** |     99.0% | Shipped Browser default.                              |
+| `Qwen3.5-2B-ONNX-OPT`             | `EXT_DATA` 1,318 MB¹ | **585** (879) |  248 / 337 ms |  73.7 |         54.0 |      45.5 | 59.4% (60.4%)     |     78.3% |  **100%** | Best sub-4B (`84.2%` KO→EN gloss); weak EN→KO/titles. |
+| `LFM2.5-1.2B-Instruct-ONNX`       | `EXT_DATA` 725 MB    |     382 (565) |  208 / 174 ms | 172.9 |         39.9 |      36.0 | 30.2% (31.3%)     |     49.4% |  **100%** | `40%` required numbers; hallucinated verses.          |
+| `Qwen3-0.6B-ONNX-OPT`             | `EXT_DATA` 339 MB    | **231** (402) |   95 / 136 ms | 162.2 |         35.1 |      28.1 | 41.7% (45.8%)     |     57.0% |  **100%** | Distorted sermon theology; `13.2` EN→KO `chrF++`.     |
+| `gemma-3-1b-it-ONNX-GQA`          | `EXT_DATA` 728 MB    |  1,289 (2352) | 248 / 1042 ms |  93.6 |            — |      17.0 | 4.2% (6.3%)       |     28.1% |     95.8% | Copied Korean source / looped glossary prompt.        |
+| `Llama-3.2-1B-Instruct-ONNX`      | `EXT_DATA` 1,039 MB  |    928 (1661) |  299 / 629 ms | 125.8 |            — |      12.7 | 6.3% (4.2%)       |     18.3% |  **100%** | Hallucinated John 3:16 &amp; EN→KO syllable loops.    |
+
+¹ Text-only sessions (`embed_tokens` 280 MB + `decoder_model_merged` 1,038 MB; `vision_encoder` skipped).
+
+**Additional 12-item screens &amp; packaging/licensing traps:**
+
+- **Monolithic `.onnx` WASM32 ceiling:** Exports between ~1.1 and 1.99 GB without external `.onnx_data` overflow 32-bit WASM protobuf deserialization — `onnx-community/Qwen3-1.7B-ONNX` (`1,360 MB` single `.onnx`) threw `ERROR_CODE: 6, std::bad_alloc`, and `Qwen2.5-1.5B-Instruct` (`1,165 MB` single `.onnx`) hit `9.7 GB` footprint with `0/12` pass (`"!!!"` loops).
+- **Unoptimized `Qwen3.5` ONNX prefill:** `Qwen3.5-2B-ONNX` (non-`-OPT`) ran `8,093 ms` TTFT (`8.45 s` mean) vs `248 ms` TTFT on graph-optimized `Qwen3.5-2B-ONNX-OPT` (32× faster prefill).
+- **Other screened models (`12` items):** `Qwen3.5-0.8B-Text-ONNX` (`448 MB`, `1/12` pass, `4.7 chrF++`), `SmolLM3-3B-ONNX` (`2,026 MB`, `1/12` pass, `9.5 GB` footprint), and `LFM2.5-2.6B-ONNX` (`1,463 MB`, `0/12` pass).
+- **License block:** `HY-MT1.5-1.8B` (`License.txt`) explicitly excludes South Korea, the EU, and the UK.
+
+**3-worker (`Silero VAD` + `STT` + `MT`) Apple Silicon unified memory (`/usr/bin/footprint`, `gpu + tab`):**
+
+| 3-Worker Stack                                                  | Disk Weights | Peak Load (`gpu + tab`) | Steady (`gpu` + `tab` = Total)        | Sequential (`STT + MT`) | Concurrent (`2 s Interim + MT`) |
+| --------------------------------------------------------------- | -----------: | ----------------------: | ------------------------------------- | ----------------------- | ------------------------------- |
+| **Desktop `Default`** (`Whisper Turbo fp16/q4f16` + `Qwen3-4B`) |     4,156 MB |               19,193 MB | `8,433 + 7,859` = **16,292 MB**       | `679 + 1,066 ms`        | `1,251 + 1,685 ms` (`+37%` MT)  |
+| **Balanced Light** (`Whisper Turbo q4f16` + `Qwen3.5-2B-OPT`)   |     1,856 MB |                7,040 MB | `3,895 + 2,628` = **6,523 MB** (−60%) | `680 + 541 ms`          | `771 + 1,159 ms` (`+114%` MT)   |
+| **Ultra-Light** (`Whisper Small q4` + `Qwen3-0.6B-OPT`)         |       624 MB |                5,189 MB | `2,356 + 3,093` = **5,449 MB** (−67%) | `485 + 216 ms`          | `387 + 463 ms` (`+114%` MT)     |
+
+_Verdict (not shipped):_ `onnxruntime-web` keeps weights in non-shrinking 32-bit WASM linear memory **plus** WebGPU `GPUBuffer`s (`~3.5–3.9×` disk size). Desktop/Android swap or `zram` compresses the idle WASM pages (`ps` RSS ~4.3 GB on `Default`), but swapless iOS Safari enforces `phys_footprint` (`~1.5–2.5 GB` Jetsam tab cap), so even a `624 MB` pair (`5.2–5.4 GB` footprint) risks silent iPhone tab kills while sub-4B models drop sermon accuracy.
 
 </details>
 
