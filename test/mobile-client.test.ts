@@ -943,7 +943,7 @@ describe("Service worker caching & bypass invariants", () => {
       await runLifecycle("activate");
       expect(claimed).toBe(true);
       expect(cacheStore.has("gnt-shell-old")).toBe(false);
-      // Must never delete transformers-cache holding ~4.4 GB of ONNX model weights.
+      // Must never delete transformers-cache holding ~3.3 GB of ONNX model weights.
       expect(cacheStore.has("transformers-cache")).toBe(true);
 
       const dispatchFetch = async (

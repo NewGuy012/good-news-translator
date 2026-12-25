@@ -3,7 +3,6 @@ interface LanguageMeta {
   nativeName: string;
   shortLabel: string;
   bcp47: string;
-  whisperName: string;
   hallucinations: readonly string[];
 }
 
@@ -13,7 +12,6 @@ export const SUPPORTED_LANGUAGES = {
     nativeName: "English",
     shortLabel: "EN",
     bcp47: "en-US",
-    whisperName: "english",
     hallucinations: [
       "thank you for watching",
       "thanks for watching",
@@ -29,7 +27,6 @@ export const SUPPORTED_LANGUAGES = {
     nativeName: "한국어",
     shortLabel: "KO",
     bcp47: "ko-KR",
-    whisperName: "korean",
     hallucinations: [
       "구독과 좋아요",
       "시청해 주셔서 감사합니다",

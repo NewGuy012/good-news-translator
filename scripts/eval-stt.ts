@@ -29,7 +29,7 @@ function parseArgs(argv: string[]) {
   let url = "http://localhost:8081/v1";
   let llmUrl = "";
   let preset = "cohere-transcribe-2.0";
-  let promptMode: PromptMode = "app";
+  let promptMode: PromptMode = "none";
   let profile: Profile = "full";
   let suite: SuiteFilter = "all";
   let cacheDir = DEFAULT_CACHE_DIR;

@@ -1,10 +1,7 @@
 import { join } from "node:path";
 import {
   type TranslationContextItem,
-  buildHyMtPrompt,
   buildSermonTranslationMessages,
-  buildTranslateGemmaPrompt,
-  buildTranslateGemmaStructuredMessages,
   computeMaxTranslationTokens,
   isIncompleteClause,
   stripThinkingTags,
@@ -37,7 +34,7 @@ import {
   pickFreeLoopbackPorts,
 } from "./local-ai.ts";
 
-type PromptMode = "sermon" | "tg" | "tg-strict" | "hymt";
+type PromptMode = "sermon";
 type KvType = "f16" | "q8_0" | "q4_0";
 
 interface BenchPresetSpec {
@@ -49,10 +46,6 @@ interface BenchPresetSpec {
   defaultPromptMode?: PromptMode;
 }
 
-// Built-in llama-server `--chat-template gemma` drops user content in v1.2.0 for TranslateGemma GGUFs.
-const GEMMA_PASSTHROUGH_TEMPLATE =
-  '{% for message in messages %}{% if message["role"] == "user" %}<start_of_turn>user\n{{ message["content"] }}<end_of_turn>\n{% elif message["role"] == "assistant" %}<start_of_turn>model\n{{ message["content"] }}<end_of_turn>\n{% endif %}{% endfor %}{% if add_generation_prompt %}<start_of_turn>model\n{% endif %}';
-
 const BENCH_ONLY_PRESETS: Record<string, BenchPresetSpec> = {
   "qwen35-9b": {
     repo: "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
@@ -60,29 +53,6 @@ const BENCH_ONLY_PRESETS: Record<string, BenchPresetSpec> = {
     chatTemplate: null,
     disableThinking: true,
     swaFull: false,
-  },
-  "translategemma-4b": {
-    repo: "mradermacher/translategemma-4b-it-GGUF:Q4_K_M",
-    ctxSize: "2048",
-    chatTemplate: GEMMA_PASSTHROUGH_TEMPLATE,
-    disableThinking: false,
-    swaFull: true,
-    defaultPromptMode: "tg",
-  },
-  "translategemma-12b": {
-    repo: "mradermacher/translategemma-12b-it-i1-GGUF:i1-Q4_K_M",
-    ctxSize: "2048",
-    chatTemplate: GEMMA_PASSTHROUGH_TEMPLATE,
-    disableThinking: false,
-    swaFull: true,
-    defaultPromptMode: "tg",
-  },
-  "hymt-1.8b": {
-    repo: "tencent/HY-MT1.5-1.8B-GGUF:Q4_K_M",
-    ctxSize: "4096",
-    chatTemplate: null,
-    disableThinking: false,
-    defaultPromptMode: "hymt",
   },
   "lfm25-24b-a2b": {
     repo: "ggml-org/LFM2.5-24B-A2B-GGUF:Q4_K_M",
@@ -364,24 +334,12 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
-function resolvePromptMode(preset: string, modeArg: string): PromptMode {
-  if (
-    modeArg === "sermon" ||
-    modeArg === "tg" ||
-    modeArg === "tg-strict" ||
-    modeArg === "hymt"
-  ) {
-    return modeArg;
-  }
-  const spec = getPresetSpec(preset);
-  if (spec?.defaultPromptMode) return spec.defaultPromptMode;
-  if (preset.includes("translategemma")) return "tg";
-  if (preset.includes("hymt")) return "hymt";
+function resolvePromptMode(_preset: string, _modeArg: string): PromptMode {
   return "sermon";
 }
 
-function resolveDefaultTemperature(promptMode: PromptMode): number {
-  return promptMode === "tg" || promptMode === "tg-strict" ? 0.1 : 0.15;
+function resolveDefaultTemperature(_promptMode: PromptMode): number {
+  return 0.15;
 }
 
 function resolveMaxTokens(arg: string, text: string, tgtLang: Lang): number {
@@ -682,50 +640,16 @@ async function sendTranslationRequest(params: {
     body.cache_prompt = params.args.cachePrompt;
   }
 
-  if (params.promptMode === "tg-strict") {
-    body.messages = buildTranslateGemmaStructuredMessages(
-      params.item.text,
-      params.item.srcLang,
-      params.item.tgtLang,
-    );
-  } else if (params.promptMode === "tg") {
-    body.messages = [
-      {
-        role: "user",
-        content: buildTranslateGemmaPrompt({
-          text: params.item.text,
-          srcLang: params.item.srcLang,
-          tgtLang: params.item.tgtLang,
-          context: params.context,
-          glossary: params.arc.glossary,
-          topic: params.arc.topic,
-        }),
-      },
-    ];
-  } else if (params.promptMode === "hymt") {
-    body.messages = [
-      {
-        role: "user",
-        content: buildHyMtPrompt({
-          text: params.item.text,
-          srcLang: params.item.srcLang,
-          tgtLang: params.item.tgtLang,
-          glossary: params.arc.glossary,
-        }),
-      },
-    ];
-  } else {
-    body.messages = buildSermonTranslationMessages({
-      text: params.item.text,
-      srcLang: params.item.srcLang,
-      tgtLang: params.item.tgtLang,
-      context: params.context,
-      glossary: params.arc.glossary,
-      topic: params.arc.topic,
-    });
-    if (params.args.topP === null) body.top_p = 0.9;
-    body.chat_template_kwargs = { enable_thinking: false };
-  }
+  body.messages = buildSermonTranslationMessages({
+    text: params.item.text,
+    srcLang: params.item.srcLang,
+    tgtLang: params.item.tgtLang,
+    context: params.context,
+    glossary: params.arc.glossary,
+    topic: params.arc.topic,
+  });
+  if (params.args.topP === null) body.top_p = 0.9;
+  body.chat_template_kwargs = { enable_thinking: false };
 
   const t0 = performance.now();
   const res = await fetch(`${params.baseUrl}/chat/completions`, {

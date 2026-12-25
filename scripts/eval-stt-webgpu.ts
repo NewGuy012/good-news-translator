@@ -33,12 +33,12 @@ const PROFILE_DIR = join(
 );
 
 function parseArgs(argv: string[]) {
-  let preset = "webgpu-whisper-turbo";
-  let modelId = "onnx-community/whisper-large-v3-turbo";
-  let encoderDtype = "fp16";
-  let decoderDtype = "q4f16";
-  let uniformDtype = "";
-  let promptMode: PromptMode = "app";
+  let preset = "webgpu-cohere-2-nano";
+  let modelId = "onnx-community/cohere-transcribe-2.0-nano-ONNX";
+  let encoderDtype = "";
+  let decoderDtype = "";
+  let uniformDtype = "q4f16";
+  let promptMode: PromptMode = "none";
   let profile: Profile = "fast";
   let suite: SuiteFilter = "all";
   let cacheDir = DEFAULT_CACHE_DIR;
@@ -91,12 +91,10 @@ function parseArgs(argv: string[]) {
 function buildBrowserHarnessSource(
   transformersEntry: string,
   audioCodecEntry: string,
-  workerUtilsEntry: string,
 ): string {
   return `
 import { env, pipeline } from ${JSON.stringify(transformersEntry)};
 import { decodeWavMono } from ${JSON.stringify(audioCodecEntry)};
-import { transcribeWhisperWithPrompt } from ${JSON.stringify(workerUtilsEntry)};
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -131,18 +129,12 @@ async function run() {
       dtype,
     });
     const loadMs = performance.now() - tLoad0;
-    const isWhisper = cfg.modelId.toLowerCase().includes("whisper");
-    const isLiteWhisper = cfg.modelId.toLowerCase().includes("lite-whisper");
-    if (isLiteWhisper && asr.model?.generation_config) {
-      asr.model.generation_config.is_multilingual = true;
-    }
 
     await log("Model loaded in " + (loadMs / 1000).toFixed(1) + "s. Warming up...");
     const tWarm0 = performance.now();
     await asr(new Float32Array(8000), {
-      ...(isWhisper
-        ? { task: "transcribe", language: "korean", ...(isLiteWhisper ? { is_multilingual: true } : {}) }
-        : { language: "ko" }),
+      language: "ko",
+      transcript_mode: "clean",
       max_new_tokens: 4,
     }).catch(() => {});
     const warmupMs = performance.now() - tWarm0;
@@ -157,30 +149,12 @@ async function run() {
       }
       const audio = decodeWavMono(await wavRes.arrayBuffer());
       const t0 = performance.now();
-      let rawText = "";
-      if (isWhisper && item.prompt) {
-        const prompted = await transcribeWhisperWithPrompt(asr, audio, item.lang, item.prompt).catch(() => null);
-        if (prompted !== null) {
-          rawText = prompted;
-        } else {
-          const out = await asr(audio, {
-            task: "transcribe",
-            language: item.lang === "ko" ? "korean" : "english",
-            ...(isLiteWhisper ? { is_multilingual: true } : {}),
-          });
-          rawText = (Array.isArray(out) ? out.map((x) => x.text || "").join(" ") : out?.text || "").trim();
-        }
-      } else {
-        const opts = isWhisper
-          ? {
-              task: "transcribe",
-              language: item.lang === "ko" ? "korean" : "english",
-              ...(isLiteWhisper ? { is_multilingual: true } : {}),
-            }
-          : { language: item.lang, max_new_tokens: 256 };
-        const out = await asr(audio, opts);
-        rawText = (Array.isArray(out) ? out.map((x) => x.text || "").join(" ") : out?.text || "").trim();
-      }
+      const out = await asr(audio, {
+        language: item.lang,
+        transcript_mode: "clean",
+        max_new_tokens: 256,
+      });
+      const rawText = (Array.isArray(out) ? out.map((x) => x.text || "").join(" ") : out?.text || "").trim();
       const latencyMs = performance.now() - t0;
       results.push({ id: item.id, rawText, latencyMs });
       if ((i + 1) % 10 === 0 || i + 1 === manifest.length) {
@@ -249,7 +223,6 @@ async function main(): Promise<void> {
     buildBrowserHarnessSource(
       transformersEntry,
       join(ROOT, "src", "shared", "audio-codec.ts"),
-      join(ROOT, "src", "client", "workers", "worker-utils.ts"),
     ),
   );
   const built = await Bun.build({

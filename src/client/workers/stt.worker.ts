@@ -5,21 +5,14 @@ import {
   env,
   pipeline,
 } from "@huggingface/transformers";
-import {
-  type Direction,
-  SUPPORTED_LANGUAGES,
-  resolveDirection,
-} from "../../shared/protocol.ts";
+import { type Direction, resolveDirection } from "../../shared/protocol.ts";
 import {
   BROWSER_MODELS,
-  type WebGpuCapabilities,
-  type WhisperPipelineLike,
   type WorkerProgressMessage,
   type WorkerRpcResponse,
   detectWebGpuCapabilities,
   isHfModelCached,
   makeProgressReporter,
-  transcribeWhisperWithPrompt,
 } from "./worker-utils.ts";
 
 env.allowLocalModels = false;
@@ -32,20 +25,12 @@ export type SttRequest =
       type: "transcribe";
       audio: Float32Array;
       direction: Direction;
-      prompt?: string;
     };
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
 let sttPipe: AutomaticSpeechRecognitionPipeline | null = null;
 let loadPromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
-
-function resolveWhisperDtype(caps: WebGpuCapabilities) {
-  if (!caps.shaderF16) {
-    return { encoder_model: "q4", decoder_model_merged: "q4" } as const;
-  }
-  return { encoder_model: "fp16", decoder_model_merged: "q4f16" } as const;
-}
 
 async function loadModel(): Promise<AutomaticSpeechRecognitionPipeline> {
   const caps = await detectWebGpuCapabilities();
@@ -54,40 +39,36 @@ async function loadModel(): Promise<AutomaticSpeechRecognitionPipeline> {
       "Browser STT requires WebGPU. Use a WebGPU-capable browser or switch to Local Server.",
     );
   }
-  const label = BROWSER_MODELS.whisperLabel;
-  const cached = await isHfModelCached(BROWSER_MODELS.whisperModel);
-  const pipe = await pipeline(
-    "automatic-speech-recognition",
-    BROWSER_MODELS.whisperModel,
-    {
-      device: "webgpu",
-      dtype: resolveWhisperDtype(caps),
-      progress_callback: makeProgressReporter(
-        workerScope,
-        "stt",
-        label,
-        cached,
-      ),
-    },
-  );
+  const { sttModel, sttLabel } = BROWSER_MODELS;
+  const cached = await isHfModelCached(sttModel);
+  const pipe = await pipeline("automatic-speech-recognition", sttModel, {
+    device: "webgpu",
+    dtype: caps.shaderF16 ? "q4f16" : "q4",
+    progress_callback: makeProgressReporter(
+      workerScope,
+      "stt",
+      sttLabel,
+      cached,
+    ),
+  });
   workerScope.postMessage({
     type: "progress",
     task: "stt",
-    label,
+    label: sttLabel,
     progress: 100,
     status: "initializing",
   } satisfies WorkerProgressMessage);
   // Warm up shaders during preload so the first live utterance doesn't stall.
   await pipe(new Float32Array(8_000), {
-    task: "transcribe",
-    language: "korean",
-    max_new_tokens: 1,
+    language: "ko",
+    transcript_mode: "clean",
+    max_new_tokens: 4,
   }).catch(() => {});
   sttPipe = pipe;
   workerScope.postMessage({
     type: "progress",
     task: "stt",
-    label,
+    label: sttLabel,
     progress: 100,
     status: "ready",
   } satisfies WorkerProgressMessage);
@@ -148,26 +129,9 @@ async function handleMessage(req: SttRequest): Promise<void> {
       case "transcribe": {
         const asr = await ensureModel();
         const { srcLang } = resolveDirection(req.direction);
-        // No BPE repetition penalties: they distort repeated Korean UTF-8 byte prefixes.
-        const promptedText = req.prompt
-          ? await transcribeWhisperWithPrompt(
-              asr as unknown as WhisperPipelineLike,
-              req.audio,
-              srcLang,
-              req.prompt,
-            ).catch(() => null)
-          : null;
-        if (promptedText !== null) {
-          workerScope.postMessage({
-            id: req.id,
-            ok: true,
-            data: { text: promptedText },
-          });
-          return;
-        }
         const output = await asr(req.audio, {
-          task: "transcribe",
-          language: SUPPORTED_LANGUAGES[srcLang].whisperName,
+          language: srcLang,
+          transcript_mode: "clean",
         });
         workerScope.postMessage({
           id: req.id,

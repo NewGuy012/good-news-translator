@@ -17,19 +17,14 @@ import {
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
 import {
-  type WhisperPipelineLike,
+  BROWSER_MODELS,
   createProgressCallback,
-  transcribeWhisperWithPrompt,
 } from "../src/client/workers/worker-utils.ts";
 import {
   BIBLE_BOOKS_GLOSSARY,
-  MAX_STT_PROMPT_LENGTH,
   VadChunker,
   applyConservativeSttCorrections,
-  buildHyMtPrompt,
-  buildSermonSttPrompt,
   buildSermonTranslationMessages,
-  buildTranslateGemmaPrompt,
   cleanTranscriptText,
   computeMaxTranslationTokens,
   formatGlossaryFile,
@@ -412,19 +407,6 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(koAliasMsg[1].content).toContain("아가서 = Song of Songs");
     expect(koAliasMsg[1].content).toContain("요한 1서 = 1 John");
 
-    // Bench-only HY-MT1.5 prompt stays English-only with explicit instruction framing.
-    const hymtVerse = buildHyMtPrompt({
-      text: "에베소서 2장 8절의 은혜와 믿음입니다.",
-      srcLang: "ko",
-      tgtLang: "en",
-      glossary: "은혜 = grace",
-    });
-    expect(hymtVerse).toContain("에베소서 = Ephesians");
-    expect(hymtVerse).not.toMatch(/[\u4e00-\u9fff]/);
-    expect(hymtVerse).toContain(
-      "Translate the following segment into English, without additional explanation.\n\n에베소서 2장 8절의 은혜와 믿음입니다.",
-    );
-
     expect(
       stripThinkingTags('<think>internal reasoning</think>\n"Eternal life"'),
     ).toBe("Eternal life");
@@ -442,76 +424,42 @@ describe("sermon transcript cleanup and prompting", () => {
     );
   });
 
-  test("builds sermon STT prompts within 180-char budget and keeps Hangul out of English prompts", () => {
-    const koPrompt = buildSermonSttPrompt(
-      "ko",
-      "김목사님 = Pastor Kim\n은혜교회 = Grace Church",
-      "하나님의 은혜 안에서",
-      "에베소서 2장",
-    );
-    expect(koPrompt.length).toBeLessThanOrEqual(MAX_STT_PROMPT_LENGTH);
-    expect(koPrompt.startsWith("하나님의 은혜 안에서.")).toBe(true);
-    expect(koPrompt).toContain("에베소서 2장.");
-    expect(koPrompt).toContain("김목사님, 은혜교회");
-    expect(koPrompt).toContain("보혈, 회개");
-    expect(koPrompt).not.toContain("Pastor Kim");
-    expect(koPrompt.endsWith(".")).toBe(true);
+  test("matches Korean surname+title pairs dynamically after custom overrides and enforces boundaries", () => {
+    expect(BROWSER_MODELS).toEqual({
+      sttModel: "onnx-community/cohere-transcribe-2.0-nano-ONNX",
+      sttLabel: "Cohere 2.0 Nano",
+      translatorModel: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
+      translatorLabel: "Qwen3-4B",
+      vadModel: "onnx-community/silero-vad",
+    });
 
-    // Long topic drops older tail before term budgeting so custom names survive.
-    const longTopicPrompt = buildSermonSttPrompt(
-      "ko",
-      "김목사님 = Pastor Kim\n은혜교회 = Grace Church",
-      "오늘 우리가 함께 나눌 본문은 에베소서 2장 8절에서 9절 말씀입니다.",
-      "에베소서 2장 8절에서 10절 — 허물과 죄로 죽었던 우리를 크신 사랑과 긍휼로 그리스도와 함께 살리신 하나님의 은혜와 믿음으로 받는 구원의 선물에 대한 주일 예배 강해 설교입니다",
-    );
-    expect(longTopicPrompt.length).toBeLessThanOrEqual(MAX_STT_PROMPT_LENGTH);
-    expect(longTopicPrompt).toContain("김목사님, 은혜교회");
-    expect(longTopicPrompt.endsWith(".")).toBe(true);
-
-    const enPrompt = buildSermonSttPrompt(
-      "en",
-      "김목사님 = Pastor Kim\n새생명침례교회 = New Life Baptist Church",
-      "Let us open our Bibles to Romans 8:28.",
-      "에베소서 2장 — 구원은 은혜",
-      "Key reading: 스바냐 3장",
-      "정목사님 = Pastor Jung",
-    );
-    expect(enPrompt).not.toMatch(/[가-힣]/);
-    expect(enPrompt).toContain("Pastor Jung, Pastor Kim");
-    expect(enPrompt).toContain("Ephesians");
-    expect(enPrompt).toContain("Zephaniah");
-    expect(enPrompt.endsWith(".")).toBe(true);
-  });
-
-  test("builds TranslateGemma sermon prompt with topic, glossary, 1-segment context cap, and double blank line", () => {
-    const context = Array.from({ length: 6 }, (_, idx) => ({
-      sourceText: `문장${idx + 1}`,
-      translatedText: `Line${idx + 1}`,
-    }));
-    const sourceText = "김목사님과 에베소서 2장 8절의 은혜를 나눕니다.";
-    const prompt = buildTranslateGemmaPrompt({
-      text: sourceText,
+    const msg = buildSermonTranslationMessages({
+      text: "정목사님, 이 권사님, 이권사님, 조장로님, 박 사모님, 최 성도님과 선하심을 나눕니다.",
       srcLang: "ko",
       tgtLang: "en",
-      topic: "에베소서 2장 — 구원은 은혜",
-      glossary: "김목사님 = Pastor Kim\n집사님 = Deacon",
-      context,
+      weeklyGlossary: "정목사님 = Pastor Jeong",
     });
-    expect(prompt).toContain("Korean (ko) to English (en)");
-    expect(prompt).toContain(
-      "Topic (background only): 에베소서 2장 — 구원은 은혜.",
-    );
-    expect(prompt).toContain("김목사님=Pastor Kim");
-    expect(prompt).toContain("에베소서=Ephesians");
-    expect(prompt).not.toContain("목사님=Pastor;");
-    expect(prompt).not.toContain("집사님");
-    expect(prompt).not.toContain("문장5 =>");
-    expect(prompt).toContain("문장6 => Line6");
-    expect(
-      prompt.endsWith(
-        `Please translate the following Korean text into English:\n\n\n${sourceText}`,
-      ),
-    ).toBe(true);
+    expect(msg[0].content).not.toContain("김=Kim");
+    expect(msg[1].content).toContain("정목사님 = Pastor Jeong");
+    expect(msg[1].content).not.toContain("정목사님 = Pastor Jung");
+    expect(msg[1].content).toContain("이 권사님 = Deaconess Lee");
+    expect(msg[1].content).not.toContain("이권사님 = Deaconess Lee");
+    expect(msg[1].content).not.toContain("\n권사님 = Deaconess");
+    expect(msg[1].content).toContain("조장로님 = Elder Cho");
+    expect(msg[1].content).toContain("박 사모님 = Mrs. Park (Pastor's wife)");
+    expect(msg[1].content).toContain("최 성도님 = Choi (church member)");
+    expect(msg[1].content).toContain("선하심 = goodness");
+
+    // 1-syllable surname must not match mid-word; bare titles still fall through.
+    const boundary = buildSermonTranslationMessages({
+      text: "우리이목사님과 전도사님께 인사합니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(boundary[1].content).not.toContain("이목사님 = Pastor Lee");
+    expect(boundary[1].content).toContain("목사님 = Pastor");
+    expect(boundary[1].content).toContain("전도사님 = Evangelist");
+    expect(boundary[1].content).not.toContain("선하심 = goodness");
   });
 
   test("validates and caps imported glossary files at whole-line boundaries", () => {
@@ -795,7 +743,7 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
     weeklyGlossary: "",
     glossary: "",
     localSttUrl: "http://localhost:8081/v1",
-    localSttModel: "whisper-large-v3",
+    localSttModel: "cohere-transcribe-2.0",
     localLlmPreset: "qwen3-4b",
     localTranslateUrl: "http://localhost:8080/v1",
     localTranslateModel: "",
@@ -1092,155 +1040,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     expect(seenBody).not.toBeNull();
     expect("model" in seenBody!).toBe(false);
     expect(seenBody!.chat_template_kwargs).toEqual({ enable_thinking: false });
-  });
-
-  test("falls back to /health for whisper-server (including 503 loading)", async () => {
-    let healthStatus = 200;
-    globalThis.fetch = ((input: string | Request) => {
-      const url = typeof input === "string" ? input : input.url;
-      if (url.endsWith("/v1/models")) {
-        return Promise.resolve(new Response("Not Found", { status: 404 }));
-      }
-      if (url.endsWith("/health")) {
-        return Promise.resolve(
-          healthStatus === 503
-            ? Response.json({ status: "loading model" }, { status: 503 })
-            : Response.json({ status: "ok" }),
-        );
-      }
-      return Promise.resolve(new Response("Not Found", { status: 404 }));
-    }) as unknown as typeof fetch;
-
-    expect(
-      await testLocalEndpoint("http://localhost:8081/v1", {
-        allowHealthFallback: true,
-      }),
-    ).toEqual({
-      ok: true,
-      status: "ready",
-      message: "Connected (whisper-server)",
-    });
-
-    healthStatus = 503;
-    expect(
-      await testLocalEndpoint("http://localhost:8081/v1", {
-        allowHealthFallback: true,
-      }),
-    ).toEqual({
-      ok: false,
-      status: "loading",
-      loadingPhase: "loading",
-      message: "Loading model…",
-    });
-  });
-
-  test("uses TranslateGemma single-user prompt and retries with structured content on strict Jinja servers for custom model overrides", async () => {
-    const seenBodies: Array<Record<string, unknown>> = [];
-    let strictAttempt = 0;
-    globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input.url;
-      const body = JSON.parse(
-        typeof init?.body === "string" ? init.body : "{}",
-      ) as Record<string, unknown>;
-      seenBodies.push(body);
-      if (url.startsWith("http://localhost:8092/v1")) {
-        strictAttempt += 1;
-        if (strictAttempt === 1) {
-          return Promise.resolve(
-            Response.json(
-              {
-                error: {
-                  message:
-                    "User role must provide content as an iterable of dicts with source_lang_code",
-                },
-              },
-              { status: 400 },
-            ),
-          );
-        }
-        return Promise.resolve(
-          Response.json({
-            choices: [{ message: { content: "Grace." } }],
-          }),
-        );
-      }
-      return Promise.resolve(
-        Response.json({
-          choices: [{ message: { content: "Grace and peace." } }],
-        }),
-      );
-    }) as unknown as typeof fetch;
-
-    const published: Array<{ text: string; label: string }> = [];
-    const pipeline = makePipeline(
-      {
-        onPublish: (seg) =>
-          published.push({ text: seg.translatedText, label: seg.backendLabel }),
-      },
-      {
-        mode: "local",
-        localLlmPreset: "qwen3-4b",
-        localTranslateModel: "translategemma-4b",
-        localTranslateUrl: "http://localhost:8091/v1",
-        sermonTopic: "에베소서 2장",
-        glossary: "은혜 = grace",
-      },
-    );
-    await pipeline.sendManualText("은혜와 평강", "ko-en");
-    expect(published).toEqual([
-      { text: "Grace and peace.", label: "translategemma-4b" },
-    ]);
-    expect("chat_template_kwargs" in seenBodies[0]).toBe(false);
-    const msgs = seenBodies[0].messages as Array<{
-      role: string;
-      content: string;
-    }>;
-    expect(msgs).toHaveLength(1);
-    expect(msgs[0].role).toBe("user");
-    expect(msgs[0].content).toContain("Korean (ko) to English (en)");
-    expect(msgs[0].content).toContain("\n\n\n은혜와 평강");
-
-    // Distinct port exercises automatic strict-Jinja fallback and URL caching.
-    const strictPipeline = makePipeline(
-      {
-        onPublish: (seg) =>
-          published.push({ text: seg.translatedText, label: seg.backendLabel }),
-      },
-      {
-        mode: "local",
-        localLlmPreset: "qwen3-4b",
-        localTranslateModel: "translategemma-4b",
-        localTranslateUrl: "http://localhost:8092/v1",
-      },
-    );
-    await strictPipeline.sendManualText("은혜", "ko-en");
-    await strictPipeline.sendManualText("평강", "ko-en");
-    // 1 initial plain attempt + 1 retried strict + 1 direct cached strict = 3 requests on :8092.
-    expect(seenBodies).toHaveLength(4);
-    const strictMsg = (text: string) => [
-      {
-        role: "user",
-        content: [
-          {
-            type: "text",
-            source_lang_code: "ko",
-            target_lang_code: "en",
-            text,
-          },
-        ],
-      },
-    ];
-    expect(seenBodies[2].messages).toEqual(strictMsg("은혜"));
-    expect(seenBodies[3].messages).toEqual(strictMsg("평강"));
-
-    // resetLocalState() resets strict-Jinja caching so switching back to a pass-through server works.
-    strictPipeline.resetLocalState();
-    await strictPipeline.sendManualText("사랑", "ko-en");
-    const retriedMsgs = seenBodies[4].messages as Array<{
-      role: string;
-      content: unknown;
-    }>;
-    expect(typeof retriedMsgs[0].content).toBe("string");
   });
 
   test("runs enqueueAudio end-to-end, resets seeded context on direction change, trims overlap, and emits cancel on error", async () => {
@@ -1846,102 +1645,6 @@ describe("WorkerRpcClient termination", () => {
 
     unsub();
     client.terminateNow();
-  });
-});
-
-describe("transcribeWhisperWithPrompt token budgeting & tensor disposal", () => {
-  function makeFakeWhisper(opts?: { throwOnGenerate?: boolean }) {
-    let inputDisposed = 0;
-    let outputDisposed = 0;
-    let lastDecoderIds: number[] = [];
-    const asr: WhisperPipelineLike = {
-      model: {
-        generation_config: {
-          decoder_start_token_id: 50258,
-          no_timestamps_token_id: 50364,
-          max_length: 448,
-          lang_to_id: { "<|ko|>": 50264, "<|en|>": 50259 },
-          task_to_id: { transcribe: 50360 },
-        },
-        generate: ({ decoder_input_ids }) => {
-          lastDecoderIds = decoder_input_ids;
-          if (opts?.throwOnGenerate) {
-            return Promise.reject(new Error("webgpu oom"));
-          }
-          return Promise.resolve({
-            tolist: () => [[...decoder_input_ids, 101, 102]],
-            dispose: () => {
-              outputDisposed += 1;
-            },
-          });
-        },
-      },
-      tokenizer: {
-        convert_tokens_to_ids: (tok) =>
-          tok === "<|startofprev|>" ? 50362 : null,
-        // Simulate 3 BPE tokens per Hangul character.
-        encode: (text) =>
-          Array.from({ length: text.length * 3 }, (_, i) => i + 1),
-        decode: (ids) => `decoded:${ids.join(",")}`,
-      },
-      processor: () =>
-        Promise.resolve({
-          input_features: {
-            dispose: () => {
-              inputDisposed += 1;
-            },
-          },
-        }),
-    };
-    return {
-      asr,
-      get inputDisposed() {
-        return inputDisposed;
-      },
-      get outputDisposed() {
-        return outputDisposed;
-      },
-      get lastDecoderIds() {
-        return lastDecoderIds;
-      },
-    };
-  }
-
-  test("caps multi-byte Korean prompts to <=160 tokens, returns null for >30 s audio, and always disposes tensors", async () => {
-    const ok = makeFakeWhisper();
-    expect(
-      await transcribeWhisperWithPrompt(
-        ok.asr,
-        new Float32Array(16_000 * 30 + 1),
-        "ko",
-        "에베소서",
-      ),
-    ).toBeNull();
-
-    const longKoPrompt = "하나님의 은혜와 평강이 함께하시기를 ".repeat(10);
-    const out = await transcribeWhisperWithPrompt(
-      ok.asr,
-      new Float32Array(16_000),
-      "ko",
-      longKoPrompt,
-    );
-    expect(out).toBe("decoded:101,102");
-    // initTokens = [startOfPrev, ...promptIds (<=160), startOfTranscript, langId, taskId, noTimestampsId]
-    expect(ok.lastDecoderIds.length).toBeLessThanOrEqual(165);
-    expect(ok.inputDisposed).toBe(1);
-    expect(ok.outputDisposed).toBe(1);
-
-    const failing = makeFakeWhisper({ throwOnGenerate: true });
-    await expect(
-      transcribeWhisperWithPrompt(
-        failing.asr,
-        new Float32Array(16_000),
-        "ko",
-        "에베소서",
-      ),
-    ).rejects.toThrow("webgpu oom");
-    expect(failing.inputDisposed).toBe(1);
-    expect(failing.outputDisposed).toBe(0);
   });
 });
 

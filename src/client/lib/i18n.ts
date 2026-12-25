@@ -7,7 +7,7 @@ export type UiLang = "en" | "ko";
 export type LocalTarget = "both" | "stt" | "translate";
 
 export type ModelCreditKey =
-  "whisper-turbo" | "cohere-2" | "qwen3-4b" | "gemma4-26b" | "silero-vad";
+  "cohere-2" | "qwen3-4b" | "gemma4-26b" | "silero-vad";
 
 export interface CreditEntry {
   name: string;
@@ -22,13 +22,6 @@ export interface ModelCreditEntry extends CreditEntry {
 }
 
 export const MODEL_CREDITS: readonly ModelCreditEntry[] = [
-  {
-    name: "Whisper large-v3-turbo",
-    creator: "OpenAI",
-    license: "MIT / Apache-2.0",
-    href: "https://huggingface.co/onnx-community/whisper-large-v3-turbo",
-    hardwareKey: "whisper-turbo",
-  },
   {
     name: "Cohere Transcribe 2.0",
     creator: "Cohere Labs",
@@ -339,7 +332,7 @@ const EN: Strings = {
   hostPasscodePlaceholder: "Enter room passcode",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   onDeviceNote:
-    "AI runs locally on the booth computer only (no API keys); phones use built-in voice. Benchmarks: Apple M5 Pro (24 GB). Browser Default caches Whisper Turbo + Qwen3-4B (~4.4 GB).",
+    "AI runs locally on the booth computer only (no API keys); phones use built-in voice. Benchmarks: Apple M5 Pro (24 GB). Browser Default caches Cohere 2.0 Nano + Qwen3-4B (~3.3 GB).",
   liveBadge: "LIVE",
   waitingBadge: "Waiting",
   connectingBadge: "Connecting",
@@ -439,7 +432,7 @@ const EN: Strings = {
   browserPresetLabel: "Quality preset",
   presetDefault: "Default",
   presetDefaultHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.4 GB cached). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
+    "Cohere 2.0 Nano (q4f16) + Qwen3-4B-Instruct (~3.3 GB cached). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
   aiModelsInfoHeading: "Model Details",
   webGpuRequiredHint:
     "WebGPU required (Chrome/Edge) — use Local Server or a WebGPU browser.",
@@ -517,7 +510,7 @@ const EN: Strings = {
   checkNow: "Check now",
   cancel: "Cancel",
   switchToBrowser: "Switch to Browser",
-  switchToBrowserDownload: "Switch to Browser (~4.4 GB)",
+  switchToBrowserDownload: "Switch to Browser (~3.3 GB)",
   switchToLocal: "Switch to Local Server",
   localCheckingBanner: (micActive) =>
     micActive
@@ -606,8 +599,7 @@ const EN: Strings = {
   licensesColHardware: "Hardware",
   licensesColLicense: "License",
   modelHardware: {
-    "whisper-turbo": "16 GB+ · WebGPU",
-    "cohere-2": "24 GB+ (Nano: 8–16 GB)",
+    "cohere-2": "Browser Nano: 16 GB+ · Local: 24 GB+ (Nano: 8–16 GB)",
     "qwen3-4b": "8–16 GB local · 16 GB+ WebGPU",
     "gemma4-26b": "24 GB+ Mac",
     "silero-vad": "Any CPU (WASM)",
@@ -639,7 +631,7 @@ const KO: Strings = {
   hostPasscodePlaceholder: "방 암호 입력",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   onDeviceNote:
-    "AI는 방송실 컴퓨터에서만 로컬 실행되며(API 키 불필요), 휴대전화는 내장 음성을 사용합니다. 벤치마크: Apple M5 Pro (24 GB). 브라우저 기본 모드는 Whisper Turbo + Qwen3-4B(~4.4 GB)를 캐시합니다.",
+    "AI는 방송실 컴퓨터에서만 로컬 실행되며(API 키 불필요), 휴대전화는 내장 음성을 사용합니다. 벤치마크: Apple M5 Pro (24 GB). 브라우저 기본 모드는 Cohere 2.0 Nano + Qwen3-4B(~3.3 GB)를 캐시합니다.",
   liveBadge: "LIVE",
   waitingBadge: "대기 중",
   connectingBadge: "연결 중",
@@ -740,7 +732,7 @@ const KO: Strings = {
   browserPresetLabel: "품질 프리셋",
   presetDefault: "기본",
   presetDefaultHint:
-    "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.4 GB 캐시). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
+    "Cohere 2.0 Nano (q4f16) + Qwen3-4B-Instruct (~3.3 GB 캐시). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
   aiModelsInfoHeading: "모델 정보",
   webGpuRequiredHint: "WebGPU 필요 (Chrome/Edge) — 로컬 서버를 사용하세요.",
   localSttUrl: "로컬 STT URL",
@@ -817,7 +809,7 @@ const KO: Strings = {
   checkNow: "지금 확인",
   cancel: "취소",
   switchToBrowser: "브라우저로 전환",
-  switchToBrowserDownload: "브라우저로 전환 (~4.4 GB)",
+  switchToBrowserDownload: "브라우저로 전환 (~3.3 GB)",
   switchToLocal: "로컬 서버로 전환",
   localCheckingBanner: (micActive) =>
     micActive ? "마이크 일시 중지 — 로컬 서버 확인 중…" : "로컬 서버 확인 중…",
@@ -903,8 +895,7 @@ const KO: Strings = {
   licensesColHardware: "권장 사양",
   licensesColLicense: "라이선스",
   modelHardware: {
-    "whisper-turbo": "16 GB+ · WebGPU",
-    "cohere-2": "24 GB+ (Nano: 8–16 GB)",
+    "cohere-2": "브라우저 Nano: 16 GB+ · 로컬: 24 GB+ (Nano: 8–16 GB)",
     "qwen3-4b": "8–16 GB 로컬 · 16 GB+ WebGPU",
     "gemma4-26b": "24 GB+ Mac",
     "silero-vad": "모든 CPU (WASM)",

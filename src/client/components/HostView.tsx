@@ -725,7 +725,7 @@ export function HostView({
       if (!options?.silent) setProbingLocal(true);
       try {
         const [stt, translate] = await Promise.all([
-          testLocalEndpoint(localSttUrl, { allowHealthFallback: true }),
+          testLocalEndpoint(localSttUrl),
           testLocalEndpoint(localTranslateUrl),
         ]);
         if (gen !== localProbeGenRef.current) return;
@@ -826,7 +826,6 @@ export function HostView({
   }, [needsLocalPoll, probeLocalEndpoints]);
 
   useEffect(() => {
-    pipelineRef.current?.resetLocalState();
     localFailureRef.current = null;
     setLocalFailure((prev) => (prev ? null : prev));
     setLocalNotice((prev) => (prev ? null : prev));
@@ -846,7 +845,7 @@ export function HostView({
     }
     let cancelled = false;
     void Promise.all([
-      isHfModelCached(BROWSER_DEFAULT_MODELS.whisperModel),
+      isHfModelCached(BROWSER_DEFAULT_MODELS.sttModel),
       isHfModelCached(BROWSER_DEFAULT_MODELS.translatorModel),
     ]).then(([sttCached, translateCached]) => {
       if (!cancelled) setBrowserModelsCached(sttCached && translateCached);
@@ -1090,7 +1089,7 @@ export function HostView({
         return;
       }
       const label =
-        event.label ?? (event.task === "stt" ? "Whisper" : "Translator");
+        event.label ?? (event.task === "stt" ? "STT" : "Translator");
       reportModelPhase(label, event.progress, event.status);
     };
     const handleWorkerCrash = (stage: "stt" | "translate") => {
@@ -1175,7 +1174,6 @@ export function HostView({
       setLocalNotice(null);
       setPreloadError(null);
       setAiSettings(nextSettings);
-      pipelineRef.current?.resetLocalState();
 
       if (nextMode === "local" && releaseBrowser !== "none") {
         releaseBrowserWorkers(releaseBrowser);
@@ -1338,7 +1336,6 @@ export function HostView({
     localFailureRef.current = null;
     setLocalFailure(null);
     setLocalNotice(null);
-    pipelineRef.current?.resetLocalState();
     void probeLocalEndpoints();
   }
 
@@ -1349,9 +1346,7 @@ export function HostView({
     const url =
       target === "stt" ? aiSettings.localSttUrl : aiSettings.localTranslateUrl;
     setLocalTestStatus({ target, ok: true, message: "…" });
-    const result = await testLocalEndpoint(url, {
-      allowHealthFallback: target === "stt",
-    });
+    const result = await testLocalEndpoint(url);
     const current = aiSettingsRef.current;
     const currentUrl =
       target === "stt" ? current.localSttUrl : current.localTranslateUrl;

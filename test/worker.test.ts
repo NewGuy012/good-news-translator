@@ -1113,7 +1113,6 @@ describe("local-ai launcher and CORS proxy", () => {
     expect(llmArgs[llmArgs.indexOf("-ngl") + 1]).toBe("all");
 
     const cohereArgs = buildSttServerArgs({
-      engine: "llama",
       port: 18081,
       ctxSize: "2048",
       modelPath: "/models/cohere.gguf",
@@ -1127,17 +1126,6 @@ describe("local-ai launcher and CORS proxy", () => {
     expect(cohereArgs[cohereArgs.indexOf("--cache-ram") + 1]).toBe("0");
     expect(cohereArgs[cohereArgs.indexOf("-ngl") + 1]).toBe("all");
     expect(cohereArgs[cohereArgs.indexOf("--temp") + 1]).toBe("0");
-
-    const whisperArgs = buildSttServerArgs({
-      engine: "whisper",
-      port: 18081,
-      modelPath: "/cache/whisper.bin",
-      vadModelPath: "/cache/vad.bin",
-    });
-    expect(whisperArgs).toContain("--vad");
-    expect(whisperArgs[whisperArgs.indexOf("--vad-model") + 1]).toBe(
-      "/cache/vad.bin",
-    );
 
     expect(
       detectDownloadLogLine(

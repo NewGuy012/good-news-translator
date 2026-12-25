@@ -4,7 +4,6 @@ import { homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 import {
   applyConservativeSttCorrections,
-  buildSermonSttPrompt,
   cleanTranscriptText,
 } from "../src/shared/ai.ts";
 import { decodeWavMono, encodeWavMono } from "../src/shared/audio-codec.ts";
@@ -15,14 +14,7 @@ import { findBinary } from "./local-ai.ts";
 export type SuiteFilter =
   "all" | "sermon" | "noisy" | "real" | "edge" | "long" | "custom";
 export type Profile = "fast" | "full";
-const PROMPT_MODES = [
-  "app",
-  "none",
-  "tail",
-  "glossary-only",
-  "compact-tail-first",
-  "prose",
-] as const;
+const PROMPT_MODES = ["none", "tail", "compact-tail-first", "prose"] as const;
 export type PromptMode = (typeof PROMPT_MODES)[number];
 const VALID_PROMPT_MODES = new Set<string>(PROMPT_MODES);
 
@@ -1920,17 +1912,8 @@ export function buildPromptForMode(
   switch (mode) {
     case "none":
       return "";
-    case "app":
-      return buildSermonSttPrompt(
-        lang,
-        SERMON_GLOSSARY,
-        recentSource,
-        SERMON_TOPIC,
-      );
     case "tail":
       return recentSource.trim().slice(-120);
-    case "glossary-only":
-      return buildSermonSttPrompt(lang, SERMON_GLOSSARY, "", SERMON_TOPIC);
     case "compact-tail-first": {
       const tail = recentSource.trim().slice(-80);
       const terms =

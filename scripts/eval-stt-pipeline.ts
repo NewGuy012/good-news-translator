@@ -78,7 +78,7 @@ interface StreamResult {
 function parseArgs(argv: string[]) {
   let url = "http://localhost:8081/v1";
   let preset = "cohere-transcribe-2.0";
-  let promptMode: PromptMode = "app";
+  let promptMode: PromptMode = "none";
   let cacheDir = DEFAULT_CACHE_DIR;
   let outPath = "";
   let hpf = true;

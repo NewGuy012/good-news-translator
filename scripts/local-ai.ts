@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
-import { homedir, totalmem } from "node:os";
-import { dirname, join } from "node:path";
+import { totalmem } from "node:os";
+import { join } from "node:path";
 
 export const LLM_PRESETS = {
   "gemma4-26b-a4b": {
@@ -22,24 +21,12 @@ type KvType = "f16" | "q8_0" | "q4_0";
 
 const STT_PRESETS = {
   "cohere-transcribe-2.0": {
-    engine: "llama" as const,
     repo: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
     ctxSize: "2048",
   },
   "cohere-transcribe-2.0-nano": {
-    engine: "llama" as const,
     repo: "ggml-org/cohere-transcribe-2.0-nano-GGUF:Q8_0",
     ctxSize: "2048",
-  },
-  "whisper-large-v3-turbo": {
-    engine: "whisper" as const,
-    file: "ggml-large-v3-turbo-q8_0.bin",
-    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin",
-  },
-  "whisper-large-v3": {
-    engine: "whisper" as const,
-    file: "ggml-large-v3-q5_0.bin",
-    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin",
   },
 } as const;
 type SttPreset = keyof typeof STT_PRESETS;
@@ -60,26 +47,15 @@ interface LlamaServerArgsOptions {
   offline?: boolean;
 }
 
-type SttServerArgsOptions =
-  | {
-      engine: "llama";
-      port: number;
-      ctxSize: string;
-      modelPath?: string;
-      hfRepo?: string;
-      offline?: boolean;
-    }
-  | {
-      engine: "whisper";
-      port: number;
-      modelPath: string;
-      vadModelPath: string;
-    };
+interface SttServerArgsOptions {
+  port: number;
+  ctxSize: string;
+  modelPath?: string;
+  hfRepo?: string;
+  offline?: boolean;
+}
 
 const VALID_KV_TYPES = new Set<KvType>(["f16", "q8_0", "q4_0"]);
-const WHISPER_VAD_FILE = "ggml-silero-v6.2.0.bin";
-const WHISPER_VAD_URL = `https://huggingface.co/ggml-org/whisper-vad/resolve/main/${WHISPER_VAD_FILE}`;
-const CACHE_DIR = join(homedir(), ".cache", "good-news-translator");
 const DEFAULT_CORS_ORIGINS =
   "https://good-news-translator.juyoung-m-yoo.workers.dev,http://localhost:8787,http://127.0.0.1:8787";
 const PROXY_ALLOW_HEADERS = "content-type, authorization";
@@ -150,29 +126,6 @@ export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
 }
 
 export function buildSttServerArgs(opts: SttServerArgsOptions): string[] {
-  if (opts.engine === "whisper") {
-    // Silero VAD (250 ms pad) stops silence/organ hallucinations in ~7 ms; -sns -nf -nt prevent retry spikes.
-    return [
-      "-m",
-      opts.modelPath,
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(opts.port),
-      "--inference-path",
-      "/v1/audio/transcriptions",
-      "--vad",
-      "--vad-model",
-      opts.vadModelPath,
-      "-vp",
-      "250",
-      "-vt",
-      "0.45",
-      "-sns",
-      "-nf",
-      "-nt",
-    ];
-  }
   // Greedy decoding (--temp 0) avoids sampling noise; q8_0 KV + --cache-ram 0 trim RSS with identical accuracy.
   return [
     ...(opts.modelPath ? ["-m", opts.modelPath] : ["-hf", opts.hfRepo ?? ""]),
@@ -253,36 +206,6 @@ function parseBoundedInt(
     process.exit(1);
   }
   return value;
-}
-
-async function ensureDownloaded(
-  destPath: string,
-  url: string,
-  label: string,
-  offline: boolean,
-  signal?: AbortSignal,
-): Promise<void> {
-  if (existsSync(destPath)) return;
-  if (offline) {
-    throw new Error(
-      `${label} not found at ${destPath} (OFFLINE=1 prevents downloads). Run once online to cache it.`,
-    );
-  }
-  await mkdir(dirname(destPath), { recursive: true });
-  const tmpPath = `${destPath}.tmp`;
-  console.log(`[STT] Downloading ${label} to ${destPath}…`);
-  try {
-    const res = await fetch(url, { signal });
-    if (!res.ok || !res.body) {
-      throw new Error(`HTTP ${res.status} downloading ${url}`);
-    }
-    await Bun.write(tmpPath, res);
-    await rename(tmpPath, destPath);
-    console.log(`[STT] ${label} downloaded.`);
-  } catch (err) {
-    await rm(tmpPath, { force: true });
-    throw err;
-  }
 }
 
 export async function pickFreeLoopbackPorts(count: number): Promise<number[]> {
@@ -616,12 +539,8 @@ async function main(): Promise<void> {
   const llmPreset = rawLlmPreset as LlmPreset;
   const selectedLlm = LLM_PRESETS[llmPreset];
 
-  const hasWhisperOverride = Boolean(
-    process.env.WHISPER_MODEL?.trim() || process.env.WHISPER_MODEL_URL?.trim(),
-  );
   const rawSttPreset =
-    process.env.STT_PRESET?.trim().toLowerCase() ||
-    (hasWhisperOverride ? "whisper-large-v3-turbo" : "cohere-transcribe-2.0");
+    process.env.STT_PRESET?.trim().toLowerCase() || "cohere-transcribe-2.0";
   if (!Object.hasOwn(STT_PRESETS, rawSttPreset)) {
     console.error(
       `Unknown STT_PRESET "${rawSttPreset}". Valid presets: ${Object.keys(STT_PRESETS).join(", ")}.`,
@@ -684,29 +603,13 @@ async function main(): Promise<void> {
       process.exit(1);
     }
   }
-  const sttRepo =
-    process.env.STT_REPO?.trim() ||
-    (selectedStt.engine === "llama" ? selectedStt.repo : "");
+  const sttRepo = process.env.STT_REPO?.trim() || selectedStt.repo;
   const corsOrigins = process.env.CORS_ORIGINS?.trim() || DEFAULT_CORS_ORIGINS;
 
   const llamaBin = findBinary("llama-server");
-  const whisperBin =
-    selectedStt.engine === "whisper" ? findBinary("whisper-server") : null;
-  if (!llamaBin || (selectedStt.engine === "whisper" && !whisperBin)) {
-    const missing = [
-      ...(!llamaBin ? ["llama-server"] : []),
-      ...(selectedStt.engine === "whisper" && !whisperBin
-        ? ["whisper-server"]
-        : []),
-    ];
-    const brewPkgs = [
-      ...(!llamaBin ? ["llama.cpp"] : []),
-      ...(selectedStt.engine === "whisper" && !whisperBin
-        ? ["whisper.cpp"]
-        : []),
-    ];
+  if (!llamaBin) {
     console.error(
-      `Missing ${missing.join(" and ")}. Install with:\n  brew install ${brewPkgs.join(" ")}`,
+      "Missing llama-server. Install with:\n  brew install llama.cpp",
     );
     process.exit(1);
   }
@@ -769,62 +672,14 @@ async function main(): Promise<void> {
     offline,
   });
 
-  const shutdownController = new AbortController();
-  let sttBin: string;
-  let sttArgs: string[];
-  let sttDisplayModel: string;
-  let sttPrepare: (() => Promise<void>) | undefined;
-
-  if (selectedStt.engine === "whisper") {
-    const whisperModelPath =
-      process.env.WHISPER_MODEL?.trim() ||
-      sttModelPath ||
-      join(CACHE_DIR, selectedStt.file);
-    const whisperModelUrl =
-      process.env.WHISPER_MODEL_URL?.trim() || selectedStt.url;
-    const whisperVadPath = join(CACHE_DIR, WHISPER_VAD_FILE);
-    sttBin = whisperBin!;
-    sttArgs = buildSttServerArgs({
-      engine: "whisper",
-      port: internalSttPort,
-      modelPath: whisperModelPath,
-      vadModelPath: whisperVadPath,
-    });
-    sttDisplayModel = whisperModelPath;
-    sttPrepare = async () => {
-      if (!existsSync(whisperModelPath) || !existsSync(whisperVadPath)) {
-        phases.STT = "downloading";
-      }
-      await Promise.all([
-        ensureDownloaded(
-          whisperModelPath,
-          whisperModelUrl,
-          "Whisper model",
-          offline,
-          shutdownController.signal,
-        ),
-        ensureDownloaded(
-          whisperVadPath,
-          WHISPER_VAD_URL,
-          "Silero VAD model",
-          offline,
-          shutdownController.signal,
-        ),
-      ]);
-      phases.STT = "loading";
-    };
-  } else {
-    sttBin = llamaBin;
-    sttArgs = buildSttServerArgs({
-      engine: "llama",
-      port: internalSttPort,
-      ctxSize: selectedStt.ctxSize,
-      modelPath: sttModelPath || undefined,
-      hfRepo: sttRepo,
-      offline,
-    });
-    sttDisplayModel = sttModelPath || sttRepo;
-  }
+  const sttArgs = buildSttServerArgs({
+    port: internalSttPort,
+    ctxSize: selectedStt.ctxSize,
+    modelPath: sttModelPath || undefined,
+    hfRepo: sttRepo,
+    offline,
+  });
+  const sttDisplayModel = sttModelPath || sttRepo;
 
   const modeTags = [
     ...(offline ? ["offline"] : []),
@@ -847,7 +702,6 @@ async function main(): Promise<void> {
   const finish = (code: number): void => {
     if (stopping) return;
     stopping = true;
-    shutdownController.abort();
     resolveDone(code);
   };
   const onFatal = (reason: string, code: number): void => {
@@ -871,18 +725,14 @@ async function main(): Promise<void> {
   });
   const sttServer = startManagedServer({
     tag: "STT",
-    label:
-      selectedStt.engine === "whisper"
-        ? "whisper-server (STT)"
-        : "llama-server (STT)",
-    bin: sttBin,
+    label: "llama-server (STT)",
+    bin: llamaBin,
     args: sttArgs,
     internalPort: internalSttPort,
     verbose,
     setPhase: (p) => {
       phases.STT = p;
     },
-    prepare: sttPrepare,
     isStopping: () => stopping,
     onFatal,
   });

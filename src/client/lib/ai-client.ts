@@ -230,7 +230,6 @@ function sendTranscribe(
   priority: "high" | "low",
   audio: Float32Array,
   direction: Direction,
-  prompt?: string,
 ) {
   const copy = audio.slice();
   return sttRpc.call<{ text: string }>(
@@ -238,7 +237,6 @@ function sendTranscribe(
       type: "transcribe",
       audio: copy,
       direction,
-      ...(prompt ? { prompt } : {}),
     },
     priority,
     [copy.buffer],
@@ -250,13 +248,10 @@ export const sttClient = {
     sttRpc.onProgress(listener),
   onCrash: (listener: () => void) => sttRpc.onCrash(listener),
   load: () => sttRpc.call<{ ready: boolean }>({ type: "load" }),
-  transcribe: (audio: Float32Array, direction: Direction, prompt?: string) =>
-    sendTranscribe("high", audio, direction, prompt),
-  transcribeInterim: (
-    audio: Float32Array,
-    direction: Direction,
-    prompt?: string,
-  ) => sendTranscribe("low", audio, direction, prompt),
+  transcribe: (audio: Float32Array, direction: Direction) =>
+    sendTranscribe("high", audio, direction),
+  transcribeInterim: (audio: Float32Array, direction: Direction) =>
+    sendTranscribe("low", audio, direction),
   terminateWhenIdle: () => sttRpc.terminateWhenIdle(),
   terminateNow: (reason?: string) => sttRpc.terminateNow(reason),
 };

@@ -1,10 +1,7 @@
 import {
   type TranslationContextItem,
   applyConservativeSttCorrections,
-  buildSermonSttPrompt,
   buildSermonTranslationMessages,
-  buildTranslateGemmaPrompt,
-  buildTranslateGemmaStructuredMessages,
   cleanTranscriptText,
   computeMaxTranslationTokens,
   isIncompleteClause,
@@ -173,7 +170,6 @@ function makeLoadingProbe(detail: string): LocalEndpointProbe {
 
 export async function testLocalEndpoint(
   rawUrl: string,
-  options?: { allowHealthFallback?: boolean },
 ): Promise<LocalEndpointProbe> {
   const baseUrl = validateLocalBaseUrl(rawUrl);
   if (!baseUrl) {
@@ -191,27 +187,6 @@ export async function testLocalEndpoint(
     if (!res.ok) {
       if (res.status === 503) {
         return makeLoadingProbe(await readErrorMessage(res));
-      }
-      // Native whisper-server exposes /health instead of /v1/models.
-      if (res.status === 404 && options?.allowHealthFallback) {
-        const healthRes = await fetch(`${new URL(baseUrl).origin}/health`, {
-          signal: AbortSignal.timeout(5_000),
-        });
-        if (healthRes.ok) {
-          const data = (await healthRes.json().catch(() => null)) as {
-            status?: unknown;
-          } | null;
-          if (data?.status === "ok") {
-            return {
-              ok: true,
-              status: "ready",
-              message: "Connected (whisper-server)",
-            };
-          }
-        }
-        if (healthRes.status === 503) {
-          return makeLoadingProbe(await readErrorMessage(healthRes));
-        }
       }
       return {
         ok: false,
@@ -322,7 +297,6 @@ async function throwHttpLocalError(res: Response): Promise<never> {
 async function transcribeLocal(params: {
   audio: Float32Array;
   srcLang: Lang;
-  prompt: string;
   settings: HostAiSettings;
   timeoutMs: number;
 }): Promise<string> {
@@ -339,7 +313,6 @@ async function transcribeLocal(params: {
   const form = new FormData();
   form.set("file", wav, "chunk.wav");
   form.set("language", params.srcLang);
-  if (params.prompt) form.set("prompt", params.prompt);
   if (params.settings.localSttModel.trim()) {
     form.set("model", params.settings.localSttModel.trim());
   }
@@ -354,25 +327,12 @@ async function transcribeLocal(params: {
   return typeof data.text === "string" ? data.text.trim() : "";
 }
 
-async function postChatCompletion(
-  baseUrl: string,
-  payload: Record<string, unknown>,
-): Promise<Response> {
-  return fetchLocal(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
-  });
-}
-
 async function translateLocal(params: {
   text: string;
   srcLang: Lang;
   tgtLang: Lang;
   context: readonly TranslationContextItem[];
   settings: HostAiSettings;
-  strictTranslateGemmaUrls: Set<string>;
 }): Promise<{ text: string; backendLabel: string }> {
   const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
   if (!baseUrl) {
@@ -383,77 +343,29 @@ async function translateLocal(params: {
   }
   const model = params.settings.localTranslateModel.trim();
   const presetMeta = LOCAL_LLM_PRESETS[params.settings.localLlmPreset];
-  const useTranslateGemma = /translategemma/i.test(model);
-
-  let res: Response;
-  if (useTranslateGemma) {
-    const strictPayload = {
-      ...(model ? { model } : {}),
-      messages: buildTranslateGemmaStructuredMessages(
-        params.text,
-        params.srcLang,
-        params.tgtLang,
-      ),
-      temperature: 0.1,
-      max_tokens: computeMaxTranslationTokens(params.text, params.tgtLang),
-      chat_template_kwargs: {
-        source_lang_code: params.srcLang,
-        target_lang_code: params.tgtLang,
-      },
-    };
-    if (params.strictTranslateGemmaUrls.has(baseUrl)) {
-      res = await postChatCompletion(baseUrl, strictPayload);
-    } else {
-      const prompt = buildTranslateGemmaPrompt({
-        text: params.text,
-        srcLang: params.srcLang,
-        tgtLang: params.tgtLang,
-        context: params.context,
-        glossary: params.settings.glossary,
-        weeklyGlossary: params.settings.weeklyGlossary,
-        topic: params.settings.sermonTopic,
-        notes: params.settings.sermonNotes,
-      });
-      res = await postChatCompletion(baseUrl, {
-        ...(model ? { model } : {}),
-        messages: [{ role: "user", content: prompt }],
-        temperature: 0.1,
-        max_tokens: computeMaxTranslationTokens(params.text, params.tgtLang),
-      });
-      if (!res.ok && (res.status === 400 || res.status === 500)) {
-        const message = await readErrorMessage(res);
-        // External llama-server --jinja with TranslateGemma's upstream template requires structured content arrays.
-        if (/template|iterable|content|source_lang_code/i.test(message)) {
-          params.strictTranslateGemmaUrls.add(baseUrl);
-          res = await postChatCompletion(baseUrl, strictPayload);
-        } else {
-          throw new LocalRequestError("http", message, {
-            httpStatus: res.status,
-          });
-        }
-      }
-    }
-  } else {
-    const messages = buildSermonTranslationMessages({
-      text: params.text,
-      srcLang: params.srcLang,
-      tgtLang: params.tgtLang,
-      context: params.context,
-      glossary: params.settings.glossary,
-      weeklyGlossary: params.settings.weeklyGlossary,
-      topic: params.settings.sermonTopic,
-      notes: params.settings.sermonNotes,
-    });
-    res = await postChatCompletion(baseUrl, {
+  const messages = buildSermonTranslationMessages({
+    text: params.text,
+    srcLang: params.srcLang,
+    tgtLang: params.tgtLang,
+    context: params.context,
+    glossary: params.settings.glossary,
+    weeklyGlossary: params.settings.weeklyGlossary,
+    topic: params.settings.sermonTopic,
+    notes: params.settings.sermonNotes,
+  });
+  const res = await fetchLocal(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
       ...(model ? { model } : {}),
       messages,
       temperature: 0.15,
       top_p: 0.9,
       max_tokens: computeMaxTranslationTokens(params.text, params.tgtLang),
       chat_template_kwargs: { enable_thinking: false },
-    });
-  }
-
+    }),
+    signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
+  });
   if (!res.ok) await throwHttpLocalError(res);
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: unknown } }>;
@@ -461,7 +373,7 @@ async function translateLocal(params: {
   const content = data.choices?.[0]?.message?.content;
   return {
     text: typeof content === "string" ? stripThinkingTags(content) : "",
-    backendLabel: useTranslateGemma ? model : presetMeta.label,
+    backendLabel: presetMeta.label,
   };
 }
 
@@ -570,7 +482,6 @@ export class HostSpeechPipeline {
   private readonly maxBufferedChars: number;
   private interimInFlight = false;
   private interimGen = 0;
-  private readonly strictTranslateGemmaUrls = new Set<string>();
   private readonly callbacks: PipelineCallbacks;
 
   constructor(callbacks: PipelineCallbacks, options?: PipelineOptions) {
@@ -640,10 +551,6 @@ export class HostSpeechPipeline {
     this.translateQueue.clear();
   }
 
-  resetLocalState(): void {
-    this.strictTranslateGemmaUrls.clear();
-  }
-
   private emitLocalFailure(stage: "stt" | "translate", err: unknown): void {
     if (err instanceof LocalRequestError) {
       this.callbacks.onLocalFailure({
@@ -694,21 +601,12 @@ export class HostSpeechPipeline {
     settings: HostAiSettings,
   ): Promise<string | null> {
     const { srcLang } = resolveDirection(direction);
-    const prompt = buildSermonSttPrompt(
-      srcLang,
-      settings.glossary,
-      this.lastSourceText,
-      settings.sermonTopic,
-      settings.sermonNotes,
-      settings.weeklyGlossary,
-    );
 
     if (settings.mode === "local") {
       try {
         return await transcribeLocal({
           audio,
           srcLang,
-          prompt,
           settings,
           timeoutMs: LOCAL_STT_TIMEOUT_MS,
         });
@@ -718,7 +616,7 @@ export class HostSpeechPipeline {
       }
     }
 
-    const { text } = await sttClient.transcribe(audio, direction, prompt);
+    const { text } = await sttClient.transcribe(audio, direction);
     return text;
   }
 
@@ -736,7 +634,6 @@ export class HostSpeechPipeline {
           tgtLang,
           context: this.context,
           settings,
-          strictTranslateGemmaUrls: this.strictTranslateGemmaUrls,
         });
         if (result.text) {
           return result;
@@ -829,14 +726,6 @@ export class HostSpeechPipeline {
     const settings = this.callbacks.getSettings();
     if (!isActive()) return;
     const { srcLang } = resolveDirection(direction);
-    const prompt = buildSermonSttPrompt(
-      srcLang,
-      settings.glossary,
-      this.lastSourceText,
-      settings.sermonTopic,
-      settings.sermonNotes,
-      settings.weeklyGlossary,
-    );
     const gen = this.interimGen;
     const emit = (rawText: string) => {
       if (!rawText || gen !== this.interimGen || !isActive()) return;
@@ -854,7 +743,6 @@ export class HostSpeechPipeline {
       void transcribeLocal({
         audio,
         srcLang,
-        prompt,
         settings,
         timeoutMs: LOCAL_INTERIM_TIMEOUT_MS,
       })
@@ -869,7 +757,7 @@ export class HostSpeechPipeline {
     }
 
     void sttClient
-      .transcribeInterim(audio, direction, prompt)
+      .transcribeInterim(audio, direction)
       .then(({ text }) => emit(text))
       .catch(() => {
         // Ignore transient interim errors without interrupting live speech.
