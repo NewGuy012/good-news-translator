@@ -64,7 +64,7 @@ import {
   saveHostAiSettings,
   testLocalEndpoint,
 } from "../lib/host-ai.ts";
-import type { LocalTarget, Strings } from "../lib/i18n.ts";
+import { MODEL_CREDITS, type LocalTarget, type Strings } from "../lib/i18n.ts";
 import {
   type ConnectionState,
   RoomClient,
@@ -95,7 +95,6 @@ interface HostViewProps {
   onRoomChange: (roomId: string) => void;
   showSetup: boolean;
   onShowSetupChange: (show: boolean) => void;
-  onOpenModelInfo: () => void;
 }
 
 interface AuthSession {
@@ -301,7 +300,6 @@ export function HostView({
   onRoomChange,
   showSetup,
   onShowSetupChange,
-  onOpenModelInfo,
 }: HostViewProps) {
   const [roomInput, setRoomInput] = useState(initialRoomId);
   const [passcode, setPasscode] = useState("");
@@ -2178,16 +2176,31 @@ export function HostView({
         )}
       </section>
 
-      <section className="sheet-group">
-        <span className="field-label">{strings.aiModelsInfoHeading}</span>
-        <button
-          type="button"
-          className="inline-link-btn"
-          aria-haspopup="dialog"
-          onClick={onOpenModelInfo}
-        >
-          {strings.aiModelsInfoLink}
-        </button>
+      <section className="sheet-group sheet-disclosure-group">
+        <details className="local-advanced sheet-disclosure">
+          <summary>
+            <ChevronIcon />
+            <span>{strings.aiModelsInfoHeading}</span>
+          </summary>
+          <ul
+            className="model-credits-list"
+            aria-label={strings.licensesModelsHeading}
+          >
+            {MODEL_CREDITS.map((item) => (
+              <li key={item.name} className="model-credit-item">
+                <div className="model-credit-head">
+                  <a href={item.href} target="_blank" rel="noopener noreferrer">
+                    {item.name}
+                  </a>
+                  <span className="model-credit-license">{item.license}</span>
+                </div>
+                <div className="model-credit-meta">
+                  {item.creator} · {strings.modelHardware[item.hardwareKey]}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
       </section>
     </>
   );

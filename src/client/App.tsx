@@ -10,7 +10,8 @@ import { ListenerView } from "./components/ListenerView.tsx";
 import { ModalDialog } from "./components/ModalDialog.tsx";
 import { MicIcon } from "./components/TranscriptFeed.tsx";
 import {
-  type ModelCreditKey,
+  type CreditEntry,
+  MODEL_CREDITS,
   type UiLang,
   getInitialUiLang,
   getStrings,
@@ -58,55 +59,6 @@ function parseRoute(pathname: string): Route {
 type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "gnt-theme";
-
-interface CreditEntry {
-  name: string;
-  creator: string;
-  license: string;
-  href?: string;
-}
-
-interface ModelCreditEntry extends CreditEntry {
-  hardwareKey: ModelCreditKey;
-}
-
-const MODEL_CREDITS: readonly ModelCreditEntry[] = [
-  {
-    name: "Whisper large-v3-turbo",
-    creator: "OpenAI",
-    license: "MIT / Apache-2.0",
-    href: "https://huggingface.co/onnx-community/whisper-large-v3-turbo",
-    hardwareKey: "whisper-turbo",
-  },
-  {
-    name: "Cohere Transcribe 2.0",
-    creator: "Cohere Labs",
-    license: "Apache-2.0",
-    href: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF",
-    hardwareKey: "cohere-2",
-  },
-  {
-    name: "Qwen3-4B-Instruct",
-    creator: "Alibaba",
-    license: "Apache-2.0",
-    href: "https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX",
-    hardwareKey: "qwen3-4b",
-  },
-  {
-    name: "Gemma 4 26B-A4B",
-    creator: "Google",
-    license: "Apache-2.0",
-    href: "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF",
-    hardwareKey: "gemma4-26b",
-  },
-  {
-    name: "Silero VAD",
-    creator: "Silero",
-    license: "MIT",
-    href: "https://huggingface.co/onnx-community/silero-vad",
-    hardwareKey: "silero-vad",
-  },
-];
 
 const LIBRARY_CREDITS: readonly CreditEntry[] = [
   { name: "React & React DOM", creator: "Meta", license: "MIT" },
@@ -418,10 +370,6 @@ export function App() {
             }}
             showSetup={hostShowSetup}
             onShowSetupChange={setHostShowSetup}
-            onOpenModelInfo={() => {
-              setInfoTab("models");
-              setShowInfo(true);
-            }}
           />
         </Suspense>
       ) : (

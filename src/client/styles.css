@@ -1936,26 +1936,15 @@ input[type="range"] {
 }
 
 .licenses-table a,
-.inline-link-btn {
+.model-credit-head a {
   color: var(--accent-text);
   font-weight: 600;
   text-decoration: none;
 }
 
 .licenses-table a:hover,
-.inline-link-btn:hover {
+.model-credit-head a:hover {
   text-decoration: underline;
-}
-
-.inline-link-btn {
-  align-self: flex-start;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: none;
-  font-size: 0.84rem;
-  text-align: left;
-  cursor: pointer;
 }
 
 /* ---------- Host Console ---------- */
@@ -2657,6 +2646,54 @@ input[type="range"] {
   flex-direction: column;
   gap: 12px;
   margin-top: 12px;
+}
+
+.sheet-group.sheet-disclosure-group {
+  padding-top: 10px;
+}
+
+.local-advanced.sheet-disclosure {
+  border-top: none;
+  padding-top: 0;
+}
+
+.model-credits-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model-credit-item {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.model-credit-item:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.model-credit-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.model-credit-license {
+  font-size: 0.74rem;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.model-credit-meta {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--text-muted);
 }
 
 .host-start-btn {

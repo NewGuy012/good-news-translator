@@ -9,6 +9,56 @@ export type LocalTarget = "both" | "stt" | "translate";
 export type ModelCreditKey =
   "whisper-turbo" | "cohere-2" | "qwen3-4b" | "gemma4-26b" | "silero-vad";
 
+export interface CreditEntry {
+  name: string;
+  creator: string;
+  license: string;
+  href?: string;
+}
+
+export interface ModelCreditEntry extends CreditEntry {
+  href: string;
+  hardwareKey: ModelCreditKey;
+}
+
+export const MODEL_CREDITS: readonly ModelCreditEntry[] = [
+  {
+    name: "Whisper large-v3-turbo",
+    creator: "OpenAI",
+    license: "MIT / Apache-2.0",
+    href: "https://huggingface.co/onnx-community/whisper-large-v3-turbo",
+    hardwareKey: "whisper-turbo",
+  },
+  {
+    name: "Cohere Transcribe 2.0",
+    creator: "Cohere Labs",
+    license: "Apache-2.0",
+    href: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF",
+    hardwareKey: "cohere-2",
+  },
+  {
+    name: "Qwen3-4B-Instruct",
+    creator: "Alibaba",
+    license: "Apache-2.0",
+    href: "https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX",
+    hardwareKey: "qwen3-4b",
+  },
+  {
+    name: "Gemma 4 26B-A4B",
+    creator: "Google",
+    license: "Apache-2.0",
+    href: "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF",
+    hardwareKey: "gemma4-26b",
+  },
+  {
+    name: "Silero VAD",
+    creator: "Silero",
+    license: "MIT",
+    href: "https://huggingface.co/onnx-community/silero-vad",
+    hardwareKey: "silero-vad",
+  },
+];
+
 export interface Strings {
   appName: string;
   homeSubtitle: string;
@@ -118,7 +168,6 @@ export interface Strings {
   presetDefault: string;
   presetDefaultHint: string;
   aiModelsInfoHeading: string;
-  aiModelsInfoLink: string;
   webGpuRequiredHint: string;
   localSttUrl: string;
   localSttModel: string;
@@ -392,7 +441,6 @@ const EN: Strings = {
   presetDefaultHint:
     "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.4 GB cached). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
   aiModelsInfoHeading: "Model Details",
-  aiModelsInfoLink: "View model info →",
   webGpuRequiredHint:
     "WebGPU required (Chrome/Edge) — use Local Server or a WebGPU browser.",
   localSttUrl: "Local STT URL",
@@ -694,7 +742,6 @@ const KO: Strings = {
   presetDefaultHint:
     "Whisper Turbo (fp16/q4f16) + Qwen3-4B-Instruct (~4.4 GB 캐시). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
   aiModelsInfoHeading: "모델 정보",
-  aiModelsInfoLink: "모델 정보 보기 →",
   webGpuRequiredHint: "WebGPU 필요 (Chrome/Edge) — 로컬 서버를 사용하세요.",
   localSttUrl: "로컬 STT URL",
   localSttModel: "로컬 STT 모델",
