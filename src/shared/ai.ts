@@ -478,6 +478,7 @@ const KO_TO_EN_ONLY_GLOSSARY: ReadonlyArray<{
     category: "theology",
     pair: ["그리스도의 지체", "member of the body of Christ"],
   },
+  { category: "theology", pair: ["선하심", "goodness"] },
   { category: "worship", pair: ["당회", "session"] },
   { category: "worship", pair: ["형제님", "Brother"] },
   { category: "worship", pair: ["자매님", "Sister"] },
@@ -996,20 +997,20 @@ export function buildSermonTranslationMessages(params: {
   // keep context tight (1 recent line) for low prefill latency, and put dynamic
   // matched glossary terms right before the target line so attention stays sharp.
   const rules = [
-    `You are a live church sermon interpreter (${srcName} to ${tgtName}). Preserve a reverent, natural pastoral tone and faithful biblical terminology (e.g., Ephesians 2:8 / 에베소서 2장 8절).`,
-    "Translate ONLY what was actually spoken—never add unstated Scripture verses, verse citation tags, or placeholder brackets like [Name].",
+    `You are a live church sermon interpreter (${srcName} to ${tgtName}). Keep a natural, reverent pastoral tone and faithful biblical terms.`,
+    "Translate ONLY what was actually spoken—never add unstated verses, citations, or [Name] brackets.",
   ];
   if (params.srcLang === "ko" && params.tgtLang === "en") {
     rules.push(
-      "Use natural NIV/ESV English (recognize KRV/NKRV archaic phrasing like 가라사대, ~하사, 애굽, 다메섹 without archaic thee/thou). Recover omitted subjects (God, He, we) from honorifics (-시-, 께서) and context. Render church idioms naturally (e.g., 역사하시다=work powerfully, not history). Put English title before romanized Korean surnames (김=Kim, 이=Lee, 박=Park, 최=Choi, 정=Jung, 조=Cho, 윤=Yoon, 서=Seo, 강=Kang; e.g., 이 권사님=Deaconess Lee). Silently fix Korean STT homophone/spacing typos from church context (e.g., 보열=precious blood, 회계=repent).",
+      "Natural NIV/ESV English (no thee/thou; understand KRV archaic forms like 가라사대/~하사/애굽/다메섹). Recover omitted subjects (God/He/Christ/we; -시-/께서=3rd person outside prayer; complete clauses). Natural church idioms (역사하시다=work powerfully). Fix STT typos/spacing and spoken refs (보열=precious blood, 회계=repent, 구언=salvation, 여호아=the LORD, 두 장 사 절=2:4).",
     );
   } else if (params.srcLang === "en" && params.tgtLang === "ko") {
     rules.push(
-      "Use reverent Korean pastoral speech (하십시오체: -습니다/-십니다, never plain -다; prayerful endings for prayers), pure Korean/Hangul with no Chinese characters, and standard 개역개정 (NKRV) terminology and references without extra spaces (e.g., 로마서 8장 28절).",
+      "Use natural, reverent Korean pastoral speech (하십시오체: -습니다/-십니다, never plain -다; prayerful endings for prayers), pure Hangul (no Hanja), and standard 개역개정 (NKRV) terms and references without extra spaces (e.g., 로마서 8장 28절).",
     );
   }
   rules.push(
-    "Never converse or add commentary. Output ONLY the translation text with no quotes, labels, or preamble.",
+    "Never converse or add commentary. Output ONLY the translation with no quotes, labels, or preamble.",
   );
   if (topic) {
     rules.push(
@@ -1050,6 +1051,109 @@ export function buildSermonTranslationMessages(params: {
 }
 
 const MAX_COMPACT_TERMS = 16;
+
+const KO_SURNAME_ROMANIZATION: Readonly<Record<string, string>> = {
+  김: "Kim",
+  이: "Lee",
+  박: "Park",
+  최: "Choi",
+  정: "Jung",
+  강: "Kang",
+  조: "Cho",
+  윤: "Yoon",
+  장: "Jang",
+  임: "Lim",
+  한: "Han",
+  오: "Oh",
+  서: "Seo",
+  신: "Shin",
+  권: "Kwon",
+  황: "Hwang",
+  안: "Ahn",
+  송: "Song",
+  전: "Jeon",
+  홍: "Hong",
+  유: "Yoo",
+  고: "Ko",
+  문: "Moon",
+  양: "Yang",
+  손: "Son",
+  배: "Bae",
+  백: "Baek",
+  허: "Heo",
+  남: "Nam",
+  심: "Shim",
+  노: "Noh",
+  하: "Ha",
+  주: "Joo",
+  우: "Woo",
+  구: "Koo",
+  민: "Min",
+};
+
+const KO_SURNAME_TITLE_KEYS = new Set([
+  "담임목사님",
+  "부목사님",
+  "목사님",
+  "사모님",
+  "선교사님",
+  "원로장로님",
+  "시무장로님",
+  "장로님",
+  "명예권사님",
+  "권사님",
+  "안수집사님",
+  "서리집사님",
+  "집사님",
+  "교육전도사님",
+  "전도사님",
+  "강도사님",
+  "성도님",
+]);
+
+const KO_SURNAME_TITLE_MAP = new Map<string, string>(
+  WORSHIP_GLOSSARY.filter(([ko]) => KO_SURNAME_TITLE_KEYS.has(ko)),
+);
+
+const KO_SURNAME_TITLE_PATTERN = new RegExp(
+  `(^|[\\s,.;:!?'"“”‘’()[\\]—–-])([${Object.keys(KO_SURNAME_ROMANIZATION).join("")}])(\\s*)(${[...KO_SURNAME_TITLE_MAP.keys()].sort((a, b) => b.length - a.length).join("|")})`,
+  "g",
+);
+
+function formatSurnameTitleTarget(title: string, surnameEn: string): string {
+  if (title === "사모님") return `Mrs. ${surnameEn} (Pastor's wife)`;
+  if (title === "성도님") return `${surnameEn} (church member)`;
+  return `${KO_SURNAME_TITLE_MAP.get(title)} ${surnameEn}`;
+}
+
+function matchKoreanSurnameTitles(
+  remaining: string,
+  seen: Set<string>,
+  selected: GlossaryEntry[],
+): string {
+  const seenCompact = new Set<string>();
+  return remaining.replace(
+    KO_SURNAME_TITLE_PATTERN,
+    (full, prefix: string, surname: string, space: string, title: string) => {
+      if (selected.length >= MAX_COMPACT_TERMS) return full;
+      const surnameEn = KO_SURNAME_ROMANIZATION[surname];
+      if (!surnameEn) return full;
+      const source = `${surname}${space ? " " : ""}${title}`;
+      const compactKey = `${surname}${title}`;
+      if (!seenCompact.has(compactKey) && !seen.has(source)) {
+        seenCompact.add(compactKey);
+        seen.add(source);
+        selected.push({
+          source,
+          target: formatSurnameTitleTarget(title, surnameEn),
+          isCustom: false,
+          category: "worship",
+        });
+      }
+      return `${prefix}\u0000`;
+    },
+  );
+}
 
 export function buildTranslateGemmaStructuredMessages(
   text: string,
@@ -1180,34 +1284,37 @@ function selectMatchedGlossaryTerms(params: {
   const byLongest = (list: GlossaryEntry[]) =>
     [...list].sort((a, b) => b.source.length - a.source.length);
 
-  // Precedence: weekly overrides > church overrides > Bible books > built-in terms (longest first),
+  // Precedence: weekly overrides > church overrides > surname+title > Bible books > built-in terms (longest first),
   // consuming matched spans so shorter substrings like "목사님" don't conflict with "김목사님".
-  const ordered = [
-    ...byLongest(entries.filter((entry) => entry.category === "weekly")),
-    ...byLongest(entries.filter((entry) => entry.category === "church")),
-    ...byLongest(currentBooks),
-    ...byLongest(entries.filter((entry) => !entry.isCustom)),
-  ];
   const selected: GlossaryEntry[] = [];
   const seen = new Set<string>();
   let remaining = currentLower;
   let remainingOrig = currentTrimmed;
-  for (const entry of ordered) {
-    const key = entry.source.toLowerCase();
-    if (seen.has(key)) continue;
-    const hit =
-      params.srcLang === "en" && entry.category === "books"
-        ? findValidEnBibleBookSpan(remainingOrig, entry.source) !== null
-        : matchesTerm(remaining, entry.source, params.srcLang);
-    if (!hit) continue;
-    seen.add(key);
-    selected.push(entry);
-    remaining = consumeTerm(remaining, key, params.srcLang);
-    if (params.srcLang === "en") {
-      remainingOrig = consumeTerm(remainingOrig, key, params.srcLang, true);
+  const runEntries = (list: GlossaryEntry[]) => {
+    for (const entry of list) {
+      if (selected.length >= MAX_COMPACT_TERMS) return;
+      const key = entry.source.toLowerCase();
+      if (seen.has(key)) continue;
+      const hit =
+        params.srcLang === "en" && entry.category === "books"
+          ? findValidEnBibleBookSpan(remainingOrig, entry.source) !== null
+          : matchesTerm(remaining, entry.source, params.srcLang);
+      if (!hit) continue;
+      seen.add(key);
+      selected.push(entry);
+      remaining = consumeTerm(remaining, key, params.srcLang);
+      if (params.srcLang === "en") {
+        remainingOrig = consumeTerm(remainingOrig, key, params.srcLang, true);
+      }
     }
-    if (selected.length >= MAX_COMPACT_TERMS) break;
+  };
+  runEntries(byLongest(entries.filter((entry) => entry.category === "weekly")));
+  runEntries(byLongest(entries.filter((entry) => entry.category === "church")));
+  if (params.srcLang === "ko" && params.tgtLang === "en") {
+    remaining = matchKoreanSurnameTitles(remaining, seen, selected);
   }
+  runEntries(byLongest(currentBooks));
+  runEntries(byLongest(entries.filter((entry) => !entry.isCustom)));
   return selected;
 }
 
