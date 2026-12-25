@@ -1359,7 +1359,9 @@ export async function prepareDataset(
     await mkdir(join(cacheDir, sub), { recursive: true });
   }
 
-  console.log(`Preparing deterministic v2 STT benchmark audio in ${cacheDir}…`);
+  console.log(
+    `Preparing deterministic v${MANIFEST_VERSION} STT benchmark audio in ${cacheDir}…`,
+  );
   const samples: AudioSample[] = [];
 
   console.log(

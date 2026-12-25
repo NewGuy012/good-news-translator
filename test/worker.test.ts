@@ -320,6 +320,7 @@ describe("cloudflare worker router", () => {
       JSON.stringify({ roomId: "sunday", passcode: "" }),
       JSON.stringify({ roomId: "sunday", passcode: "a".repeat(129) }),
       JSON.stringify({ roomId: "X", passcode: "booth-secret" }),
+      JSON.stringify({ roomId: 123, passcode: "booth-secret" }),
     ]) {
       const bad = await worker.fetch(
         new Request("https://example.test/api/rooms", { method: "POST", body }),

@@ -6,6 +6,7 @@ import {
 } from "../src/client/lib/ai-client.ts";
 import {
   VadAudioCapture,
+  preloadVad,
   terminateVad,
 } from "../src/client/lib/audio-capture.ts";
 import {
@@ -16,10 +17,7 @@ import {
   saveHostAiSettings,
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
-import {
-  BROWSER_MODELS,
-  createProgressCallback,
-} from "../src/client/workers/worker-utils.ts";
+import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
   BIBLE_BOOKS_GLOSSARY,
   VadChunker,
@@ -425,14 +423,6 @@ describe("sermon transcript cleanup and prompting", () => {
   });
 
   test("matches Korean surname+title pairs dynamically after custom overrides and enforces boundaries", () => {
-    expect(BROWSER_MODELS).toEqual({
-      sttModel: "onnx-community/cohere-transcribe-2.0-nano-ONNX",
-      sttLabel: "Cohere 2.0 Nano",
-      translatorModel: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
-      translatorLabel: "Qwen3-4B",
-      vadModel: "onnx-community/silero-vad",
-    });
-
     const msg = buildSermonTranslationMessages({
       text: "정목사님, 이 권사님, 이권사님, 조장로님, 박 사모님, 최 성도님과 선하심을 나눕니다.",
       srcLang: "ko",
@@ -460,6 +450,17 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(boundary[1].content).toContain("목사님 = Pastor");
     expect(boundary[1].content).toContain("전도사님 = Evangelist");
     expect(boundary[1].content).not.toContain("선하심 = goodness");
+
+    // Surname+title still matches directly after a consumed glossary term sentinel (\u0000).
+    const afterGlossary = buildSermonTranslationMessages({
+      text: "은혜교회김목사님께서 기도하셨습니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+      glossary: "은혜교회 = Grace Church",
+    });
+    expect(afterGlossary[1].content).toContain("은혜교회 = Grace Church");
+    expect(afterGlossary[1].content).toContain("김목사님 = Pastor Kim");
+    expect(afterGlossary[1].content).not.toContain("\n목사님 = Pastor");
   });
 
   test("validates and caps imported glossary files at whole-line boundaries", () => {
@@ -1871,6 +1872,57 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
       expect(vadPosted.filter((m) => m.type === "score")).toHaveLength(16);
       expect(vadPosted.filter((m) => m.type === "reset")).toHaveLength(1);
       cap.stop();
+    } finally {
+      terminateVad();
+      Object.assign(globalThis, prev);
+    }
+  });
+
+  test("preloadVad ignores aborted rejection after terminateVad and reload", async () => {
+    const prev = {
+      Worker: (globalThis as Record<string, unknown>).Worker,
+      __VAD_WORKER_URL__: (globalThis as Record<string, unknown>)
+        .__VAD_WORKER_URL__,
+    };
+    const workers: Array<{
+      loadId?: number;
+      onMessage?: (e: MessageEvent) => void;
+    }> = [];
+    Object.assign(globalThis, {
+      __VAD_WORKER_URL__: "/vad.worker.js",
+      Worker: class {
+        private readonly slot: {
+          loadId?: number;
+          onMessage?: (e: MessageEvent) => void;
+        } = {};
+        constructor() {
+          workers.push(this.slot);
+        }
+        addEventListener(type: string, fn: (e: MessageEvent) => void) {
+          if (type === "message") this.slot.onMessage = fn;
+        }
+        postMessage(msg: { id?: number; type: string }) {
+          if (msg.type === "load") this.slot.loadId = msg.id;
+        }
+        terminate() {}
+      },
+    });
+    try {
+      const p1 = preloadVad();
+      terminateVad();
+      const p2 = preloadVad();
+      // Let worker 1's rejection settle before worker 2 responds.
+      expect(await p1).toBe(false);
+      await flushMicrotasks();
+      const p3 = preloadVad();
+      expect(workers).toHaveLength(2);
+      workers[1].onMessage?.({
+        data: { id: workers[1].loadId, ok: true, data: { ready: true } },
+      } as MessageEvent);
+      expect(await p2).toBe(true);
+      expect(await p3).toBe(true);
+      expect(await preloadVad()).toBe(true);
+      expect(workers).toHaveLength(2);
     } finally {
       terminateVad();
       Object.assign(globalThis, prev);

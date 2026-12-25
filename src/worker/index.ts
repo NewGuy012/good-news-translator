@@ -104,7 +104,16 @@ async function handleCreateRoom(
   }
 
   let roomId: string | null;
-  if (typeof body.roomId === "string" && body.roomId.trim().length > 0) {
+  if (body.roomId === undefined || body.roomId === null) {
+    roomId = generateRoomId();
+  } else if (typeof body.roomId !== "string") {
+    return Response.json(
+      {
+        error: "Room ID must be 2–32 lowercase letters, numbers, or hyphens.",
+      },
+      { status: 400 },
+    );
+  } else if (body.roomId.trim().length > 0) {
     roomId = normalizeRoomId(body.roomId);
     if (!roomId) {
       return Response.json(

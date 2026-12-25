@@ -28,7 +28,7 @@ Measured on an **Apple M5 Pro (24 GB)** with `llama-server 1.2.0` (Metal, `-fa o
 
 ## Test Suites
 
-- **STT (`eval-stt`):** 207 deterministic 16 kHz clips (`22.4 min`; 64-clip `--profile fast`): 46 sermon lines, 36 sanctuary acoustics clips (moderate/harsh/organ), 101 real human clips (`zeroth-korean`, `KSS`, `LibriSpeech`, `People's Speech`), 16 edge cases, and 8 long-form clauses.
+- **STT (`eval-stt`):** 207 deterministic 16 kHz clips (`22.4 min`; 72-clip `--profile fast`): 46 sermon lines, 36 sanctuary acoustics clips (moderate/harsh/organ), 101 real human clips (`zeroth-korean`, `KSS`, `LibriSpeech`, `People's Speech`), 16 edge cases, and 8 long-form clauses.
 - **Translation (`eval-translation`):** 96 items — **48 Dev** + **48 unseen Holdout** (67 KO→EN, 29 EN→KO), scored by deterministic checks, `chrF++`, latency, and blind LLM judges.
 
 ---

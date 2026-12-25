@@ -327,7 +327,7 @@ export function ListenerView({
       connState === "closed" ||
       audioBlocked ||
       !speechSupported ? (
-        <div className="listener-banner-wrap">
+        <div className="listener-banner-wrap no-print">
           {connState === "reconnecting" || connState === "closed" ? (
             <div className="banner-warn" role="status">
               {strings.offlineError}
@@ -355,7 +355,7 @@ export function ListenerView({
 
       <main id="main-content" className="listener-stage">
         {!live && segments.length === 0 ? (
-          <section className="waiting-state">
+          <section className="waiting-state no-print">
             <div className="waiting-pulse" aria-hidden="true" />
             <h2>{strings.waitingTitle}</h2>
             <p>{strings.waitingSubtitle}</p>
