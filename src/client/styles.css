@@ -2872,6 +2872,7 @@ input[type="range"] {
   background: var(--surface);
   border: 1px solid var(--border);
   flex-shrink: 0;
+  container-type: inline-size;
 }
 
 /* Keep nested controls distinct from tinted cards in light mode without altering dark mode. */
@@ -2940,11 +2941,26 @@ input[type="range"] {
 
 .meter-track {
   flex: 0 1 120px;
-  min-width: 60px;
+  min-width: 0;
   height: 7px;
   border-radius: 999px;
   background: var(--surface-subtle);
   overflow: hidden;
+}
+
+@container (max-width: 520px) {
+  .broadcast-row-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .broadcast-center {
+    grid-column: 1 / -1;
+    order: 2;
+  }
+
+  .broadcast-action-btn {
+    min-width: 0;
+  }
 }
 
 @media (max-width: 520px) {
@@ -2957,20 +2973,6 @@ input[type="range"] {
     padding: 0 14px;
     font-size: 0.88rem;
     gap: 6px;
-  }
-
-  .broadcast-row-controls {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .broadcast-center {
-    grid-column: 1 / -1;
-    order: 2;
-  }
-
-  .broadcast-action-btn,
-  .meter-track {
-    min-width: 0;
   }
 }
 
