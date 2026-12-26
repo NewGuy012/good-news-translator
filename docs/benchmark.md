@@ -6,17 +6,18 @@ Measured on an **Apple M5 Pro (24 GB)** with `llama-server 1.2.0` (Metal, `-fa o
 
 ## Quick Comparison
 
-| Setup                        | Models (STT + Translation)                 | Speed (per line)       | Quality   | RAM / Cache   | Best For                                     |
-| ---------------------------- | ------------------------------------------ | ---------------------- | --------- | ------------- | -------------------------------------------- |
-| **Local Server — Default**   | `cohere-transcribe-2.0` + `gemma4-26b-a4b` | **~0.21 s + ~0.50 s**  | Best      | ~17.3 GB RAM  | 24 GB Mac — noisy sanctuaries & sermon KO↔EN |
-| **Local Server — Fast**      | `cohere-transcribe-2.0-nano` + `qwen3-4b`  | **~0.08 s + ~0.36 s**  | Very good | ~4.0 GB RAM   | 8–16 GB laptops or lowest latency            |
-| **Browser WebGPU — Default** | `Cohere 2.0 Nano` + `Qwen3-4B`             | **~0.21 s + ~0.77 s**¹ | Very good | ~3.3 GB cache | Zero server setup with topic & glossary      |
+| Setup                        | Models (STT + Translation)                             | Speed (per line)       | Quality   | RAM / Cache                  | Best For                                    |
+| ---------------------------- | ------------------------------------------------------ | ---------------------- | --------- | ---------------------------- | ------------------------------------------- |
+| **Local Server — Best**      | `cohere-transcribe-2.0` (GPU) + `gemma4-26b-a4b`       | **~0.21 s + ~0.50 s**  | Best      | ~16.7 GB wired               | 32 GB+ Mac — lowest latency, full 4-bit MoE |
+| **Local Server — Balanced**  | `cohere-transcribe-2.0` (CPU mmproj) + `gemma4-26b-q2` | **~0.46 s + ~0.45 s**  | Excellent | ~11.4 GB wired (+2.2 GB CPU) | 24 GB Mac — leaves ~5 GB wired headroom     |
+| **Local Server — Light**     | `cohere-transcribe-2.0-nano` + `qwen3-4b`              | **~0.08 s + ~0.36 s**  | Very good | ~3.6 GB wired                | 8–16 GB laptops or lowest RAM/latency       |
+| **Browser WebGPU — Default** | `Cohere 2.0 Nano` + `Qwen3-4B`                         | **~0.21 s + ~0.77 s**¹ | Very good | ~3.3 GB cache                | Zero server setup with topic & glossary     |
 
 ¹ Browser cache holds `cohere-transcribe-2.0-nano-ONNX` (`376.1 MB`) + `Qwen3-4B-Instruct-2507-ONNX` (`2,898.7 MB`) + `silero-vad` (`2.2 MB`) ≈ **3.28 GB** on disk (`5.45 s` warm 3-worker reload).
 
 ## Key Takeaways
 
-- **End-to-end pause-to-caption:** **~1.4 s** on Local Server Default (`0.7 s` VAD + `0.21 s` STT + `0.50 s` MT) vs **~1.7 s** on Browser WebGPU (`0.7 s` VAD + `0.21 s` STT + `0.77 s` MT — down from `~2.5–3.1 s` before P1 & P2!).
+- **End-to-end pause-to-caption:** **~1.4 s** on Local Server Best (`0.7 s` VAD + `0.21 s` STT + `0.50 s` MT), **~1.6 s** on Local Server Balanced (`0.7 s` + `0.46 s` + `0.45 s`), vs **~1.7 s** on Browser WebGPU (`0.7 s` + `0.21 s` + `0.77 s` — down from `~2.5–3.1 s` before P1 & P2!).
 - **P1 Browser STT win:** Switching `Whisper Turbo` → `Cohere 2.0 Nano` (`q4f16`, `transcript_mode: "clean"`) cut STT latency **3.25×** (`686 → 211 ms`), shrank disk cache by **~1.1 GB** (`4,193 MiB → 3,282 MB`), cut 3-worker steady `phys_footprint` **−31%** (`16,292 → 11,271 MB`), and improved harsh-noise CER (`8.86% → 5.06%` fast / `3.43%` full).
 - **P2 Translation + KV-cache win:** Dynamic Korean surname+title matching (36 surnames × 17 titles) and leaner static rules cut prompt tokens **~21–24%** (`390 → 312` avg, `428 → 332` KO→EN). `Gemma 4 26B-A4B` hit **`288/288 (100.0%)`**, and `Qwen3-4B` jumped `church-title` **`0% → 100%`** (`96.5%` Local, `95.8%` WebGPU, `100%` EN→KO). Static `system`-prompt KV-cache reuse in `translate.worker.ts` cut WebGPU TTFT **−53%** (`641 → 299 ms`, `652 → 147 ms` warm single-line) and mean latency **−31%** (`1,106 → 765 ms`) with `0/96` transcript diffs.
 - **Policy:** No model fine-tuning — quality gains focus on prompt tuning, inference tuning, and off-the-shelf model upgrades (see [Roadmap](./roadmap.md)).
@@ -253,6 +254,46 @@ _Verdict (not shipped):_ `onnxruntime-web` keeps weights in non-shrinking 32-bit
 
 ---
 
+## 24 GB Wired-Memory & Gemma 4 Quantization Sweep
+
+On 24 GB Apple Silicon Macs (`hw.memsize = 24 GiB`), macOS caps user wired memory at **`vm.global_user_wire_limit = 19.585 GB`** (`18.24 GiB`). The previous default (`UD-IQ4_XS` + GPU `Cohere 2.0`) wired **16.71 GB** on top of `~3.2 GB` OS/browser baseline (**−0.40 GB** headroom under concurrent load), triggering `coreaudiod` `mlock` `errno 35` (`AUDIO_RENDERER_ERROR` in Edge).
+
+Acceptance gates for the **`balanced`** 24 GB default: **`≥ 4.0 GB` free wired headroom**, **`≥ 97.0%` Det-Pass**, **`≥ 65.0` Holdout `chrF++`**, and **`≤ 600 ms` mean MT**.
+
+### Translation Candidates (96 Items; Finalists × 3 Runs)
+
+| Candidate                                        | File Size | Runs | Mean / p95 ms |    tok/s |   Dev Pass | HO chrF++ |   HO Pass |     Gloss |      Hall / Reg |  Wired Delta |
+| ------------------------------------------------ | --------: | ---: | ------------: | -------: | ---------: | --------: | --------: | --------: | --------------: | -----------: |
+| **`gemma4-26b-a4b-q2` (`UD-Q2_K_XL`, Balanced)** |  10.55 GB |    3 | **445 / 672** | **68.3** | **100.0%** |  **71.5** | **97.9%** | **99.6%** | **100% / 100%** | **11.44 GB** |
+| `gemma4-26b-a4b` (`UD-IQ3_S`)                    |  11.29 GB |    3 |     510 / 788 |     59.1 | **100.0%** |  **73.7** | **97.9%** | **99.6%** | **100% / 100%** |     12.50 GB |
+| `gemma4-e4b` (`Q8_0`)                            |   8.19 GB |    1 |     631 / 982 |     41.6 |      97.9% |      69.3 |     85.4% |     97.0% |     100% / 100% |      5.75 GB |
+| `gemma4-e4b` (`Q4_K_M`)                          |   4.98 GB |    1 |     447 / 684 |     62.6 |      97.9% |      66.2 |     83.3% |     96.6% |     100% / 100% |      3.32 GB |
+
+_Both `UD-Q2_K_XL` and `UD-IQ3_S` scored **`285/288 (99.0%)`** (`KO→EN 201/201 = 100.0%`), missing only `ho-en-10` (`열여덟` vs `18`). `E4B` failed primarily on spelled-out verse refs (`chapter 1 verse 8`) and Korean digits._
+
+### Concurrent LLM + STT Wired-Memory Matrix (`19.585 GB` Limit)
+
+| Pair                                          |    Base |         Peak Wired |     AI Delta |          Headroom |      STT Mean (p95) | Harsh / Organ / Terms / Sil     |
+| --------------------------------------------- | ------: | -----------------: | -----------: | ----------------: | ------------------: | ------------------------------- |
+| **`q2kxl + full-cpu-mm` (`-t 12`, Balanced)** | 3.21 GB | **14.28–14.61 GB** | **11.40 GB** | **+4.97–5.30 GB** | **456 ms** (1,008)¹ | **0.00% / 0.00% / 64/68 / 4/4** |
+| `q2kxl + nano-gpu`                            | 3.18 GB |           15.22 GB |     12.04 GB |          +4.36 GB |         79 ms (142) | 5.06% / 0.00% / 62/68 / 3/4     |
+| `iq3s + full-cpu-mm`                          | 3.16 GB |           15.38 GB |     12.22 GB |          +4.20 GB |     775 ms (1,756)² | 0.00% / 0.00% / 64/68 / 4/4     |
+| `iq3s + nano-gpu`                             | 3.24 GB |           15.93 GB |     12.69 GB |          +3.66 GB |         79 ms (142) | 5.06% / 0.00% / 62/68 / 3/4     |
+| `q2kxl + full-gpu`                            | 3.25 GB |           16.96 GB |     13.70 GB |          +2.63 GB |        209 ms (497) | 0.00% / 0.00% / 64/68 / 4/4     |
+| `iq4xs + full-gpu` (`Best`, old def.)         | 3.27 GB |       **19.98 GB** | **16.71 GB** |      **−0.40 GB** |        209 ms (497) | 0.00% / 0.00% / 64/68 / 4/4     |
+
+¹ Under heavy concurrent LLM decode loop (`--with-llm`), `-t 12` averaged `555 ms (+58 ms)` vs `-t 10` `606 ms (+93 ms)` (on 15-core M5 Pro: 5 P-cores + 10 E-cores). Live `bun run local-ai` smoke test measured **`13.85 / 19.585 GB` (`+5.73 GB` headroom)** with **0 `coreaudiod` errors**. ² Default `n_threads = 5` before `-t 12` (`-t 8`: `542 ms`, `-t 10`: `503 ms`, `-t 12`: `462 ms` sermon slice).
+
+### Idle GPU Sleep (`--sleep-idle-seconds`)
+
+Tested with `--sleep-idle-seconds 10` on `UD-Q2_K_XL` + `cohere-transcribe-2.0` (`--no-mmproj-offload`):
+
+- Wired memory dropped from **`14.32 GB` hot → `2.76 GB` sleeping** (`base = 3.01 GB`; footprints `55 MB` LLM / `84 MB` STT).
+- `/health` and `/v1/models` remained **`200 OK`** while sleeping (no false offline alerts).
+- First-request wake latency: **`1,386 ms` LLM** (incl. `555 ms` decode), **`1,654 ms` full Cohere CPU-mmproj** (incl. `1,059 ms` encode/decode), **`295 ms` Cohere Nano**.
+
+---
+
 ## Local Server Flag Tuning (`bun run local-ai`)
 
 Every candidate `llama-server` and `whisper-server` flag was A/B benchmarked before locking defaults; flags without a measured win were dropped. Together, the kept flags save **~350 MB** of warm RSS on the default setup and cap RAM prompt cache from **16 GiB (`8 GiB × 2`) → 256 MiB total** with zero accuracy or KV-cache hit regression.
@@ -289,10 +330,12 @@ Every candidate `llama-server` and `whisper-server` flag was A/B benchmarked bef
 ## Reproducing
 
 ```bash
-# Local AI servers (defaults: cohere-transcribe-2.0 + gemma4-26b-a4b)
+# Local AI servers (auto-selects light/balanced/best by RAM)
 bun run local-ai
-# Fast 8–16 GB setup:
-STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=qwen3-4b bun run local-ai
+# Explicit presets:
+LOCAL_AI_PRESET=light bun run local-ai     # 8–16 GB (cohere-nano + qwen3-4b)
+LOCAL_AI_PRESET=balanced bun run local-ai  # 24 GB Mac (cohere-2.0 CPU mmproj + gemma4-26b UD-Q2_K_XL)
+LOCAL_AI_PRESET=best bun run local-ai      # 32 GB+ Mac (cohere-2.0 GPU + gemma4-26b UD-IQ4_XS)
 
 # STT (207 clips; --profile fast for 72)
 bun run eval-stt --preset cohere-transcribe-2.0 --profile full --prompt-mode none --post-correct --out /tmp/stt-cohere2.json
