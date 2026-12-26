@@ -360,8 +360,8 @@ const EN: Strings = {
   waitingSubtitle:
     "Keep this page open. Live translation will appear here as soon as the speaker begins.",
   listenersCount: (n) => `${n} listening`,
-  startListening: "Start Listening",
-  listeningActive: "Audio On",
+  startListening: "Resume Audio",
+  listeningActive: "Pause Audio",
   audioBlockedBanner: "Audio was paused by your device.",
   speechUnsupportedBanner:
     "Voice playback unsupported in this browser — captions still work.",
@@ -688,8 +688,8 @@ const KO: Strings = {
   waitingSubtitle:
     "이 화면을 열어 두시면 설교가 시작되는 즉시 실시간 번역이 표시됩니다.",
   listenersCount: (n) => `${n}명 청취 중`,
-  startListening: "듣기 시작",
-  listeningActive: "음성 재생 중",
+  startListening: "음성 다시 듣기",
+  listeningActive: "음성 일시 중지",
   audioBlockedBanner: "기기에서 음성 재생이 일시 중지되었습니다.",
   speechUnsupportedBanner:
     "이 브라우저는 음성 재생을 지원하지 않습니다 (자막은 정상 표시).",

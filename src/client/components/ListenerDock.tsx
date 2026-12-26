@@ -23,12 +23,6 @@ type OpenPanel = "display" | "voice" | "speed" | "more" | null;
 
 const SPEED_PRESETS = [0.75, 1, 1.25, 1.5] as const;
 
-function formatSpeed(speed: number): string {
-  return Number.isInteger(speed)
-    ? `${speed.toFixed(1)}×`
-    : `${Number(speed.toFixed(2))}×`;
-}
-
 interface ListenerDockProps {
   roomId: string;
   segments: readonly TranscriptSegment[];
@@ -166,28 +160,22 @@ export function ListenerDock({
           type="button"
           className={
             audioEnabled
-              ? "btn-primary listener-play-btn listener-play-active"
-              : "btn-primary listener-play-btn"
+              ? "btn-danger listener-play-btn"
+              : "btn-secondary listener-play-btn listener-play-resume"
           }
-          aria-pressed={audioEnabled}
           disabled={!speechSupported}
           onClick={onToggleAudio}
         >
           {audioEnabled ? (
             <svg
-              width="18"
-              height="18"
+              width="16"
+              height="16"
               viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+              fill="currentColor"
               aria-hidden="true"
             >
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+              <rect x="6" y="4.5" width="4.5" height="15" rx="1.4" />
+              <rect x="13.5" y="4.5" width="4.5" height="15" rx="1.4" />
             </svg>
           ) : (
             <svg
@@ -275,7 +263,7 @@ export function ListenerDock({
           aria-controls={openPanel === "speed" ? "dock-panel-speed" : undefined}
           onClick={() => togglePanel("speed")}
         >
-          {formatSpeed(speed)}
+          {speed.toFixed(2)}×
         </button>
 
         <div className="popover-anchor">

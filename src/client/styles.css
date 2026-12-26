@@ -1247,17 +1247,15 @@ input[type="range"] {
   flex-shrink: 0;
 }
 
-.listener-play-active {
-  background: var(--live);
-  color: #ffffff;
+.listener-play-resume {
+  background: var(--live-soft);
+  color: var(--live);
+  border-color: color-mix(in srgb, var(--live) 30%, transparent);
 }
 
-.listener-play-active:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--live) 88%, #000000);
-}
-
-:root[data-theme="dark"] .listener-play-active {
-  color: #03190b;
+.listener-play-resume:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--live) 24%, transparent);
+  border-color: color-mix(in srgb, var(--live) 45%, transparent);
 }
 
 .dock-panel {

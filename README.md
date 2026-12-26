@@ -29,9 +29,9 @@
 
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** or scan your church's QR code.
 2. Pick **Sunday Service** or **Main Sanctuary** (or enter a **Room ID** manually and click **Join**).
-3. Captions appear live. Plug in headphones and tap **Start Listening** to hear them aloud.
+3. Captions appear live with audio enabled by default. Plug in headphones (if your browser pauses autoplay, tap **Resume** or **Resume Audio**).
 
-> **Controls:** **Aa** (text size & bilingual toggle) · **Voice** (voice picker & preview) · **1.0×** (playback speed) · **⋯** (QR code & transcript export).
+> **Controls:** **Aa** (text size & bilingual toggle) · **Voice** (voice picker & preview) · **1.10×** (playback speed) · **⋯** (QR code & transcript export).
 
 ### Broadcast (AV Booth)
 

@@ -45,7 +45,7 @@ const PREFS_STORAGE_KEY = "gnt-listener-prefs-v1";
 const DEFAULT_PREFS: ListenerPrefs = {
   bilingual: true,
   fontScale: 1.1,
-  speed: 1,
+  speed: 1.1,
   nativeVoiceUris: {},
 };
 
@@ -129,7 +129,7 @@ export function ListenerView({
   const [interim, setInterim] = useState<InterimCaption | null>(null);
 
   const [initialPrefs] = useState<ListenerPrefs>(loadListenerPrefs);
-  const [audioEnabled, setAudioEnabled] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState(true);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [boothAudio, setBoothAudio] = useState(false);
   const [bilingual, setBilingual] = useState(initialPrefs.bilingual);
@@ -150,6 +150,7 @@ export function ListenerView({
   const speechSupported =
     typeof window !== "undefined" && "speechSynthesis" in window;
   const audioSupported = speechSupported || boothAudio;
+  const audioActive = audioEnabled && audioSupported;
 
   const ttsRef = useRef<TtsPlayer | null>(null);
   const wakeLockRef = useRef<WakeLockController | null>(null);
@@ -202,23 +203,14 @@ export function ListenerView({
   }, []);
 
   useEffect(() => {
-    void wakeLockRef.current?.setActive(audioEnabled || live);
-  }, [audioEnabled, live]);
+    void wakeLockRef.current?.setActive(audioActive || live);
+  }, [audioActive, live]);
 
   useEffect(() => {
-    ttsRef.current?.configure({
-      enabled: audioEnabled,
-      speed,
-      nativeVoiceUris,
-    });
-  }, [audioEnabled, speed, nativeVoiceUris]);
-
-  useEffect(() => {
-    if (!audioSupported && audioEnabled) {
+    if (!audioSupported && audioBlocked) {
       setAudioBlocked(false);
-      setAudioEnabled(false);
     }
-  }, [audioSupported, audioEnabled]);
+  }, [audioSupported, audioBlocked]);
 
   useEffect(() => {
     seenIdsRef.current.clear();
@@ -358,6 +350,15 @@ export function ListenerView({
     };
   }, [roomId, speechSupported]);
 
+  // Run after room reset so mount-time stop() does not cancel unlockAudio().
+  useEffect(() => {
+    ttsRef.current?.configure({
+      enabled: audioActive,
+      speed,
+      nativeVoiceUris,
+    });
+  }, [audioActive, speed, nativeVoiceUris]);
+
   function setAudioActive(next: boolean): void {
     if (next && !audioSupported) return;
     setAudioBlocked(false);
@@ -384,7 +385,7 @@ export function ListenerView({
       delete next[lang];
     }
     ttsRef.current?.configure({
-      enabled: audioEnabled,
+      enabled: audioActive,
       speed,
       nativeVoiceUris: next,
     });
@@ -552,7 +553,7 @@ export function ListenerView({
                 ? undefined
                 : (seg) => audioClipsRef.current.has(seg.id)
             }
-            announceLive={!audioEnabled}
+            announceLive={!audioActive}
           />
         )}
       </main>
@@ -561,10 +562,10 @@ export function ListenerView({
         roomId={roomId}
         segments={segments}
         strings={strings}
-        audioEnabled={audioEnabled}
+        audioEnabled={audioActive}
         boothAudio={boothAudio}
         speechSupported={audioSupported}
-        onToggleAudio={() => setAudioActive(!audioEnabled)}
+        onToggleAudio={() => setAudioActive(!audioActive)}
         bilingual={bilingual}
         onBilingualChange={setBilingual}
         fontScale={fontScale}
