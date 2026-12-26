@@ -62,6 +62,27 @@ const GIB = 1024 ** 3;
 const DEFAULT_IDLE_SLEEP_SECONDS = 900;
 const WIRED_HEADROOM_WARN_GB = 4.0;
 const WIRED_HEADROOM_CRITICAL_GB = 2.0;
+export const TTS_GPU_WIRED_GB = 0.45;
+const VALID_TTS_DEVICES = new Set(["auto", "gpu", "cpu"]);
+
+export function resolveTtsDevice(params: {
+  raw?: string;
+  macWired: { wireLimitBytes: number; currentWiredBytes: number } | null;
+  baseAiGb: number;
+  hasKnownWeights: boolean;
+}): "gpu" | "cpu" {
+  const mode = params.raw?.trim().toLowerCase() || "auto";
+  if (mode === "cpu") return "cpu";
+  if (mode === "gpu") return "gpu";
+  if (params.macWired && params.hasKnownWeights) {
+    const check = evaluateWiredHeadroom({
+      ...params.macWired,
+      estimatedAiGb: params.baseAiGb + TTS_GPU_WIRED_GB,
+    });
+    return check.level === "critical" ? "cpu" : "gpu";
+  }
+  return "gpu";
+}
 
 export function selectDefaultPresetForMemory(
   totalBytes: number,
@@ -763,13 +784,29 @@ async function main(): Promise<void> {
   }
 
   const macWired = readMacWiredMemory();
+  const rawTtsDevice = process.env.TTS_DEVICE?.trim().toLowerCase() || "auto";
+  if (!VALID_TTS_DEVICES.has(rawTtsDevice)) {
+    console.error(
+      `Invalid TTS_DEVICE "${rawTtsDevice}". Expected auto, gpu, or cpu.`,
+    );
+    process.exit(1);
+  }
   const hasKnownWeights =
     !llmModelPath &&
     !sttModelPath &&
     !process.env.LLM_REPO?.trim() &&
     !process.env.STT_REPO?.trim();
+  const baseAiGb = selectedLlm.estimatedWiredGb + selectedStt.estimatedWiredGb;
+  const resolvedTtsDevice = ttsEnabled
+    ? resolveTtsDevice({
+        raw: rawTtsDevice,
+        macWired,
+        baseAiGb,
+        hasKnownWeights,
+      })
+    : "cpu";
   const estimatedAiGb =
-    selectedLlm.estimatedWiredGb + selectedStt.estimatedWiredGb;
+    baseAiGb + (ttsEnabled && resolvedTtsDevice === "gpu" ? TTS_GPU_WIRED_GB : 0);
   const lighterAdvice =
     profile === "best"
       ? " Try:\n  LOCAL_AI_PRESET=balanced bun run local-ai"
@@ -877,9 +914,11 @@ async function main(): Promise<void> {
     ...(offline ? ["offline"] : []),
     ...(verbose ? ["verbose"] : []),
   ];
+  const ttsDeviceLabel =
+    resolvedTtsDevice === "gpu" ? "hybrid WebGPU" : "CPU";
   const ttsLine =
     publicTtsPort !== null
-      ? `  TTS: http://localhost:${publicTtsPort}/v1 (Supertone/supertonic-3, CPU)\n`
+      ? `  TTS: http://localhost:${publicTtsPort}/v1 (Supertone/supertonic-3, ${ttsDeviceLabel})\n`
       : `  TTS: disabled (LOCAL_TTS=0)\n`;
   console.log(
     `Starting local AI [${profile}${profileAuto ? " (auto)" : ""}, ${sleepLabel}]${modeTags.length > 0 ? ` (${modeTags.join(", ")})` : ""}:\n` +
@@ -944,6 +983,7 @@ async function main(): Promise<void> {
           args: [join(import.meta.dir, "supertonic-tts.ts")],
           env: {
             TTS_PORT: String(internalTtsPort),
+            TTS_DEVICE: resolvedTtsDevice,
             ...(process.env.TTS_MODEL_DIR
               ? { TTS_MODEL_DIR: process.env.TTS_MODEL_DIR }
               : {}),

@@ -2279,7 +2279,8 @@ describe("supertonic-tts helpers", () => {
   });
 
   test("handles loading 503, chunked UTF-8 413 body cap, queue 429 cap, and aborted request skip", async () => {
-    let engine: SupertonicEngine | null = null;
+    let engine: Pick<SupertonicEngine, "sampleRate" | "synthesize"> | null =
+      null;
     let releaseFirst!: () => void;
     let synthCalls = 0;
     const handler = createSupertonicHandler(() => engine, {
