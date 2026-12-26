@@ -240,6 +240,7 @@ function setupSpeechEnv(opts?: {
     events,
     speechSynthesis,
     audioSession,
+    timers: clock.timers,
     fireShortestTimeout: clock.fireShortestTimeout,
     fireIntervals: clock.fireIntervals,
     setVisibility: doc.setVisibility,
@@ -631,7 +632,7 @@ describe("TtsPlayer device voice hardening", () => {
   });
 
   test("unlocks persistent Audio element, plays booth clips with catch-up pitch preservation, revokes URLs, replays without dropping queue, and handles NotAllowedError", async () => {
-    setupSpeechEnv();
+    const env = setupSpeechEnv();
     const createdUrls: string[] = [];
     const revokedUrls: string[] = [];
     let urlSeq = 0;
@@ -653,6 +654,7 @@ describe("TtsPlayer device voice hardening", () => {
       playsInline = false;
       preload = "";
       playbackRate = 1;
+      defaultPlaybackRate = 1;
       preservesPitch = false;
       webkitPreservesPitch = false;
       currentTime = 0;
@@ -666,7 +668,10 @@ describe("TtsPlayer device voice hardening", () => {
       removeAttribute() {
         this.src = "";
       }
-      load() {}
+      // Match HTMLMediaElement load algorithm reset of playbackRate.
+      load() {
+        this.playbackRate = this.defaultPlaybackRate;
+      }
       pause() {}
       remove() {}
       play() {
@@ -737,6 +742,16 @@ describe("TtsPlayer device voice hardening", () => {
     instances[0].onended?.();
     await flushMicrotasks();
     expect(blocked).toBe(1);
+    expect(env.timers.size).toBe(0);
+
+    // User speed > 1.0 survives load() and stalled clips advance via window watchdog timer.
+    player.configure({ enabled: true, speed: 1.25, nativeVoiceUris: {} });
+    player.enqueueClip("c7", blob, "en");
+    expect(plays[plays.length - 1].rate).toBeCloseTo(1.25, 5);
+    expect(env.timers.size).toBe(1);
+    expect(env.fireShortestTimeout()).toBe(45_000);
+    await flushMicrotasks();
+    expect(env.timers.size).toBe(0);
     player.dispose();
   });
 });

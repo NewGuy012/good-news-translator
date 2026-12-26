@@ -18,7 +18,9 @@ import {
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
 import {
+  type SupertonicEngine,
   chunkSupertonicText,
+  createSupertonicHandler,
   downsampleLinear,
   preprocessSupertonicText,
   validateSpeechRequest,
@@ -1611,6 +1613,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
 
   test("local mode streams SSE deltas without thinking tags, commits mid-speech sentences once, and splits completed clauses from trailing fragments", async () => {
     const encoder = new TextEncoder();
+    let sseCancelled = 0;
     const makeSseResponse = (chunks: string[]) =>
       new Response(
         new ReadableStream<Uint8Array>({
@@ -1623,7 +1626,9 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
               );
             }
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-            controller.close();
+          },
+          cancel() {
+            sseCancelled += 1;
           },
         }),
         { headers: { "content-type": "text/event-stream; charset=utf-8" } },
@@ -1733,6 +1738,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
     await p;
     expect(published[3].sourceText).toBe("그러나 우리는 믿습니다.");
+    expect(sseCancelled).toBe(4);
   });
 });
 
@@ -2270,5 +2276,87 @@ describe("supertonic-tts helpers", () => {
     );
     expect(down.length).toBe(16_000);
     expect(down[0]).toBeCloseTo(0.5, 5);
+  });
+
+  test("handles loading 503, chunked UTF-8 413 body cap, queue 429 cap, and aborted request skip", async () => {
+    let engine: SupertonicEngine | null = null;
+    let releaseFirst!: () => void;
+    let synthCalls = 0;
+    const handler = createSupertonicHandler(() => engine, {
+      maxPending: 2,
+      encodeClip: () =>
+        Promise.resolve({
+          bytes: new Uint8Array([1, 2, 3, 4]),
+          codec: "wav",
+          contentType: "audio/wav",
+        }),
+    });
+
+    const speechReq = (body: string, signal?: AbortSignal) =>
+      new Request("http://127.0.0.1:8082/v1/audio/speech", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        signal,
+      });
+
+    expect(
+      (await handler(new Request("http://127.0.0.1:8082/health"))).status,
+    ).toBe(503);
+    expect(
+      (await handler(speechReq(JSON.stringify({ input: "Grace" })))).status,
+    ).toBe(503);
+
+    engine = {
+      sampleRate: 24_000,
+      synthesize: async () => {
+        synthCalls += 1;
+        if (synthCalls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+        return new Float32Array([0.1, -0.1]);
+      },
+    };
+
+    // 6,000 Korean chars is 6,000 UTF-16 units (<16 KB) but ~18,000 UTF-8 bytes (>16 KB).
+    const chunkedOversized = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            JSON.stringify({ input: "가".repeat(6_000) }),
+          ),
+        );
+        controller.close();
+      },
+    });
+    const oversizedRes = await handler(
+      new Request("http://127.0.0.1:8082/v1/audio/speech", {
+        method: "POST",
+        body: chunkedOversized,
+      }),
+    );
+    expect(oversizedRes.status).toBe(413);
+
+    const p1 = handler(speechReq(JSON.stringify({ input: "First" })));
+    const abort2 = new AbortController();
+    const p2 = handler(
+      speechReq(JSON.stringify({ input: "Second" }), abort2.signal),
+    );
+    const fullRes = await handler(
+      speechReq(JSON.stringify({ input: "Third" })),
+    );
+    expect(fullRes.status).toBe(429);
+    expect(fullRes.headers.get("retry-after")).toBe("1");
+
+    abort2.abort();
+    releaseFirst();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get("content-type")).toBe("audio/wav");
+    expect(r1.headers.get("x-audio-codec")).toBeNull();
+    expect(r2.status).toBe(499);
+    expect(synthCalls).toBe(1);
   });
 });
