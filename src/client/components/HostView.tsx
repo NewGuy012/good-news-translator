@@ -1723,6 +1723,10 @@ export function HostView({
     startingMicRef.current = true;
     const gen = ++micGenRef.current;
     setError(null);
+    setSidebarOpen(false);
+    if (window.matchMedia("(max-width: 768px)").matches) {
+      setActiveNav("rooms");
+    }
 
     if (aiSettingsRef.current.mode === "browser" && preloadError) {
       setPreloadError(null);
