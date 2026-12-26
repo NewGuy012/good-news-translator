@@ -17,9 +17,10 @@ interface TtsQueueItem {
 
 type ChunkOutcome = "ok" | "retry" | "blocked" | "aborted";
 
-const MAX_BACKLOG = 6;
-const CATCH_UP_THRESHOLD = 2;
-const CATCH_UP_BOOST = 0.15;
+const MAX_BACKLOG = 4;
+const CATCH_UP_BOOST_1 = 0.1;
+const CATCH_UP_BOOST_2 = 0.2;
+const MAX_CATCH_UP_RATE = 1.6;
 const MAX_UTTERANCE_CHARS = 160;
 const CANCEL_SETTLE_MS = 60;
 const PRIMING_TIMEOUT_MS = 350;
@@ -608,9 +609,15 @@ export class TtsPlayer {
     return new Promise<ChunkOutcome>((resolve) => {
       let settled = false;
       let started = false;
+      const boost =
+        this.queue.length >= 2
+          ? CATCH_UP_BOOST_2
+          : this.queue.length >= 1
+            ? CATCH_UP_BOOST_1
+            : 0;
       const rate =
-        this.queue.length >= CATCH_UP_THRESHOLD
-          ? Math.min(1.5, this.speed + CATCH_UP_BOOST)
+        boost > 0
+          ? Math.min(MAX_CATCH_UP_RATE, this.speed + boost)
           : this.speed;
       const chosen = this.selectVoice(lang, !isFallback);
       const utterance = new SpeechSynthesisUtterance(text);
