@@ -5,6 +5,8 @@ import {
   type Lang,
   MAX_SEGMENTS,
   type TranscriptSegment,
+  audioCodecToMime,
+  decodeAudioFrame,
   isPresetRoomId,
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
@@ -129,6 +131,7 @@ export function ListenerView({
   const [initialPrefs] = useState<ListenerPrefs>(loadListenerPrefs);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [boothAudio, setBoothAudio] = useState(false);
   const [bilingual, setBilingual] = useState(initialPrefs.bilingual);
   const [fontScale, setFontScale] = useState(initialPrefs.fontScale);
   const [nativeVoicesByLang, setNativeVoicesByLang] = useState<
@@ -146,6 +149,8 @@ export function ListenerView({
   const ttsRef = useRef<TtsPlayer | null>(null);
   const wakeLockRef = useRef<WakeLockController | null>(null);
   const seenIdsRef = useRef(new Set<string>());
+  const audioClipsRef = useRef(new Map<string, Blob>());
+  const enqueuedClipIdsRef = useRef(new Set<string>());
   const hasSnapshotRef = useRef(false);
   const previewTokenRef = useRef(0);
 
@@ -205,9 +210,12 @@ export function ListenerView({
 
   useEffect(() => {
     seenIdsRef.current.clear();
+    audioClipsRef.current.clear();
+    enqueuedClipIdsRef.current.clear();
     hasSnapshotRef.current = false;
     previewTokenRef.current += 1;
     setLive(false);
+    setBoothAudio(false);
     setListenerCount(0);
     setSegments([]);
     setInterim(null);
@@ -221,6 +229,27 @@ export function ListenerView({
       onStateChange: (state) => {
         setConnState(state);
       },
+      onBinary: (data) => {
+        const frame = decodeAudioFrame(data);
+        if (!frame) return;
+        const blob = new Blob([Uint8Array.from(frame.bytes)], {
+          type: audioCodecToMime(frame.codec),
+        });
+        const cache = audioClipsRef.current;
+        cache.set(frame.segmentId, blob);
+        if (cache.size > MAX_SEGMENTS) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) cache.delete(oldest);
+        }
+        if (!enqueuedClipIdsRef.current.has(frame.segmentId)) {
+          enqueuedClipIdsRef.current.add(frame.segmentId);
+          if (enqueuedClipIdsRef.current.size > MAX_SEGMENTS * 2) {
+            const oldest = enqueuedClipIdsRef.current.values().next().value;
+            if (oldest !== undefined) enqueuedClipIdsRef.current.delete(oldest);
+          }
+          ttsRef.current?.enqueueClip(frame.segmentId, blob, frame.lang);
+        }
+      },
       onMessage: (msg) => {
         switch (msg.type) {
           case "snapshot": {
@@ -230,15 +259,18 @@ export function ListenerView({
             hasSnapshotRef.current = true;
             setInterim(null);
             setLive(msg.live);
+            setBoothAudio(Boolean(msg.boothAudio));
             setListenerCount(msg.listenerCount);
             setSegments(msg.segments);
             seenIdsRef.current = new Set(msg.segments.map((seg) => seg.id));
-            // Speak only recent lines missed across a reconnect, never initial room history.
-            for (const seg of missed.slice(-2)) {
-              ttsRef.current?.enqueueText(
-                seg.translatedText || seg.sourceText,
-                seg.translatedText ? seg.tgtLang : seg.srcLang,
-              );
+            // Speak only recent lines missed across a reconnect, never initial room history or when booth voice is on.
+            if (!msg.boothAudio) {
+              for (const seg of missed.slice(-2)) {
+                ttsRef.current?.enqueueText(
+                  seg.translatedText || seg.sourceText,
+                  seg.translatedText ? seg.tgtLang : seg.srcLang,
+                );
+              }
             }
             break;
           }
@@ -254,12 +286,24 @@ export function ListenerView({
               setSegments((prev) =>
                 [...prev, msg.segment].slice(-MAX_SEGMENTS),
               );
-              ttsRef.current?.enqueueText(
-                msg.segment.translatedText || msg.segment.sourceText,
-                msg.segment.translatedText
-                  ? msg.segment.tgtLang
-                  : msg.segment.srcLang,
-              );
+              const lang = msg.segment.translatedText
+                ? msg.segment.tgtLang
+                : msg.segment.srcLang;
+              if (msg.segment.hasAudio) {
+                const cachedClip = audioClipsRef.current.get(msg.segment.id);
+                if (
+                  cachedClip &&
+                  !enqueuedClipIdsRef.current.has(msg.segment.id)
+                ) {
+                  enqueuedClipIdsRef.current.add(msg.segment.id);
+                  ttsRef.current?.enqueueClip(msg.segment.id, cachedClip, lang);
+                }
+              } else {
+                ttsRef.current?.enqueueText(
+                  msg.segment.translatedText || msg.segment.sourceText,
+                  lang,
+                );
+              }
             }
             break;
           case "interim":
@@ -279,10 +323,15 @@ export function ListenerView({
             break;
           case "status":
             setLive(msg.live);
+            if (typeof msg.boothAudio === "boolean") {
+              setBoothAudio(msg.boothAudio);
+            }
             if (!msg.live) setInterim(null);
             break;
           case "cleared":
             seenIdsRef.current.clear();
+            audioClipsRef.current.clear();
+            enqueuedClipIdsRef.current.clear();
             setSegments([]);
             setInterim(null);
             setReplayingId(null);
@@ -298,9 +347,10 @@ export function ListenerView({
 
   const speechSupported =
     typeof window !== "undefined" && "speechSynthesis" in window;
+  const audioSupported = speechSupported || boothAudio;
 
   function setAudioActive(next: boolean): void {
-    if (next && !speechSupported) return;
+    if (next && !audioSupported) return;
     setAudioBlocked(false);
     ttsRef.current?.configure({
       enabled: next,
@@ -353,8 +403,16 @@ export function ListenerView({
       setReplayingId(null);
       return;
     }
+    const cachedClip = audioClipsRef.current.get(seg.id);
+    if (cachedClip) {
+      setReplayingId(seg.id);
+      ttsRef.current?.playClipNow(cachedClip, () => {
+        setReplayingId((curr) => (curr === seg.id ? null : curr));
+      });
+      return;
+    }
     const text = seg.translatedText || seg.sourceText;
-    if (!text.trim()) return;
+    if (!text.trim() || !speechSupported) return;
     const lang = seg.translatedText ? seg.tgtLang : seg.srcLang;
     setReplayingId(seg.id);
     ttsRef.current?.speakNow(text, lang, () => {
@@ -435,14 +493,14 @@ export function ListenerView({
       {connState === "reconnecting" ||
       connState === "closed" ||
       audioBlocked ||
-      !speechSupported ? (
+      !audioSupported ? (
         <div className="listener-banner-wrap no-print">
           {connState === "reconnecting" || connState === "closed" ? (
             <div className="banner-warn" role="status">
               {strings.offlineError}
             </div>
           ) : null}
-          {!speechSupported ? (
+          {!audioSupported ? (
             <div className="banner-warn" role="status">
               {strings.speechUnsupportedBanner}
             </div>
@@ -479,7 +537,7 @@ export function ListenerView({
             strings={strings}
             variant="listener"
             replayingId={replayingId}
-            onReplay={speechSupported ? handleReplay : undefined}
+            onReplay={audioSupported ? handleReplay : undefined}
             announceLive={!audioEnabled}
           />
         )}
@@ -490,7 +548,8 @@ export function ListenerView({
         segments={segments}
         strings={strings}
         audioEnabled={audioEnabled}
-        speechSupported={speechSupported}
+        boothAudio={boothAudio}
+        speechSupported={audioSupported}
         onToggleAudio={() => setAudioActive(!audioEnabled)}
         bilingual={bilingual}
         onBilingualChange={setBilingual}

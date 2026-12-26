@@ -1286,6 +1286,19 @@ input[type="range"] {
   gap: 8px;
 }
 
+.booth-voice-card {
+  gap: 6px;
+}
+
+.booth-voice-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
 .dock-panel-label {
   font-size: 0.78rem;
   font-weight: 650;

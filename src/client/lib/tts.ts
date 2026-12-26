@@ -10,12 +10,21 @@ interface TtsPlayerCallbacks {
   onPlaybackBlocked?: () => void;
 }
 
-interface TtsQueueItem {
-  text: string;
-  lang: Lang;
-}
+type TtsQueueItem =
+  | { kind: "speech"; text: string; lang: Lang }
+  | { kind: "clip"; id: string; blob: Blob; lang: Lang };
 
 type ChunkOutcome = "ok" | "retry" | "blocked" | "aborted";
+
+type PitchPreservingAudio = HTMLAudioElement & {
+  playsInline?: boolean;
+  preservesPitch?: boolean;
+  webkitPreservesPitch?: boolean;
+};
+
+const SILENT_WAV =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+const CLIP_WATCHDOG_MS = 45_000;
 
 const MAX_BACKLOG = 4;
 const CATCH_UP_BOOST_1 = 0.1;
@@ -234,6 +243,9 @@ export class TtsPlayer {
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private primingUtterance: SpeechSynthesisUtterance | null = null;
   private primingTimer: number | null = null;
+  private audioEl: PitchPreservingAudio | null = null;
+  private audioUnlocked = false;
+  private activeClipUrl: string | null = null;
   private cancelActive: (() => void) | null = null;
   private settleTimer: number | null = null;
   private cancelSettleResolve: (() => void) | null = null;
@@ -346,11 +358,60 @@ export class TtsPlayer {
     if (!this.enabled) return;
     this.enabled = false;
     this.speechUnlocked = false;
+    this.audioUnlocked = false;
     this.queue = [];
     this.playing = false;
     this.resetSkipped();
     this.cancelCurrent();
     this.callbacks.onPlaybackBlocked?.();
+  }
+
+  private ensureAudioEl(): PitchPreservingAudio | null {
+    if (this.audioEl) return this.audioEl;
+    if (typeof Audio === "undefined") return null;
+    const el = new Audio() as PitchPreservingAudio;
+    el.playsInline = true;
+    el.preload = "auto";
+    el.setAttribute?.("playsinline", "");
+    if (el.style) el.style.display = "none";
+    if (typeof document !== "undefined" && document.body?.appendChild) {
+      document.body.appendChild(el);
+    }
+    this.audioEl = el;
+    return el;
+  }
+
+  private revokeActiveClipUrl(): void {
+    if (this.activeClipUrl && typeof URL !== "undefined") {
+      URL.revokeObjectURL?.(this.activeClipUrl);
+    }
+    this.activeClipUrl = null;
+  }
+
+  private computePlaybackRate(): number {
+    const boost =
+      this.queue.length >= 2
+        ? CATCH_UP_BOOST_2
+        : this.queue.length >= 1
+          ? CATCH_UP_BOOST_1
+          : 0;
+    return boost > 0
+      ? Math.min(MAX_CATCH_UP_RATE, this.speed + boost)
+      : this.speed;
+  }
+
+  private enqueueItem(item: TtsQueueItem): void {
+    if (!this.enabled) return;
+    this.queue.push(item);
+    if (this.queue.length > MAX_BACKLOG) {
+      const dropped = this.queue.length - MAX_BACKLOG;
+      this.queue.splice(0, dropped);
+      this.skippedCount += dropped;
+      this.callbacks.onSkipChange?.(this.skippedCount);
+    }
+    if (!this.playing) {
+      void this.drain();
+    }
   }
 
   configure(opts: {
@@ -387,6 +448,29 @@ export class TtsPlayer {
 
   private unlockAudio(): void {
     configureAudioSession();
+    const audioEl = this.ensureAudioEl();
+    if (audioEl && !this.audioUnlocked) {
+      this.audioUnlocked = true;
+      const unlockGen = this.playbackGen;
+      audioEl.src = SILENT_WAV;
+      audioEl.muted = true;
+      void audioEl
+        .play()
+        .then(() => {
+          // Only pause the silent primer; never interrupt a real clip that already started.
+          if (this.playbackGen === unlockGen && audioEl.src === SILENT_WAV) {
+            audioEl.pause();
+            audioEl.currentTime = 0;
+            audioEl.muted = false;
+          }
+        })
+        .catch(() => {
+          if (this.playbackGen === unlockGen && audioEl.src === SILENT_WAV) {
+            this.audioUnlocked = false;
+            audioEl.muted = false;
+          }
+        });
+    }
     if (!("speechSynthesis" in window)) return;
     const synth = window.speechSynthesis;
     synth.getVoices();
@@ -430,16 +514,33 @@ export class TtsPlayer {
   enqueueText(text: string, lang: Lang): void {
     const trimmed = text.trim();
     if (!this.enabled || !trimmed) return;
-    this.queue.push({ text: trimmed, lang });
-    if (this.queue.length > MAX_BACKLOG) {
-      const dropped = this.queue.length - MAX_BACKLOG;
-      this.queue.splice(0, dropped);
-      this.skippedCount += dropped;
-      this.callbacks.onSkipChange?.(this.skippedCount);
+    this.enqueueItem({ kind: "speech", text: trimmed, lang });
+  }
+
+  enqueueClip(id: string, blob: Blob, lang: Lang): void {
+    if (!this.enabled || blob.size === 0) return;
+    this.enqueueItem({ kind: "clip", id, blob, lang });
+  }
+
+  playClipNow(blob: Blob, onDone?: () => void): void {
+    if (blob.size === 0 || !this.ensureAudioEl()) {
+      onDone?.();
+      return;
     }
-    if (!this.playing) {
-      void this.drain();
-    }
+    configureAudioSession();
+    this.audioUnlocked = true;
+    this.cancelCurrent();
+    const gen = this.playbackGen;
+    this.playing = true;
+    void this.playClip(blob, gen).finally(() => {
+      onDone?.();
+      if (gen === this.playbackGen) {
+        this.playing = false;
+        if (this.enabled && this.queue.length > 0) {
+          void this.drain();
+        }
+      }
+    });
   }
 
   speakNow(text: string, lang: Lang, onDone?: () => void): void {
@@ -488,6 +589,13 @@ export class TtsPlayer {
       );
     }
     this.stop();
+    if (this.audioEl) {
+      this.audioEl.pause();
+      this.audioEl.removeAttribute?.("src");
+      this.audioEl.remove?.();
+      this.audioEl = null;
+    }
+    this.revokeActiveClipUrl();
   }
 
   private async drain(): Promise<void> {
@@ -497,7 +605,11 @@ export class TtsPlayer {
       const next = this.queue.shift();
       if (!next) break;
       try {
-        await this.playText(next.text, next.lang, gen);
+        if (next.kind === "clip") {
+          await this.playClip(next.blob, gen);
+        } else {
+          await this.playText(next.text, next.lang, gen);
+        }
       } catch {
         // Skip failed utterance without breaking live playback queue.
       }
@@ -505,6 +617,55 @@ export class TtsPlayer {
     if (gen === this.playbackGen) {
       this.playing = false;
     }
+  }
+
+  private playClip(blob: Blob, gen: number): Promise<void> {
+    const el = this.ensureAudioEl();
+    if (!el || gen !== this.playbackGen) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const rate = this.computePlaybackRate();
+      this.revokeActiveClipUrl();
+      const url = URL.createObjectURL(blob);
+      this.activeClipUrl = url;
+
+      const watchdog = setTimeout(() => finish("ok"), CLIP_WATCHDOG_MS);
+      const finish = (outcome: ChunkOutcome) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(watchdog);
+        el.onended = null;
+        el.onerror = null;
+        el.pause();
+        el.removeAttribute?.("src");
+        el.load?.();
+        this.revokeActiveClipUrl();
+        if (this.cancelActive === abort) this.cancelActive = null;
+        if (outcome === "blocked" && gen === this.playbackGen) {
+          this.handlePlaybackBlocked();
+        }
+        resolve();
+      };
+      const abort = () => finish("aborted");
+
+      this.cancelActive = abort;
+      el.onended = () => finish("ok");
+      el.onerror = () => finish("ok");
+      el.muted = false;
+      el.src = url;
+      el.playbackRate = rate;
+      if ("preservesPitch" in el) el.preservesPitch = true;
+      if ("webkitPreservesPitch" in el) el.webkitPreservesPitch = true;
+      el.load?.();
+
+      void el.play().catch((err: unknown) => {
+        const name =
+          typeof err === "object" && err !== null && "name" in err
+            ? String(err.name)
+            : "";
+        finish(name === "NotAllowedError" ? "blocked" : "ok");
+      });
+    });
   }
 
   // Chrome/WebKit silently drops speak() calls issued immediately after cancel().
@@ -609,16 +770,7 @@ export class TtsPlayer {
     return new Promise<ChunkOutcome>((resolve) => {
       let settled = false;
       let started = false;
-      const boost =
-        this.queue.length >= 2
-          ? CATCH_UP_BOOST_2
-          : this.queue.length >= 1
-            ? CATCH_UP_BOOST_1
-            : 0;
-      const rate =
-        boost > 0
-          ? Math.min(MAX_CATCH_UP_RATE, this.speed + boost)
-          : this.speed;
+      const rate = this.computePlaybackRate();
       const chosen = this.selectVoice(lang, !isFallback);
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = rate;

@@ -34,6 +34,7 @@ interface ListenerDockProps {
   segments: readonly TranscriptSegment[];
   strings: Strings;
   audioEnabled: boolean;
+  boothAudio: boolean;
   speechSupported: boolean;
   onToggleAudio: () => void;
   bilingual: boolean;
@@ -59,6 +60,7 @@ export function ListenerDock({
   segments,
   strings,
   audioEnabled,
+  boothAudio,
   speechSupported,
   onToggleAudio,
   bilingual,
@@ -131,9 +133,11 @@ export function ListenerDock({
     activeVoiceIdx >= 0
       ? activeVoiceLabels[activeVoiceIdx]
       : activeVoiceLabels[0];
-  const voiceButtonTitle = activeVoiceSummary
-    ? `${strings.ttsVoice}: ${activeVoiceSummary}`
-    : strings.ttsVoice;
+  const voiceButtonTitle = boothAudio
+    ? `${strings.ttsVoice}: ${strings.boothVoiceActiveTitle}`
+    : activeVoiceSummary
+      ? `${strings.ttsVoice}: ${activeVoiceSummary}`
+      : strings.ttsVoice;
 
   const voicesForLang = nativeVoicesByLang[voiceLang] ?? [];
   const voiceLabels = formatNativeVoiceLabels(voicesForLang);
@@ -428,102 +432,117 @@ export function ListenerDock({
             tabIndex={-1}
             aria-label={strings.ttsVoice}
           >
-            <div className="dock-panel-section">
-              <div
-                className="segmented segmented-2"
-                role="group"
-                aria-label={strings.ttsVoiceLanguage}
-              >
-                {LANGUAGE_CODES.map((code) => (
-                  <button
-                    key={code}
-                    type="button"
-                    className={
-                      voiceLang === code ? "seg-btn seg-active" : "seg-btn"
-                    }
-                    aria-pressed={voiceLang === code}
-                    onClick={() => {
-                      if (voiceLang !== code && previewingVoice) {
-                        onStopPreview();
-                      }
-                      setVoiceLang(code);
-                    }}
-                  >
-                    {SUPPORTED_LANGUAGES[code].nativeName}
-                  </button>
-                ))}
+            {boothAudio ? (
+              <div className="dock-panel-section booth-voice-card">
+                <div className="booth-voice-title">
+                  <span
+                    className="status-dot status-dot-live"
+                    aria-hidden="true"
+                  />
+                  <span>{strings.boothVoiceActiveTitle}</span>
+                </div>
+                <p className="hint-text">{strings.boothVoiceActiveNote}</p>
               </div>
-            </div>
+            ) : (
+              <>
+                <div className="dock-panel-section">
+                  <div
+                    className="segmented segmented-2"
+                    role="group"
+                    aria-label={strings.ttsVoiceLanguage}
+                  >
+                    {LANGUAGE_CODES.map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        className={
+                          voiceLang === code ? "seg-btn seg-active" : "seg-btn"
+                        }
+                        aria-pressed={voiceLang === code}
+                        onClick={() => {
+                          if (voiceLang !== code && previewingVoice) {
+                            onStopPreview();
+                          }
+                          setVoiceLang(code);
+                        }}
+                      >
+                        {SUPPORTED_LANGUAGES[code].nativeName}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            <div className="dock-panel-section">
-              <div className="dock-panel-row">
-                <label htmlFor="tts-voice" className="dock-panel-label">
-                  {strings.ttsVoice}
-                </label>
-                <button
-                  type="button"
-                  className={
-                    previewingVoice
-                      ? "btn-chip dock-preview-btn preset-chip-active"
-                      : "btn-chip dock-preview-btn"
-                  }
-                  disabled={!speechSupported}
-                  aria-pressed={previewingVoice}
-                  onClick={() => onPreviewVoice(voiceLang)}
-                >
-                  {previewingVoice ? (
-                    <svg
-                      width="12"
-                      height="12"
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      aria-hidden="true"
+                <div className="dock-panel-section">
+                  <div className="dock-panel-row">
+                    <label htmlFor="tts-voice" className="dock-panel-label">
+                      {strings.ttsVoice}
+                    </label>
+                    <button
+                      type="button"
+                      className={
+                        previewingVoice
+                          ? "btn-chip dock-preview-btn preset-chip-active"
+                          : "btn-chip dock-preview-btn"
+                      }
+                      disabled={!speechSupported}
+                      aria-pressed={previewingVoice}
+                      onClick={() => onPreviewVoice(voiceLang)}
                     >
-                      <rect x="6" y="6" width="12" height="12" rx="2" />
-                    </svg>
-                  ) : (
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.1"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                    </svg>
-                  )}
-                  <span>
-                    {previewingVoice
-                      ? strings.ttsVoiceStopPreview
-                      : strings.ttsVoicePreview}
-                  </span>
-                </button>
-              </div>
-              <select
-                id="tts-voice"
-                title={strings.ttsPlaybackHint}
-                value={selectedVoiceUri}
-                disabled={!speechSupported}
-                onChange={(event) =>
-                  onVoiceChange(voiceLang, event.target.value)
-                }
-              >
-                <option value="">{autoVoiceOptionLabel}</option>
-                {voicesForLang.map((voice, idx) => (
-                  <option
-                    key={`${voice.voiceURI}|${voice.lang}|${voice.name}`}
-                    value={voice.voiceURI}
+                      {previewingVoice ? (
+                        <svg
+                          width="12"
+                          height="12"
+                          viewBox="0 0 24 24"
+                          fill="currentColor"
+                          aria-hidden="true"
+                        >
+                          <rect x="6" y="6" width="12" height="12" rx="2" />
+                        </svg>
+                      ) : (
+                        <svg
+                          width="13"
+                          height="13"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                        </svg>
+                      )}
+                      <span>
+                        {previewingVoice
+                          ? strings.ttsVoiceStopPreview
+                          : strings.ttsVoicePreview}
+                      </span>
+                    </button>
+                  </div>
+                  <select
+                    id="tts-voice"
+                    title={strings.ttsPlaybackHint}
+                    value={selectedVoiceUri}
+                    disabled={!speechSupported}
+                    onChange={(event) =>
+                      onVoiceChange(voiceLang, event.target.value)
+                    }
                   >
-                    {voiceLabels[idx]}
-                  </option>
-                ))}
-              </select>
-            </div>
+                    <option value="">{autoVoiceOptionLabel}</option>
+                    {voicesForLang.map((voice, idx) => (
+                      <option
+                        key={`${voice.voiceURI}|${voice.lang}|${voice.name}`}
+                        value={voice.voiceURI}
+                      >
+                        {voiceLabels[idx]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
           </div>
         ) : null}
 

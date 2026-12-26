@@ -60,10 +60,13 @@ const savedGlobals = {
   WebSocket: globalThis.WebSocket,
   fetch: globalThis.fetch,
   caches: globalThis.caches,
+  Audio: (globalThis as { Audio?: unknown }).Audio,
   SpeechSynthesisUtterance: globalThis.SpeechSynthesisUtterance,
   clearTimeout: globalThis.clearTimeout,
   clearInterval: globalThis.clearInterval,
 };
+const savedCreateObjectURL = URL.createObjectURL;
+const savedRevokeObjectURL = URL.revokeObjectURL;
 
 function setGlobal(key: string, value: unknown): void {
   Object.defineProperty(globalThis, key, {
@@ -77,6 +80,8 @@ function restoreGlobals(): void {
   for (const [key, value] of Object.entries(savedGlobals)) {
     setGlobal(key, value);
   }
+  URL.createObjectURL = savedCreateObjectURL;
+  URL.revokeObjectURL = savedRevokeObjectURL;
 }
 
 afterEach(restoreGlobals);
@@ -614,14 +619,125 @@ describe("TtsPlayer device voice hardening", () => {
     expect(env.spoken[2].voice).toBe(voices[7]);
     player.dispose();
   });
+
+  test("unlocks persistent Audio element, plays booth clips with catch-up pitch preservation, revokes URLs, replays without dropping queue, and handles NotAllowedError", async () => {
+    setupSpeechEnv();
+    const createdUrls: string[] = [];
+    const revokedUrls: string[] = [];
+    let urlSeq = 0;
+    URL.createObjectURL = () => {
+      const url = `blob:clip-${++urlSeq}`;
+      createdUrls.push(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url: string) => {
+      revokedUrls.push(url);
+    };
+
+    const plays: Array<{ src: string; rate: number; muted: boolean }> = [];
+    let rejectNextPlay: Error | null = null;
+    let instance!: FakeAudio;
+    class FakeAudio {
+      src = "";
+      muted = false;
+      playsInline = false;
+      preload = "";
+      playbackRate = 1;
+      preservesPitch = false;
+      webkitPreservesPitch = false;
+      currentTime = 0;
+      style = { display: "" };
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        instance = this;
+      }
+      setAttribute() {}
+      removeAttribute() {
+        this.src = "";
+      }
+      load() {}
+      pause() {}
+      remove() {}
+      play() {
+        plays.push({
+          src: this.src,
+          rate: this.playbackRate,
+          muted: this.muted,
+        });
+        if (rejectNextPlay) {
+          const err = rejectNextPlay;
+          rejectNextPlay = null;
+          return Promise.reject(err);
+        }
+        return Promise.resolve();
+      }
+    }
+    setGlobal("Audio", FakeAudio);
+
+    let blocked = 0;
+    const player = new TtsPlayer({
+      onPlaybackBlocked: () => {
+        blocked += 1;
+      },
+    });
+    player.configure({ enabled: true, speed: 1, nativeVoiceUris: {} });
+    // Silent WAV unlock fires synchronously inside enable gesture.
+    expect(plays).toHaveLength(1);
+    expect(plays[0].muted).toBe(true);
+    expect(plays[0].src.startsWith("data:audio/wav;base64,")).toBe(true);
+
+    // Enqueue 2 clips: clip 1 plays at 1.0x immediately (unmuted, preservesPitch=true).
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/mp4" });
+    player.enqueueClip("c1", blob, "en");
+    player.enqueueClip("c2", blob, "en");
+    expect(plays[1]).toEqual({ src: "blob:clip-1", rate: 1, muted: false });
+    expect(instance.preservesPitch).toBe(true);
+    expect(instance.webkitPreservesPitch).toBe(true);
+
+    // Replay interrupts c1 without dropping c2; finishing replay revokes URL and plays c2 at 1.0x.
+    let replayDone = false;
+    player.playClipNow(blob, () => {
+      replayDone = true;
+    });
+    expect(revokedUrls).toEqual(["blob:clip-1"]);
+    expect(plays[2].src).toBe("blob:clip-2");
+    instance.onended?.();
+    await flushMicrotasks();
+    expect(replayDone).toBe(true);
+    expect(revokedUrls).toEqual(["blob:clip-1", "blob:clip-2"]);
+    expect(plays[3].src).toBe("blob:clip-3");
+
+    // Finish c2, enqueue 4 clips to verify catch-up rate boost (+0.20x at 2+ queued remaining).
+    instance.onended?.();
+    await flushMicrotasks();
+    player.enqueueClip("c3", blob, "en");
+    player.enqueueClip("c4", blob, "en");
+    player.enqueueClip("c5", blob, "en");
+    player.enqueueClip("c6", blob, "en");
+    expect(plays[4].rate).toBe(1);
+    instance.onended?.();
+    await flushMicrotasks();
+    expect(plays[5].rate).toBeCloseTo(1.2, 5);
+
+    // NotAllowedError on play() triggers onPlaybackBlocked.
+    const notAllowed = new Error("blocked");
+    notAllowed.name = "NotAllowedError";
+    rejectNextPlay = notAllowed;
+    instance.onended?.();
+    await flushMicrotasks();
+    expect(blocked).toBe(1);
+    player.dispose();
+  });
 });
 
 interface FakeWs extends FakeEventTarget {
   readyState: number;
-  sent: string[];
+  binaryType: string;
+  sent: Array<string | ArrayBuffer | Uint8Array>;
   closeCalls: Array<{ code?: number; reason?: string }>;
   throwOnSend: boolean;
-  send(data: string): void;
+  send(data: string | ArrayBuffer | Uint8Array): void;
   close(code?: number, reason?: string): void;
 }
 
@@ -646,14 +762,15 @@ function setupWsEnv() {
     static readonly CLOSING = 2;
     static readonly CLOSED = 3;
     readyState = 0;
-    sent: string[] = [];
+    binaryType = "";
+    sent: Array<string | ArrayBuffer | Uint8Array> = [];
     closeCalls: Array<{ code?: number; reason?: string }> = [];
     throwOnSend = false;
     constructor() {
       super();
       sockets.push(this);
     }
-    send(data: string): void {
+    send(data: string | ArrayBuffer | Uint8Array): void {
       if (this.throwOnSend) throw new Error("socket send failed");
       this.sent.push(data);
     }
@@ -685,11 +802,13 @@ describe("RoomClient mobile reconnect and liveness", () => {
     const env = setupWsEnv();
     const states: ConnectionState[] = [];
     const received: ServerMessage[] = [];
+    const binaryReceived: ArrayBuffer[] = [];
     let authFailed = 0;
     const client = new RoomClient({
       roomId: "sunday",
       role: "listener",
       onMessage: (msg) => received.push(msg),
+      onBinary: (data) => binaryReceived.push(data),
       onStateChange: (state) => states.push(state),
       onAuthFailure: () => {
         authFailed += 1;
@@ -697,12 +816,21 @@ describe("RoomClient mobile reconnect and liveness", () => {
     });
 
     expect(env.sockets).toHaveLength(1);
+    expect(env.sockets[0].binaryType).toBe("arraybuffer");
     env.sockets[0].open();
     expect(states.at(-1)).toBe("connected");
 
-    // Valid JSON messages dispatch onMessage and clear pongTimer; binary/bad JSON/typeless objects are ignored.
+    // Binary frames dispatch to onBinary and clear pongTimer; sendBinary forwards raw bytes.
+    const binPayload = new Uint8Array([0x47, 0x4e, 0x54, 0x41]).buffer;
+    expect(client.sendBinary(binPayload)).toBe(true);
+    expect(env.sockets[0].sent.at(-1)).toBe(binPayload);
     expect(env.fireNext(true)).toBe(true);
-    env.sockets[0].emit("message", { data: new ArrayBuffer(4) });
+    env.sockets[0].emit("message", { data: binPayload });
+    expect(binaryReceived).toEqual([binPayload]);
+    expect(env.fireNext(false)).toBe(false);
+
+    // Valid JSON messages dispatch onMessage and clear pongTimer; bad JSON/typeless objects are ignored.
+    expect(env.fireNext(true)).toBe(true);
     env.sockets[0].emit("message", { data: "not-json" });
     env.sockets[0].emit("message", { data: JSON.stringify({ hello: 1 }) });
     env.sockets[0].emit("message", {
