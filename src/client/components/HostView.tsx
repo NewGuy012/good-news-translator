@@ -2429,10 +2429,15 @@ export function HostView({
 
   const localStartCommand = `LOCAL_AI_PRESET=${aiSettings.localLlmPreset} bun run local-ai`;
 
+  const formatModelStatus = (status: {
+    label: string;
+    percent: number | null;
+  }) =>
+    status.percent !== null
+      ? `${status.label}: ${status.percent}%`
+      : status.label;
   const preloadStatusText = preloadStatus
-    ? preloadStatus.percent !== null
-      ? `${preloadStatus.label}: ${preloadStatus.percent}%`
-      : preloadStatus.label
+    ? formatModelStatus(preloadStatus)
     : strings.preparingModels;
 
   const browserBackendLabel =
@@ -2783,33 +2788,6 @@ export function HostView({
               </option>
             ))}
           </select>
-          {displayedAiMode === "browser" &&
-          aiSettings.localTtsEnabled &&
-          (browserTtsStatus || browserTtsError) ? (
-            <div className="preload-row">
-              {browserTtsStatus ? (
-                <span className="pill-meta" role="status">
-                  {browserTtsStatus.percent !== null
-                    ? `${browserTtsStatus.label} ${browserTtsStatus.percent}%`
-                    : browserTtsStatus.label}
-                </span>
-              ) : null}
-              {browserTtsError ? (
-                <>
-                  <span className="error-text" role="alert">
-                    {browserTtsError}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-chip"
-                    onClick={() => void loadBrowserTts()}
-                  >
-                    {strings.retry}
-                  </button>
-                </>
-              ) : null}
-            </div>
-          ) : null}
           <p className="hint-text">{strings.boothVoiceHint}</p>
         </div>
       </section>
@@ -3787,30 +3765,34 @@ export function HostView({
       {strings.switchToLocal}
     </button>
   );
-  const preloadProgressTrack = preloadStatus ? (
+  const renderProgressTrack = (status: {
+    label: string;
+    percent: number | null;
+  }) => (
     <div
       className="preload-progress-track"
       role="progressbar"
-      aria-label={preloadStatus.label}
+      aria-label={status.label}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={preloadStatus.percent ?? undefined}
+      aria-valuenow={status.percent ?? undefined}
     >
       <div
-        key={preloadStatus.label}
+        key={status.label}
         className={
-          preloadStatus.percent === null
+          status.percent === null
             ? "preload-progress-fill preload-progress-indeterminate"
             : "preload-progress-fill"
         }
         style={
-          preloadStatus.percent !== null
-            ? { width: `${preloadStatus.percent}%` }
-            : undefined
+          status.percent !== null ? { width: `${status.percent}%` } : undefined
         }
       />
     </div>
-  ) : null;
+  );
+  const preloadProgressTrack = preloadStatus
+    ? renderProgressTrack(preloadStatus)
+    : null;
 
   const studioReadinessBanner = (() => {
     if (!showingStudio) return null;
@@ -4115,6 +4097,34 @@ export function HostView({
       );
     }
 
+    if (aiSettings.localTtsEnabled && browserTtsError) {
+      return renderBanner(
+        "error",
+        "alert",
+        strings.browserTtsErrorBanner(browserTtsError),
+        <>
+          <button
+            type="button"
+            className="btn-chip"
+            onClick={() => void loadBrowserTts()}
+          >
+            {strings.retry}
+          </button>
+          {switchToLocalBtn}
+        </>,
+      );
+    }
+
+    if (aiSettings.localTtsEnabled && browserTtsStatus) {
+      return renderBanner(
+        "warn",
+        "status",
+        formatModelStatus(browserTtsStatus),
+        switchToLocalBtn,
+        renderProgressTrack(browserTtsStatus),
+      );
+    }
+
     return null;
   })();
 
@@ -4154,17 +4164,22 @@ export function HostView({
     </>
   );
 
-  const preloadBanner = preloadStatus ? (
+  const activePreloadStatus =
+    preloadStatus ??
+    (aiSettings.mode === "browser" && aiSettings.localTtsEnabled
+      ? browserTtsStatus
+      : null);
+  const preloadBanner = activePreloadStatus ? (
     <div className="banner-warn preload-banner no-print">
       <div className="preload-banner-label" role="status">
-        <span className="preload-banner-text">{preloadStatus.label}</span>
-        {preloadStatus.percent !== null ? (
+        <span className="preload-banner-text">{activePreloadStatus.label}</span>
+        {activePreloadStatus.percent !== null ? (
           <span className="preload-banner-percent">
-            {preloadStatus.percent}%
+            {activePreloadStatus.percent}%
           </span>
         ) : null}
       </div>
-      {preloadProgressTrack}
+      {renderProgressTrack(activePreloadStatus)}
     </div>
   ) : null;
 

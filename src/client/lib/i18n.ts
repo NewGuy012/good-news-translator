@@ -262,6 +262,7 @@ export interface Strings {
   ) => string;
   browserMicPausedBanner: (statusText: string) => string;
   browserPreloadErrorBanner: (reason: string, micActive: boolean) => string;
+  browserTtsErrorBanner: (reason: string) => string;
   handoffToBrowserBanner: (statusText: string) => string;
   handoffToLocalCheckingBanner: string;
   handoffToLocalLoadingBanner: (
@@ -585,6 +586,7 @@ const EN: Strings = {
     `Mic paused — ${statusText} (auto-resumes)`,
   browserPreloadErrorBanner: (reason, micActive) =>
     `${micActive ? "Mic paused — " : ""}Browser models failed: ${reason}`,
+  browserTtsErrorBanner: (reason) => `Booth Voice failed: ${reason}`,
   handoffToBrowserBanner: (statusText) =>
     `Switching to Browser — ${statusText} (still on Local)`,
   handoffToLocalCheckingBanner:
@@ -910,6 +912,7 @@ const KO: Strings = {
     `마이크 일시 중지 — ${statusText} (자동 재개)`,
   browserPreloadErrorBanner: (reason, micActive) =>
     `${micActive ? "마이크 일시 중지 — " : ""}브라우저 모델 로드 실패: ${reason}`,
+  browserTtsErrorBanner: (reason) => `부스 음성 로드 실패: ${reason}`,
   handoffToBrowserBanner: (statusText) =>
     `브라우저 전환 중 — ${statusText} (로컬 유지 중)`,
   handoffToLocalCheckingBanner:

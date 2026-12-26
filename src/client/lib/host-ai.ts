@@ -25,7 +25,6 @@ import {
   MAX_TEXT_LENGTH,
   MAX_TOPIC_LENGTH,
   type SupertonicVoiceId,
-  isSupertonicVoice,
   resolveDirection,
 } from "../../shared/protocol.ts";
 import { sttClient, translateClient } from "./ai-client.ts";
@@ -149,9 +148,8 @@ export function loadHostAiSettings(): HostAiSettings {
         parsed.localTtsUrl,
         DEFAULT_HOST_AI_SETTINGS.localTtsUrl,
       ),
-      localTtsVoice: isSupertonicVoice(parsed.localTtsVoice)
-        ? parsed.localTtsVoice
-        : DEFAULT_SUPERTONIC_VOICE,
+      // Always reset preset and booth voice picks to defaults on reload.
+      localTtsVoice: DEFAULT_SUPERTONIC_VOICE,
     };
   } catch {
     return { ...DEFAULT_HOST_AI_SETTINGS };
@@ -159,7 +157,11 @@ export function loadHostAiSettings(): HostAiSettings {
 }
 
 export function saveHostAiSettings(settings: HostAiSettings): void {
-  const { localLlmPreset: _localLlmPreset, ...persisted } = settings;
+  const {
+    localLlmPreset: _localLlmPreset,
+    localTtsVoice: _localTtsVoice,
+    ...persisted
+  } = settings;
   writeStorage(SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
 }
 

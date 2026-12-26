@@ -1101,7 +1101,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     }
   });
 
-  test("resets local LLM preset to default on load and omits it on save", () => {
+  test("resets local LLM preset and booth voice to defaults on load and omits them on save", () => {
     const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
     const store = new Map<string, string>();
     (globalThis as { localStorage?: Storage }).localStorage = {
@@ -1118,13 +1118,14 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     };
     try {
       expect(loadHostAiSettings().localLlmPreset).toBe("balanced");
+      expect(loadHostAiSettings().localTtsVoice).toBe("M2");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
           mode: "local",
           localSttModel: "whisper-large-v3",
           localLlmPreset: "translategemma-4b",
-          localTtsVoice: "invalid-voice",
+          localTtsVoice: "M3",
           sermonTopic: "Romans 10",
           glossary: "은혜교회 = Grace Church",
         }),
@@ -1153,12 +1154,12 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       >;
       expect(saved.mode).toBe("local");
       expect("localLlmPreset" in saved).toBe(false);
+      expect("localTtsVoice" in saved).toBe(false);
       expect(saved.localTtsEnabled).toBe(false);
-      expect(saved.localTtsVoice).toBe("M3");
       const reloaded = loadHostAiSettings();
       expect(reloaded.localLlmPreset).toBe("balanced");
       expect(reloaded.localTtsEnabled).toBe(false);
-      expect(reloaded.localTtsVoice).toBe("M3");
+      expect(reloaded.localTtsVoice).toBe("M2");
     } finally {
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }
