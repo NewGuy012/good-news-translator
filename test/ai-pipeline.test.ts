@@ -967,6 +967,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         "gnt-host-ai-settings-v3",
         JSON.stringify({
           mode: "local",
+          localSttModel: "whisper-large-v3",
           localLlmPreset: "translategemma-4b",
           sermonTopic: "Romans 10",
           glossary: "은혜교회 = Grace Church",
@@ -974,6 +975,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       );
       const loaded = loadHostAiSettings();
       expect(loaded.mode).toBe("local");
+      expect(loaded.localSttModel).toBe("cohere-transcribe-2.0");
       expect(loaded.sermonTopic).toBe("Romans 10");
       expect(loaded.sermonNotes).toBe("");
       expect(loaded.weeklyGlossary).toBe("");

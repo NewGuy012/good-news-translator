@@ -90,6 +90,11 @@ export function loadHostAiSettings(): HostAiSettings {
   if (!raw) return { ...DEFAULT_HOST_AI_SETTINGS };
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const rawLocalSttModel = readString(
+      parsed.localSttModel,
+      DEFAULT_HOST_AI_SETTINGS.localSttModel,
+      128,
+    );
     return {
       mode: parsed.mode === "local" ? "local" : "browser",
       rawAudio: parsed.rawAudio === true,
@@ -105,11 +110,10 @@ export function loadHostAiSettings(): HostAiSettings {
         parsed.localSttUrl,
         DEFAULT_HOST_AI_SETTINGS.localSttUrl,
       ),
-      localSttModel: readString(
-        parsed.localSttModel,
-        DEFAULT_HOST_AI_SETTINGS.localSttModel,
-        128,
-      ),
+      // Migrate stale Whisper IDs saved before Cohere 2.0 became the default.
+      localSttModel: /whisper/i.test(rawLocalSttModel)
+        ? DEFAULT_HOST_AI_SETTINGS.localSttModel
+        : rawLocalSttModel,
       // Always reset preset picks to defaults on reload.
       localLlmPreset: DEFAULT_HOST_AI_SETTINGS.localLlmPreset,
       localTranslateUrl: readString(
