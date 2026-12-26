@@ -7,6 +7,7 @@ import {
   type PreTrainedModel,
   type PreTrainedTokenizer,
   Tensor,
+  TextStreamer,
   env,
 } from "@huggingface/transformers";
 import {
@@ -177,6 +178,7 @@ async function generateTranslation(
   state: TranslatorState,
   messages: ReturnType<typeof buildSermonTranslationMessages>,
   maxNewTokens: number,
+  onDelta?: (partialText: string) => void,
 ): Promise<string> {
   const full = state.tokenizer.apply_chat_template(messages, {
     tokenize: false,
@@ -186,6 +188,24 @@ async function generateTranslation(
     tokenize: false,
     add_generation_prompt: false,
   });
+
+  let streamer: TextStreamer | undefined;
+  if (onDelta) {
+    let streamed = "";
+    let lastVisible = "";
+    streamer = new TextStreamer(state.tokenizer, {
+      skip_prompt: true,
+      skip_special_tokens: true,
+      callback_function: (piece: string) => {
+        streamed += piece;
+        const visible = stripThinkingTags(streamed);
+        if (visible && visible !== lastVisible) {
+          lastVisible = visible;
+          onDelta(visible);
+        }
+      },
+    });
+  }
 
   if (
     typeof full === "string" &&
@@ -220,6 +240,7 @@ async function generateTranslation(
           past_key_values: cache,
           max_new_tokens: maxNewTokens,
           do_sample: false,
+          ...(streamer ? { streamer } : {}),
         })) as Tensor;
         return decodeNewTokens(state.tokenizer, output, suffixLen);
       } finally {
@@ -246,6 +267,7 @@ async function generateTranslation(
       ...enc,
       max_new_tokens: maxNewTokens,
       do_sample: false,
+      ...(streamer ? { streamer } : {}),
     })) as Tensor;
     return decodeNewTokens(state.tokenizer, output, promptLen);
   } finally {
@@ -358,6 +380,13 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
           state,
           messages,
           computeMaxTranslationTokens(req.text, req.tgtLang),
+          (partial) => {
+            workerScope.postMessage({
+              type: "delta",
+              id: req.id,
+              text: partial,
+            } satisfies WorkerRpcResponse);
+          },
         );
         workerScope.postMessage({
           id: req.id,

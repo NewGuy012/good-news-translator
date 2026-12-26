@@ -5,14 +5,21 @@ interface WebGpuCapabilities {
 
 export type WorkerProgressMessage = {
   type: "progress";
-  task: "stt" | "translator" | "vad";
+  task: "stt" | "translator" | "vad" | "tts";
   progress: number;
   status: string;
   label?: string;
 };
 
+export type WorkerDeltaMessage = {
+  type: "delta";
+  id: number;
+  text: string;
+};
+
 export type WorkerRpcResponse =
   | WorkerProgressMessage
+  | WorkerDeltaMessage
   | { id: number; ok: true; data: unknown }
   | { id: number; ok: false; error: string };
 
@@ -21,6 +28,8 @@ export const BROWSER_MODELS = {
   sttLabel: "Cohere 2.0 Nano",
   translatorModel: "onnx-community/Qwen3-4B-Instruct-2507-ONNX",
   translatorLabel: "Qwen3-4B",
+  ttsModel: "Supertone/supertonic-3",
+  ttsLabel: "Supertonic 3",
   vadModel: "onnx-community/silero-vad",
 } as const;
 

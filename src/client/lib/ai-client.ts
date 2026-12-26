@@ -1,7 +1,13 @@
 import type { TranslationContextItem } from "../../shared/ai.ts";
-import type { Direction, Lang } from "../../shared/protocol.ts";
+import type {
+  AudioCodec,
+  Direction,
+  Lang,
+  SupertonicVoiceId,
+} from "../../shared/protocol.ts";
 import type { SttRequest } from "../workers/stt.worker.ts";
 import type { TranslateRequest } from "../workers/translate.worker.ts";
+import type { TtsRequest } from "../workers/tts.worker.ts";
 import type {
   WorkerProgressMessage,
   WorkerRpcResponse,
@@ -14,6 +20,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
 interface PendingCall {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
+  onDelta?: (text: string) => void;
 }
 
 interface QueuedJob<Req> {
@@ -22,6 +29,7 @@ interface QueuedJob<Req> {
   transfer: Transferable[];
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
+  onDelta?: (text: string) => void;
 }
 
 export class WorkerRpcClient<
@@ -115,6 +123,10 @@ export class WorkerRpcClient<
     worker.addEventListener("message", (event: MessageEvent<Res>) => {
       if (this.worker !== worker) return;
       const msg = event.data;
+      if ("type" in msg && msg.type === "delta") {
+        this.pending.get(msg.id)?.onDelta?.(msg.text);
+        return;
+      }
       if (!("id" in msg)) {
         for (const listener of this.listeners) listener(msg);
         return;
@@ -172,7 +184,11 @@ export class WorkerRpcClient<
     if (job === this.lowJob) this.lowJob = null;
 
     this.activeId = job.id;
-    this.pending.set(job.id, { resolve: job.resolve, reject: job.reject });
+    this.pending.set(job.id, {
+      resolve: job.resolve,
+      reject: job.reject,
+      onDelta: job.onDelta,
+    });
     try {
       const worker = this.getWorker();
       worker.postMessage({ ...job.payload, id: job.id }, job.transfer);
@@ -188,6 +204,7 @@ export class WorkerRpcClient<
     payload: DistributiveOmit<Req, "id">,
     priority: "high" | "low" = "high",
     transfer: Transferable[] = [],
+    onDelta?: (text: string) => void,
   ): Promise<T> {
     this.terminatePending = false;
     const id = this.nextId++;
@@ -198,6 +215,7 @@ export class WorkerRpcClient<
         transfer,
         resolve: resolve as (value: unknown) => void,
         reject,
+        onDelta,
       };
       if (priority === "high") {
         // Drop any stale queued interim preview whenever a final/load job arrives.
@@ -224,6 +242,10 @@ const sttRpc = new WorkerRpcClient<SttRequest>(
 const translateRpc = new WorkerRpcClient<TranslateRequest>(
   () => new Worker(__TRANSLATE_WORKER_URL__, { type: "module" }),
   "Translate",
+);
+const ttsRpc = new WorkerRpcClient<TtsRequest>(
+  () => new Worker(__TTS_WORKER_URL__, { type: "module" }),
+  "TTS",
 );
 
 function sendTranscribe(
@@ -271,21 +293,46 @@ export const translateClient = {
       weeklyGlossary?: string;
       topic?: string;
       notes?: string;
+      onDelta?: (partialText: string) => void;
     },
   ) =>
-    translateRpc.call<{ text: string }>({
-      type: "translate",
-      text,
-      srcLang,
-      tgtLang,
-      ...(options?.context ? { context: [...options.context] } : {}),
-      ...(options?.glossary ? { glossary: options.glossary } : {}),
-      ...(options?.weeklyGlossary
-        ? { weeklyGlossary: options.weeklyGlossary }
-        : {}),
-      ...(options?.topic ? { topic: options.topic } : {}),
-      ...(options?.notes ? { notes: options.notes } : {}),
-    }),
+    translateRpc.call<{ text: string }>(
+      {
+        type: "translate",
+        text,
+        srcLang,
+        tgtLang,
+        ...(options?.context ? { context: [...options.context] } : {}),
+        ...(options?.glossary ? { glossary: options.glossary } : {}),
+        ...(options?.weeklyGlossary
+          ? { weeklyGlossary: options.weeklyGlossary }
+          : {}),
+        ...(options?.topic ? { topic: options.topic } : {}),
+        ...(options?.notes ? { notes: options.notes } : {}),
+      },
+      "high",
+      [],
+      options?.onDelta,
+    ),
   terminateWhenIdle: () => translateRpc.terminateWhenIdle(),
   terminateNow: (reason?: string) => translateRpc.terminateNow(reason),
+};
+
+export const ttsClient = {
+  onProgress: (listener: (event: WorkerProgressMessage) => void) =>
+    ttsRpc.onProgress(listener),
+  onCrash: (listener: () => void) => ttsRpc.onCrash(listener),
+  load: () =>
+    ttsRpc.call<{ ready: boolean; backend: "webgpu" | "wasm" }>({
+      type: "load",
+    }),
+  synthesize: (text: string, lang: Lang, voice: SupertonicVoiceId) =>
+    ttsRpc.call<{ bytes: Uint8Array; codec: AudioCodec }>({
+      type: "synthesize",
+      text,
+      lang,
+      voice,
+    }),
+  terminateWhenIdle: () => ttsRpc.terminateWhenIdle(),
+  terminateNow: (reason?: string) => ttsRpc.terminateNow(reason),
 };
