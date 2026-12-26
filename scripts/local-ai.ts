@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { totalmem } from "node:os";
+import { cpus, totalmem } from "node:os";
 import { join } from "node:path";
 
 export const LLM_PRESETS = {
@@ -8,12 +8,21 @@ export const LLM_PRESETS = {
     ctxSize: "2048",
     disableThinking: true,
     swaFull: true,
+    estimatedWiredGb: 14.2,
+  },
+  "gemma4-26b-a4b-q2": {
+    repo: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL",
+    ctxSize: "2048",
+    disableThinking: true,
+    swaFull: true,
+    estimatedWiredGb: 11.2,
   },
   "qwen3-4b": {
     repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
     ctxSize: "2048",
     disableThinking: false,
     swaFull: false,
+    estimatedWiredGb: 2.8,
   },
 } as const;
 type LlmPreset = keyof typeof LLM_PRESETS;
@@ -23,13 +32,53 @@ const STT_PRESETS = {
   "cohere-transcribe-2.0": {
     repo: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
     ctxSize: "2048",
+    estimatedWiredGb: 2.5,
+    estimatedCpuMmprojWiredGb: 0.2,
   },
   "cohere-transcribe-2.0-nano": {
     repo: "ggml-org/cohere-transcribe-2.0-nano-GGUF:Q8_0",
     ctxSize: "2048",
+    estimatedWiredGb: 0.8,
+    estimatedCpuMmprojWiredGb: 0.8,
   },
 } as const;
 type SttPreset = keyof typeof STT_PRESETS;
+
+export const LOCAL_AI_PRESETS = {
+  light: {
+    llmPreset: "qwen3-4b",
+    sttPreset: "cohere-transcribe-2.0-nano",
+    sttMmprojOffload: true,
+  },
+  balanced: {
+    llmPreset: "gemma4-26b-a4b-q2",
+    sttPreset: "cohere-transcribe-2.0",
+    sttMmprojOffload: false,
+  },
+  best: {
+    llmPreset: "gemma4-26b-a4b",
+    sttPreset: "cohere-transcribe-2.0",
+    sttMmprojOffload: true,
+  },
+} as const;
+export type LocalAiPreset = keyof typeof LOCAL_AI_PRESETS;
+
+const GIB = 1024 ** 3;
+const DEFAULT_IDLE_SLEEP_SECONDS = 900;
+const WIRED_HEADROOM_WARN_GB = 4.0;
+const WIRED_HEADROOM_CRITICAL_GB = 2.0;
+
+export function selectDefaultPresetForMemory(
+  totalBytes: number,
+): LocalAiPreset {
+  if (totalBytes < 20 * GIB) return "light";
+  if (totalBytes < 32 * GIB) return "balanced";
+  return "best";
+}
+
+export function resolveCpuSttThreads(coreCount = cpus().length): number {
+  return Math.max(4, Math.min(12, coreCount - 2));
+}
 
 export type ServerPhase =
   "downloading" | "loading" | "ready" | "restarting" | "stopped";
@@ -43,6 +92,7 @@ interface LlamaServerArgsOptions {
   swaFull?: boolean;
   cacheReuse?: number;
   kvType?: KvType;
+  sleepIdleSeconds?: number;
   offline?: boolean;
 }
 
@@ -51,6 +101,9 @@ interface SttServerArgsOptions {
   ctxSize: string;
   modelPath?: string;
   hfRepo?: string;
+  mmprojOffload?: boolean;
+  threads?: number;
+  sleepIdleSeconds?: number;
   offline?: boolean;
 }
 
@@ -118,6 +171,9 @@ export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
     kvType,
     "-ngl",
     "all",
+    ...(opts.sleepIdleSeconds && opts.sleepIdleSeconds > 0
+      ? ["--sleep-idle-seconds", String(opts.sleepIdleSeconds)]
+      : []),
     "--cors-origins",
     "localhost",
   ];
@@ -147,11 +203,81 @@ export function buildSttServerArgs(opts: SttServerArgsOptions): string[] {
     "0",
     "-ngl",
     "all",
+    ...(opts.mmprojOffload === false ? ["--no-mmproj-offload"] : []),
+    ...(opts.threads && opts.threads > 0 ? ["-t", String(opts.threads)] : []),
+    ...(opts.sleepIdleSeconds && opts.sleepIdleSeconds > 0
+      ? ["--sleep-idle-seconds", String(opts.sleepIdleSeconds)]
+      : []),
     "--temp",
     "0",
     "--cors-origins",
     "localhost",
   ];
+}
+
+export function parseMacVmStat(output: string): number | null {
+  const pageMatch = /page size of (\d+) bytes/i.exec(output);
+  const wiredMatch = /Pages wired down:\s*(\d+)/i.exec(output);
+  if (!pageMatch || !wiredMatch) return null;
+  const pageSize = Number(pageMatch[1]);
+  const wiredPages = Number(wiredMatch[1]);
+  if (!Number.isFinite(pageSize) || !Number.isFinite(wiredPages)) return null;
+  return pageSize * wiredPages;
+}
+
+export function evaluateWiredHeadroom(params: {
+  wireLimitBytes: number;
+  currentWiredBytes: number;
+  estimatedAiGb: number;
+}): {
+  availableGb: number;
+  projectedFreeGb: number;
+  level: "ok" | "warn" | "critical";
+} {
+  const availableGb = (params.wireLimitBytes - params.currentWiredBytes) / 1e9;
+  const projectedFreeGb = availableGb - params.estimatedAiGb;
+  const level =
+    projectedFreeGb < WIRED_HEADROOM_CRITICAL_GB
+      ? "critical"
+      : projectedFreeGb < WIRED_HEADROOM_WARN_GB
+        ? "warn"
+        : "ok";
+  return { availableGb, projectedFreeGb, level };
+}
+
+function readCmdStdout(cmd: string[]): string | null {
+  try {
+    const res = Bun.spawnSync(cmd, {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 2_000,
+    });
+    if (res.exitCode !== 0) return null;
+    return res.stdout.toString();
+  } catch {
+    return null;
+  }
+}
+
+function readMacWiredMemory(): {
+  wireLimitBytes: number;
+  currentWiredBytes: number;
+} | null {
+  if (process.platform !== "darwin") return null;
+  const limitRaw = readCmdStdout(["sysctl", "-n", "vm.global_user_wire_limit"]);
+  const vmStatRaw = readCmdStdout(["vm_stat"]);
+  if (!limitRaw || !vmStatRaw) return null;
+  const wireLimitBytes = Number(limitRaw.trim());
+  const currentWiredBytes = parseMacVmStat(vmStatRaw);
+  if (
+    !Number.isFinite(wireLimitBytes) ||
+    wireLimitBytes <= 0 ||
+    currentWiredBytes === null
+  ) {
+    return null;
+  }
+  return { wireLimitBytes, currentWiredBytes };
 }
 
 export function getUnavailableMessageForPhase(phase: ServerPhase): string {
@@ -502,8 +628,21 @@ function startManagedServer(opts: ManagedServerOptions) {
 
 // Top-level CLI validation runs inside main() so callers can import helpers without side effects.
 async function main(): Promise<void> {
+  const totalBytes = totalmem();
+  const rawProfile = process.env.LOCAL_AI_PRESET?.trim().toLowerCase() || "";
+  if (rawProfile && !Object.hasOwn(LOCAL_AI_PRESETS, rawProfile)) {
+    console.error(
+      `Unknown LOCAL_AI_PRESET "${rawProfile}". Valid presets: ${Object.keys(LOCAL_AI_PRESETS).join(", ")}.`,
+    );
+    process.exit(1);
+  }
+  const profileAuto = !rawProfile;
+  const profile = (rawProfile ||
+    selectDefaultPresetForMemory(totalBytes)) as LocalAiPreset;
+  const selectedProfile = LOCAL_AI_PRESETS[profile];
+
   const rawLlmPreset =
-    process.env.LLM_PRESET?.trim().toLowerCase() || "gemma4-26b-a4b";
+    process.env.LLM_PRESET?.trim().toLowerCase() || selectedProfile.llmPreset;
   if (!Object.hasOwn(LLM_PRESETS, rawLlmPreset)) {
     console.error(
       `Unknown LLM_PRESET "${rawLlmPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
@@ -514,7 +653,7 @@ async function main(): Promise<void> {
   const selectedLlm = LLM_PRESETS[llmPreset];
 
   const rawSttPreset =
-    process.env.STT_PRESET?.trim().toLowerCase() || "cohere-transcribe-2.0";
+    process.env.STT_PRESET?.trim().toLowerCase() || selectedProfile.sttPreset;
   if (!Object.hasOwn(STT_PRESETS, rawSttPreset)) {
     console.error(
       `Unknown STT_PRESET "${rawSttPreset}". Valid presets: ${Object.keys(STT_PRESETS).join(", ")}.`,
@@ -523,6 +662,21 @@ async function main(): Promise<void> {
   }
   const sttPreset = rawSttPreset as SttPreset;
   const selectedStt = STT_PRESETS[sttPreset];
+  // Only offload mmproj to CPU on the full Cohere 2.0 encoder (Nano's mmproj is ~0.38 GB).
+  const sttMmprojOffload =
+    sttPreset === "cohere-transcribe-2.0"
+      ? selectedProfile.sttMmprojOffload
+      : true;
+  const sttThreads = sttMmprojOffload ? undefined : resolveCpuSttThreads();
+
+  const sleepIdleSeconds = process.env.LOCAL_AI_IDLE_SLEEP_SECONDS?.trim()
+    ? parseBoundedInt(
+        process.env.LOCAL_AI_IDLE_SLEEP_SECONDS.trim(),
+        "LOCAL_AI_IDLE_SLEEP_SECONDS",
+        -1,
+        86_400,
+      )
+    : DEFAULT_IDLE_SLEEP_SECONDS;
 
   const offline = parseEnvFlag(process.env.OFFLINE);
   const verbose = parseEnvFlag(process.env.LOCAL_AI_VERBOSE);
@@ -588,14 +742,45 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  if (
+  const macWired = readMacWiredMemory();
+  const hasKnownWeights =
     !llmModelPath &&
-    llmPreset === "gemma4-26b-a4b" &&
-    totalmem() < 22 * 1024 ** 3
-  ) {
+    !sttModelPath &&
+    !process.env.LLM_REPO?.trim() &&
+    !process.env.STT_REPO?.trim();
+  const estimatedAiGb =
+    selectedLlm.estimatedWiredGb +
+    (sttMmprojOffload
+      ? selectedStt.estimatedWiredGb
+      : selectedStt.estimatedCpuMmprojWiredGb);
+  const lighterAdvice =
+    profile === "best"
+      ? " Try:\n  LOCAL_AI_PRESET=balanced bun run local-ai"
+      : profile === "balanced"
+        ? " Try:\n  LOCAL_AI_PRESET=light bun run local-ai"
+        : " Close other GPU-heavy apps to free wired memory.";
+  let wiredSummary = "";
+  if (macWired) {
+    const limitGb = macWired.wireLimitBytes / 1e9;
+    const currentGb = macWired.currentWiredBytes / 1e9;
+    if (hasKnownWeights) {
+      const check = evaluateWiredHeadroom({
+        ...macWired,
+        estimatedAiGb,
+      });
+      wiredSummary = `  Wired headroom: ${check.availableGb.toFixed(1)} GB free now / ${limitGb.toFixed(1)} GB limit (~${estimatedAiGb.toFixed(1)} GB AI → ~${check.projectedFreeGb.toFixed(1)} GB left)\n`;
+      if (check.level !== "ok") {
+        const tag = check.level === "critical" ? "CRITICAL" : "Warning";
+        console.warn(
+          `${tag}: low macOS wired headroom (${currentGb.toFixed(1)} / ${limitGb.toFixed(1)} GB used; ~${estimatedAiGb.toFixed(1)} GB AI leaves ~${check.projectedFreeGb.toFixed(1)} GB — risk of coreaudiod/app stalls).${lighterAdvice}`,
+        );
+      }
+    } else {
+      wiredSummary = `  Wired headroom: ${(limitGb - currentGb).toFixed(1)} GB free now / ${limitGb.toFixed(1)} GB limit\n`;
+    }
+  } else if (hasKnownWeights && estimatedAiGb > (totalBytes / 1e9) * 0.7) {
     console.warn(
-      `Warning: ${llmPreset} needs ~17 GB RAM (detected ${Math.round(totalmem() / 1024 ** 3)} GB). For 8–16 GB machines, use:\n` +
-        `  STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=qwen3-4b bun run local-ai`,
+      `Warning: estimated AI memory (~${estimatedAiGb.toFixed(1)} GB) exceeds 70% of detected RAM (${Math.round(totalBytes / GIB)} GB).${lighterAdvice}`,
     );
   }
 
@@ -643,6 +828,7 @@ async function main(): Promise<void> {
     disableThinking: selectedLlm.disableThinking,
     swaFull: selectedLlm.swaFull,
     kvType: llmKvType,
+    sleepIdleSeconds,
     offline,
   });
 
@@ -651,18 +837,27 @@ async function main(): Promise<void> {
     ctxSize: selectedStt.ctxSize,
     modelPath: sttModelPath || undefined,
     hfRepo: sttRepo,
+    mmprojOffload: sttMmprojOffload,
+    threads: sttThreads,
+    sleepIdleSeconds,
     offline,
   });
   const sttDisplayModel = sttModelPath || sttRepo;
+  const sttRuntimeNote = sttMmprojOffload
+    ? "GPU"
+    : `CPU mmproj, -t ${sttThreads}`;
+  const sleepLabel =
+    sleepIdleSeconds > 0 ? `${sleepIdleSeconds}s idle sleep` : "no idle sleep";
 
   const modeTags = [
     ...(offline ? ["offline"] : []),
     ...(verbose ? ["verbose"] : []),
   ];
   console.log(
-    `Starting local AI${modeTags.length > 0 ? ` (${modeTags.join(", ")})` : ""}:\n` +
+    `Starting local AI [${profile}${profileAuto ? " (auto)" : ""}, ${sleepLabel}]${modeTags.length > 0 ? ` (${modeTags.join(", ")})` : ""}:\n` +
       `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset}, ctx: ${llmCtxSize}, kv: ${llmKvType})\n` +
-      `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset})\n` +
+      `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset}, ${sttRuntimeNote})\n` +
+      wiredSummary +
       `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
       `Tip: If your browser blocks or prompts for localhost access, allow "Apps on device" (Site settings) and reload.\n` +
       `Press Ctrl+C to stop both servers.`,

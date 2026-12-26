@@ -885,7 +885,7 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
     glossary: "",
     localSttUrl: "http://localhost:8081/v1",
     localSttModel: "cohere-transcribe-2.0",
-    localLlmPreset: "qwen3-4b",
+    localLlmPreset: "light",
     localTranslateUrl: "http://localhost:8080/v1",
     localTranslateModel: "",
     ...overrides,
@@ -1102,7 +1102,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       length: 0,
     };
     try {
-      expect(loadHostAiSettings().localLlmPreset).toBe("gemma4-26b-a4b");
+      expect(loadHostAiSettings().localLlmPreset).toBe("balanced");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
@@ -1120,11 +1120,11 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       expect(loaded.sermonNotes).toBe("");
       expect(loaded.weeklyGlossary).toBe("");
       expect(loaded.glossary).toBe("은혜교회 = Grace Church");
-      expect(loaded.localLlmPreset).toBe("gemma4-26b-a4b");
+      expect(loaded.localLlmPreset).toBe("balanced");
 
       saveHostAiSettings({
         ...loaded,
-        localLlmPreset: "qwen3-4b",
+        localLlmPreset: "best",
       });
       const saved = JSON.parse(store.get("gnt-host-ai-settings-v3")!) as Record<
         string,
@@ -1133,7 +1133,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       expect(saved.mode).toBe("local");
       expect("localLlmPreset" in saved).toBe(false);
       const reloaded = loadHostAiSettings();
-      expect(reloaded.localLlmPreset).toBe("gemma4-26b-a4b");
+      expect(reloaded.localLlmPreset).toBe("balanced");
     } finally {
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }

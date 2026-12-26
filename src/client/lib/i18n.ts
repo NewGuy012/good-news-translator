@@ -441,22 +441,25 @@ const EN: Strings = {
     "WebGPU required (Chrome/Edge) — use Local Server or a WebGPU browser.",
   localSttUrl: "Local STT URL",
   localSttModel: "Local STT model",
-  localLlmPresetLabel: "Local LLM",
+  localLlmPresetLabel: "Local preset",
   localLlmPresetLabels: {
-    "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac (Default, Best)",
-    "qwen3-4b": "Qwen3-4B-Instruct — 8–16 GB (Fastest)",
+    light: "Light — 8–16 GB (Fastest)",
+    balanced: "Balanced — 24 GB Mac (Recommended)",
+    best: "Best — 32 GB+ Mac (Highest quality)",
   },
   localTranslateUrl: "Local LLM URL",
   localTranslateModel: "Local LLM model",
   localTranslateModelPlaceholder: "Blank = auto-use loaded llama-server model",
   testConnection: "Test",
   localSetupHint: (preset) =>
-    preset === "gemma4-26b-a4b"
-      ? "Recommended: 24 GB+ Apple Silicon Mac (~17.3 GB RAM). Starts Cohere 2.0 STT (:8081) and Gemma 4 26B-A4B (:8080)."
-      : "Recommended: 8–16 GB laptop/desktop (~4.0 GB RAM with Nano STT). Starts local STT (:8081) and Qwen3-4B (:8080).",
+    preset === "best"
+      ? "Recommended: 32 GB+ Mac (~16.7 GB wired). Starts Cohere 2.0 STT (:8081, GPU) and Gemma 4 26B-A4B UD-IQ4_XS (:8080)."
+      : preset === "balanced"
+        ? "Recommended: 24 GB Mac (~11.4 GB wired + ~2.2 GB CPU, leaves ~5 GB wired free). Starts Cohere 2.0 STT (:8081, CPU encoder) and Gemma 4 26B-A4B UD-Q2_K_XL (:8080)."
+        : "Recommended: 8–16 GB laptop/desktop (~3.6 GB wired). Starts Cohere 2.0 Nano STT (:8081) and Qwen3-4B (:8080).",
   localStartHeading: "Start Local Server",
   localStartHint:
-    "Requires Bun and llama.cpp (brew install llama.cpp). Run in the project folder on this computer — status updates automatically once ready.",
+    "Requires Bun and llama.cpp (brew install llama.cpp). Run bun run local-ai to auto-pick for your RAM, or copy the command above — status updates automatically once ready.",
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusLoading: "Loading model…",
@@ -602,9 +605,10 @@ const EN: Strings = {
   licensesColHardware: "Hardware",
   licensesColLicense: "License",
   modelHardware: {
-    "cohere-2": "Browser Nano: 16 GB+ · Local: 24 GB+ (Nano: 8–16 GB)",
-    "qwen3-4b": "8–16 GB local · 16 GB+ WebGPU",
-    "gemma4-26b": "24 GB+ Mac",
+    "cohere-2":
+      "Browser Nano: 16 GB+ · Local: Light Nano / Balanced CPU / Best GPU",
+    "qwen3-4b": "8–16 GB local (Light) · 16 GB+ WebGPU",
+    "gemma4-26b": "24 GB Mac (Balanced) · 32 GB+ Mac (Best)",
     "silero-vad": "Any CPU (WASM)",
   },
   footerVerses: [
@@ -742,22 +746,25 @@ const KO: Strings = {
   webGpuRequiredHint: "WebGPU 필요 (Chrome/Edge) — 로컬 서버를 사용하세요.",
   localSttUrl: "로컬 STT URL",
   localSttModel: "로컬 STT 모델",
-  localLlmPresetLabel: "로컬 LLM",
+  localLlmPresetLabel: "로컬 프리셋",
   localLlmPresetLabels: {
-    "gemma4-26b-a4b": "Gemma 4 26B-A4B MoE — 24 GB Mac (기본, 최고)",
-    "qwen3-4b": "Qwen3-4B-Instruct — 8–16 GB (가장 빠름)",
+    light: "가벼움 — 8–16 GB (가장 빠름)",
+    balanced: "균형 — 24 GB Mac (권장)",
+    best: "최고 — 32 GB+ Mac (최고 품질)",
   },
   localTranslateUrl: "로컬 LLM URL",
   localTranslateModel: "로컬 LLM 모델",
   localTranslateModelPlaceholder: "비워 두면 llama-server 로드 모델 자동 사용",
   testConnection: "테스트",
   localSetupHint: (preset) =>
-    preset === "gemma4-26b-a4b"
-      ? "권장 사양: 24 GB+ Apple Silicon Mac (~17.3 GB RAM). Cohere 2.0 STT(:8081)와 Gemma 4 26B-A4B(:8080)가 시작됩니다."
-      : "권장 사양: 8–16 GB 노트북/데스크톱 (Nano STT 기준 ~4.0 GB RAM). 로컬 STT(:8081)와 Qwen3-4B(:8080)가 시작됩니다.",
+    preset === "best"
+      ? "권장 사양: 32 GB+ Mac (~16.7 GB 와이어드). Cohere 2.0 STT(:8081, GPU)와 Gemma 4 26B-A4B UD-IQ4_XS(:8080)가 시작됩니다."
+      : preset === "balanced"
+        ? "권장 사양: 24 GB Mac (~11.4 GB 와이어드 + ~2.2 GB CPU, 여유 약 5 GB). Cohere 2.0 STT(:8081, CPU 인코더)와 Gemma 4 26B-A4B UD-Q2_K_XL(:8080)가 시작됩니다."
+        : "권장 사양: 8–16 GB 노트북/데스크톱 (~3.6 GB 와이어드). Cohere 2.0 Nano STT(:8081)와 Qwen3-4B(:8080)가 시작됩니다.",
   localStartHeading: "로컬 서버 시작",
   localStartHint:
-    "Bun과 llama.cpp (brew install llama.cpp)가 필요합니다. 이 컴퓨터의 프로젝트 폴더에서 실행하면 준비 시 자동으로 연결됩니다.",
+    "Bun과 llama.cpp (brew install llama.cpp)가 필요합니다. bun run local-ai 만 실행하면 RAM에 맞춰 자동 선택되며, 위 명령으로 직접 지정할 수도 있습니다.",
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusLoading: "모델 로딩 중…",
@@ -900,9 +907,10 @@ const KO: Strings = {
   licensesColHardware: "권장 사양",
   licensesColLicense: "라이선스",
   modelHardware: {
-    "cohere-2": "브라우저 Nano: 16 GB+ · 로컬: 24 GB+ (Nano: 8–16 GB)",
-    "qwen3-4b": "8–16 GB 로컬 · 16 GB+ WebGPU",
-    "gemma4-26b": "24 GB+ Mac",
+    "cohere-2":
+      "브라우저 Nano: 16 GB+ · 로컬: 가벼움 Nano / 균형 CPU / 최고 GPU",
+    "qwen3-4b": "8–16 GB 로컬 (가벼움) · 16 GB+ WebGPU",
+    "gemma4-26b": "24 GB Mac (균형) · 32 GB+ Mac (최고)",
     "silero-vad": "모든 CPU (WASM)",
   },
   footerVerses: [

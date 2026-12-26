@@ -27,7 +27,7 @@ import { sttClient, translateClient } from "./ai-client.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
 export type AiMode = "browser" | "local";
-export const LOCAL_LLM_PRESET_IDS = ["gemma4-26b-a4b", "qwen3-4b"] as const;
+export const LOCAL_LLM_PRESET_IDS = ["light", "balanced", "best"] as const;
 export type LocalLlmPreset = (typeof LOCAL_LLM_PRESET_IDS)[number];
 
 export interface HostAiSettings {
@@ -83,7 +83,7 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   glossary: "",
   localSttUrl: "http://localhost:8081/v1",
   localSttModel: "cohere-transcribe-2.0",
-  localLlmPreset: "gemma4-26b-a4b",
+  localLlmPreset: "balanced",
   localTranslateUrl: "http://localhost:8080/v1",
   localTranslateModel: "",
 };

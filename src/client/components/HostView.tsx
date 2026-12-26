@@ -2081,10 +2081,7 @@ export function HostView({
     </>
   );
 
-  const localStartCommand =
-    aiSettings.localLlmPreset === "gemma4-26b-a4b"
-      ? "bun run local-ai"
-      : `STT_PRESET=cohere-transcribe-2.0-nano LLM_PRESET=${aiSettings.localLlmPreset} bun run local-ai`;
+  const localStartCommand = `LOCAL_AI_PRESET=${aiSettings.localLlmPreset} bun run local-ai`;
 
   const preloadStatusText = preloadStatus
     ? preloadStatus.percent !== null

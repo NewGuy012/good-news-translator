@@ -1,12 +1,17 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import {
+  LOCAL_AI_PRESETS,
   type ServerPhase,
   buildLlamaServerArgs,
   buildSttServerArgs,
   detectDownloadLogLine,
+  evaluateWiredHeadroom,
   getUnavailableMessageForPhase,
+  parseMacVmStat,
   recordRestartAttempt,
+  resolveCpuSttThreads,
+  selectDefaultPresetForMemory,
   startCorsProxy,
 } from "../scripts/local-ai.ts";
 import {
@@ -1100,6 +1105,7 @@ describe("local-ai launcher and CORS proxy", () => {
       disableThinking: true,
       swaFull: true,
       kvType: "f16",
+      sleepIdleSeconds: 900,
       offline: true,
     });
     expect(llmArgs).toContain("-m");
@@ -1112,11 +1118,22 @@ describe("local-ai launcher and CORS proxy", () => {
     expect(llmArgs[llmArgs.indexOf("--cache-ram") + 1]).toBe("256");
     expect(llmArgs[llmArgs.indexOf("--cache-type-k") + 1]).toBe("f16");
     expect(llmArgs[llmArgs.indexOf("-ngl") + 1]).toBe("all");
+    expect(llmArgs[llmArgs.indexOf("--sleep-idle-seconds") + 1]).toBe("900");
+    const llmNoSleep = buildLlamaServerArgs({
+      hfRepo: "org/model",
+      port: 18080,
+      ctxSize: "2048",
+      sleepIdleSeconds: 0,
+    });
+    expect(llmNoSleep).not.toContain("--sleep-idle-seconds");
 
     const cohereArgs = buildSttServerArgs({
       port: 18081,
       ctxSize: "2048",
       modelPath: "/models/cohere.gguf",
+      mmprojOffload: false,
+      threads: 12,
+      sleepIdleSeconds: 900,
       offline: true,
     });
     expect(cohereArgs).toContain("-m");
@@ -1126,7 +1143,59 @@ describe("local-ai launcher and CORS proxy", () => {
     expect(cohereArgs[cohereArgs.indexOf("--cache-type-k") + 1]).toBe("q8_0");
     expect(cohereArgs[cohereArgs.indexOf("--cache-ram") + 1]).toBe("0");
     expect(cohereArgs[cohereArgs.indexOf("-ngl") + 1]).toBe("all");
+    expect(cohereArgs).toContain("--no-mmproj-offload");
+    expect(cohereArgs[cohereArgs.indexOf("-t") + 1]).toBe("12");
+    expect(cohereArgs[cohereArgs.indexOf("--sleep-idle-seconds") + 1]).toBe(
+      "900",
+    );
     expect(cohereArgs[cohereArgs.indexOf("--temp") + 1]).toBe("0");
+    const cohereGpu = buildSttServerArgs({
+      port: 18081,
+      ctxSize: "2048",
+      hfRepo: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
+      sleepIdleSeconds: -1,
+    });
+    expect(cohereGpu).not.toContain("--no-mmproj-offload");
+    expect(cohereGpu).not.toContain("-t");
+    expect(cohereGpu).not.toContain("--sleep-idle-seconds");
+
+    const gib = 1024 ** 3;
+    expect(selectDefaultPresetForMemory(16 * gib)).toBe("light");
+    expect(selectDefaultPresetForMemory(24 * gib)).toBe("balanced");
+    expect(selectDefaultPresetForMemory(32 * gib)).toBe("best");
+    expect(selectDefaultPresetForMemory(64 * gib)).toBe("best");
+    expect(LOCAL_AI_PRESETS.balanced.llmPreset).toBe("gemma4-26b-a4b-q2");
+    expect(LOCAL_AI_PRESETS.balanced.sttMmprojOffload).toBe(false);
+    expect(resolveCpuSttThreads(4)).toBe(4);
+    expect(resolveCpuSttThreads(15)).toBe(12);
+    expect(resolveCpuSttThreads(20)).toBe(12);
+
+    const wiredBytes = parseMacVmStat(
+      "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages wired down:   180000.\n",
+    );
+    expect(wiredBytes).toBe(180_000 * 16_384);
+    expect(parseMacVmStat("unparseable output")).toBeNull();
+    expect(
+      evaluateWiredHeadroom({
+        wireLimitBytes: 19_585_050_869,
+        currentWiredBytes: 3_200_000_000,
+        estimatedAiGb: 11.4,
+      }).level,
+    ).toBe("ok");
+    expect(
+      evaluateWiredHeadroom({
+        wireLimitBytes: 19_585_050_869,
+        currentWiredBytes: 3_200_000_000,
+        estimatedAiGb: 13.5,
+      }).level,
+    ).toBe("warn");
+    expect(
+      evaluateWiredHeadroom({
+        wireLimitBytes: 19_585_050_869,
+        currentWiredBytes: 3_200_000_000,
+        estimatedAiGb: 16.7,
+      }).level,
+    ).toBe("critical");
 
     expect(
       detectDownloadLogLine(
