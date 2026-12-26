@@ -35,7 +35,11 @@ import {
   ROOM_TTL_MS,
   type RoomStatus,
   SUPPORTED_LANGUAGES,
+  SUPERTONIC_VOICES,
+  type SupertonicVoiceId,
   type TranscriptSegment,
+  audioCodecToMime,
+  encodeAudioFrame,
   formatDirectionLabel,
   hashHostToken,
   isHexHash,
@@ -61,6 +65,7 @@ import {
   type LocalLlmPreset,
   loadHostAiSettings,
   saveHostAiSettings,
+  synthesizeLocalSpeech,
   testLocalEndpoint,
 } from "../lib/host-ai.ts";
 import { MODEL_CREDITS, type LocalTarget, type Strings } from "../lib/i18n.ts";
@@ -70,6 +75,7 @@ import {
   fetchRoomStatus,
 } from "../lib/room-client.ts";
 import { readStorage, writeStorage } from "../lib/storage.ts";
+import { VOICE_SAMPLE_TEXT } from "../lib/tts.ts";
 import {
   BROWSER_MODELS,
   type WorkerProgressMessage,
@@ -331,14 +337,16 @@ export function HostView({
     useState<HostAiSettings>(loadHostAiSettings);
   const [webgpuAvailable, setWebgpuAvailable] = useState<boolean | null>(null);
   const [localTestStatus, setLocalTestStatus] = useState<{
-    target: "stt" | "translate";
+    target: "stt" | "translate" | "tts";
     ok: boolean;
     message: string;
   } | null>(null);
   const [localProbe, setLocalProbe] = useState<{
     stt?: LocalEndpointProbe;
     translate?: LocalEndpointProbe;
+    tts?: LocalEndpointProbe;
   }>({});
+  const [previewingTts, setPreviewingTts] = useState(false);
   const { copied: copiedLocalCmd, triggerCopy: triggerCopyLocalCmd } =
     useCopyFeedback();
   const [probingLocal, setProbingLocal] = useState(false);
@@ -387,6 +395,23 @@ export function HostView({
 
   const roomClientRef = useRef<RoomClient | null>(null);
   const vadRef = useRef<VadAudioCapture | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const ttsQueueRef = useRef<
+    Array<{
+      id: string;
+      text: string;
+      lang: Lang;
+      voice: SupertonicVoiceId;
+      baseUrl: string;
+      gen: number;
+    }>
+  >([]);
+  const ttsDrainingRef = useRef(false);
+  const ttsQueueGenRef = useRef(0);
+  const boothAudioActiveRef = useRef(false);
+  const probeLocalSilentRef = useRef<() => void>(() => {});
   const meterFillRef = useRef<HTMLDivElement | null>(null);
   const directionRef = useRef<Direction>(direction);
   const aiSettingsRef = useRef<HostAiSettings>(aiSettings);
@@ -458,6 +483,10 @@ export function HostView({
   const localTranslateReady =
     Boolean(localProbe.translate?.ok) && localFailure?.stage !== "translate";
   const localAllReady = localSttReady && localTranslateReady;
+  const boothAudioActive =
+    aiSettings.mode === "local" &&
+    aiSettings.localTtsEnabled &&
+    Boolean(localProbe.tts?.ok);
   const browserAllReady = browserReady.stt && browserReady.translate;
   const sttReady =
     aiSettings.mode === "local" ? localSttReady : browserReady.stt;
@@ -469,6 +498,7 @@ export function HostView({
 
   micPipelineReadyRef.current = micPipelineReady;
   translateReadyRef.current = translateReady;
+  boothAudioActiveRef.current = boothAudioActive;
 
   const emitListeningInterim = (
     srcLang: Lang,
@@ -607,6 +637,7 @@ export function HostView({
         setLocalNotice(null);
         isTranslatingRef.current = false;
         hasTranslationInterimRef.current = false;
+        const shouldSynth = boothAudioActiveRef.current;
         const sent =
           roomClientRef.current?.send({
             type: "publish",
@@ -616,6 +647,7 @@ export function HostView({
             sourceText: result.sourceText,
             translatedText: result.translatedText,
             ts: Date.now(),
+            ...(shouldSynth ? { hasAudio: true } : {}),
           }) ?? false;
         if (!sent) {
           pendingListeningRef.current = null;
@@ -623,6 +655,62 @@ export function HostView({
           setInterim(null);
           setError(stringsRef.current.offlineError);
           return;
+        }
+        const spokenText = (result.translatedText || result.sourceText).trim();
+        if (shouldSynth && spokenText) {
+          const queue = ttsQueueRef.current;
+          queue.push({
+            id: result.id,
+            text: spokenText,
+            lang: result.translatedText ? result.tgtLang : result.srcLang,
+            voice: aiSettingsRef.current.localTtsVoice,
+            baseUrl: aiSettingsRef.current.localTtsUrl,
+            gen: ttsQueueGenRef.current,
+          });
+          if (queue.length > 4) queue.splice(0, queue.length - 4);
+          if (!ttsDrainingRef.current) {
+            ttsDrainingRef.current = true;
+            void (async () => {
+              try {
+                while (ttsQueueRef.current.length > 0) {
+                  const job = ttsQueueRef.current.shift();
+                  if (
+                    !job ||
+                    job.gen !== ttsQueueGenRef.current ||
+                    !boothAudioActiveRef.current
+                  ) {
+                    continue;
+                  }
+                  try {
+                    const clip = await synthesizeLocalSpeech({
+                      text: job.text,
+                      lang: job.lang,
+                      voice: job.voice,
+                      baseUrl: job.baseUrl,
+                    });
+                    if (
+                      job.gen !== ttsQueueGenRef.current ||
+                      !boothAudioActiveRef.current
+                    ) {
+                      continue;
+                    }
+                    const frame = encodeAudioFrame({
+                      segmentId: job.id,
+                      lang: job.lang,
+                      codec: clip.codec,
+                      bytes: clip.bytes,
+                    });
+                    roomClientRef.current?.sendBinary(frame);
+                  } catch {
+                    // Drop failed clip without falling back to phone female voices or pausing captions.
+                    probeLocalSilentRef.current();
+                  }
+                }
+              } finally {
+                ttsDrainingRef.current = false;
+              }
+            })();
+          }
         }
         const pending = pendingListeningRef.current;
         if (pending) {
@@ -809,15 +897,17 @@ export function HostView({
   const probeLocalEndpoints = useCallback(
     async (options?: { silent?: boolean }): Promise<void> => {
       const gen = ++localProbeGenRef.current;
-      const { localSttUrl, localTranslateUrl } = aiSettingsRef.current;
+      const { localSttUrl, localTranslateUrl, localTtsUrl } =
+        aiSettingsRef.current;
       if (!options?.silent) setProbingLocal(true);
       try {
-        const [stt, translate] = await Promise.all([
+        const [stt, translate, tts] = await Promise.all([
           testLocalEndpoint(localSttUrl),
           testLocalEndpoint(localTranslateUrl),
+          testLocalEndpoint(localTtsUrl),
         ]);
         if (gen !== localProbeGenRef.current) return;
-        const next = { stt, translate };
+        const next = { stt, translate, tts };
         localProbeRef.current = next;
         setLocalProbe(next);
         if (
@@ -836,6 +926,9 @@ export function HostView({
     },
     [],
   );
+  probeLocalSilentRef.current = () => {
+    void probeLocalEndpoints({ silent: true });
+  };
 
   const localActiveOrPending =
     aiSettings.mode === "local" || pendingMode === "local";
@@ -845,7 +938,9 @@ export function HostView({
       wasLocalActiveRef.current = false;
       // Clear stale probes on exit so a later Browser -> Local switch always verifies live endpoints.
       localProbeRef.current = {};
-      setLocalProbe((prev) => (prev.stt || prev.translate ? {} : prev));
+      setLocalProbe((prev) =>
+        prev.stt || prev.translate || prev.tts ? {} : prev,
+      );
       return;
     }
     if (!wasLocalActiveRef.current) {
@@ -864,6 +959,7 @@ export function HostView({
     localActiveOrPending,
     aiSettings.localSttUrl,
     aiSettings.localTranslateUrl,
+    aiSettings.localTtsUrl,
     probeLocalEndpoints,
   ]);
 
@@ -874,7 +970,11 @@ export function HostView({
       localProbe.stt.status === "loading" ||
       localProbe.stt.status === "unreachable" ||
       localProbe.translate.status === "loading" ||
-      localProbe.translate.status === "unreachable");
+      localProbe.translate.status === "unreachable" ||
+      (aiSettings.localTtsEnabled &&
+        (!localProbe.tts ||
+          localProbe.tts.status === "loading" ||
+          localProbe.tts.status === "unreachable")));
 
   useEffect(() => {
     if (!needsLocalPoll) return;
@@ -933,7 +1033,40 @@ export function HostView({
     aiSettings.localLlmPreset,
     aiSettings.localTranslateUrl,
     aiSettings.localTranslateModel,
+    aiSettings.localTtsUrl,
   ]);
+
+  useEffect(() => {
+    if (!boothAudioActive) {
+      ttsQueueGenRef.current += 1;
+      ttsQueueRef.current = [];
+    }
+    if (connState === "connected") {
+      roomClientRef.current?.send({
+        type: "booth_audio",
+        enabled: boothAudioActive,
+      });
+    }
+  }, [authSession, connState, boothAudioActive]);
+
+  const stopTtsPreview = useCallback((): void => {
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.onended = null;
+      previewAudioRef.current.onerror = null;
+      previewAudioRef.current.removeAttribute("src");
+      previewAudioRef.current.load();
+    }
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreviewingTts(false);
+  }, []);
+
+  useEffect(() => stopTtsPreview, [stopTtsPreview]);
 
   useEffect(() => {
     if (browserAllReady) {
@@ -1048,6 +1181,8 @@ export function HostView({
             setSegments(msg.segments);
             if (!msg.live) {
               sessionGenRef.current += 1;
+              ttsQueueGenRef.current += 1;
+              ttsQueueRef.current = [];
               stopMic();
               pipelineRef.current?.clearPendingWork();
               pipelineRef.current?.resetContext();
@@ -1100,6 +1235,8 @@ export function HostView({
             break;
           case "cleared":
             sessionGenRef.current += 1;
+            ttsQueueGenRef.current += 1;
+            ttsQueueRef.current = [];
             hasListeningInterimRef.current = false;
             hasTranslationInterimRef.current = false;
             isTranslatingRef.current = false;
@@ -1480,15 +1617,25 @@ export function HostView({
 
   const localTestGenRef = useRef(0);
 
-  async function handleTestLocal(target: "stt" | "translate"): Promise<void> {
+  async function handleTestLocal(
+    target: "stt" | "translate" | "tts",
+  ): Promise<void> {
     const gen = ++localTestGenRef.current;
     const url =
-      target === "stt" ? aiSettings.localSttUrl : aiSettings.localTranslateUrl;
+      target === "stt"
+        ? aiSettings.localSttUrl
+        : target === "tts"
+          ? aiSettings.localTtsUrl
+          : aiSettings.localTranslateUrl;
     setLocalTestStatus({ target, ok: true, message: "…" });
     const result = await testLocalEndpoint(url);
     const current = aiSettingsRef.current;
     const currentUrl =
-      target === "stt" ? current.localSttUrl : current.localTranslateUrl;
+      target === "stt"
+        ? current.localSttUrl
+        : target === "tts"
+          ? current.localTtsUrl
+          : current.localTranslateUrl;
     const localRelevant =
       current.mode === "local" || pendingModeRef.current === "local";
     if (
@@ -1505,6 +1652,42 @@ export function HostView({
     if (result.ok && localFailureRef.current?.stage === target) {
       localFailureRef.current = null;
       setLocalFailure(null);
+    }
+  }
+
+  async function handlePreviewTtsVoice(): Promise<void> {
+    if (previewingTts) {
+      stopTtsPreview();
+      return;
+    }
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    setPreviewingTts(true);
+    try {
+      const clip = await synthesizeLocalSpeech({
+        text: VOICE_SAMPLE_TEXT.en,
+        lang: "en",
+        voice: aiSettings.localTtsVoice,
+        baseUrl: aiSettings.localTtsUrl,
+        signal: controller.signal,
+      });
+      if (previewAbortRef.current !== controller) return;
+      const audio = previewAudioRef.current ?? new Audio();
+      previewAudioRef.current = audio;
+      const url = URL.createObjectURL(
+        new Blob([Uint8Array.from(clip.bytes)], {
+          type: audioCodecToMime(clip.codec),
+        }),
+      );
+      previewUrlRef.current = url;
+      audio.src = url;
+      audio.onended = stopTtsPreview;
+      audio.onerror = stopTtsPreview;
+      await audio.play();
+    } catch {
+      if (previewAbortRef.current === controller) {
+        stopTtsPreview();
+      }
     }
   }
 
@@ -2126,6 +2309,20 @@ export function HostView({
       onModelChange: (value: string) =>
         updateAiSettings({ localTranslateModel: value }),
     },
+    {
+      target: "tts" as const,
+      shortLabel: "TTS",
+      probe: aiSettings.localTtsEnabled ? localProbe.tts : undefined,
+      urlId: "local-tts-url",
+      urlLabel: strings.localTtsUrl,
+      urlValue: aiSettings.localTtsUrl,
+      onUrlChange: (value: string) => updateAiSettings({ localTtsUrl: value }),
+      modelId: undefined,
+      modelLabel: undefined,
+      modelValue: undefined,
+      modelPlaceholder: undefined,
+      onModelChange: undefined,
+    },
   ];
 
   const aiFields = (
@@ -2210,7 +2407,9 @@ export function HostView({
             </div>
             {location.protocol === "https:" &&
             (localProbe.stt?.status === "unreachable" ||
-              localProbe.translate?.status === "unreachable") ? (
+              localProbe.translate?.status === "unreachable" ||
+              (aiSettings.localTtsEnabled &&
+                localProbe.tts?.status === "unreachable")) ? (
               <p className="hint-text">{strings.localNetworkBlockedHint}</p>
             ) : null}
             <div className="field-row">
@@ -2266,6 +2465,77 @@ export function HostView({
               </div>
               <p className="hint-text">{strings.localStartHint}</p>
             </div>
+            <div className="field-row">
+              <div className="dock-panel-row">
+                <label htmlFor="local-tts-voice">
+                  {strings.boothVoiceLabel}
+                </label>
+                <button
+                  type="button"
+                  className={
+                    previewingTts ? "btn-chip preset-chip-active" : "btn-chip"
+                  }
+                  disabled={!aiSettings.localTtsEnabled || !localProbe.tts?.ok}
+                  aria-pressed={previewingTts}
+                  onClick={() => void handlePreviewTtsVoice()}
+                >
+                  {previewingTts
+                    ? strings.ttsVoiceStopPreview
+                    : strings.ttsVoicePreview}
+                </button>
+              </div>
+              <div
+                className="segmented segmented-2"
+                role="group"
+                aria-label={strings.boothVoiceLabel}
+              >
+                <button
+                  type="button"
+                  className={
+                    aiSettings.localTtsEnabled
+                      ? "seg-btn seg-active"
+                      : "seg-btn"
+                  }
+                  aria-pressed={aiSettings.localTtsEnabled}
+                  onClick={() => updateAiSettings({ localTtsEnabled: true })}
+                >
+                  {strings.boothVoiceOn}
+                </button>
+                <button
+                  type="button"
+                  className={
+                    !aiSettings.localTtsEnabled
+                      ? "seg-btn seg-active"
+                      : "seg-btn"
+                  }
+                  aria-pressed={!aiSettings.localTtsEnabled}
+                  onClick={() => {
+                    stopTtsPreview();
+                    updateAiSettings({ localTtsEnabled: false });
+                  }}
+                >
+                  {strings.boothVoiceOff}
+                </button>
+              </div>
+              <select
+                id="local-tts-voice"
+                value={aiSettings.localTtsVoice}
+                disabled={!aiSettings.localTtsEnabled}
+                onChange={(event) => {
+                  stopTtsPreview();
+                  updateAiSettings({
+                    localTtsVoice: event.target.value as SupertonicVoiceId,
+                  });
+                }}
+              >
+                {SUPERTONIC_VOICES.map((voiceId) => (
+                  <option key={voiceId} value={voiceId}>
+                    {strings.supertonicVoiceLabels[voiceId]}
+                  </option>
+                ))}
+              </select>
+              <p className="hint-text">{strings.boothVoiceHint}</p>
+            </div>
             <details className="local-advanced">
               <summary>
                 <ChevronIcon />
@@ -2297,20 +2567,22 @@ export function HostView({
                         </button>
                       </div>
                     </div>
-                    <div className="field-row">
-                      <label htmlFor={ep.modelId}>{ep.modelLabel}</label>
-                      <input
-                        id={ep.modelId}
-                        type="text"
-                        value={ep.modelValue}
-                        placeholder={ep.modelPlaceholder}
-                        onChange={(event) =>
-                          ep.onModelChange(event.target.value)
-                        }
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                      />
-                    </div>
+                    {ep.modelId && ep.onModelChange ? (
+                      <div className="field-row">
+                        <label htmlFor={ep.modelId}>{ep.modelLabel}</label>
+                        <input
+                          id={ep.modelId}
+                          type="text"
+                          value={ep.modelValue}
+                          placeholder={ep.modelPlaceholder}
+                          onChange={(event) =>
+                            ep.onModelChange(event.target.value)
+                          }
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                        />
+                      </div>
+                    ) : null}
                   </Fragment>
                 ))}
                 {localTestStatus ? (
@@ -2318,7 +2590,11 @@ export function HostView({
                     className={localTestStatus.ok ? "hint-text" : "error-text"}
                     role={localTestStatus.ok ? "status" : "alert"}
                   >
-                    {localTestStatus.target === "stt" ? "STT: " : "LLM: "}
+                    {localTestStatus.target === "stt"
+                      ? "STT: "
+                      : localTestStatus.target === "tts"
+                        ? "TTS: "
+                        : "LLM: "}
                     {localTestStatus.message}
                   </p>
                 ) : null}

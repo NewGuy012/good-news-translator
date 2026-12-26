@@ -36,6 +36,7 @@ interface RoomClientOptions {
   role: "host" | "listener";
   hostTokenHash?: string;
   onMessage: (msg: ServerMessage) => void;
+  onBinary?: (data: ArrayBuffer) => void;
   onStateChange: (state: ConnectionState) => void;
   onAuthFailure?: (reason: string) => void;
 }
@@ -95,6 +96,16 @@ export class RoomClient {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     try {
       this.ws.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  sendBinary(data: ArrayBuffer | Uint8Array<ArrayBuffer>): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      this.ws.send(data);
       return true;
     } catch {
       return false;
@@ -171,6 +182,7 @@ export class RoomClient {
       this.retryCount === 0 ? "connecting" : "reconnecting",
     );
     const ws = new WebSocket(url, protocols);
+    ws.binaryType = "arraybuffer";
     this.ws = ws;
 
     ws.addEventListener("open", () => {
@@ -188,6 +200,10 @@ export class RoomClient {
       if (this.pongTimer !== null) {
         clearTimeout(this.pongTimer);
         this.pongTimer = null;
+      }
+      if (event.data instanceof ArrayBuffer) {
+        this.options.onBinary?.(event.data);
+        return;
       }
       if (typeof event.data !== "string") return;
       let parsed: unknown;

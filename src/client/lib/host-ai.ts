@@ -14,13 +14,18 @@ import {
 } from "../../shared/ai.ts";
 import { encodeWavMono } from "../../shared/audio-codec.ts";
 import {
+  type AudioCodec,
+  DEFAULT_SUPERTONIC_VOICE,
   type Direction,
   type Lang,
+  MAX_AUDIO_FRAME_BYTES,
   MAX_CONTEXT_SEGMENTS,
   MAX_GLOSSARY_LENGTH,
   MAX_SERMON_NOTES_LENGTH,
   MAX_TEXT_LENGTH,
   MAX_TOPIC_LENGTH,
+  type SupertonicVoiceId,
+  isSupertonicVoice,
   resolveDirection,
 } from "../../shared/protocol.ts";
 import { sttClient, translateClient } from "./ai-client.ts";
@@ -42,6 +47,9 @@ export interface HostAiSettings {
   localLlmPreset: LocalLlmPreset;
   localTranslateUrl: string;
   localTranslateModel: string;
+  localTtsEnabled: boolean;
+  localTtsUrl: string;
+  localTtsVoice: SupertonicVoiceId;
 }
 
 type LocalEndpointStatus =
@@ -65,6 +73,7 @@ const MAX_PENDING_TRANSLATE = 4;
 const LOCAL_STT_TIMEOUT_MS = 20_000;
 const LOCAL_INTERIM_TIMEOUT_MS = 6_000;
 const LOCAL_TRANSLATE_TIMEOUT_MS = 20_000;
+const LOCAL_TTS_TIMEOUT_MS = 10_000;
 // Keep hold tight (on top of VAD's silence hang) so captions stay responsive while stitching mid-clause pauses.
 const DEFAULT_CLAUSE_FLUSH_TIMEOUT_MS = 1_800;
 const LOCAL_CLAUSE_FLUSH_TIMEOUT_MS = 1_100;
@@ -86,6 +95,9 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   localLlmPreset: "balanced",
   localTranslateUrl: "http://localhost:8080/v1",
   localTranslateModel: "",
+  localTtsEnabled: true,
+  localTtsUrl: "http://localhost:8082/v1",
+  localTtsVoice: DEFAULT_SUPERTONIC_VOICE,
 };
 
 function readString(value: unknown, fallback: string, maxLen = 256): string {
@@ -132,6 +144,14 @@ export function loadHostAiSettings(): HostAiSettings {
         DEFAULT_HOST_AI_SETTINGS.localTranslateModel,
         128,
       ),
+      localTtsEnabled: parsed.localTtsEnabled !== false,
+      localTtsUrl: readString(
+        parsed.localTtsUrl,
+        DEFAULT_HOST_AI_SETTINGS.localTtsUrl,
+      ),
+      localTtsVoice: isSupertonicVoice(parsed.localTtsVoice)
+        ? parsed.localTtsVoice
+        : DEFAULT_SUPERTONIC_VOICE,
     };
   } catch {
     return { ...DEFAULT_HOST_AI_SETTINGS };
@@ -447,6 +467,46 @@ async function translateLocal(params: {
   };
   const content = data.choices?.[0]?.message?.content;
   return typeof content === "string" ? stripThinkingTags(content) : "";
+}
+
+export async function synthesizeLocalSpeech(params: {
+  text: string;
+  lang: Lang;
+  voice: SupertonicVoiceId;
+  baseUrl: string;
+  signal?: AbortSignal;
+}): Promise<{ bytes: Uint8Array; codec: AudioCodec }> {
+  const baseUrl = validateLocalBaseUrl(params.baseUrl);
+  if (!baseUrl) {
+    throw new LocalRequestError(
+      "invalid-url",
+      "Invalid local TTS URL (use localhost or https://).",
+    );
+  }
+  const timeout = AbortSignal.timeout(LOCAL_TTS_TIMEOUT_MS);
+  const signal = params.signal
+    ? AbortSignal.any([params.signal, timeout])
+    : timeout;
+  const res = await fetchLocal(`${baseUrl}/audio/speech`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      input: params.text.trim().slice(0, MAX_TEXT_LENGTH),
+      voice: params.voice,
+      lang: params.lang,
+    }),
+    signal,
+  });
+  if (!res.ok) await throwHttpLocalError(res);
+  const codecHeader = res.headers.get("x-audio-codec")?.toLowerCase();
+  const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+  const codec: AudioCodec =
+    codecHeader === "mp4" || contentType.includes("audio/mp4") ? "mp4" : "wav";
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.byteLength < 1 || bytes.byteLength > MAX_AUDIO_FRAME_BYTES) {
+    throw new LocalRequestError("http", "Audio clip size out of bounds.");
+  }
+  return { bytes, codec };
 }
 
 interface PipelineSegmentResult {

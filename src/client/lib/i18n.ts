@@ -1,4 +1,4 @@
-import type { PresetRoomId } from "../../shared/protocol.ts";
+import type { PresetRoomId, SupertonicVoiceId } from "../../shared/protocol.ts";
 import type { LocalLlmPreset, LocalLoadingPhase } from "./host-ai.ts";
 
 import { readStorage, writeStorage } from "./storage.ts";
@@ -6,7 +6,8 @@ import { readStorage, writeStorage } from "./storage.ts";
 export type UiLang = "en" | "ko";
 export type LocalTarget = "both" | "stt" | "translate";
 
-type ModelCreditKey = "cohere-2" | "qwen3-4b" | "gemma4-26b" | "silero-vad";
+type ModelCreditKey =
+  "cohere-2" | "qwen3-4b" | "gemma4-26b" | "supertonic-3" | "silero-vad";
 
 export interface CreditEntry {
   name: string;
@@ -41,6 +42,13 @@ export const MODEL_CREDITS: readonly ModelCreditEntry[] = [
     license: "Apache-2.0",
     href: "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF",
     hardwareKey: "gemma4-26b",
+  },
+  {
+    name: "Supertonic 3",
+    creator: "Supertone",
+    license: "OpenRAIL-M",
+    href: "https://huggingface.co/Supertone/supertonic-3",
+    hardwareKey: "supertonic-3",
   },
   {
     name: "Silero VAD",
@@ -91,6 +99,14 @@ export interface Strings {
   ttsVoicePreview: string;
   ttsVoiceStopPreview: string;
   ttsSpeed: string;
+  boothVoiceLabel: string;
+  boothVoiceOn: string;
+  boothVoiceOff: string;
+  boothVoiceHint: string;
+  boothVoiceActiveTitle: string;
+  boothVoiceActiveNote: string;
+  supertonicVoiceLabels: Record<SupertonicVoiceId, string>;
+  localTtsUrl: string;
   preparingModels: string;
   downloadingModel: (label: string) => string;
   loadingCachedModel: (label: string) => string;
@@ -359,6 +375,27 @@ const EN: Strings = {
   ttsVoicePreview: "Preview",
   ttsVoiceStopPreview: "Stop",
   ttsSpeed: "Speed",
+  boothVoiceLabel: "Booth Voice (Supertonic 3)",
+  boothVoiceOn: "On",
+  boothVoiceOff: "Off",
+  boothVoiceHint:
+    "Synthesizes English and Korean once on the booth CPU and broadcasts it to every phone so all listeners hear this voice.",
+  boothVoiceActiveTitle: "Booth Voice active",
+  boothVoiceActiveNote:
+    "Audio is broadcast from the booth so every phone hears the same voice. Use Speed to adjust playback pace.",
+  supertonicVoiceLabels: {
+    M1: "M1 — Male (Lively)",
+    M2: "M2 — Male (Deep, calm)",
+    M3: "M3 — Male (Authoritative)",
+    M4: "M4 — Male (Soft, friendly)",
+    M5: "M5 — Male (Warm, storytelling)",
+    F1: "F1 — Female (Clear)",
+    F2: "F2 — Female (Calm)",
+    F3: "F3 — Female (Bright)",
+    F4: "F4 — Female (Gentle)",
+    F5: "F5 — Female (Warm)",
+  },
+  localTtsUrl: "Local TTS URL",
   preparingModels: "Preparing models…",
   downloadingModel: (label) => `Downloading ${label}…`,
   loadingCachedModel: (label) => `Loading ${label}…`,
@@ -453,10 +490,10 @@ const EN: Strings = {
   testConnection: "Test",
   localSetupHint: (preset) =>
     preset === "best"
-      ? "Recommended: 32 GB+ Mac (~16.7 GB wired). Starts Cohere 2.0 STT (:8081, GPU) and Gemma 4 26B-A4B UD-IQ4_XS (:8080)."
+      ? "Recommended: 32 GB+ Mac (~16.7 GB wired). Starts Cohere 2.0 STT (:8081, GPU), Gemma 4 26B-A4B UD-IQ4_XS (:8080), and Supertonic 3 TTS (:8082, CPU)."
       : preset === "balanced"
-        ? "Recommended: 24 GB Mac (~13.7 GB wired, ~2.6 GB headroom). Starts Cohere 2.0 STT (:8081, GPU) and Gemma 4 26B-A4B UD-Q2_K_XL (:8080)."
-        : "Recommended: 8–16 GB laptop/desktop (~3.6 GB wired). Starts Cohere 2.0 Nano STT (:8081) and Qwen3-4B (:8080).",
+        ? "Recommended: 24 GB Mac (~13.7 GB wired, ~2.6 GB headroom). Starts Cohere 2.0 STT (:8081, GPU), Gemma 4 26B-A4B UD-Q2_K_XL (:8080), and Supertonic 3 TTS (:8082, CPU)."
+        : "Recommended: 8–16 GB laptop/desktop (~3.6 GB wired). Starts Cohere 2.0 Nano STT (:8081), Qwen3-4B (:8080), and Supertonic 3 TTS (:8082, CPU).",
   localStartHeading: "Start Local Server",
   localStartHint:
     "Requires Bun and llama.cpp (brew install llama.cpp). Run bun run local-ai to auto-pick for your RAM, or copy the command above — status updates automatically once ready.",
@@ -609,6 +646,7 @@ const EN: Strings = {
       "Browser Nano: 16 GB+ · Local: Light Nano / Balanced & Best GPU",
     "qwen3-4b": "8–16 GB local (Light) · 16 GB+ WebGPU",
     "gemma4-26b": "24 GB Mac (Balanced) · 32 GB+ Mac (Best)",
+    "supertonic-3": "Local CPU (~400 MB)",
     "silero-vad": "Any CPU (WASM)",
   },
   footerVerses: [
@@ -664,6 +702,27 @@ const KO: Strings = {
   ttsVoicePreview: "미리 듣기",
   ttsVoiceStopPreview: "중지",
   ttsSpeed: "속도",
+  boothVoiceLabel: "부스 음성 (Supertonic 3)",
+  boothVoiceOn: "켜기",
+  boothVoiceOff: "끄기",
+  boothVoiceHint:
+    "방송실 CPU에서 영어·한국어 음성을 한 번 생성해 모든 휴대전화로 전송합니다.",
+  boothVoiceActiveTitle: "부스 음성 재생 중",
+  boothVoiceActiveNote:
+    "모든 청취자가 동일한 목소리를 듣도록 방송실 음성이 전송됩니다. 속도는 그대로 조절할 수 있습니다.",
+  supertonicVoiceLabels: {
+    M1: "M1 — 남성 (활기찬)",
+    M2: "M2 — 남성 (깊고 차분한)",
+    M3: "M3 — 남성 (신뢰감 있는)",
+    M4: "M4 — 남성 (부드러운)",
+    M5: "M5 — 남성 (따뜻한)",
+    F1: "F1 — 여성 (또렷한)",
+    F2: "F2 — 여성 (차분한)",
+    F3: "F3 — 여성 (밝은)",
+    F4: "F4 — 여성 (온화한)",
+    F5: "F5 — 여성 (따뜻한)",
+  },
+  localTtsUrl: "로컬 TTS URL",
   preparingModels: "모델 준비 중…",
   downloadingModel: (label) => `${label} 다운로드 중…`,
   loadingCachedModel: (label) => `${label} 불러오는 중…`,
@@ -758,10 +817,10 @@ const KO: Strings = {
   testConnection: "테스트",
   localSetupHint: (preset) =>
     preset === "best"
-      ? "권장 사양: 32 GB+ Mac (~16.7 GB 와이어드). Cohere 2.0 STT(:8081, GPU)와 Gemma 4 26B-A4B UD-IQ4_XS(:8080)가 시작됩니다."
+      ? "권장 사양: 32 GB+ Mac (~16.7 GB 와이어드). Cohere 2.0 STT(:8081, GPU), Gemma 4 26B-A4B UD-IQ4_XS(:8080), Supertonic 3 TTS(:8082, CPU)가 시작됩니다."
       : preset === "balanced"
-        ? "권장 사양: 24 GB Mac (~13.7 GB 와이어드, 여유 약 2.6 GB). Cohere 2.0 STT(:8081, GPU)와 Gemma 4 26B-A4B UD-Q2_K_XL(:8080)가 시작됩니다."
-        : "권장 사양: 8–16 GB 노트북/데스크톱 (~3.6 GB 와이어드). Cohere 2.0 Nano STT(:8081)와 Qwen3-4B(:8080)가 시작됩니다.",
+        ? "권장 사양: 24 GB Mac (~13.7 GB 와이어드, 여유 약 2.6 GB). Cohere 2.0 STT(:8081, GPU), Gemma 4 26B-A4B UD-Q2_K_XL(:8080), Supertonic 3 TTS(:8082, CPU)가 시작됩니다."
+        : "권장 사양: 8–16 GB 노트북/데스크톱 (~3.6 GB 와이어드). Cohere 2.0 Nano STT(:8081), Qwen3-4B(:8080), Supertonic 3 TTS(:8082, CPU)가 시작됩니다.",
   localStartHeading: "로컬 서버 시작",
   localStartHint:
     "Bun과 llama.cpp (brew install llama.cpp)가 필요합니다. bun run local-ai 만 실행하면 RAM에 맞춰 자동 선택되며, 위 명령으로 직접 지정할 수도 있습니다.",
@@ -910,6 +969,7 @@ const KO: Strings = {
     "cohere-2": "브라우저 Nano: 16 GB+ · 로컬: 가벼움 Nano / 균형·최고 GPU",
     "qwen3-4b": "8–16 GB 로컬 (가벼움) · 16 GB+ WebGPU",
     "gemma4-26b": "24 GB Mac (균형) · 32 GB+ Mac (최고)",
+    "supertonic-3": "로컬 CPU (~400 MB)",
     "silero-vad": "모든 CPU (WASM)",
   },
   footerVerses: [
