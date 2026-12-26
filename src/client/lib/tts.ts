@@ -637,9 +637,7 @@ export class TtsPlayer {
         el.onended = null;
         el.onerror = null;
         const keepSourceSlot =
-          outcome === "ok" &&
-          gen === this.playbackGen &&
-          this.queue.length > 0;
+          outcome === "ok" && gen === this.playbackGen && this.queue.length > 0;
         if (!keepSourceSlot) {
           el.pause();
           el.removeAttribute?.("src");

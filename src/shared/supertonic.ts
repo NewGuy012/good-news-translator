@@ -207,9 +207,11 @@ export function createSupertonicEngine<T extends OrtTensorLike>(deps: {
   const latentDim = config.ttl.latent_dim * chunkCompressFactor;
   const latentStride = baseChunkSize * chunkCompressFactor;
 
-  const totalStepTensor = new Tensor("float32", Float32Array.from([steps]), [
-    1,
-  ]);
+  const totalStepTensor = new Tensor(
+    "float32",
+    Float32Array.from([steps]),
+    [1],
+  );
   const stepTensors = Array.from(
     { length: steps },
     (_, step) => new Tensor("float32", Float32Array.from([step]), [1]),

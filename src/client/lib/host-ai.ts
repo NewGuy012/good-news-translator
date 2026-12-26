@@ -333,7 +333,9 @@ async function transcribeLocal(params: {
   }
   form.set("response_format", "json");
   const timeout = AbortSignal.timeout(params.timeoutMs);
-  const signal = params.signal ? AbortSignal.any([params.signal, timeout]) : timeout;
+  const signal = params.signal
+    ? AbortSignal.any([params.signal, timeout])
+    : timeout;
   const res = await fetchLocal(`${baseUrl}/audio/transcriptions`, {
     method: "POST",
     body: form,

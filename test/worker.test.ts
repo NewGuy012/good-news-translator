@@ -3,6 +3,7 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import {
   LOCAL_AI_PRESETS,
   type ServerPhase,
+  TTS_GPU_WIRED_GB,
   buildLlamaServerArgs,
   buildSttServerArgs,
   detectDownloadLogLine,
@@ -11,6 +12,7 @@ import {
   parseLocalTtsEnabled,
   parseMacVmStat,
   recordRestartAttempt,
+  resolveTtsDevice,
   selectDefaultPresetForMemory,
   startCorsProxy,
   validateLocalAiPorts,
@@ -1322,5 +1324,55 @@ describe("local-ai launcher and CORS proxy", () => {
     expect(validateLocalAiPorts(8080, 8081, null)).toBeNull();
     expect(validateLocalAiPorts(8080, 8080, 8082)).toContain("LLM_PORT");
     expect(validateLocalAiPorts(8080, 8081, 8081)).toContain("TTS_PORT");
+    expect(TTS_GPU_WIRED_GB).toBe(0.45);
+    expect(
+      resolveTtsDevice({
+        raw: "auto",
+        macWired: {
+          wireLimitBytes: 19_585_050_869,
+          currentWiredBytes: 3_250_000_000,
+        },
+        baseAiGb: 13.7,
+        hasKnownWeights: true,
+      }),
+    ).toBe("gpu");
+    expect(
+      resolveTtsDevice({
+        raw: "auto",
+        macWired: {
+          wireLimitBytes: 19_585_050_869,
+          currentWiredBytes: 3_700_000_000,
+        },
+        baseAiGb: 13.7,
+        hasKnownWeights: true,
+      }),
+    ).toBe("cpu");
+    expect(
+      resolveTtsDevice({
+        raw: "cpu",
+        macWired: null,
+        baseAiGb: 3.6,
+        hasKnownWeights: true,
+      }),
+    ).toBe("cpu");
+    expect(
+      resolveTtsDevice({
+        raw: "gpu",
+        macWired: {
+          wireLimitBytes: 19_585_050_869,
+          currentWiredBytes: 5_000_000_000,
+        },
+        baseAiGb: 13.7,
+        hasKnownWeights: true,
+      }),
+    ).toBe("gpu");
+    expect(
+      resolveTtsDevice({
+        raw: "auto",
+        macWired: null,
+        baseAiGb: 3.6,
+        hasKnownWeights: true,
+      }),
+    ).toBe("gpu");
   });
 });

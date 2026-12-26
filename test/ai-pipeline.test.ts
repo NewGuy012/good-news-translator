@@ -48,7 +48,11 @@ import {
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../src/shared/ai.ts";
-import { decodeWavMono, encodeWavMono } from "../src/shared/audio-codec.ts";
+import {
+  decodeWavMono,
+  encodeWavMono,
+  muxAacToMp4,
+} from "../src/shared/audio-codec.ts";
 
 const FRAME_SAMPLES = 512;
 
@@ -2359,5 +2363,173 @@ describe("supertonic-tts helpers", () => {
     expect(r1.headers.get("x-audio-codec")).toBeNull();
     expect(r2.status).toBe(499);
     expect(synthCalls).toBe(1);
+  });
+
+  test("overlaps job #2 synthesis with job #1 encodeClip and builds valid MP4 boxes", async () => {
+    let releaseEncode1!: () => void;
+    let synth2Started = false;
+    let calls = 0;
+    const handler = createSupertonicHandler(
+      () => ({
+        sampleRate: 24_000,
+        synthesize: () => {
+          calls += 1;
+          if (calls === 2) synth2Started = true;
+          return Promise.resolve(new Float32Array([0.1]));
+        },
+      }),
+      {
+        maxPending: 2,
+        encodeClip: async () => {
+          if (calls === 1) {
+            await new Promise<void>((resolve) => {
+              releaseEncode1 = resolve;
+            });
+          }
+          return {
+            bytes: new Uint8Array([1, 2, 3, 4]),
+            codec: "mp4",
+            contentType: "audio/mp4",
+          };
+        },
+      },
+    );
+    const req = (text: string) =>
+      new Request("http://127.0.0.1:8082/v1/audio/speech", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input: text }),
+      });
+
+    const p1 = handler(req("First sentence"));
+    await Promise.resolve();
+    await Promise.resolve();
+    const p2 = handler(req("Second sentence"));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(synth2Started).toBe(true);
+    releaseEncode1();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+
+    const frame = new Uint8Array([0x21, 0x10, 0x05, 0x00, 0xa0]);
+    const mp4 = muxAacToMp4({ frames: [frame], sampleRate: 24_000 });
+    const view = new DataView(mp4.buffer);
+    const readFourCc = (offset: number) =>
+      String.fromCharCode(
+        mp4[offset],
+        mp4[offset + 1],
+        mp4[offset + 2],
+        mp4[offset + 3],
+      );
+    const ftypSize = view.getUint32(0, false);
+    expect(readFourCc(4)).toBe("ftyp");
+    const moovSize = view.getUint32(ftypSize, false);
+    expect(readFourCc(ftypSize + 4)).toBe("moov");
+    const mdatOffset = ftypSize + moovSize;
+    expect(readFourCc(mdatOffset + 4)).toBe("mdat");
+    expect(mp4.subarray(mdatOffset + 8)).toEqual(frame);
+    const latin1 = new TextDecoder("latin1").decode(mp4);
+    expect(latin1).toContain("esds");
+    expect(latin1).toContain("stco");
+  });
+
+  test("aborts stale local interim STT on final utterance, skips when busy, and forwards WorkerRpcClient deltas", async () => {
+    const prevFetch = globalThis.fetch;
+    const interimSignals: AbortSignal[] = [];
+    let sttCalls = 0;
+    globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
+      const target =
+        typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      if (target.includes("/audio/transcriptions")) {
+        sttCalls += 1;
+        if (init?.signal) interimSignals.push(init.signal);
+        return new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+          if (sttCalls >= 2) {
+            resolve(Response.json({ text: "Final line." }));
+          }
+        });
+      }
+      return prevFetch(url, init);
+    }) as typeof fetch;
+
+    try {
+      const pipeline = new HostSpeechPipeline({
+        getSettings: () => ({
+          ...loadHostAiSettings(),
+          mode: "local",
+          localSttUrl: "http://localhost:8081/v1",
+          localTranslateUrl: "http://localhost:8080/v1",
+        }),
+        onPublish: () => {},
+        onLocalFailure: () => {},
+        onError: () => {},
+      });
+      pipeline.enqueueInterim(
+        makeFrame(0.1),
+        "ko-en",
+        () => true,
+        () => {},
+      );
+      expect(interimSignals).toHaveLength(1);
+      expect(interimSignals[0].aborted).toBe(false);
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      expect(interimSignals[0].aborted).toBe(true);
+      // While final STT is queued/running, another interim is skipped.
+      pipeline.enqueueInterim(
+        makeFrame(0.1),
+        "ko-en",
+        () => true,
+        () => {},
+      );
+      expect(sttCalls).toBe(2);
+      pipeline.clearPendingWork();
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+
+    let listener: ((ev: MessageEvent<unknown>) => void) | null = null;
+    const client = new WorkerRpcClient<{ id: number; type: "translate" }>(
+      () =>
+        ({
+          addEventListener: (
+            type: string,
+            cb: (ev: MessageEvent<unknown>) => void,
+          ) => {
+            if (type === "message") listener = cb;
+          },
+          postMessage: (msg: { id: number }) => {
+            queueMicrotask(() => {
+              listener?.({
+                data: { type: "delta", id: msg.id, text: "Grace" },
+              } as MessageEvent<unknown>);
+              listener?.({
+                data: { type: "delta", id: msg.id, text: "Grace and peace." },
+              } as MessageEvent<unknown>);
+              listener?.({
+                data: {
+                  id: msg.id,
+                  ok: true,
+                  data: { text: "Grace and peace." },
+                },
+              } as MessageEvent<unknown>);
+            });
+          },
+          terminate: () => {},
+        }) as unknown as Worker,
+      "TestTranslate",
+    );
+    const deltas: string[] = [];
+    const res = await client.call<{ text: string }>(
+      { type: "translate" },
+      "high",
+      [],
+      (text) => deltas.push(text),
+    );
+    expect(deltas).toEqual(["Grace", "Grace and peace."]);
+    expect(res).toEqual({ text: "Grace and peace." });
   });
 });

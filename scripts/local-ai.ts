@@ -806,7 +806,8 @@ async function main(): Promise<void> {
       })
     : "cpu";
   const estimatedAiGb =
-    baseAiGb + (ttsEnabled && resolvedTtsDevice === "gpu" ? TTS_GPU_WIRED_GB : 0);
+    baseAiGb +
+    (ttsEnabled && resolvedTtsDevice === "gpu" ? TTS_GPU_WIRED_GB : 0);
   const lighterAdvice =
     profile === "best"
       ? " Try:\n  LOCAL_AI_PRESET=balanced bun run local-ai"
@@ -914,8 +915,7 @@ async function main(): Promise<void> {
     ...(offline ? ["offline"] : []),
     ...(verbose ? ["verbose"] : []),
   ];
-  const ttsDeviceLabel =
-    resolvedTtsDevice === "gpu" ? "hybrid WebGPU" : "CPU";
+  const ttsDeviceLabel = resolvedTtsDevice === "gpu" ? "hybrid WebGPU" : "CPU";
   const ttsLine =
     publicTtsPort !== null
       ? `  TTS: http://localhost:${publicTtsPort}/v1 (Supertone/supertonic-3, ${ttsDeviceLabel})\n`

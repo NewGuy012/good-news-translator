@@ -646,6 +646,7 @@ describe("TtsPlayer device voice hardening", () => {
     };
 
     const plays: Array<{ src: string; rate: number; muted: boolean }> = [];
+    let removeAttrCalls = 0;
     let rejectNextPlay: Error | null = null;
     const instances: FakeAudio[] = [];
     class FakeAudio {
@@ -666,6 +667,7 @@ describe("TtsPlayer device voice hardening", () => {
       }
       setAttribute() {}
       removeAttribute() {
+        removeAttrCalls += 1;
         this.src = "";
       }
       // Match HTMLMediaElement load algorithm reset of playbackRate.
@@ -731,8 +733,10 @@ describe("TtsPlayer device voice hardening", () => {
     player.enqueueClip("c5", blob, "en");
     player.enqueueClip("c6", blob, "en");
     expect(plays[4].rate).toBe(1);
+    const removesBeforeBackToBack = removeAttrCalls;
     instances[0].onended?.();
     await flushMicrotasks();
+    expect(removeAttrCalls).toBe(removesBeforeBackToBack);
     expect(plays[5].rate).toBeCloseTo(1.2, 5);
 
     // NotAllowedError on play() triggers onPlaybackBlocked.
@@ -1278,12 +1282,12 @@ describe("Service worker caching & bypass invariants", () => {
         false,
       );
 
-      const basicAsset = new Response("bundle-v1", { status: 200 });
-      Object.defineProperty(basicAsset, "type", { value: "basic" });
       let fetchCalls = 0;
       setGlobal("fetch", () => {
         fetchCalls += 1;
-        return Promise.resolve(basicAsset);
+        const asset = new Response("bundle-v1", { status: 200 });
+        Object.defineProperty(asset, "type", { value: "basic" });
+        return Promise.resolve(asset);
       });
       expect(
         await (await dispatchFetch(
@@ -1297,6 +1301,14 @@ describe("Service worker caching & bypass invariants", () => {
         ))!.text(),
       ).toBe("bundle-v1");
       expect(fetchCalls).toBe(1);
+      expect(
+        await (
+          await dispatchFetch("https://app.example/tts.worker-xyz789.js")
+        )?.text(),
+      ).toBe("bundle-v1");
+      expect(
+        cacheStore.get("gnt-shell-new")?.has("/tts.worker-xyz789.js"),
+      ).toBe(true);
 
       // Navigation falls back to cached "/" when offline.
       setGlobal("fetch", () => Promise.reject(new TypeError("offline")));

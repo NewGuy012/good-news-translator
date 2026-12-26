@@ -192,7 +192,11 @@ async function loadModel(): Promise<LoadedTtsState> {
       fetchModelBytes(SUPERTONIC_CORE_FILES[1], cache, onBytes),
       fetchModelBytes(SUPERTONIC_CORE_FILES[2], cache, onBytes),
       fetchModelBytes(SUPERTONIC_CORE_FILES[3], cache, onBytes),
-      fetchJsonModel<SupertonicConfig>(SUPERTONIC_CORE_FILES[4], cache, onBytes),
+      fetchJsonModel<SupertonicConfig>(
+        SUPERTONIC_CORE_FILES[4],
+        cache,
+        onBytes,
+      ),
       fetchJsonModel<number[]>(SUPERTONIC_CORE_FILES[5], cache, onBytes),
     ]);
 
@@ -299,17 +303,19 @@ async function handleMessage(req: TtsRequest): Promise<void> {
           state.engine.sampleRate,
           MAX_AUDIO_FRAME_BYTES,
         );
-        if (clip.bytes.byteLength < 1 || clip.bytes.byteLength > MAX_AUDIO_FRAME_BYTES) {
+        if (
+          clip.bytes.byteLength < 1 ||
+          clip.bytes.byteLength > MAX_AUDIO_FRAME_BYTES
+        ) {
           throw new Error("Audio clip size out of bounds.");
         }
         const data: { bytes: Uint8Array; codec: AudioCodec } = {
           bytes: clip.bytes,
           codec: clip.codec,
         };
-        workerScope.postMessage(
-          { id: req.id, ok: true, data },
-          [clip.bytes.buffer],
-        );
+        workerScope.postMessage({ id: req.id, ok: true, data }, [
+          clip.bytes.buffer,
+        ]);
         return;
       }
     }
