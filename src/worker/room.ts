@@ -11,6 +11,7 @@ import {
   type ServerMessage,
   type TranscriptSegment,
   isHexHash,
+  decodeAudioFrame,
   parseClientMessage,
 } from "../shared/protocol.ts";
 import {
@@ -43,6 +44,7 @@ interface MetaRow {
   room_id: string;
   host_token_hash: string | null;
   live: number;
+  booth_audio: number;
   next_seq: number;
   created_at: number;
   last_activity_at: number;
@@ -95,6 +97,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 					room_id TEXT NOT NULL,
 					host_token_hash TEXT,
 					live INTEGER NOT NULL DEFAULT 0,
+					booth_audio INTEGER NOT NULL DEFAULT 0,
 					next_seq INTEGER NOT NULL DEFAULT 1,
 					created_at INTEGER NOT NULL DEFAULT 0,
 					last_activity_at INTEGER NOT NULL DEFAULT 0
@@ -117,6 +120,11 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
           "ALTER TABLE meta ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
         );
       }
+      if (!metaCols.some((col) => col.name === "booth_audio")) {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE meta ADD COLUMN booth_audio INTEGER NOT NULL DEFAULT 0",
+        );
+      }
       return Promise.resolve();
     });
   }
@@ -124,7 +132,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
   private readMeta(fallbackRoomId = ""): RoomMeta {
     const row = this.ctx.storage.sql
       .exec<MetaRow>(
-        "SELECT room_id, host_token_hash, live, next_seq, created_at, last_activity_at FROM meta WHERE id = 1",
+        "SELECT room_id, host_token_hash, live, booth_audio, next_seq, created_at, last_activity_at FROM meta WHERE id = 1",
       )
       .toArray()[0];
     if (!row) {
@@ -134,6 +142,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       roomId: row.room_id,
       hostTokenHash: row.host_token_hash,
       live: row.live === 1,
+      boothAudio: row.booth_audio === 1,
       nextSeq: row.next_seq,
       createdAt: row.created_at || row.last_activity_at,
       lastActivityAt: row.last_activity_at,
@@ -142,18 +151,20 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 
   private writeMeta(meta: RoomMeta): void {
     this.ctx.storage.sql.exec(
-      `INSERT INTO meta (id, room_id, host_token_hash, live, next_seq, created_at, last_activity_at)
-			 VALUES (1, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO meta (id, room_id, host_token_hash, live, booth_audio, next_seq, created_at, last_activity_at)
+			 VALUES (1, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET
 			   room_id = excluded.room_id,
 			   host_token_hash = excluded.host_token_hash,
 			   live = excluded.live,
+			   booth_audio = excluded.booth_audio,
 			   next_seq = excluded.next_seq,
 			   created_at = excluded.created_at,
 			   last_activity_at = excluded.last_activity_at`,
       meta.roomId,
       meta.hostTokenHash,
       meta.live ? 1 : 0,
+      meta.boothAudio ? 1 : 0,
       meta.nextSeq,
       meta.createdAt,
       meta.lastActivityAt,
@@ -202,6 +213,16 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
   }
 
+  private broadcastBinaryToListeners(payload: ArrayBuffer): void {
+    for (const ws of this.ctx.getWebSockets("listener")) {
+      try {
+        ws.send(payload);
+      } catch {
+        // Socket may already be closing during hibernation wake-up.
+      }
+    }
+  }
+
   private async scheduleCleanup(fromMs: number, force = false): Promise<void> {
     if (
       !force &&
@@ -214,7 +235,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     await this.ctx.storage.setAlarm(fromMs + ROOM_TTL_MS);
   }
 
-  private notifyListenerGone(ws: WebSocket): void {
+  private notifySocketGone(ws: WebSocket): void {
     const attachment = ws.deserializeAttachment() as SocketAttachment | null;
     if (attachment?.role === "listener") {
       // Workerd removes the closed socket from getWebSockets after this hook.
@@ -222,6 +243,22 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         .getWebSockets("listener")
         .filter((socket) => socket !== ws).length;
       this.broadcast({ type: "presence", listenerCount: remaining }, ws);
+      return;
+    }
+    if (attachment?.role === "host") {
+      const remainingHosts = this.ctx
+        .getWebSockets("host")
+        .filter((socket) => socket !== ws).length;
+      if (remainingHosts === 0) {
+        const meta = this.readMeta();
+        if (meta.boothAudio) {
+          this.writeMeta({ ...meta, boothAudio: false });
+          this.broadcast(
+            { type: "status", live: meta.live, boothAudio: false },
+            ws,
+          );
+        }
+      }
     }
   }
 
@@ -288,9 +325,9 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
   }
 
-  private broadcastCleared(wasLive: boolean): void {
-    if (wasLive) {
-      this.broadcast({ type: "status", live: false });
+  private broadcastCleared(wasLive: boolean, hadBoothAudio = false): void {
+    if (wasLive || hadBoothAudio) {
+      this.broadcast({ type: "status", live: false, boothAudio: false });
     }
     this.broadcast({ type: "cleared" });
   }
@@ -298,6 +335,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
   private serializeBoundedSnapshot(
     roomId: string,
     live: boolean,
+    boothAudio: boolean,
     listenerCount: number,
     segments: TranscriptSegment[],
   ): string {
@@ -306,6 +344,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         type: "snapshot",
         roomId,
         live,
+        boothAudio,
         listenerCount,
         segments: [],
       } satisfies ServerMessage),
@@ -323,15 +362,19 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       type: "snapshot",
       roomId,
       live,
+      boothAudio,
       listenerCount,
       segments: startIdx === 0 ? segments : segments.slice(startIdx),
     } satisfies ServerMessage);
   }
 
-  private async clearRoomStorage(wasLive: boolean): Promise<void> {
+  private async clearRoomStorage(
+    wasLive: boolean,
+    hadBoothAudio = false,
+  ): Promise<void> {
     this.ctx.storage.sql.exec("DELETE FROM segments");
     this.ctx.storage.sql.exec("DELETE FROM meta");
-    this.broadcastCleared(wasLive);
+    this.broadcastCleared(wasLive, hadBoothAudio);
     this.lastAlarmAt = 0;
     await this.ctx.storage.deleteAlarm();
   }
@@ -342,7 +385,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       isRoomExpired(current, now) &&
       this.ctx.getWebSockets("host").length === 0
     ) {
-      await this.clearRoomStorage(current.live);
+      await this.clearRoomStorage(current.live, current.boothAudio);
       return createRoomMeta(current.roomId || roomId, now);
     }
     if (!current.roomId && roomId) {
@@ -415,7 +458,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         );
       }
       this.closeHostSockets("Room deleted");
-      await this.clearRoomStorage(current.live);
+      await this.clearRoomStorage(current.live, current.boothAudio);
       return Response.json(
         { ok: true, roomId: current.roomId || roomId },
         { headers: { "cache-control": "no-store" } },
@@ -461,7 +504,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       if (result.reset) {
         this.closeHostSockets("Room reclaimed");
         this.resetStorage(result.meta);
-        this.broadcastCleared(current.live);
+        this.broadcastCleared(current.live, current.boothAudio);
       } else {
         this.writeMeta(result.meta);
       }
@@ -514,6 +557,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       this.serializeBoundedSnapshot(
         meta.roomId,
         meta.live,
+        meta.boothAudio,
         listenerCount,
         this.readSegments(),
       ),
@@ -532,6 +576,31 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     return new Response(null, { status: 101, webSocket: client, headers });
   }
 
+  private verifyActiveHost(
+    ws: WebSocket,
+    attachment: SocketAttachment | null,
+  ): RoomMeta | null {
+    if (attachment?.role !== "host") {
+      this.sendError(
+        ws,
+        "read_only",
+        "Only the host may broadcast to this room.",
+      );
+      return null;
+    }
+    const meta = this.readMeta();
+    if (!verifyHostToken(meta, attachment.tokenHash ?? null)) {
+      this.sendError(ws, "unauthorized", "Host session is no longer active.");
+      try {
+        ws.close(4001, "Host session expired");
+      } catch {
+        // Socket may already be closing.
+      }
+      return null;
+    }
+    return meta;
+  }
+
   override async webSocketMessage(
     ws: WebSocket,
     message: string | ArrayBuffer,
@@ -539,11 +608,16 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const attachment = ws.deserializeAttachment() as SocketAttachment | null;
 
     if (typeof message !== "string") {
-      this.sendError(
-        ws,
-        "invalid_message",
-        "Binary messages are not supported.",
-      );
+      if (!this.verifyActiveHost(ws, attachment)) return;
+      if (!decodeAudioFrame(message)) {
+        this.sendError(
+          ws,
+          "invalid_message",
+          "Malformed or oversized audio frame.",
+        );
+        return;
+      }
+      this.broadcastBinaryToListeners(message);
       return;
     }
     const msg = parseClientMessage(message);
@@ -560,24 +634,24 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       return;
     }
 
-    if (attachment?.role !== "host") {
-      this.sendError(
-        ws,
-        "read_only",
-        "Only the host may broadcast to this room.",
-      );
-      return;
-    }
-
+    const meta = this.verifyActiveHost(ws, attachment);
+    if (!meta) return;
     const now = Date.now();
-    const meta = this.readMeta();
-    if (!verifyHostToken(meta, attachment.tokenHash ?? null)) {
-      this.sendError(ws, "unauthorized", "Host session is no longer active.");
-      try {
-        ws.close(4001, "Host session expired");
-      } catch {
-        // Socket may already be closing.
+
+    if (msg.type === "booth_audio") {
+      if (meta.boothAudio !== msg.enabled) {
+        this.writeMeta({
+          ...meta,
+          boothAudio: msg.enabled,
+          lastActivityAt: now,
+        });
+        this.broadcast({
+          type: "status",
+          live: meta.live,
+          boothAudio: msg.enabled,
+        });
       }
+      await this.scheduleCleanup(now);
       return;
     }
 
@@ -599,13 +673,21 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       this.writeMeta({ ...meta, live: true, lastActivityAt: now });
       await this.scheduleCleanup(now);
       if (!meta.live) {
-        this.broadcast({ type: "status", live: true });
+        this.broadcast({
+          type: "status",
+          live: true,
+          boothAudio: meta.boothAudio,
+        });
       }
       return;
     }
 
     if (msg.type === "clear") {
-      const cleared: RoomMeta = { ...meta, nextSeq: 1, lastActivityAt: now };
+      const cleared: RoomMeta = {
+        ...meta,
+        nextSeq: 1,
+        lastActivityAt: now,
+      };
       this.resetStorage(cleared);
       await this.scheduleCleanup(now);
       this.broadcast({ type: "cleared" });
@@ -613,9 +695,14 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
 
     if (msg.type === "end") {
-      this.writeMeta({ ...meta, live: false, lastActivityAt: now });
+      this.writeMeta({
+        ...meta,
+        live: false,
+        boothAudio: false,
+        lastActivityAt: now,
+      });
       await this.scheduleCleanup(now, true);
-      this.broadcast({ type: "status", live: false });
+      this.broadcast({ type: "status", live: false, boothAudio: false });
       return;
     }
 
@@ -647,9 +734,18 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     );
     await this.scheduleCleanup(now);
     if (!wasLive) {
-      this.broadcast({ type: "status", live: true });
+      this.broadcast({
+        type: "status",
+        live: true,
+        boothAudio: updated.meta.boothAudio,
+      });
     }
-    this.broadcast({ type: "segment", segment: updated.segment });
+    this.broadcast({
+      type: "segment",
+      segment: msg.hasAudio
+        ? { ...updated.segment, hasAudio: true }
+        : updated.segment,
+    });
   }
 
   override webSocketClose(ws: WebSocket, code: number, reason: string): void {
@@ -660,11 +756,11 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     } catch {
       // Socket may already be closed.
     }
-    this.notifyListenerGone(ws);
+    this.notifySocketGone(ws);
   }
 
   override webSocketError(ws: WebSocket): void {
-    this.notifyListenerGone(ws);
+    this.notifySocketGone(ws);
   }
 
   override async alarm(): Promise<void> {
@@ -672,7 +768,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const meta = this.readMeta();
     const hostCount = this.ctx.getWebSockets("host").length;
     if (hostCount === 0 && isRoomExpired(meta, now)) {
-      await this.clearRoomStorage(meta.live);
+      await this.clearRoomStorage(meta.live, meta.boothAudio);
       return;
     }
     if (meta.hostTokenHash !== null) {

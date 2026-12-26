@@ -19,6 +19,7 @@ import {
   PONG_FRAME,
   ROOM_TTL_MS,
   WS_PROTOCOL,
+  encodeAudioFrame,
   hashHostToken,
 } from "../src/shared/protocol.ts";
 import type { WorkerEnv } from "../src/worker/room.ts";
@@ -635,6 +636,7 @@ describe("TranslationRoom Durable Object", () => {
     expect(JSON.parse(listener.ws.sent.at(-1) as string)).toEqual({
       type: "status",
       live: false,
+      boothAudio: false,
     });
     const sentAfterEnd = listener.ws.sent.length;
     await publish(host.ws, "seg-1", "은혜와 평강", "Grace and peace");
@@ -844,15 +846,72 @@ describe("TranslationRoom Durable Object", () => {
     expect(getAlarm()).toBeNull();
   });
 
-  test("rejects binary WebSocket frames without persisting to SQLite", async () => {
+  test("relays valid host binary audio frames to listeners only and manages boothAudio state", async () => {
     activeHarness = createRoomHarness();
     const { room, connect, claim, tableCount } = activeHarness;
     const tokenA = await hashHostToken("sunday", "pass-a");
+    const tokenB = await hashHostToken("sunday", "pass-b");
 
     await claim(tokenA);
     const host = await connect("host", tokenA);
-    if (!host.ws) return;
+    const listener = await connect("listener");
+    if (!host.ws || !listener.ws) return;
 
+    // Enable booth audio and verify snapshot/status state.
+    await room.webSocketMessage(
+      host.ws as unknown as WebSocket,
+      JSON.stringify({ type: "booth_audio", enabled: true }),
+    );
+    expect(JSON.parse(listener.ws.sent.at(-1) as string)).toEqual({
+      type: "status",
+      live: false,
+      boothAudio: true,
+    });
+    const lateListener = await connect("listener");
+    expect(JSON.parse(lateListener.ws!.sent[0] as string)).toMatchObject({
+      type: "snapshot",
+      boothAudio: true,
+    });
+
+    // Live publish carries hasAudio on broadcast only; SQLite snapshot omits it.
+    await room.webSocketMessage(
+      host.ws as unknown as WebSocket,
+      JSON.stringify({
+        type: "publish",
+        id: "seg-audio-1",
+        srcLang: "ko",
+        tgtLang: "en",
+        sourceText: "아멘",
+        translatedText: "Amen",
+        hasAudio: true,
+      }),
+    );
+    expect(JSON.parse(listener.ws.sent.at(-1) as string)).toMatchObject({
+      type: "segment",
+      segment: { id: "seg-audio-1", hasAudio: true },
+    });
+    const snapListener = await connect("listener");
+    const snap = JSON.parse(snapListener.ws!.sent[0] as string) as {
+      segments: Array<{ id: string; hasAudio?: boolean }>;
+    };
+    expect(snap.segments[0].hasAudio).toBeUndefined();
+
+    // Valid binary audio frame fans out only to listeners and never writes to SQLite.
+    const hostSentBefore = host.ws.sent.length;
+    const audioFrame = encodeAudioFrame({
+      segmentId: "seg-audio-1",
+      lang: "en",
+      codec: "mp4",
+      bytes: new Uint8Array([0x00, 0x00, 0x00, 0x18]),
+    });
+    await room.webSocketMessage(host.ws as unknown as WebSocket, audioFrame);
+    expect(host.ws.sent).toHaveLength(hostSentBefore);
+    expect(listener.ws.sent.at(-1)).toBe(audioFrame);
+    expect(lateListener.ws!.sent.at(-1)).toBe(audioFrame);
+    expect(tableCount("segments")).toBe(1);
+
+    // Malformed binary frame from host is rejected without fan-out.
+    const listenerSentBefore = listener.ws.sent.length;
     await room.webSocketMessage(
       host.ws as unknown as WebSocket,
       new ArrayBuffer(12),
@@ -861,7 +920,38 @@ describe("TranslationRoom Durable Object", () => {
       type: "error",
       code: "invalid_message",
     });
-    expect(tableCount("segments")).toBe(0);
+    expect(listener.ws.sent).toHaveLength(listenerSentBefore);
+
+    // Listeners cannot send binary audio frames.
+    await room.webSocketMessage(
+      listener.ws as unknown as WebSocket,
+      audioFrame,
+    );
+    expect(JSON.parse(listener.ws.sent.at(-1) as string)).toMatchObject({
+      type: "error",
+      code: "read_only",
+    });
+
+    // Disconnecting the last host resets boothAudio to false.
+    room.webSocketClose(host.ws as unknown as WebSocket, 1000, "bye");
+    expect(JSON.parse(listener.ws.sent.at(-1) as string)).toEqual({
+      type: "status",
+      live: true,
+      boothAudio: false,
+    });
+
+    // Stale host token binary frame is rejected with 4001 without fanning out.
+    const staleHost = await connect("host", tokenA);
+    activeHarness.db
+      .query("UPDATE meta SET host_token_hash = ? WHERE id = 1")
+      .run(tokenB);
+    const listenerBeforeStale = listener.ws.sent.length;
+    await room.webSocketMessage(
+      staleHost.ws as unknown as WebSocket,
+      audioFrame,
+    );
+    expect(staleHost.ws!.closedWith?.code).toBe(4001);
+    expect(listener.ws.sent).toHaveLength(listenerBeforeStale);
   });
 
   test("does not write empty meta rows for unhosted listeners and expires rooms with lingering listeners on alarm", async () => {

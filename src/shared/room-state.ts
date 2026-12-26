@@ -10,6 +10,7 @@ export interface RoomMeta {
   roomId: string;
   hostTokenHash: string | null;
   live: boolean;
+  boothAudio: boolean;
   nextSeq: number;
   createdAt: number;
   lastActivityAt: number;
@@ -29,6 +30,7 @@ export function createRoomMeta(roomId: string, now: number): RoomMeta {
     roomId,
     hostTokenHash: null,
     live: false,
+    boothAudio: false,
     nextSeq: 1,
     createdAt: now,
     lastActivityAt: now,
@@ -73,6 +75,7 @@ export function claimRoom(
         roomId: meta.roomId,
         hostTokenHash: tokenHash,
         live: false,
+        boothAudio: false,
         nextSeq: expired ? 1 : meta.nextSeq,
         createdAt: now,
         lastActivityAt: now,

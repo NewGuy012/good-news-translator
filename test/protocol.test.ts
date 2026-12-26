@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
+  MAX_AUDIO_FRAME_BYTES,
   MAX_FRAME_BYTES,
   MAX_ID_LENGTH,
   MAX_TEXT_LENGTH,
   MAX_VALID_TS_MS,
+  audioCodecToMime,
+  decodeAudioFrame,
+  encodeAudioFrame,
   formatTranscript,
   generateRoomId,
   hashHostToken,
@@ -75,6 +79,16 @@ describe("protocol", () => {
     });
     expect(
       parseClientMessage(
+        JSON.stringify({ type: "booth_audio", enabled: true }),
+      ),
+    ).toEqual({ type: "booth_audio", enabled: true });
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: "booth_audio", enabled: "yes" }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
         JSON.stringify({
           type: "interim",
           srcLang: "ko",
@@ -112,13 +126,16 @@ describe("protocol", () => {
           sourceText: "Good morning",
           translatedText: "좋은 아침입니다",
           ts: 1_700_000_000_000.9,
+          hasAudio: true,
         }),
       ),
     ).toMatchObject({
       type: "publish",
       id: "seg-1",
       ts: 1_700_000_000_000,
+      hasAudio: true,
     });
+    expect(parseClientMessage(publishFrame({ hasAudio: "true" }))).toBeNull();
     expect(
       parseClientMessage(
         publishFrame({ sourceText: "x".repeat(MAX_TEXT_LENGTH + 1) }),
@@ -201,5 +218,69 @@ describe("protocol", () => {
     expect(md).toContain("> Welcome to church.\n> Please be seated.");
     expect(md).toContain("**[--:--:--] KO → EN**\nAnnouncement only\n");
     expect(md).not.toContain("> \n");
+  });
+
+  test("encodes and decodes binary audio frames with strict bounds checking", () => {
+    const payload = new Uint8Array([0x00, 0x01, 0xfe, 0xff]);
+    const mp4Buf = encodeAudioFrame({
+      segmentId: "seg-abc-123",
+      lang: "en",
+      codec: "mp4",
+      bytes: payload,
+    });
+    const decodedMp4 = decodeAudioFrame(mp4Buf);
+    expect(decodedMp4).not.toBeNull();
+    expect(decodedMp4?.segmentId).toBe("seg-abc-123");
+    expect(decodedMp4?.lang).toBe("en");
+    expect(decodedMp4?.codec).toBe("mp4");
+    expect(Array.from(decodedMp4?.bytes ?? [])).toEqual([0, 1, 254, 255]);
+    expect(audioCodecToMime("mp4")).toBe("audio/mp4");
+    expect(audioCodecToMime("wav")).toBe("audio/wav");
+
+    const wavBuf = encodeAudioFrame({
+      segmentId: "seg-ko",
+      lang: "ko",
+      codec: "wav",
+      bytes: new Uint8Array([0x52, 0x49]),
+    });
+    expect(decodeAudioFrame(wavBuf)?.lang).toBe("ko");
+    expect(decodeAudioFrame(wavBuf)?.codec).toBe("wav");
+
+    // Corrupt magic, version, codec, lang, ID length, truncated payload, and oversized payload.
+    const badMagic = new Uint8Array(mp4Buf.slice(0));
+    badMagic[0] = 0x58;
+    expect(decodeAudioFrame(badMagic.buffer)).toBeNull();
+    const badVersion = new Uint8Array(mp4Buf.slice(0));
+    badVersion[4] = 9;
+    expect(decodeAudioFrame(badVersion.buffer)).toBeNull();
+    const badCodec = new Uint8Array(mp4Buf.slice(0));
+    badCodec[5] = 7;
+    expect(decodeAudioFrame(badCodec.buffer)).toBeNull();
+    const badLang = new Uint8Array(mp4Buf.slice(0));
+    badLang[6] = 9;
+    expect(decodeAudioFrame(badLang.buffer)).toBeNull();
+    const badIdLen = new Uint8Array(mp4Buf.slice(0));
+    badIdLen[7] = 0;
+    expect(decodeAudioFrame(badIdLen.buffer)).toBeNull();
+    expect(decodeAudioFrame(new ArrayBuffer(9))).toBeNull();
+    const oversized = new Uint8Array(8 + 1 + MAX_AUDIO_FRAME_BYTES + 1);
+    oversized.set([0x47, 0x4e, 0x54, 0x41, 1, 1, 0, 1, 0x61], 0);
+    expect(decodeAudioFrame(oversized.buffer)).toBeNull();
+    expect(() =>
+      encodeAudioFrame({
+        segmentId: "",
+        lang: "en",
+        codec: "mp4",
+        bytes: payload,
+      }),
+    ).toThrow();
+    expect(() =>
+      encodeAudioFrame({
+        segmentId: "seg",
+        lang: "en",
+        codec: "mp4",
+        bytes: new Uint8Array(0),
+      }),
+    ).toThrow();
   });
 });

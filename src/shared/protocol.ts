@@ -64,6 +64,23 @@ export const MAX_CONTEXT_SEGMENTS = 1;
 export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;
 export const MAX_VALID_TS_MS = 8_640_000_000_000_000;
+export const MAX_AUDIO_FRAME_BYTES = 256 * 1024;
+const AUDIO_FRAME_HEADER_BYTES = 8;
+const AUDIO_FRAME_VERSION = 1;
+const AUDIO_FRAME_MAGIC = [0x47, 0x4e, 0x54, 0x41] as const; // "GNTA"
+
+export type AudioCodec = "mp4" | "wav";
+
+export interface AudioClipFrame {
+  segmentId: string;
+  lang: Lang;
+  codec: AudioCodec;
+  bytes: Uint8Array;
+}
+
+export function audioCodecToMime(codec: AudioCodec): string {
+  return codec === "mp4" ? "audio/mp4" : "audio/wav";
+}
 
 export const DEFAULT_ROOM_ID = "sunday";
 export const PRESET_ROOMS = ["sunday", "main"] as const;
@@ -95,6 +112,7 @@ export interface TranscriptSegment {
   sourceText: string;
   translatedText: string;
   ts: number;
+  hasAudio?: boolean;
 }
 
 export type ClientMessage =
@@ -106,6 +124,7 @@ export type ClientMessage =
       sourceText: string;
       translatedText: string;
       ts?: number;
+      hasAudio?: boolean;
     }
   | {
       type: "interim";
@@ -114,6 +133,7 @@ export type ClientMessage =
       sourceText: string;
       translatedText: string;
     }
+  | { type: "booth_audio"; enabled: boolean }
   | { type: "start" }
   | { type: "clear" }
   | { type: "end" }
@@ -124,6 +144,7 @@ export type ServerMessage =
       type: "snapshot";
       roomId: string;
       live: boolean;
+      boothAudio?: boolean;
       listenerCount: number;
       segments: TranscriptSegment[];
     }
@@ -136,12 +157,16 @@ export type ServerMessage =
       translatedText: string;
     }
   | { type: "presence"; listenerCount: number }
-  | { type: "status"; live: boolean }
+  | { type: "status"; live: boolean; boothAudio?: boolean }
   | { type: "cleared" }
   | { type: "error"; code: string; message: string }
   | { type: "pong" };
 
 const textEncoder = new TextEncoder();
+const strictTextDecoder = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: false,
+});
 
 export function isLang(value: unknown): value is Lang {
   return typeof value === "string" && Object.hasOwn(SUPPORTED_LANGUAGES, value);
@@ -238,6 +263,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: "clear" };
     case "end":
       return { type: "end" };
+    case "booth_audio":
+      if (typeof data.enabled !== "boolean") return null;
+      return { type: "booth_audio", enabled: data.enabled };
     case "interim": {
       if (!isLang(data.srcLang) || !isLang(data.tgtLang)) return null;
       const sourceText = readBoundedText(data.sourceText);
@@ -276,6 +304,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         }
         ts = Math.floor(data.ts);
       }
+      if (data.hasAudio !== undefined && typeof data.hasAudio !== "boolean") {
+        return null;
+      }
       return {
         type: "publish",
         id,
@@ -284,11 +315,77 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         sourceText,
         translatedText,
         ...(ts !== undefined ? { ts } : {}),
+        ...(data.hasAudio === true ? { hasAudio: true } : {}),
       };
     }
     default:
       return null;
   }
+}
+
+export function encodeAudioFrame(frame: AudioClipFrame): ArrayBuffer {
+  const idBytes = textEncoder.encode(frame.segmentId);
+  if (idBytes.byteLength < 1 || idBytes.byteLength > MAX_ID_LENGTH) {
+    throw new Error("Audio frame segmentId must be 1–64 UTF-8 bytes.");
+  }
+  if (
+    frame.bytes.byteLength < 1 ||
+    frame.bytes.byteLength > MAX_AUDIO_FRAME_BYTES
+  ) {
+    throw new Error("Audio frame payload exceeds allowed bounds.");
+  }
+  const langIdx = LANGUAGE_CODES.indexOf(frame.lang);
+  if (langIdx < 0) {
+    throw new Error(`Unsupported audio frame language: ${frame.lang}`);
+  }
+  const codecId = frame.codec === "mp4" ? 1 : frame.codec === "wav" ? 2 : 0;
+  if (codecId === 0) {
+    throw new Error(`Unsupported audio codec: ${String(frame.codec)}`);
+  }
+  const buffer = new ArrayBuffer(
+    AUDIO_FRAME_HEADER_BYTES + idBytes.byteLength + frame.bytes.byteLength,
+  );
+  const out = new Uint8Array(buffer);
+  out.set(AUDIO_FRAME_MAGIC, 0);
+  out[4] = AUDIO_FRAME_VERSION;
+  out[5] = codecId;
+  out[6] = langIdx;
+  out[7] = idBytes.byteLength;
+  out.set(idBytes, AUDIO_FRAME_HEADER_BYTES);
+  out.set(frame.bytes, AUDIO_FRAME_HEADER_BYTES + idBytes.byteLength);
+  return buffer;
+}
+
+export function decodeAudioFrame(buffer: ArrayBuffer): AudioClipFrame | null {
+  if (buffer.byteLength < AUDIO_FRAME_HEADER_BYTES + 2) return null;
+  const view = new Uint8Array(buffer);
+  for (let i = 0; i < AUDIO_FRAME_MAGIC.length; i++) {
+    if (view[i] !== AUDIO_FRAME_MAGIC[i]) return null;
+  }
+  if (view[4] !== AUDIO_FRAME_VERSION) return null;
+  const codec: AudioCodec | null =
+    view[5] === 1 ? "mp4" : view[5] === 2 ? "wav" : null;
+  const lang = LANGUAGE_CODES[view[6]];
+  const idLen = view[7];
+  if (!codec || !lang || idLen < 1 || idLen > MAX_ID_LENGTH) return null;
+  const payloadOffset = AUDIO_FRAME_HEADER_BYTES + idLen;
+  const payloadLen = buffer.byteLength - payloadOffset;
+  if (payloadLen < 1 || payloadLen > MAX_AUDIO_FRAME_BYTES) return null;
+  let segmentId: string;
+  try {
+    segmentId = strictTextDecoder.decode(
+      view.subarray(AUDIO_FRAME_HEADER_BYTES, payloadOffset),
+    );
+  } catch {
+    return null;
+  }
+  if (!segmentId || segmentId.length > MAX_ID_LENGTH) return null;
+  return {
+    segmentId,
+    lang,
+    codec,
+    bytes: view.subarray(payloadOffset),
+  };
 }
 
 function formatClock(ts: number): string {
