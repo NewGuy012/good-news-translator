@@ -95,8 +95,8 @@ const AAC_SAMPLE_RATES = [
 ] as const;
 
 const AAC_FRAME_SAMPLES = 1_024;
-const BROWSER_AAC_SAMPLE_RATE = 24_000;
 const BROWSER_AAC_BITRATE = 32_000;
+const BROWSER_AAC_CANDIDATE_RATES = [44_100, 48_000, 24_000] as const;
 const IDENTITY_MATRIX = [
   0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000,
 ] as const;
@@ -369,22 +369,38 @@ async function encodeAacWebCodecs(
 ): Promise<Uint8Array<ArrayBuffer> | null> {
   const { AudioEncoder: AudioEncoderCtor, AudioData: AudioDataCtor } =
     globalThis as unknown as WebCodecsGlobals;
-  if (!AudioEncoderCtor || !AudioDataCtor) {
+  if (!AudioEncoderCtor || !AudioDataCtor || samples.length === 0) {
     return null;
   }
-  const config: WebCodecsAudioEncoderConfig = {
-    codec: "mp4a.40.2",
-    sampleRate: BROWSER_AAC_SAMPLE_RATE,
-    numberOfChannels: 1,
-    bitrate: BROWSER_AAC_BITRATE,
-    aac: { format: "aac" },
-  };
-  const support = await AudioEncoderCtor.isConfigSupported(config).catch(
-    () => null,
+  // Prefer native sample rate (Supertonic 3 outputs 44.1 kHz; macOS WebCodecs rejects 24 kHz AAC).
+  const candidateRates = Array.from(
+    new Set([sampleRate, ...BROWSER_AAC_CANDIDATE_RATES]),
   );
-  if (!support?.supported) return null;
+  let targetRate: number | null = null;
+  let config: WebCodecsAudioEncoderConfig | null = null;
+  for (const rate of candidateRates) {
+    if (!AAC_SAMPLE_RATES.includes(rate as (typeof AAC_SAMPLE_RATES)[number])) {
+      continue;
+    }
+    const candidate: WebCodecsAudioEncoderConfig = {
+      codec: "mp4a.40.2",
+      sampleRate: rate,
+      numberOfChannels: 1,
+      bitrate: BROWSER_AAC_BITRATE,
+      aac: { format: "aac" },
+    };
+    const support = await AudioEncoderCtor.isConfigSupported(candidate).catch(
+      () => null,
+    );
+    if (support?.supported) {
+      targetRate = rate;
+      config = candidate;
+      break;
+    }
+  }
+  if (!config || targetRate === null) return null;
 
-  const pcm = downsampleLinear(samples, sampleRate, BROWSER_AAC_SAMPLE_RATE);
+  const pcm = downsampleLinear(samples, sampleRate, targetRate);
   if (pcm.length === 0) return null;
 
   const frames: Uint8Array[] = [];
@@ -408,7 +424,7 @@ async function encodeAacWebCodecs(
     encoder.configure(config);
     const data = new AudioDataCtor({
       format: "f32-planar",
-      sampleRate: BROWSER_AAC_SAMPLE_RATE,
+      sampleRate: targetRate,
       numberOfFrames: pcm.length,
       numberOfChannels: 1,
       timestamp: 0,
@@ -423,7 +439,7 @@ async function encodeAacWebCodecs(
     if (encodeError || frames.length === 0) return null;
     return muxAacToMp4({
       frames,
-      sampleRate: BROWSER_AAC_SAMPLE_RATE,
+      sampleRate: targetRate,
       asc,
       bitrate: BROWSER_AAC_BITRATE,
     });

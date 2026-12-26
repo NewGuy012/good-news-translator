@@ -60,7 +60,8 @@ flowchart TD
   subgraph Workers["Dedicated Web Workers"]
     VadW["vad.worker.ts (Silero VAD v5 WASM)"]
     SttW["stt.worker.ts (Cohere 2.0 Nano WebGPU)"]
-    MtW["translate.worker.ts (Qwen3-4B WebGPU, KV reuse)"]
+    MtW["translate.worker.ts (Qwen3-4B WebGPU, KV reuse + TextStreamer)"]
+    TtsW["tts.worker.ts (Supertonic 3 lazy hybrid WebGPU + WebCodecs AAC)"]
   end
 
   subgraph Pipeline["HostSpeechPipeline (Main Thread)"]
@@ -95,8 +96,8 @@ flowchart TD
 | ---------------- | --------------------------------- | ------------------------------------ |
 | **STT**          | Cohere 2.0 Nano (~376 MB)         | `POST :8081/v1/audio/transcriptions` |
 | **Translation**  | Qwen3-4B-Instruct-2507 (~2.90 GB) | `POST :8080/v1/chat/completions`     |
-| **Interim text** | On (preemptible)                  | On (single in-flight, SSE stream)    |
-| **Booth voice**  | Phone `speechSynthesis`           | `POST :8082/v1/audio/speech` (opt.)  |
+| **Interim text** | On (preemptible + streamed MT)    | On (abortable, SSE stream)           |
+| **Booth voice**  | Supertonic 3 lazy (~401 MB, AAC)  | `POST :8082/v1/audio/speech` (auto)  |
 
 _Uses uniform `q4f16` when `shader-f16` is available, else `q4` (~3.3 GB cached; `transcript_mode: "clean"` for STT)._
 
@@ -130,7 +131,7 @@ Emitted clips must be `>= 0.45 s` with `>= 6` voiced frames and `>= 20%` voiced 
 
 ### Local Server Helper (`bun run local-ai`)
 
-Starts local STT (`:8081`, `llama-server` with `q8_0` KV + `--cache-ram 0`), LLM (`:8080`, `llama-server` with `q8_0` KV, `--cache-reuse 256`, `--cache-ram 256`, `-c 2048`, `-fa on`, `--no-webui`, `-ngl all`, plus `--swa-full` for Gemma 4), and **Supertonic 3 TTS** (`:8082`, `scripts/supertonic-tts.ts`, ONNX Runtime CPU + macOS `afconvert` AAC; opt out via `LOCAL_TTS=0`) in parallel behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`). Bare `bun run local-ai` auto-selects `light` (`<20 GiB`), `balanced` (`20–31 GiB`), or `best` (`≥32 GiB`), enables `--sleep-idle-seconds 900` to release Metal memory when idle, and checks macOS `vm.global_user_wire_limit` vs `vm_stat` wired usage at startup to warn before starving `coreaudiod`:
+Starts local STT (`:8081`, `llama-server` with `q8_0` KV + `--cache-ram 0`), LLM (`:8080`, `llama-server` with `q8_0` KV, `--cache-reuse 256`, `--cache-ram 256`, `-c 2048`, `-fa on`, `--no-webui`, `-ngl all`, plus `--swa-full` for Gemma 4), and **Supertonic 3 TTS** (`:8082`, `scripts/supertonic-tts.ts` + shared `src/shared/supertonic.ts`, auto hybrid WebGPU for `vector_estimator` when wired headroom stays ≥2.0 GB else 4-thread CPU, overlapped `afconvert` AAC; opt out via `LOCAL_TTS=0`) in parallel behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`). Bare `bun run local-ai` auto-selects `light` (`<20 GiB`), `balanced` (`20–31 GiB`), or `best` (`≥32 GiB`), enables `--sleep-idle-seconds 900` to release Metal memory when idle, and checks macOS `vm.global_user_wire_limit` vs `vm_stat` wired usage at startup (including `+0.45 GB` when GPU TTS is active) to warn before starving `coreaudiod`:
 
 ```mermaid
 flowchart LR
@@ -142,7 +143,7 @@ flowchart LR
     ProxyTts["CORS + PNA Proxy (:8082, Max-Age 600s)"]
     SttSrv["STT Server (llama-server, q8_0 KV, --cache-ram 0)"]
     LlmSrv["LLM Server (llama-server, -c 2048, q8_0 KV, --cache-ram 256)"]
-    TtsSrv["TTS Server (Supertonic 3 ONNX CPU + afconvert AAC)"]
+    TtsSrv["TTS Server (Supertonic 3 auto hybrid WebGPU/CPU + overlapped afconvert)"]
     ProxyStt -- "ephemeral port" --> SttSrv
     ProxyLlm -- "ephemeral port" --> LlmSrv
     ProxyTts -- "ephemeral port" --> TtsSrv
@@ -159,6 +160,7 @@ Proxies validate `Origin` against `CORS_ORIGINS`, cache `OPTIONS` preflights (`A
 | ------------------------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `LOCAL_AI_PRESET`                          | `light` (`<20 GiB`), `balanced` (`20–31 GiB`), `best` (`≥32 GiB`)                         | auto-selected by `totalmem()`                               |
 | `LOCAL_TTS`                                | `1` / `true` or `0` / `false` — auto-start Supertonic 3 TTS server                        | `1` (enabled)                                               |
+| `TTS_DEVICE`                               | `auto`, `gpu`, or `cpu` — hybrid WebGPU (`vector_estimator`) vs 4-thread CPU              | `auto` (GPU when ≥2.0 GB wired headroom)                    |
 | `TTS_PORT` / `TTS_MODEL_DIR` / `TTS_STEPS` | TTS proxy port, cache directory, and flow-matching steps (`1–20`)                         | `8082` / `~/.cache/good-news-translator/supertonic-3` / `5` |
 | `LOCAL_AI_IDLE_SLEEP_SECONDS`              | Idle seconds before `llama-server` releases GPU memory (`0`/`-1` disables)                | `900` (15 min)                                              |
 | `STT_PRESET`                               | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`                                     | from `LOCAL_AI_PRESET`                                      |

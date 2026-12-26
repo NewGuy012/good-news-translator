@@ -11,13 +11,13 @@
 </div>
 
 > [!NOTE]
-> Speech recognition and translation run **locally on the booth computer**. Phones play consistent **Supertonic 3** booth voice in Local Server mode, or their built-in voice otherwise — no API keys, app installs, or accounts needed.
+> Speech recognition, translation, and **Supertonic 3** Booth Voice run **locally on the booth computer** (in both **Browser (WebGPU)** and **Local Server** modes) — no API keys, app installs, or accounts needed.
 
 ## Features
 
 - 🌐 **Korean → English first:** Live Korean ↔ English sermons, ready to expand to more languages.
 - 🎙️ **Zero-setup booth AI:** Run locally in **Browser (WebGPU)**, or use an optional **Local Server**.
-- 🗣️ **Consistent voice audio:** Local Server broadcasts **Supertonic 3** (English & Korean, `M1`–`M5` / `F1`–`F5`) so every phone hears the same voice; otherwise phones use built-in voices, `0.75×–1.5×` speed, and one-tap replay.
+- 🗣️ **Consistent voice audio:** Broadcast **Supertonic 3** (English & Korean, `M1`–`M5` / `F1`–`F5`) from either **Browser (WebGPU)** (lazy-loaded with WebCodecs AAC) or **Local Server** (auto hybrid WebGPU/CPU) so every phone hears the same voice; otherwise phones use built-in voices, `0.75×–1.5×` speed, and one-tap replay.
 - 📖 **Made for church:** 66 Bible books, 380+ terms, topic/notes, and `.txt` glossary import/export.
 - 📱 **Easy sharing & transcripts:** Printable QR codes, room links, and one-click transcript copy or download.
 
@@ -55,6 +55,7 @@ Run `llama.cpp` natively on the booth computer for ~1.4 s latency and `Gemma 4 2
    LOCAL_AI_PRESET=balanced bun run local-ai  # 24 GB Mac (Gemma 4 26B UD-Q2_K_XL + Cohere 2.0 GPU)
    LOCAL_AI_PRESET=best bun run local-ai      # 32 GB+ Mac (Gemma 4 26B UD-IQ4_XS + Cohere 2.0 GPU)
    LOCAL_TTS=0 bun run local-ai               # Skip Supertonic 3 Booth Voice server (:8082)
+   TTS_DEVICE=cpu bun run local-ai            # Keep Supertonic 3 on CPU (default: auto hybrid WebGPU)
    OFFLINE=1 bun run local-ai                 # Offline from cache
    ```
 
@@ -64,10 +65,10 @@ Run `llama.cpp` natively on the booth computer for ~1.4 s latency and `Gemma 4 2
 
 | Setup                          | Models                                                   | Size / RAM     | Recommended Hardware                                                        |
 | ------------------------------ | -------------------------------------------------------- | -------------- | --------------------------------------------------------------------------- |
-| **Browser (WebGPU) — Default** | `Cohere 2.0 Nano` + `Qwen3-4B`                           | ~3.3 GB cache  | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                        |
-| **Local Server — Light**       | `Cohere Transcribe 2.0 Nano` + `Qwen3-4B`                | ~3.6 GB wired  | 8–16 GB laptop/desktop (`LOCAL_AI_PRESET=light bun run local-ai`)           |
-| **Local Server — Balanced**    | `Cohere Transcribe 2.0` (GPU) + `Gemma 4 26B UD-Q2_K_XL` | ~13.7 GB wired | 24 GB Apple Silicon Mac (`bun run local-ai` auto-selects, ~2.6 GB headroom) |
-| **Local Server — Best**        | `Cohere Transcribe 2.0` (GPU) + `Gemma 4 26B UD-IQ4_XS`  | ~16.7 GB wired | 32 GB+ Apple Silicon Mac (`LOCAL_AI_PRESET=best bun run local-ai`)          |
+| **Browser (WebGPU) — Default** | `Cohere 2.0 Nano` + `Qwen3-4B` (+ lazy `Supertonic 3`)   | ~3.7 GB cache  | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                        |
+| **Local Server — Light**       | `Cohere Transcribe 2.0 Nano` + `Qwen3-4B`                | ~4.1 GB wired  | 8–16 GB laptop/desktop (`LOCAL_AI_PRESET=light bun run local-ai`)           |
+| **Local Server — Balanced**    | `Cohere Transcribe 2.0` (GPU) + `Gemma 4 26B UD-Q2_K_XL` | ~14.2 GB wired | 24 GB Apple Silicon Mac (`bun run local-ai` auto-selects, ~2.2–2.8 GB free) |
+| **Local Server — Best**        | `Cohere Transcribe 2.0` (GPU) + `Gemma 4 26B UD-IQ4_XS`  | ~17.2 GB wired | 32 GB+ Apple Silicon Mac (`LOCAL_AI_PRESET=best bun run local-ai`)          |
 
 > Phones run no AI models. Benchmarks in [benchmark.md](./docs/benchmark.md) ran on an **Apple M5 Pro (24 GB)**; non-Mac RAM figures are estimates.
 
