@@ -5,6 +5,9 @@ import {
   cleanTranscriptText,
   computeMaxTranslationTokens,
   isIncompleteClause,
+  pickInterimCommit,
+  splitCompletedSentences,
+  stripCommittedPrefix,
   stripThinkingTags,
   trimBoundaryOverlap,
   validateLocalBaseUrl,
@@ -62,10 +65,14 @@ const MAX_PENDING_TRANSLATE = 4;
 const LOCAL_STT_TIMEOUT_MS = 20_000;
 const LOCAL_INTERIM_TIMEOUT_MS = 6_000;
 const LOCAL_TRANSLATE_TIMEOUT_MS = 20_000;
-// Keep hold tight (on top of VAD's ~0.7 s silence hang) so captions stay responsive while stitching mid-clause Korean pauses.
+// Keep hold tight (on top of VAD's silence hang) so captions stay responsive while stitching mid-clause pauses.
 const DEFAULT_CLAUSE_FLUSH_TIMEOUT_MS = 1_800;
+const LOCAL_CLAUSE_FLUSH_TIMEOUT_MS = 1_100;
 const DEFAULT_MAX_BUFFERED_CHUNKS = 2;
 const DEFAULT_MAX_BUFFERED_CHARS = 160;
+const LOCAL_MAX_BUFFERED_KO_CHARS = 80;
+const LOCAL_MAX_BUFFERED_EN_CHARS = 160;
+const TRANSLATION_DELTA_THROTTLE_MS = 75;
 
 const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   mode: "browser",
@@ -314,12 +321,89 @@ async function transcribeLocal(params: {
   return typeof data.text === "string" ? data.text.trim() : "";
 }
 
+async function readSseTranslation(
+  body: ReadableStream<Uint8Array>,
+  onDelta?: (partialText: string) => void,
+): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let accumulated = "";
+  let lastVisible = "";
+  let done = false;
+  try {
+    while (!done) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buf += decoder.decode(chunk.value, { stream: true });
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") {
+          done = true;
+          break;
+        }
+        try {
+          const parsed = JSON.parse(payload) as {
+            choices?: Array<{ delta?: { content?: unknown } }>;
+          };
+          const piece = parsed.choices?.[0]?.delta?.content;
+          if (typeof piece === "string" && piece) {
+            accumulated += piece;
+            const visible = stripThinkingTags(accumulated);
+            if (visible && visible !== lastVisible) {
+              lastVisible = visible;
+              onDelta?.(visible);
+            }
+          }
+        } catch {
+          // Ignore malformed SSE keepalive payloads.
+        }
+      }
+    }
+    if (!done && buf.trim().startsWith("data:")) {
+      const payload = buf.trim().slice(5).trim();
+      if (payload && payload !== "[DONE]") {
+        try {
+          const parsed = JSON.parse(payload) as {
+            choices?: Array<{ delta?: { content?: unknown } }>;
+          };
+          const piece = parsed.choices?.[0]?.delta?.content;
+          if (typeof piece === "string" && piece) {
+            accumulated += piece;
+          }
+        } catch {
+          // Ignore trailing partial SSE frame.
+        }
+      }
+    }
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.name === "TimeoutError" || err.name === "AbortError")
+    ) {
+      throw new LocalRequestError("timeout", "Request timed out.");
+    }
+    throw new LocalRequestError(
+      "unreachable",
+      err instanceof Error ? err.message : String(err),
+    );
+  } finally {
+    reader.releaseLock();
+  }
+  return stripThinkingTags(accumulated);
+}
+
 async function translateLocal(params: {
   text: string;
   srcLang: Lang;
   tgtLang: Lang;
   context: readonly TranslationContextItem[];
   settings: HostAiSettings;
+  onDelta?: (partialText: string) => void;
 }): Promise<string> {
   const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
   if (!baseUrl) {
@@ -348,11 +432,16 @@ async function translateLocal(params: {
       temperature: 0.15,
       top_p: 0.9,
       max_tokens: computeMaxTranslationTokens(params.text, params.tgtLang),
+      stream: true,
       chat_template_kwargs: { enable_thinking: false },
     }),
     signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
   });
   if (!res.ok) await throwHttpLocalError(res);
+  const contentType = res.headers.get("content-type") ?? "";
+  if (contentType.includes("text/event-stream") && res.body) {
+    return readSseTranslation(res.body, params.onDelta);
+  }
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: unknown } }>;
   };
@@ -379,6 +468,12 @@ interface PipelineCallbacks {
     srcLang: Lang;
     tgtLang: Lang;
     sourceText: string;
+  }) => void;
+  onTranslationDelta?: (info: {
+    srcLang: Lang;
+    tgtLang: Lang;
+    sourceText: string;
+    translatedText: string;
   }) => void;
   onTranslatingCancel?: () => void;
   onPublish: (segment: PipelineSegmentResult) => void;
@@ -413,6 +508,14 @@ class SerialQueue {
   constructor(maxPending: number, onError: (message: string) => void) {
     this.maxPending = maxPending;
     this.onError = onError;
+  }
+
+  get length(): number {
+    return this.pending.length;
+  }
+
+  get isBusy(): boolean {
+    return this.running || this.pending.length > 0;
   }
 
   enqueue(job: PendingJob): void {
@@ -464,6 +567,9 @@ export class HostSpeechPipeline {
   private readonly maxBufferedChars: number;
   private interimInFlight = false;
   private interimGen = 0;
+  private utteranceCommitted = "";
+  private utteranceCommittedSentences = 0;
+  private interimCommitDir: Direction | null = null;
   private readonly callbacks: PipelineCallbacks;
 
   constructor(callbacks: PipelineCallbacks, options?: PipelineOptions) {
@@ -525,10 +631,17 @@ export class HostSpeechPipeline {
     return `${prefix} ${trimmed}`;
   }
 
+  private clearUtteranceCommit(): void {
+    this.utteranceCommitted = "";
+    this.utteranceCommittedSentences = 0;
+    this.interimCommitDir = null;
+  }
+
   clearPendingWork(): void {
     this.interimGen += 1;
     this.clearClauseTimer();
     this.pendingClause = null;
+    this.clearUtteranceCommit();
     this.sttQueue.clear();
     this.translateQueue.clear();
   }
@@ -554,6 +667,7 @@ export class HostSpeechPipeline {
     this.interimGen += 1;
     this.clearClauseTimer();
     this.pendingClause = null;
+    this.clearUtteranceCommit();
     this.context = [];
     this.lastSourceText = "";
     this.lastSttDirection = null;
@@ -606,6 +720,7 @@ export class HostSpeechPipeline {
     srcLang: Lang,
     tgtLang: Lang,
     settings: HostAiSettings,
+    onDelta?: (partialText: string) => void,
   ): Promise<string | null> {
     if (settings.mode === "local") {
       try {
@@ -615,6 +730,7 @@ export class HostSpeechPipeline {
           tgtLang,
           context: this.context,
           settings,
+          onDelta,
         });
         if (translated) return translated;
         throw new LocalRequestError("empty", "Empty translation response.");
@@ -657,6 +773,45 @@ export class HostSpeechPipeline {
       tgtLang,
       sourceText: boundedSource,
     });
+
+    let lastDeltaAt = 0;
+    let latestDelta = "";
+    let deltaTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearDeltaTimer = () => {
+      if (deltaTimer !== null) {
+        clearTimeout(deltaTimer);
+        deltaTimer = null;
+      }
+    };
+    const emitDelta = (partial: string) => {
+      if (!isActive() || !this.callbacks.onTranslationDelta) return;
+      this.callbacks.onTranslationDelta({
+        srcLang,
+        tgtLang,
+        sourceText: boundedSource,
+        translatedText: partial,
+      });
+    };
+    const onDelta = this.callbacks.onTranslationDelta
+      ? (partial: string) => {
+          if (!isActive()) return;
+          latestDelta = partial;
+          const now = Date.now();
+          const elapsed = now - lastDeltaAt;
+          if (elapsed >= TRANSLATION_DELTA_THROTTLE_MS) {
+            clearDeltaTimer();
+            lastDeltaAt = now;
+            emitDelta(partial);
+          } else if (deltaTimer === null) {
+            deltaTimer = setTimeout(() => {
+              deltaTimer = null;
+              lastDeltaAt = Date.now();
+              emitDelta(latestDelta);
+            }, TRANSLATION_DELTA_THROTTLE_MS - elapsed);
+          }
+        }
+      : undefined;
+
     let translatedText: string | null;
     try {
       translatedText = await this.runTranslate(
@@ -664,11 +819,14 @@ export class HostSpeechPipeline {
         srcLang,
         tgtLang,
         settings,
+        onDelta,
       );
     } catch (err) {
+      clearDeltaTimer();
       this.callbacks.onTranslatingCancel?.();
       throw err;
     }
+    clearDeltaTimer();
     if (translatedText === null || !isActive()) {
       this.callbacks.onTranslatingCancel?.();
       return false;
@@ -696,6 +854,7 @@ export class HostSpeechPipeline {
     direction: Direction,
     isActive: () => boolean,
     onInterim: (text: string) => void,
+    commitIsActive: () => boolean = isActive,
   ): void {
     const settings = this.callbacks.getSettings();
     if (!isActive()) return;
@@ -707,6 +866,86 @@ export class HostSpeechPipeline {
         this.pendingClause?.direction === direction
           ? this.pendingClause.text
           : "";
+      if (settings.mode === "local") {
+        const cleaned = cleanTranscriptText(rawText, srcLang);
+        if (!cleaned) {
+          onInterim(pending);
+          return;
+        }
+        const committedForDir =
+          this.interimCommitDir === direction ? this.utteranceCommitted : "";
+        const committedCountForDir =
+          this.interimCommitDir === direction
+            ? this.utteranceCommittedSentences
+            : 0;
+        const rawUncommitted = committedForDir
+          ? stripCommittedPrefix(
+              cleaned,
+              committedForDir,
+              committedCountForDir,
+            )
+          : cleaned;
+        if (!rawUncommitted) {
+          onInterim(pending);
+          return;
+        }
+        const candidate = pending
+          ? this.joinClauseText(pending, rawUncommitted)
+          : rawUncommitted;
+        if (!this.sttQueue.isBusy && this.translateQueue.length < 2) {
+          const picked = pickInterimCommit(candidate, srcLang);
+          if (picked) {
+            const liveSettings = this.callbacks.getSettings();
+            const corrected = applyConservativeSttCorrections(
+              picked.commitText,
+              srcLang,
+              liveSettings.glossary,
+              liveSettings.sermonTopic,
+              liveSettings.sermonNotes,
+              liveSettings.weeklyGlossary,
+            );
+            if (pending) {
+              this.clearClauseTimer();
+              this.pendingClause = null;
+              const consumedFromRaw = stripCommittedPrefix(
+                picked.commitText,
+                pending,
+              );
+              if (consumedFromRaw) {
+                this.utteranceCommitted = committedForDir
+                  ? `${committedForDir} ${consumedFromRaw}`
+                  : consumedFromRaw;
+                this.utteranceCommittedSentences =
+                  committedCountForDir +
+                  splitCompletedSentences(consumedFromRaw, srcLang).completed
+                    .length;
+                this.interimCommitDir = direction;
+              }
+            } else {
+              this.utteranceCommitted = committedForDir
+                ? `${committedForDir} ${picked.commitText}`
+                : picked.commitText;
+              this.utteranceCommittedSentences =
+                committedCountForDir + picked.commitCount;
+              this.interimCommitDir = direction;
+            }
+            this.lastSourceText = corrected;
+            this.translateEnqueuedCount += 1;
+            this.translateQueue.enqueue({
+              run: () =>
+                this.translateAndEmit(
+                  corrected,
+                  direction,
+                  commitIsActive,
+                ).then(() => undefined),
+            });
+            onInterim(picked.remainder);
+            return;
+          }
+        }
+        onInterim(candidate);
+        return;
+      }
       const display = pending ? this.joinClauseText(pending, rawText) : rawText;
       onInterim(display);
     };
@@ -745,6 +984,13 @@ export class HostSpeechPipeline {
     flushed = false,
   ): void {
     this.interimGen += 1;
+    const committedForUtterance =
+      this.interimCommitDir === direction ? this.utteranceCommitted : "";
+    const committedCountForUtterance =
+      this.interimCommitDir === direction
+        ? this.utteranceCommittedSentences
+        : 0;
+    this.clearUtteranceCommit();
     this.sttQueue.enqueue({
       run: async () => {
         if (!isActive()) return;
@@ -760,7 +1006,7 @@ export class HostSpeechPipeline {
         const { srcLang, tgtLang } = resolveDirection(direction);
         const raw = await this.runStt(audio, direction, settings);
         if (raw === null || !isActive()) return;
-        const cleaned = applyConservativeSttCorrections(
+        const cleanedRaw = applyConservativeSttCorrections(
           cleanTranscriptText(raw, srcLang),
           srcLang,
           settings.glossary,
@@ -768,6 +1014,13 @@ export class HostSpeechPipeline {
           settings.sermonNotes,
           settings.weeklyGlossary,
         );
+        const cleaned = committedForUtterance
+          ? stripCommittedPrefix(
+              cleanedRaw,
+              committedForUtterance,
+              committedCountForUtterance,
+            )
+          : cleanedRaw;
         if (!cleaned) {
           if (flushed) this.flushPendingClause();
           return;
@@ -786,25 +1039,84 @@ export class HostSpeechPipeline {
         const chunks = (prevClause?.chunks ?? 0) + 1;
         this.lastSourceText = deduped;
 
-        // Hold incomplete Korean SOV clauses briefly so the verb arrives before translation.
-        const shouldHold =
-          !flushed &&
-          chunks < this.maxBufferedChunks &&
-          deduped.length < this.maxBufferedChars &&
-          isIncompleteClause(deduped, srcLang);
-        if (shouldHold) {
-          this.pendingClause = { text: deduped, direction, chunks, isActive };
-          this.clearClauseTimer();
-          this.clauseTimer = setTimeout(
-            () => this.flushPendingClause(),
-            this.clauseFlushTimeoutMs,
-          );
-          this.callbacks.onClauseBuffered?.({
+        const isLocal = settings.mode === "local";
+        const holdTimeoutMs = isLocal
+          ? Math.min(this.clauseFlushTimeoutMs, LOCAL_CLAUSE_FLUSH_TIMEOUT_MS)
+          : this.clauseFlushTimeoutMs;
+        const holdMaxChars = isLocal
+          ? Math.min(
+              this.maxBufferedChars,
+              srcLang === "ko"
+                ? LOCAL_MAX_BUFFERED_KO_CHARS
+                : LOCAL_MAX_BUFFERED_EN_CHARS,
+            )
+          : this.maxBufferedChars;
+
+        // Flush completed sentences immediately even if the chunk ends with an incomplete fragment.
+        if (!flushed && isIncompleteClause(deduped, srcLang)) {
+          const { completed, remainder } = splitCompletedSentences(
+            deduped,
             srcLang,
-            tgtLang,
-            sourceText: deduped,
-          });
-          return;
+          );
+          if (completed.length > 0 && remainder) {
+            const completedText = completed.join(" ");
+            const queueWasEmpty = this.translateQueue.length === 0;
+            this.clearClauseTimer();
+            this.pendingClause = null;
+            this.translateEnqueuedCount += 1;
+            this.translateQueue.enqueue({
+              run: () =>
+                this.translateAndEmit(completedText, direction, isActive).then(
+                  () => undefined,
+                ),
+            });
+            if (queueWasEmpty && remainder.length < holdMaxChars) {
+              this.pendingClause = {
+                text: remainder,
+                direction,
+                chunks: 1,
+                isActive,
+              };
+              this.clauseTimer = setTimeout(
+                () => this.flushPendingClause(),
+                holdTimeoutMs,
+              );
+              this.callbacks.onClauseBuffered?.({
+                srcLang,
+                tgtLang,
+                sourceText: remainder,
+              });
+            } else {
+              this.translateEnqueuedCount += 1;
+              this.translateQueue.enqueue({
+                run: () =>
+                  this.translateAndEmit(remainder, direction, isActive).then(
+                    () => undefined,
+                  ),
+              });
+            }
+            return;
+          }
+
+          // Hold incomplete clauses briefly so the trailing verb arrives before translation.
+          const shouldHold =
+            (!isLocal || this.translateQueue.length === 0) &&
+            chunks < this.maxBufferedChunks &&
+            deduped.length < holdMaxChars;
+          if (shouldHold) {
+            this.pendingClause = { text: deduped, direction, chunks, isActive };
+            this.clearClauseTimer();
+            this.clauseTimer = setTimeout(
+              () => this.flushPendingClause(),
+              holdTimeoutMs,
+            );
+            this.callbacks.onClauseBuffered?.({
+              srcLang,
+              tgtLang,
+              sourceText: deduped,
+            });
+            return;
+          }
         }
 
         this.clearClauseTimer();

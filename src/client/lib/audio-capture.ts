@@ -1,4 +1,8 @@
-import { type ChunkEvent, VadChunker } from "../../shared/ai.ts";
+import {
+  type ChunkEvent,
+  VadChunker,
+  type VadChunkerOptions,
+} from "../../shared/ai.ts";
 import type { VadRequest } from "../workers/vad.worker.ts";
 import { WorkerRpcClient } from "./ai-client.ts";
 
@@ -120,6 +124,7 @@ interface VadCaptureOptions {
   deviceId?: string;
   rawAudio?: boolean;
   enableInterim?: boolean;
+  chunkerOptions?: VadChunkerOptions;
   onLevel: (level: number) => void;
   onInterim: (audio: Float32Array) => void;
   onUtterance: (audio: Float32Array, flushed?: boolean) => void;
@@ -137,11 +142,18 @@ export class VadAudioCapture {
   private vadChain: Promise<void> = Promise.resolve();
   private startGen = 0;
 
+  updateChunkerOptions(options?: VadChunkerOptions): void {
+    this.chunker.updateOptions(options);
+  }
+
   async start(options: VadCaptureOptions): Promise<void> {
     this.stop();
     const gen = this.startGen;
     const rawAudio = options.rawAudio ?? false;
-    this.chunker = new VadChunker({ enableInterim: options.enableInterim });
+    this.chunker = new VadChunker({
+      enableInterim: options.enableInterim,
+      ...options.chunkerOptions,
+    });
     this.vadDesynced = false;
     vadClient.reset();
     // Kick off Silero VAD loading in parallel; RMS fallback covers frames until ready.
