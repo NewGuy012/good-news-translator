@@ -879,11 +879,7 @@ export class HostSpeechPipeline {
             ? this.utteranceCommittedSentences
             : 0;
         const rawUncommitted = committedForDir
-          ? stripCommittedPrefix(
-              cleaned,
-              committedForDir,
-              committedCountForDir,
-            )
+          ? stripCommittedPrefix(cleaned, committedForDir, committedCountForDir)
           : cleaned;
         if (!rawUncommitted) {
           onInterim(pending);

@@ -571,7 +571,12 @@ export function HostView({
           stage: "translating",
         });
       },
-      onTranslationDelta: ({ srcLang, tgtLang, sourceText, translatedText }) => {
+      onTranslationDelta: ({
+        srcLang,
+        tgtLang,
+        sourceText,
+        translatedText,
+      }) => {
         if (!isTranslatingRef.current) return;
         hasListeningInterimRef.current = false;
         hasTranslationInterimRef.current = true;

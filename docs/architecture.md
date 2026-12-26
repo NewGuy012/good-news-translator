@@ -43,7 +43,7 @@ Only `/api/*` and `/ws/*` invoke the Worker and Durable Object; static assets ar
 
 ## Booth AI Pipeline
 
-Audio is captured at 16 kHz mono (32 ms frames) with an 85 Hz high-pass filter (plus a 7.2 kHz low-pass filter when downsampling). **Silero VAD** runs in a WASM worker with RMS fallback, splitting on ~0.7 s pauses (~8 s soft split, ~16 s hard cap, ~2 s interim previews). STT and translation run in separate Web Workers:
+Audio is captured at 16 kHz mono (32 ms frames) with an 85 Hz high-pass filter (plus a 7.2 kHz low-pass filter when downsampling). **Silero VAD** runs in a WASM worker with RMS fallback. Browser mode splits on ~0.7 s pauses (~8 s soft split / ~0.35 s breath, ~16 s hard cap, ~2 s interim previews); **Local Server** uses tighter pacing (~0.55 s pause, ~5.5 s soft split / ~0.25 s breath, ~10 s hard cap, ~1.4 s interim previews) plus mid-speech sentence committing and SSE streaming. STT and translation run in separate Web Workers:
 
 ```mermaid
 flowchart TD
@@ -98,8 +98,8 @@ flowchart TD
 
 _Uses uniform `q4f16` when `shader-f16` is available, else `q4` (~3.3 GB cached; `transcript_mode: "clean"` for STT)._
 
-- **Clause buffering:** Holds incomplete fragments (Korean SOV clauses and English trailing conjunctions/prepositions, up to 2 chunks / 160 chars / 1.8 s) until the clause finishes, or flushes on stop or direction change.
-- **Queues & phone TTS:** `SerialQueue` caps pending work at 4 jobs per stage (drops oldest). Phones prefer natural system voices, chunk at ≤160 chars, cap backlog at 6 lines, and speed up `+0.15×` when 2+ lines wait (max `1.5×`).
+- **Clause buffering & mid-speech committing:** Holds incomplete fragments (Korean SOV clauses and English trailing conjunctions/prepositions, up to 2 chunks / 160 chars / 1.8 s in Browser; 1.1 s and 80 chars for Korean in Local Server) until the clause finishes, or flushes on stop or direction change. Completed sentences ahead of a trailing fragment flush immediately instead of waiting behind it. In Local Server mode, punctuated interims commit confirmed sentences mid-speech (pairing 2 short sentences or committing 1 substantial sentence once trailing speech confirms the boundary), trimming already-committed text from `"Listening…"`.
+- **Live streaming & phone TTS:** Local Server streams `llama-server` SSE deltas (`stream: true`, throttled ~75 ms) into `interim.translatedText` on both Host and Listener screens. `SerialQueue` caps pending work at 4 jobs per stage (drops oldest). Phones prefer natural system voices, chunk at ≤160 chars, cap backlog at 4 lines, and accelerate smoothly (`+0.10×` at 1 queued line, `+0.20×` at 2+, max `1.6×`).
 - **Glossary & prompting:** Includes all 66 Bible books (with spoken aliases), 385 KO→EN / 353 EN→KO church and theological terms, and dynamic Korean surname+title matching (36 surnames × 17 titles), layered with **This Service** notes/overrides and a saved **Church Glossary** (`.txt` import/export; precedence: `weekly > church > surname+title > books > built-in`).
 - **STT & MT inference:** Cohere Transcribe 2.0 runs unprompted (`transcript_mode: "clean"` in Browser WebGPU); final STT utterances pass conservative church-term cleanup (`applyConservativeSttCorrections`; interim previews run `cleanTranscriptText` only). Both Browser and Local MT keep rules/topic/notes static in `system` for KV-cache reuse (`translate.worker.ts` preserves immutable prefix KV tensors across turns on `@huggingface/transformers@4.4.0-next.2`, cutting WebGPU TTFT by ~53%), passing the last 1 line and up to 16 matched terms in `user` (`64–384` max tokens).
 - **Readiness gating, staged handoff & explicit fallback:** In both modes, starting the mic before models finish loading opens the live level meter while pausing STT/translation until ready (manual text gates only on the translator). Local Server errors never silently download Browser WebGPU weights: `503` loading/downloading and unreachable dropouts auto-pause, clear pending work, and auto-recover via 2 s polling with **Retry** and explicit **Switch to Browser** actions. Switching modes while the active backend is healthy uses make-before-break handoff, and cutting over `Browser → Local` terminates the WebGPU workers once idle to immediately reclaim GPU memory.
@@ -124,7 +124,7 @@ stateDiagram-v2
   Speaking --> Idle: Stop Mic with flush (emit if valid)
 ```
 
-Emitted clips must be `>= 0.45 s` with `>= 6` voiced frames and `>= 20%` voiced ratio (keeping a `160 ms` tail).
+Emitted clips must be `>= 0.45 s` with `>= 6` voiced frames and `>= 20%` voiced ratio (keeping a `160 ms` tail). In **Local Server** mode, `LOCAL_VAD_OPTIONS` tightens those thresholds to `550 ms` hang, `5.5 s` soft split / `250 ms` breath, `10 s` hard cap, and `1.4 s` interim interval.
 
 ### Local Server Helper (`bun run local-ai`)
 

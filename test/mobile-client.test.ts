@@ -253,7 +253,7 @@ describe("TtsPlayer device voice hardening", () => {
     ]);
   });
 
-  test("skips empty priming on Chromium, boosts catch-up speed, tracks backlog overflow past 6, and resets on stop", async () => {
+  test("skips empty priming on Chromium, boosts catch-up speed gradually up to 1.6x, tracks backlog overflow past 4, and resets on stop", async () => {
     const env = setupSpeechEnv();
     const skipped: number[] = [];
     const player = new TtsPlayer({
@@ -264,18 +264,42 @@ describe("TtsPlayer device voice hardening", () => {
     // Desktop Chromium must not emit an empty "" priming utterance that can wedge the queue.
     expect(env.spoken).toHaveLength(0);
 
-    // Enqueue 8 lines: line 1 starts immediately at base rate, 7 remain -> line 2 dropped (MAX_BACKLOG=6).
-    for (let i = 1; i <= 8; i++) player.enqueueText(`Line ${i}`, "en");
+    // Enqueue 6 lines: line 1 starts immediately at base rate, 5 remain -> line 2 dropped (MAX_BACKLOG=4).
+    for (let i = 1; i <= 6; i++) player.enqueueText(`Line ${i}`, "en");
     expect(skipped).toEqual([1]);
     expect(env.spoken[0].text).toBe("Line 1");
     expect(env.spoken[0].rate).toBe(1.2);
 
-    // Finish line 1 and verify line 3 plays at boosted catch-up rate (5 queued >= CATCH_UP_THRESHOLD).
+    // Finish line 1 -> line 3 plays with 3 queued (>= 2): +0.20x boost (1.40x).
     env.spoken[0].onstart?.();
     env.spoken[0].onend?.();
     await flushMicrotasks();
     expect(env.spoken[1].text).toBe("Line 3");
-    expect(env.spoken[1].rate).toBeCloseTo(1.35, 5);
+    expect(env.spoken[1].rate).toBeCloseTo(1.4, 5);
+
+    // Drain line 3 (2 left -> 1.40x) and line 4 (1 left -> +0.10x = 1.30x).
+    env.spoken[1].onstart?.();
+    env.spoken[1].onend?.();
+    await flushMicrotasks();
+    expect(env.spoken[2].rate).toBeCloseTo(1.4, 5);
+    env.spoken[2].onstart?.();
+    env.spoken[2].onend?.();
+    await flushMicrotasks();
+    expect(env.spoken[3].text).toBe("Line 5");
+    expect(env.spoken[3].rate).toBeCloseTo(1.3, 5);
+
+    // Verify catch-up rate caps at 1.6x even when user speed is 1.5x with 2+ lines waiting.
+    player.configure({ enabled: true, speed: 1.5, nativeVoiceUris: {} });
+    env.spoken[3].onstart?.();
+    env.spoken[3].onend?.();
+    await flushMicrotasks();
+    player.enqueueText("Extra 1", "en");
+    player.enqueueText("Extra 2", "en");
+    player.enqueueText("Extra 3", "en");
+    env.spoken[4].onstart?.();
+    env.spoken[4].onend?.();
+    await flushMicrotasks();
+    expect(env.spoken[5].rate).toBeCloseTo(1.6, 5);
 
     player.stop();
     expect(skipped.at(-1)).toBe(0);

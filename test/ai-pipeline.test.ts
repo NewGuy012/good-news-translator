@@ -20,6 +20,7 @@ import {
 import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
   BIBLE_BOOKS_GLOSSARY,
+  LOCAL_VAD_OPTIONS,
   VadChunker,
   applyConservativeSttCorrections,
   buildSermonTranslationMessages,
@@ -31,7 +32,10 @@ import {
   parseCustomGlossary,
   parseGlossaryEntries,
   parseImportedGlossaryText,
+  pickInterimCommit,
   rankNativeVoices,
+  splitCompletedSentences,
+  stripCommittedPrefix,
   stripThinkingTags,
   trimBoundaryOverlap,
   validateLocalBaseUrl,
@@ -168,6 +172,85 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(isIncompleteClause("아멘!", "ko")).toBe(false);
     expect(isIncompleteClause("And we pray that", "en")).toBe(true);
     expect(isIncompleteClause("We pray in Jesus' name.", "en")).toBe(false);
+  });
+
+  test("splits completed sentences, batches short lines, and strips committed prefixes across revisions", () => {
+    expect(
+      splitCompletedSentences(
+        "하나님께 감사드립니다. 주님께서 우리에게. 은혜를 주셨습니다.",
+        "ko",
+      ),
+    ).toEqual({
+      completed: [
+        "하나님께 감사드립니다.",
+        "주님께서 우리에게. 은혜를 주셨습니다.",
+      ],
+      remainder: "",
+    });
+    expect(splitCompletedSentences("1. 믿음입니다. 2. 소망", "ko")).toEqual({
+      completed: ["1. 믿음입니다."],
+      remainder: "2. 소망",
+    });
+    expect(
+      splitCompletedSentences("Rev. Kim waited... Then we prayed. Amen", "en"),
+    ).toEqual({
+      completed: ["Rev. Kim waited... Then we prayed."],
+      remainder: "Amen",
+    });
+
+    // Short exclamations pair (no premature commit on 1 short line + no trailing).
+    expect(pickInterimCommit("아멘.", "ko")).toBeNull();
+    expect(pickInterimCommit("아멘. 은혜입니다.", "ko")).toBeNull();
+    // 3 short sentences commit the first 2 immediately instead of piling up.
+    expect(pickInterimCommit("아멘. 은혜입니다. 평강입니다.", "ko")).toEqual({
+      commitText: "아멘. 은혜입니다.",
+      commitCount: 2,
+      remainder: "평강입니다.",
+    });
+    // Single substantial sentence commits once trailing speech confirms the boundary.
+    expect(
+      pickInterimCommit(
+        "오늘 하나님께서 우리에게 크신 은혜를 부어 주셨습니다. 그리고",
+        "ko",
+      ),
+    ).toEqual({
+      commitText: "오늘 하나님께서 우리에게 크신 은혜를 부어 주셨습니다.",
+      commitCount: 1,
+      remainder: "그리고",
+    });
+    expect(
+      pickInterimCommit(
+        "We give thanks to our faithful God today for every blessing. Now let us",
+        "en",
+      ),
+    ).toEqual({
+      commitText:
+        "We give thanks to our faithful God today for every blessing.",
+      commitCount: 1,
+      remainder: "Now let us",
+    });
+
+    // Exact match, subset -> "", Korean spacing/punctuation revision, and sentence-count fallback.
+    expect(
+      stripCommittedPrefix("아멘. 은혜입니다. 오늘", "아멘. 은혜입니다.", 2),
+    ).toBe("오늘");
+    expect(
+      stripCommittedPrefix("아멘. 은혜입니다.", "아멘. 은혜입니다.", 2),
+    ).toBe("");
+    expect(
+      stripCommittedPrefix(
+        "오늘 하나님께서 우리에게 크신 은혜를 주셨습니다. 그리고 기도합시다.",
+        "오늘 하나님께서 우리 에게 크신 은혜를 주셨습니다!",
+        1,
+      ),
+    ).toBe("그리고 기도합시다.");
+    expect(
+      stripCommittedPrefix(
+        "God is good all the time and faithful. We worship him now.",
+        "God is really good all the time and faithful.",
+        1,
+      ),
+    ).toBe("We worship him now.");
   });
 
   test("builds sermon prompts with 66 Bible books, 1-segment context, 16-term cap, sentinel-safe span matching, and thinking-tag stripping", () => {
@@ -676,6 +759,25 @@ describe("VadChunker sermon timing", () => {
     }
     expect(offCount).toBe(0);
     expect(onCount).toBe(1);
+
+    // Custom interimIntervalMs and live updateOptions preserve active utterance buffer.
+    const live = new VadChunker({ enableInterim: true });
+    let interims = 0;
+    for (let i = 0; i < 40; i++) {
+      interims += live
+        .push(makeFrame(0.2), 0.2, 0.9)
+        .filter((e) => e.type === "interim").length;
+    }
+    expect(interims).toBe(0);
+    live.updateOptions(LOCAL_VAD_OPTIONS);
+    for (let i = 0; i < 6; i++) {
+      interims += live
+        .push(makeFrame(0.2), 0.2, 0.9)
+        .filter((e) => e.type === "interim").length;
+    }
+    expect(interims).toBe(1);
+    const tail = live.flush().find((e) => e.type === "utterance");
+    expect(tail?.audio.length).toBe(46 * FRAME_SAMPLES);
   });
 });
 
@@ -1486,6 +1588,132 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       );
     });
     expect(interimTexts).toEqual(["은혜로 살아갑니다."]);
+  });
+
+  test("local mode streams SSE deltas without thinking tags, commits mid-speech sentences once, and splits completed clauses from trailing fragments", async () => {
+    const encoder = new TextEncoder();
+    const makeSseResponse = (chunks: string[]) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const c of chunks) {
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({ choices: [{ delta: { content: c } }] })}\n\n`,
+                ),
+              );
+            }
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        }),
+        { headers: { "content-type": "text/event-stream; charset=utf-8" } },
+      );
+
+    let sttCall = 0;
+    const sttTexts = [
+      "오늘 하나님께서 우리에게 크신 은혜를 부어 주셨습니다. 그리고",
+      "오늘 하나님께서 우리에게 크신 은혜를 부어 주셨습니다. 그리고 기도합시다.",
+      "주님께 감사드립니다. 그러나",
+      "우리는 믿습니다.",
+    ];
+    const translatedBodies: string[] = [];
+    globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/audio/transcriptions")) {
+        return Promise.resolve(
+          Response.json({ text: sttTexts[sttCall++] ?? "" }),
+        );
+      }
+      if (url.endsWith("/chat/completions")) {
+        const body = JSON.parse(
+          typeof init?.body === "string" ? init.body : "{}",
+        ) as {
+          stream?: boolean;
+          messages?: Array<{ content?: string }>;
+        };
+        expect(body.stream).toBe(true);
+        translatedBodies.push(body.messages?.at(-1)?.content ?? "");
+        const idx = translatedBodies.length;
+        if (idx === 1) {
+          return Promise.resolve(
+            makeSseResponse([
+              "<think>plan</think>",
+              "Today God ",
+              "poured out grace.",
+            ]),
+          );
+        }
+        return Promise.resolve(makeSseResponse([`Line ${idx}`]));
+      }
+      return Promise.resolve(Response.json({ data: [{ id: "gemma4" }] }));
+    }) as unknown as typeof fetch;
+
+    const deltas: string[] = [];
+    const interimPreviews: string[] = [];
+    const buffered: string[] = [];
+    const published: Array<{ sourceText: string; translatedText: string }> = [];
+    let waitPub!: () => void;
+    const waitForPublishedCount = (n: number) =>
+      new Promise<void>((resolve) => {
+        if (published.length >= n) {
+          resolve();
+          return;
+        }
+        waitPub = () => {
+          if (published.length >= n) resolve();
+        };
+      });
+
+    const pipeline = makePipeline(
+      {
+        onClauseBuffered: ({ sourceText }) => buffered.push(sourceText),
+        onTranslationDelta: ({ translatedText }) => deltas.push(translatedText),
+        onPublish: (seg) => {
+          published.push({
+            sourceText: seg.sourceText,
+            translatedText: seg.translatedText,
+          });
+          waitPub?.();
+        },
+      },
+      { mode: "local" },
+      { clauseFlushTimeoutMs: 5_000 },
+    );
+
+    // 1. Interim commits the finished first sentence and trims preview to "그리고".
+    let p = waitForPublishedCount(1);
+    pipeline.enqueueInterim(
+      makeFrame(0.1),
+      "ko-en",
+      () => true,
+      (text) => interimPreviews.push(text),
+    );
+    await p;
+    expect(interimPreviews).toEqual(["그리고"]);
+    expect(deltas).toEqual(["Today God"]);
+    expect(published[0]).toEqual({
+      sourceText: "오늘 하나님께서 우리에게 크신 은혜를 부어 주셨습니다.",
+      translatedText: "Today God poured out grace.",
+    });
+
+    // 2. Final audio strips the already-committed first sentence (no duplication).
+    p = waitForPublishedCount(2);
+    pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+    await p;
+    expect(published[1].sourceText).toBe("그리고 기도합시다.");
+
+    // 3. Final chunk ending mid-clause splits and publishes the completed sentence immediately while holding only the fragment.
+    p = waitForPublishedCount(3);
+    pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+    await p;
+    expect(published[2].sourceText).toBe("주님께 감사드립니다.");
+    expect(buffered).toEqual(["그러나"]);
+
+    p = waitForPublishedCount(4);
+    pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+    await p;
+    expect(published[3].sourceText).toBe("그러나 우리는 믿습니다.");
   });
 });
 
