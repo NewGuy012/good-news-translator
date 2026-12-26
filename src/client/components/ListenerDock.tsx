@@ -79,7 +79,7 @@ export function ListenerDock({
   onShare,
 }: ListenerDockProps) {
   const [openPanel, setOpenPanel] = useState<OpenPanel>(null);
-  const [voiceLang, setVoiceLang] = useState<Lang>(activeSpeechLang);
+  const [voiceLang, setVoiceLang] = useState<Lang>("en");
   const { copied, triggerCopy } = useCopyFeedback();
 
   const dockRef = useRef<HTMLDivElement | null>(null);
@@ -112,7 +112,6 @@ export function ListenerDock({
   function togglePanel(panel: Exclude<OpenPanel, null>): void {
     const opening = openPanel !== panel;
     if (opening && panel === "voice") {
-      setVoiceLang(activeSpeechLang);
       onRefreshVoices();
     }
     setOpenPanel(opening ? panel : null);

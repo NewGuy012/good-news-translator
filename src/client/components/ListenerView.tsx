@@ -263,12 +263,16 @@ export function ListenerView({
             }
             break;
           case "interim":
-            setInterim({
-              srcLang: msg.srcLang,
-              tgtLang: msg.tgtLang,
-              sourceText: msg.sourceText,
-              translatedText: msg.translatedText,
-            });
+            setInterim(
+              msg.sourceText || msg.translatedText
+                ? {
+                    srcLang: msg.srcLang,
+                    tgtLang: msg.tgtLang,
+                    sourceText: msg.sourceText,
+                    translatedText: msg.translatedText,
+                  }
+                : null,
+            );
             break;
           case "presence":
             setListenerCount(msg.listenerCount);
@@ -378,9 +382,7 @@ export function ListenerView({
 
   const latestSegment = segments[segments.length - 1];
   const activeSpeechLang: Lang = interim
-    ? interim.translatedText
-      ? interim.tgtLang
-      : interim.srcLang
+    ? interim.tgtLang
     : latestSegment
       ? latestSegment.translatedText
         ? latestSegment.tgtLang
