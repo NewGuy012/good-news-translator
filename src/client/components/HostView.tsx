@@ -13,6 +13,7 @@ import {
 } from "react";
 import {
   BIBLE_BOOKS_GLOSSARY,
+  LOCAL_VAD_OPTIONS,
   cleanTranscriptText,
   formatGlossaryFile,
   listGlossaryDisplayEntries,
@@ -396,6 +397,14 @@ export function HostView({
   const pendingStartRef = useRef(false);
   const startingMicRef = useRef(false);
   const hasListeningInterimRef = useRef(false);
+  const hasTranslationInterimRef = useRef(false);
+  const isTranslatingRef = useRef(false);
+  const pendingListeningRef = useRef<{
+    srcLang: Lang;
+    tgtLang: Lang;
+    sourceText: string;
+  } | null>(null);
+  const restoreListeningForIdRef = useRef<string | null>(null);
   const micGenRef = useRef(0);
   const sessionGenRef = useRef(0);
   const roomRefreshGenRef = useRef(0);
@@ -499,19 +508,36 @@ export function HostView({
     });
   }, []);
 
+  const clearTranslationInterim = useCallback((): void => {
+    if (!hasTranslationInterimRef.current) return;
+    hasTranslationInterimRef.current = false;
+    const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+    roomClientRef.current?.send({
+      type: "interim",
+      srcLang,
+      tgtLang,
+      sourceText: "",
+      translatedText: "",
+    });
+  }, []);
+
   const stopMic = useCallback(
     (flush = false): void => {
       micGenRef.current += 1;
+      pendingListeningRef.current = null;
+      restoreListeningForIdRef.current = null;
       vadRef.current?.stop({ flush });
       vadRef.current = null;
       if (flush) {
         const sessionGen = sessionGenRef.current;
         pipelineRef.current?.enqueueFlush(() => {
           if (sessionGen !== sessionGenRef.current) return;
-          clearListeningInterim(true);
+          if (!isTranslatingRef.current) clearListeningInterim(true);
         });
       } else {
         hasListeningInterimRef.current = false;
+        isTranslatingRef.current = false;
+        hasTranslationInterimRef.current = false;
       }
       setMicActive(false);
       if (meterFillRef.current) {
@@ -525,10 +551,18 @@ export function HostView({
     pipelineRef.current = new HostSpeechPipeline({
       getSettings: () => aiSettingsRef.current,
       onClauseBuffered: ({ srcLang, tgtLang, sourceText }) => {
+        if (isTranslatingRef.current) {
+          pendingListeningRef.current = { srcLang, tgtLang, sourceText };
+          return;
+        }
+        pendingListeningRef.current = null;
         emitListeningInterim(srcLang, tgtLang, sourceText);
       },
       onTranslating: ({ srcLang, tgtLang, sourceText }) => {
         hasListeningInterimRef.current = false;
+        isTranslatingRef.current = true;
+        pendingListeningRef.current = null;
+        restoreListeningForIdRef.current = null;
         setInterim({
           srcLang,
           tgtLang,
@@ -537,12 +571,37 @@ export function HostView({
           stage: "translating",
         });
       },
+      onTranslationDelta: ({ srcLang, tgtLang, sourceText, translatedText }) => {
+        if (!isTranslatingRef.current) return;
+        hasListeningInterimRef.current = false;
+        hasTranslationInterimRef.current = true;
+        setInterim({
+          srcLang,
+          tgtLang,
+          sourceText,
+          translatedText,
+          stage: "translating",
+        });
+        roomClientRef.current?.send({
+          type: "interim",
+          srcLang,
+          tgtLang,
+          sourceText,
+          translatedText,
+        });
+      },
       onTranslatingCancel: () => {
         hasListeningInterimRef.current = false;
+        isTranslatingRef.current = false;
+        pendingListeningRef.current = null;
+        restoreListeningForIdRef.current = null;
+        clearTranslationInterim();
         setInterim(null);
       },
       onPublish: (result) => {
         setLocalNotice(null);
+        isTranslatingRef.current = false;
+        hasTranslationInterimRef.current = false;
         const sent =
           roomClientRef.current?.send({
             type: "publish",
@@ -554,8 +613,25 @@ export function HostView({
             ts: Date.now(),
           }) ?? false;
         if (!sent) {
+          pendingListeningRef.current = null;
+          restoreListeningForIdRef.current = null;
           setInterim(null);
           setError(stringsRef.current.offlineError);
+          return;
+        }
+        const pending = pendingListeningRef.current;
+        if (pending) {
+          restoreListeningForIdRef.current = result.id;
+          hasListeningInterimRef.current = true;
+          roomClientRef.current?.send({
+            type: "interim",
+            srcLang: pending.srcLang,
+            tgtLang: pending.tgtLang,
+            sourceText: pending.sourceText,
+            translatedText: "",
+          });
+        } else {
+          restoreListeningForIdRef.current = null;
         }
       },
       onLocalFailure: (event) => {
@@ -564,7 +640,11 @@ export function HostView({
           return;
         }
         pipelineRef.current?.clearPendingWork();
+        isTranslatingRef.current = false;
+        pendingListeningRef.current = null;
+        restoreListeningForIdRef.current = null;
         clearListeningInterim();
+        clearTranslationInterim();
         setInterim(null);
 
         // If switching to Browser already started, commit immediately so we pause cleanly until Browser loads.
@@ -599,6 +679,10 @@ export function HostView({
       },
       onError: (message) => {
         hasListeningInterimRef.current = false;
+        isTranslatingRef.current = false;
+        pendingListeningRef.current = null;
+        restoreListeningForIdRef.current = null;
+        clearTranslationInterim();
         setInterim(null);
         setError(message);
       },
@@ -949,6 +1033,10 @@ export function HostView({
         switch (msg.type) {
           case "snapshot":
             hasListeningInterimRef.current = false;
+            hasTranslationInterimRef.current = false;
+            isTranslatingRef.current = false;
+            pendingListeningRef.current = null;
+            restoreListeningForIdRef.current = null;
             setInterim(null);
             setLive(msg.live);
             setListenerCount(msg.listenerCount);
@@ -966,6 +1054,10 @@ export function HostView({
             setLive(msg.live);
             if (!msg.live) {
               sessionGenRef.current += 1;
+              hasTranslationInterimRef.current = false;
+              isTranslatingRef.current = false;
+              pendingListeningRef.current = null;
+              restoreListeningForIdRef.current = null;
               stopMic();
               setInterim(null);
               pipelineRef.current?.clearPendingWork();
@@ -973,14 +1065,30 @@ export function HostView({
             }
             break;
           case "segment":
-            hasListeningInterimRef.current = false;
-            setInterim(null);
             setLive(true);
             setSegments((prev) =>
               prev.some((seg) => seg.id === msg.segment.id)
                 ? prev
                 : [...prev, msg.segment].slice(-MAX_SEGMENTS),
             );
+            if (
+              restoreListeningForIdRef.current === msg.segment.id &&
+              pendingListeningRef.current
+            ) {
+              const pending = pendingListeningRef.current;
+              restoreListeningForIdRef.current = null;
+              hasListeningInterimRef.current = true;
+              setInterim({
+                srcLang: pending.srcLang,
+                tgtLang: pending.tgtLang,
+                sourceText: pending.sourceText,
+                translatedText: "",
+                stage: "listening",
+              });
+            } else if (!isTranslatingRef.current) {
+              hasListeningInterimRef.current = false;
+              setInterim(null);
+            }
             break;
           case "presence":
             setListenerCount(msg.listenerCount);
@@ -988,6 +1096,10 @@ export function HostView({
           case "cleared":
             sessionGenRef.current += 1;
             hasListeningInterimRef.current = false;
+            hasTranslationInterimRef.current = false;
+            isTranslatingRef.current = false;
+            pendingListeningRef.current = null;
+            restoreListeningForIdRef.current = null;
             setSegments([]);
             setInterim(null);
             pipelineRef.current?.clearPendingWork();
@@ -1171,6 +1283,9 @@ export function HostView({
       };
       // Sync refs before worker termination so no new utterance queues onto a terminating Browser worker.
       aiSettingsRef.current = nextSettings;
+      vadRef.current?.updateChunkerOptions(
+        nextMode === "local" ? LOCAL_VAD_OPTIONS : undefined,
+      );
       pendingModeRef.current = null;
       localFailureRef.current = null;
       if (nextMode === "browser") {
@@ -1435,6 +1550,10 @@ export function HostView({
         deviceId: selectedDeviceId || undefined,
         rawAudio: aiSettingsRef.current.rawAudio,
         enableInterim: true,
+        chunkerOptions:
+          aiSettingsRef.current.mode === "local"
+            ? LOCAL_VAD_OPTIONS
+            : undefined,
         onLevel: (level) => {
           if (meterFillRef.current) {
             meterFillRef.current.style.width = `${Math.round(level * 100)}%`;
@@ -1449,10 +1568,24 @@ export function HostView({
             activeDir,
             () => gen === micGenRef.current && micPipelineReadyRef.current,
             (text) => {
-              const cleaned = cleanTranscriptText(text, srcLang);
-              if (!cleaned) return;
+              const cleaned = text ? cleanTranscriptText(text, srcLang) : "";
+              if (!cleaned) {
+                pendingListeningRef.current = null;
+                if (!isTranslatingRef.current) clearListeningInterim(true);
+                return;
+              }
+              if (isTranslatingRef.current) {
+                pendingListeningRef.current = {
+                  srcLang,
+                  tgtLang,
+                  sourceText: cleaned,
+                };
+                return;
+              }
+              pendingListeningRef.current = null;
               emitListeningInterim(srcLang, tgtLang, cleaned);
             },
+            () => sessionGen === sessionGenRef.current,
           );
         },
         onUtterance: (audio, flushed) => {

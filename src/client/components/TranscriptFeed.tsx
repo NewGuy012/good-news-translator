@@ -457,6 +457,10 @@ export function TranscriptFeed({
   const lastScrollTopRef = useRef(0);
   const programmaticScrollRef = useRef(false);
   const scrollEndTimerRef = useRef<number | null>(null);
+  const prevSegmentStateRef = useRef<{
+    len: number;
+    lastId: string | undefined;
+  }>({ len: 0, lastId: undefined });
   const [showJumpLive, setShowJumpLive] = useState(false);
 
   const lastSegmentId = segments[segments.length - 1]?.id;
@@ -481,6 +485,7 @@ export function TranscriptFeed({
     stickBottomRef.current = true;
     lastScrollTopRef.current = 0;
     programmaticScrollRef.current = false;
+    prevSegmentStateRef.current = { len: 0, lastId: undefined };
     setShowJumpLive(false);
   }, [roomId]);
 
@@ -511,6 +516,13 @@ export function TranscriptFeed({
   }
 
   useEffect(() => {
+    const prev = prevSegmentStateRef.current;
+    const segmentAdded =
+      segments.length !== prev.len || lastSegmentId !== prev.lastId;
+    prevSegmentStateRef.current = {
+      len: segments.length,
+      lastId: lastSegmentId,
+    };
     if (!hasContent) {
       initialScrolledRef.current = false;
       stickBottomRef.current = true;
@@ -527,7 +539,8 @@ export function TranscriptFeed({
       setShowJumpLive(true);
       return;
     }
-    scrollToBottom("smooth");
+    // Use instant scroll for streaming interim updates to avoid restarting smooth scroll every ~75 ms.
+    scrollToBottom(segmentAdded ? "smooth" : "instant");
   }, [
     hasContent,
     lastSegmentId,
