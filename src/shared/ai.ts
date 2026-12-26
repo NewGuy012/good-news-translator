@@ -1514,6 +1514,317 @@ export function isIncompleteClause(text: string, lang: Lang): boolean {
   return false;
 }
 
+const SENTENCE_END_PATTERN = /([.?!。？！]+)(["'”’)\]]*)(?=\s|$)/g;
+const EN_ABBREVIATIONS = new Set([
+  "mr",
+  "mrs",
+  "ms",
+  "dr",
+  "rev",
+  "prof",
+  "st",
+  "sr",
+  "jr",
+  "vs",
+  "etc",
+  "eg",
+  "ie",
+  "e.g",
+  "i.e",
+  "cf",
+  "no",
+  "vol",
+  "ch",
+  "p",
+  "pp",
+]);
+
+function isNonBoundaryPeriod(
+  raw: string,
+  dotIdx: number,
+  punct: string,
+  lang: Lang,
+): boolean {
+  if (punct.length >= 2 && /^\.+$/.test(punct)) return true;
+  if (punct !== ".") return false;
+  // Skip standalone numbered list markers like "1. " when more text follows.
+  if (dotIdx + 1 < raw.length) {
+    const beforeSlice = raw.slice(Math.max(0, dotIdx - 4), dotIdx);
+    if (/(?:^|\s)\d{1,2}$/.test(beforeSlice)) return true;
+  }
+  if (lang !== "en") return false;
+  const wordStart = Math.max(
+    raw.lastIndexOf(" ", dotIdx - 1),
+    raw.lastIndexOf("\n", dotIdx - 1),
+  );
+  const rawToken = raw
+    .slice(wordStart + 1, dotIdx)
+    .toLowerCase()
+    .replace(/^[^a-z]+/, "");
+  if (!rawToken) return false;
+  return (
+    EN_ABBREVIATIONS.has(rawToken) ||
+    (rawToken.length === 1 && /^[a-z]$/.test(rawToken))
+  );
+}
+
+export function splitCompletedSentences(
+  text: string,
+  lang: Lang,
+): { completed: string[]; remainder: string } {
+  const raw = text.trim();
+  if (!raw) return { completed: [], remainder: "" };
+  const completed: string[] = [];
+  let segmentStart = 0;
+  SENTENCE_END_PATTERN.lastIndex = 0;
+  for (
+    let match = SENTENCE_END_PATTERN.exec(raw);
+    match !== null;
+    match = SENTENCE_END_PATTERN.exec(raw)
+  ) {
+    const punct = match[1];
+    const dotIdx = match.index;
+    if (isNonBoundaryPeriod(raw, dotIdx, punct, lang)) continue;
+    const endIdx = match.index + match[0].length;
+    const candidate = raw.slice(segmentStart, endIdx).trim();
+    if (!candidate) continue;
+    // Keep spurious STT periods on incomplete Korean clauses attached to what follows.
+    if (isIncompleteClause(candidate, lang)) continue;
+    completed.push(candidate);
+    segmentStart = endIdx;
+  }
+  return { completed, remainder: raw.slice(segmentStart).trim() };
+}
+
+function hasMeaningfulTrailingSpeech(remainder: string, lang: Lang): boolean {
+  if (!remainder) return false;
+  if (lang === "ko") {
+    return (remainder.match(/[가-힣A-Za-z0-9]/g)?.length ?? 0) >= 3;
+  }
+  return (
+    remainder.split(/\s+/).filter(Boolean).length >= 2 ||
+    remainder.replace(/[^\p{L}\p{N}]/gu, "").length >= 8
+  );
+}
+
+export function pickInterimCommit(
+  text: string,
+  lang: Lang,
+): { commitText: string; commitCount: number; remainder: string } | null {
+  const { completed, remainder } = splitCompletedSentences(text, lang);
+  if (completed.length === 0) return null;
+  const hasTrailing = hasMeaningfulTrailingSpeech(remainder, lang);
+  const confirmed = hasTrailing
+    ? completed
+    : completed.length >= 2
+      ? completed.slice(0, -1)
+      : [];
+  if (confirmed.length === 0) return null;
+  const commitText = confirmed.join(" ");
+  const minSingleChars = lang === "ko" ? 24 : 45;
+  if (confirmed.length < 2 && commitText.length < minSingleChars) return null;
+  const uncommitted = [
+    ...completed.slice(confirmed.length),
+    ...(remainder ? [remainder] : []),
+  ].join(" ");
+  return { commitText, commitCount: confirmed.length, remainder: uncommitted };
+}
+
+function tokenizeWithSpans(
+  text: string,
+): Array<{ norm: string; start: number; end: number }> {
+  const tokens: Array<{ norm: string; start: number; end: number }> = [];
+  const pattern = /\S+/g;
+  for (let m = pattern.exec(text); m !== null; m = pattern.exec(text)) {
+    const norm = normalizeToken(m[0]);
+    if (norm) {
+      tokens.push({ norm, start: m.index, end: m.index + m[0].length });
+    }
+  }
+  return tokens;
+}
+
+function toCompactWithEndMap(text: string): {
+  compact: string;
+  endIdx: number[];
+} {
+  let compact = "";
+  const endIdx: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (!/[\s,.!?;:'"“”‘’。？！]/u.test(ch)) {
+      compact += ch.toLowerCase();
+      endIdx.push(i + 1);
+    }
+  }
+  return { compact, endIdx };
+}
+
+function trimAfterCompactSlice(full: string, endPos: number): string {
+  return full
+    .slice(endPos)
+    .replace(/^[\s,.!?;:'”’。？！]+/u, "")
+    .trim();
+}
+
+function bigramDice(a: string, b: string): number {
+  if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
+  const counts = new Map<string, number>();
+  for (let i = 0; i < a.length - 1; i++) {
+    const bg = a.slice(i, i + 2);
+    counts.set(bg, (counts.get(bg) ?? 0) + 1);
+  }
+  let overlap = 0;
+  for (let i = 0; i < b.length - 1; i++) {
+    const bg = b.slice(i, i + 2);
+    const left = counts.get(bg) ?? 0;
+    if (left > 0) {
+      overlap += 1;
+      counts.set(bg, left - 1);
+    }
+  }
+  return (2 * overlap) / (a.length - 1 + (b.length - 1));
+}
+
+export function stripCommittedPrefix(
+  fullText: string,
+  committed: string,
+  committedSentenceCount = 0,
+): string {
+  const full = fullText.trim();
+  const prefix = committed.trim();
+  if (!full || !prefix) return full;
+
+  // 1. Exact normalized token prefix match.
+  const fullTokens = tokenizeWithSpans(full);
+  const prefixTokens = tokenizeWithSpans(prefix);
+  if (prefixTokens.length > 0 && fullTokens.length >= prefixTokens.length) {
+    let allMatch = true;
+    for (let i = 0; i < prefixTokens.length; i++) {
+      if (prefixTokens[i].norm !== fullTokens[i].norm) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) {
+      return full.slice(fullTokens[prefixTokens.length - 1].end).trim();
+    }
+  }
+
+  // 1b. Exact compact Hangul prefix match (tolerates STT spacing/punctuation revisions).
+  const isKo = HANGUL_PATTERN.test(prefix) && HANGUL_PATTERN.test(full);
+  const prefixCompactInfo = isKo ? toCompactWithEndMap(prefix) : null;
+  const fullCompactInfo = isKo ? toCompactWithEndMap(full) : null;
+  if (
+    prefixCompactInfo &&
+    fullCompactInfo &&
+    prefixCompactInfo.compact.length > 0 &&
+    fullCompactInfo.compact.startsWith(prefixCompactInfo.compact)
+  ) {
+    if (fullCompactInfo.compact.length === prefixCompactInfo.compact.length) {
+      return "";
+    }
+    return trimAfterCompactSlice(
+      full,
+      fullCompactInfo.endIdx[prefixCompactInfo.compact.length - 1],
+    );
+  }
+
+  // 2. Bounded tail-anchor match (handles earlier wording revisions).
+  const minEnd = Math.max(1, Math.floor(prefix.length * 0.5));
+  const maxEnd = Math.min(full.length, Math.ceil(prefix.length * 1.5) + 4);
+  for (let size = Math.min(4, prefixTokens.length); size >= 2; size--) {
+    const anchor = prefixTokens.slice(-size);
+    let bestEnd = -1;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (let start = 0; start <= fullTokens.length - size; start++) {
+      let matched = true;
+      for (let k = 0; k < size; k++) {
+        if (fullTokens[start + k].norm !== anchor[k].norm) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) continue;
+      const endPos = fullTokens[start + size - 1].end;
+      if (endPos < minEnd || endPos > maxEnd) continue;
+      const dist = Math.abs(endPos - prefix.length);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestEnd = endPos;
+      }
+    }
+    if (bestEnd !== -1) {
+      return full.slice(bestEnd).trim();
+    }
+  }
+  if (
+    prefixCompactInfo &&
+    fullCompactInfo &&
+    prefixCompactInfo.compact.length >= 6
+  ) {
+    const minC = Math.max(
+      1,
+      Math.floor(prefixCompactInfo.compact.length * 0.5),
+    );
+    const maxC = Math.min(
+      fullCompactInfo.compact.length,
+      Math.ceil(prefixCompactInfo.compact.length * 1.5),
+    );
+    for (
+      let len = Math.min(10, prefixCompactInfo.compact.length);
+      len >= 6;
+      len--
+    ) {
+      const anchor = prefixCompactInfo.compact.slice(-len);
+      let cursor = 0;
+      let bestCompactEnd = -1;
+      let bestDist = Number.POSITIVE_INFINITY;
+      while (cursor <= fullCompactInfo.compact.length - len) {
+        const idx = fullCompactInfo.compact.indexOf(anchor, cursor);
+        if (idx === -1) break;
+        const cEnd = idx + len;
+        if (cEnd >= minC && cEnd <= maxC) {
+          const dist = Math.abs(cEnd - prefixCompactInfo.compact.length);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestCompactEnd = cEnd;
+          }
+        }
+        cursor = idx + 1;
+      }
+      if (bestCompactEnd !== -1) {
+        return trimAfterCompactSlice(
+          full,
+          fullCompactInfo.endIdx[bestCompactEnd - 1],
+        );
+      }
+    }
+  }
+
+  // 3. Sentence-count fallback gated on length ratio and bigram overlap.
+  if (committedSentenceCount > 0) {
+    const { completed, remainder } = splitCompletedSentences(
+      full,
+      isKo ? "ko" : "en",
+    );
+    if (completed.length >= committedSentenceCount) {
+      const candidate = completed.slice(0, committedSentenceCount).join(" ");
+      const pNorm = toCompactWithEndMap(prefix).compact;
+      const cNorm = toCompactWithEndMap(candidate).compact;
+      const ratio = cNorm.length / Math.max(1, pNorm.length);
+      if (ratio >= 0.5 && ratio <= 1.5 && bigramDice(pNorm, cNorm) >= 0.5) {
+        return [
+          ...completed.slice(committedSentenceCount),
+          ...(remainder ? [remainder] : []),
+        ].join(" ");
+      }
+    }
+  }
+
+  return full;
+}
+
 const NON_SPEECH_TAG_PATTERN =
   /\[[^\]]*\]|\((?:music|applause|laughter|silence|blank_audio|음악|박수|웃음|한숨|기침|침묵)\)|♪+/gi;
 
@@ -2055,6 +2366,14 @@ interface BufferedFrame {
   voiced: boolean;
 }
 
+export const LOCAL_VAD_OPTIONS: VadChunkerOptions = {
+  silenceHangMs: 550,
+  softMaxMs: 5_500,
+  softPauseMs: 250,
+  hardMaxMs: 10_000,
+  interimIntervalMs: 1_400,
+};
+
 export interface VadChunkerOptions {
   enableInterim?: boolean;
   speechStartProb?: number;
@@ -2068,6 +2387,7 @@ export interface VadChunkerOptions {
   softPauseMs?: number;
   hardMaxMs?: number;
   overlapMs?: number;
+  interimIntervalMs?: number;
 }
 
 export class VadChunker {
@@ -2076,21 +2396,28 @@ export class VadChunker {
   private speaking = false;
   private silenceFrames = 0;
   private framesSinceInterim = 0;
-  private readonly enableInterim: boolean;
-  private readonly speechStartProb: number;
-  private readonly speechContProb: number;
-  private readonly preRollFrames: number;
-  private readonly trailingSilenceFrames: number;
-  private readonly minVoicedFrames: number;
-  private readonly minVoicedRatio: number;
-  private readonly silenceHangFrames: number;
-  private readonly softMaxFrames: number;
-  private readonly softPauseFrames: number;
-  private readonly hardMaxFrames: number;
-  private readonly overlapFrames: number;
+  private enableInterim = true;
+  private speechStartProb = SPEECH_START_PROB;
+  private speechContProb = SPEECH_CONT_PROB;
+  private preRollFrames = PRE_ROLL_FRAMES;
+  private trailingSilenceFrames = TRAILING_SILENCE_FRAMES;
+  private minVoicedFrames = MIN_VOICED_FRAMES;
+  private minVoicedRatio = MIN_VOICED_RATIO;
+  private silenceHangFrames = SILENCE_HANG_FRAMES;
+  private softMaxFrames = SOFT_MAX_FRAMES;
+  private softPauseFrames = SOFT_PAUSE_FRAMES;
+  private hardMaxFrames = HARD_MAX_FRAMES;
+  private overlapFrames = OVERLAP_FRAMES;
+  private interimIntervalFrames = INTERIM_INTERVAL_FRAMES;
 
   constructor(options?: VadChunkerOptions) {
-    this.enableInterim = options?.enableInterim ?? true;
+    this.updateOptions(options);
+  }
+
+  updateOptions(options?: VadChunkerOptions): void {
+    if (options?.enableInterim !== undefined) {
+      this.enableInterim = options.enableInterim;
+    }
     this.speechStartProb = options?.speechStartProb ?? SPEECH_START_PROB;
     this.speechContProb = options?.speechContProb ?? SPEECH_CONT_PROB;
     this.preRollFrames = options?.preRollFrames ?? PRE_ROLL_FRAMES;
@@ -2122,6 +2449,10 @@ export class VadChunker {
       Math.max(0, this.hardMaxFrames - 1),
       rawOverlap,
     );
+    this.interimIntervalFrames =
+      options?.interimIntervalMs !== undefined
+        ? Math.max(1, Math.round(options.interimIntervalMs / VAD_FRAME_MS))
+        : INTERIM_INTERVAL_FRAMES;
   }
 
   reset(): void {
@@ -2266,7 +2597,7 @@ export class VadChunker {
 
     if (
       this.enableInterim &&
-      this.framesSinceInterim >= INTERIM_INTERVAL_FRAMES
+      this.framesSinceInterim >= this.interimIntervalFrames
     ) {
       this.framesSinceInterim = 0;
       events.push({
