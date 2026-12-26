@@ -11,7 +11,7 @@
 </div>
 
 > [!NOTE]
-> Speech recognition and translation run **locally on the booth computer**. Phones read translations aloud using their built-in voice — no API keys, app installs, or accounts needed.
+> Speech recognition and translation run **locally on the booth computer**. Phones play consistent **Supertonic 3** booth voice in Local Server mode, or their built-in voice otherwise — no API keys, app installs, or accounts needed.
 
 ## Features
 

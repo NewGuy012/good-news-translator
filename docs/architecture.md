@@ -1,6 +1,6 @@
 # Architecture & Licensing
 
-**Good News Translator** runs speech-to-text (STT) and translation locally on the AV booth computer. **Cloudflare Workers + SQLite Durable Objects** serve the web app and relay caption text to phones, which use built-in `speechSynthesis` and run no AI models.
+**Good News Translator** runs speech-to-text (STT), translation, and optional **Supertonic 3** TTS locally on the AV booth computer. **Cloudflare Workers + SQLite Durable Objects** serve the web app and relay captions (plus optional booth audio frames) to phones, which run no AI models and fall back to built-in `speechSynthesis` when booth voice is off.
 
 > See also: [README](../README.md) · [Benchmarks](./benchmark.md) · [Roadmap](./roadmap.md)
 
@@ -16,7 +16,7 @@ flowchart LR
     Mic --> VAD --> STT --> MT
   end
 
-  Local["Optional Local Server (:8080 / :8081)"]
+  Local["Optional Local Server (:8080 / :8081 / :8082 TTS)"]
 
   subgraph Edge["Cloudflare Edge"]
     Assets["Static PWA & Workers"]
@@ -27,13 +27,14 @@ flowchart LR
 
   subgraph Phones["Congregant Phones (No AI)"]
     UI["Live Captions & Export"]
-    Audio["Device Voice (speechSynthesis)"]
+    Audio["Booth Audio (AAC/WAV) or speechSynthesis"]
   end
 
   STT -. "optional" .-> Local
   MT -. "optional" .-> Local
   MT -- "Caption JSON" --> Worker
-  DO -- "Text to all listeners" --> UI
+  Local -. "optional GNTA audio" .-> Worker
+  DO -- "Text + optional audio to listeners" --> UI
   UI --> Audio
   Assets -. "Static files" .-> Booth
   Assets -. "Static files" .-> Phones
@@ -94,7 +95,8 @@ flowchart TD
 | ---------------- | --------------------------------- | ------------------------------------ |
 | **STT**          | Cohere 2.0 Nano (~376 MB)         | `POST :8081/v1/audio/transcriptions` |
 | **Translation**  | Qwen3-4B-Instruct-2507 (~2.90 GB) | `POST :8080/v1/chat/completions`     |
-| **Interim text** | On (preemptible)                  | On (single in-flight)                |
+| **Interim text** | On (preemptible)                  | On (single in-flight, SSE stream)    |
+| **Booth voice**  | Phone `speechSynthesis`           | `POST :8082/v1/audio/speech` (opt.)  |
 
 _Uses uniform `q4f16` when `shader-f16` is available, else `q4` (~3.3 GB cached; `transcript_mode: "clean"` for STT)._
 
@@ -166,7 +168,7 @@ Proxies validate `Origin` against `CORS_ORIGINS`, cache `OPTIONS` preflights (`A
 | `LLM_REPO` / `STT_REPO`                    | Override Hugging Face `-hf` repo/quant (e.g. `unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0`)      | preset repo                                                 |
 | `LLM_CTX_SIZE` / `LLM_KV_TYPE`             | Context tokens (`512–131072`) / KV cache type (`f16`, `q8_0`, `q4_0`)                     | `2048` / `q8_0`                                             |
 | `LLM_PORT` / `STT_PORT` / `CORS_ORIGINS`   | Proxy bind ports and comma-separated allowed browser origins                              | `8080` / `8081` / app + localhost                           |
-| `LOCAL_AI_VERBOSE`                         | `1` / `true` — stream full `[LLM]` / `[STT]` prefixed child logs                          | off (clean summary)                                         |
+| `LOCAL_AI_VERBOSE`                         | `1` / `true` — stream full `[LLM]` / `[STT]` / `[TTS]` prefixed child logs                | off (clean summary)                                         |
 
 Compare off-the-shelf models, prompts, and inference settings with `bun run eval-stt` and `bun run eval-translation`.
 
@@ -198,13 +200,17 @@ sequenceDiagram
   DO-->>Phone: 101 + snapshot
   DO-->>Host: presence (listenerCount, excludes joiner)
 
-  Note over Host,Phone: 2. Live Caption Relay
+  Note over Host,Phone: 2. Live Caption & Audio Relay
+  Host->>DO: booth_audio (enabled=true, when live & TTS ready)
+  DO-->>Phone: status (live, boothAudio=true)
   Host->>DO: interim (draft source/translation)
   DO-->>Phone: interim (not persisted, excludes sender)
-  Host->>DO: publish (id, srcLang, tgtLang, sourceText, translatedText)
+  Host->>DO: publish (id, srcLang, tgtLang, sourceText, translatedText, hasAudio?)
   Note over DO: Dedup by id, insert SQLite, prune seq <= seg.seq - 200
   DO-->>Phone: segment (+ status live if newly live)
   DO-->>Host: segment (+ status live if newly live)
+  Host->>DO: binary GNTA audio frame (optional, <=256 KB)
+  DO-->>Phone: binary audio frame (not stored, listeners only)
 
   Note over Host,Phone: 3. Hibernation Keepalive (every 25 s)
   Phone->>DO: ping
@@ -236,7 +242,7 @@ sequenceDiagram
 | Room management   | `/api/rooms/:roomId`        | Room status (`GET`) and host-authenticated delete (`DELETE`) |
 | Live relay        | `WS /ws/:roomId`            | Hibernating WebSocket (`?role=host` for booth)               |
 
-- **Limits:** `16 KB` WS frame · `768 KB` WS snapshot · `2,000` chars text/glossary (`128 KB` `.txt` import) · `600` chars notes · `200` chars topic · `2–32` chars room ID · `64` chars segment ID · `4 KB` claim body · `128` chars passcode · `200` segments · `2 h` idle TTL.
+- **Limits:** `16 KB` WS frame · `256 KB` binary audio frame · `768 KB` WS snapshot · `2,000` chars text/glossary (`128 KB` `.txt` import) · `600` chars notes · `200` chars topic · `2–32` chars room ID · `64` chars segment ID · `4 KB` claim body · `128` chars passcode · `200` segments · `2 h` idle TTL.
 - **Caching & headers:** `HostView` is code-split from listener phones. Assets use content hashes and a versioned `sw.js` (`gnt-shell-<hash>`). `public/_headers` sets `COOP: same-origin`, `COEP: credentialless`, `X-Frame-Options: DENY`, and `Content-Security-Policy` (`frame-ancestors 'none'; object-src 'none'; base-uri 'self'`); `/api/*` adds `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
 
 ```mermaid
@@ -265,7 +271,7 @@ flowchart LR
 | `src/client/workers/`    | `stt`, `translate`, `vad` (Silero), `pcm-worklet`, `worker-utils`                                   |
 | `src/worker/`            | Cloudflare Worker router (`index.ts`) and `TranslationRoom` DO                                      |
 | `src/shared/`            | Protocol, WAV codec, VAD/glossary/prompts (`ai.ts`), room state                                     |
-| `scripts/`               | `build.ts`, `dev.ts`, `local-ai.ts`, STT & translation evals                                        |
+| `scripts/`               | `build.ts`, `dev.ts`, `local-ai.ts`, `supertonic-tts.ts`, STT & translation evals                   |
 | `test/`                  | `bun test` suites (6 files)                                                                         |
 | `public/`                | Icons, `manifest.webmanifest`, `_headers`                                                           |
 
