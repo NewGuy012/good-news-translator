@@ -52,7 +52,7 @@ Run `llama.cpp` natively on the booth computer for ~1.4 s latency and `Gemma 4 2
    ```bash
    bun run local-ai                           # Auto-picks Light / Balanced / Best for your RAM
    LOCAL_AI_PRESET=light bun run local-ai     # 8–16 GB (Qwen3-4B + Cohere 2.0 Nano)
-   LOCAL_AI_PRESET=balanced bun run local-ai  # 24 GB Mac (Gemma 4 26B UD-Q2_K_XL + Cohere 2.0 CPU encoder)
+   LOCAL_AI_PRESET=balanced bun run local-ai  # 24 GB Mac (Gemma 4 26B UD-Q2_K_XL + Cohere 2.0 GPU)
    LOCAL_AI_PRESET=best bun run local-ai      # 32 GB+ Mac (Gemma 4 26B UD-IQ4_XS + Cohere 2.0 GPU)
    OFFLINE=1 bun run local-ai                 # Offline from cache
    ```
@@ -61,12 +61,12 @@ Run `llama.cpp` natively on the booth computer for ~1.4 s latency and `Gemma 4 2
 
 ### Recommended Booth Hardware
 
-| Setup                          | Models                                                   | Size / RAM                   | Recommended Hardware                                                      |
-| ------------------------------ | -------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------- |
-| **Browser (WebGPU) — Default** | `Cohere 2.0 Nano` + `Qwen3-4B`                           | ~3.3 GB cache                | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                      |
-| **Local Server — Light**       | `Cohere Transcribe 2.0 Nano` + `Qwen3-4B`                | ~3.6 GB wired                | 8–16 GB laptop/desktop (`LOCAL_AI_PRESET=light bun run local-ai`)         |
-| **Local Server — Balanced**    | `Cohere Transcribe 2.0` (CPU) + `Gemma 4 26B UD-Q2_K_XL` | ~11.4 GB wired (+2.2 GB CPU) | 24 GB Apple Silicon Mac (`bun run local-ai` auto-selects, ~5 GB headroom) |
-| **Local Server — Best**        | `Cohere Transcribe 2.0` (GPU) + `Gemma 4 26B UD-IQ4_XS`  | ~16.7 GB wired               | 32 GB+ Apple Silicon Mac (`LOCAL_AI_PRESET=best bun run local-ai`)        |
+| Setup                          | Models                                                   | Size / RAM     | Recommended Hardware                                                        |
+| ------------------------------ | -------------------------------------------------------- | -------------- | --------------------------------------------------------------------------- |
+| **Browser (WebGPU) — Default** | `Cohere 2.0 Nano` + `Qwen3-4B`                           | ~3.3 GB cache  | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                        |
+| **Local Server — Light**       | `Cohere Transcribe 2.0 Nano` + `Qwen3-4B`                | ~3.6 GB wired  | 8–16 GB laptop/desktop (`LOCAL_AI_PRESET=light bun run local-ai`)           |
+| **Local Server — Balanced**    | `Cohere Transcribe 2.0` (GPU) + `Gemma 4 26B UD-Q2_K_XL` | ~13.7 GB wired | 24 GB Apple Silicon Mac (`bun run local-ai` auto-selects, ~2.6 GB headroom) |
+| **Local Server — Best**        | `Cohere Transcribe 2.0` (GPU) + `Gemma 4 26B UD-IQ4_XS`  | ~16.7 GB wired | 32 GB+ Apple Silicon Mac (`LOCAL_AI_PRESET=best bun run local-ai`)          |
 
 > Phones run no AI models. Benchmarks in [benchmark.md](./docs/benchmark.md) ran on an **Apple M5 Pro (24 GB)**; non-Mac RAM figures are estimates.
 

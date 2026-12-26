@@ -128,7 +128,7 @@ Emitted clips must be `>= 0.45 s` with `>= 6` voiced frames and `>= 20%` voiced 
 
 ### Local Server Helper (`bun run local-ai`)
 
-Starts local STT (`:8081`, `llama-server` with `q8_0` KV + `--cache-ram 0`; uses `--no-mmproj-offload` + `-t` on `balanced` to save ~2.3 GB Metal wired memory) and LLM (`:8080`, `llama-server` with `q8_0` KV, `--cache-reuse 256`, `--cache-ram 256`, `-c 2048`, `-fa on`, `--no-webui`, `-ngl all`, plus `--swa-full` for Gemma 4) in parallel behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`). Bare `bun run local-ai` auto-selects `light` (`<20 GiB`), `balanced` (`20–31 GiB`), or `best` (`≥32 GiB`), enables `--sleep-idle-seconds 900` to release Metal memory when idle, and checks macOS `vm.global_user_wire_limit` vs `vm_stat` wired usage at startup to warn before starving `coreaudiod`:
+Starts local STT (`:8081`, `llama-server` with `q8_0` KV + `--cache-ram 0`) and LLM (`:8080`, `llama-server` with `q8_0` KV, `--cache-reuse 256`, `--cache-ram 256`, `-c 2048`, `-fa on`, `--no-webui`, `-ngl all`, plus `--swa-full` for Gemma 4) in parallel behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`). Bare `bun run local-ai` auto-selects `light` (`<20 GiB`), `balanced` (`20–31 GiB`), or `best` (`≥32 GiB`), enables `--sleep-idle-seconds 900` to release Metal memory when idle, and checks macOS `vm.global_user_wire_limit` vs `vm_stat` wired usage at startup to warn before starving `coreaudiod`:
 
 ```mermaid
 flowchart LR

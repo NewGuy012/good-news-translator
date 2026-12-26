@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { cpus, totalmem } from "node:os";
+import { totalmem } from "node:os";
 import { join } from "node:path";
 
 export const LLM_PRESETS = {
@@ -33,13 +33,11 @@ const STT_PRESETS = {
     repo: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
     ctxSize: "2048",
     estimatedWiredGb: 2.5,
-    estimatedCpuMmprojWiredGb: 0.2,
   },
   "cohere-transcribe-2.0-nano": {
     repo: "ggml-org/cohere-transcribe-2.0-nano-GGUF:Q8_0",
     ctxSize: "2048",
     estimatedWiredGb: 0.8,
-    estimatedCpuMmprojWiredGb: 0.8,
   },
 } as const;
 type SttPreset = keyof typeof STT_PRESETS;
@@ -48,17 +46,14 @@ export const LOCAL_AI_PRESETS = {
   light: {
     llmPreset: "qwen3-4b",
     sttPreset: "cohere-transcribe-2.0-nano",
-    sttMmprojOffload: true,
   },
   balanced: {
     llmPreset: "gemma4-26b-a4b-q2",
     sttPreset: "cohere-transcribe-2.0",
-    sttMmprojOffload: false,
   },
   best: {
     llmPreset: "gemma4-26b-a4b",
     sttPreset: "cohere-transcribe-2.0",
-    sttMmprojOffload: true,
   },
 } as const;
 export type LocalAiPreset = keyof typeof LOCAL_AI_PRESETS;
@@ -74,10 +69,6 @@ export function selectDefaultPresetForMemory(
   if (totalBytes < 20 * GIB) return "light";
   if (totalBytes < 32 * GIB) return "balanced";
   return "best";
-}
-
-export function resolveCpuSttThreads(coreCount = cpus().length): number {
-  return Math.max(4, Math.min(12, coreCount - 2));
 }
 
 export type ServerPhase =
@@ -101,8 +92,6 @@ interface SttServerArgsOptions {
   ctxSize: string;
   modelPath?: string;
   hfRepo?: string;
-  mmprojOffload?: boolean;
-  threads?: number;
   sleepIdleSeconds?: number;
   offline?: boolean;
 }
@@ -203,8 +192,6 @@ export function buildSttServerArgs(opts: SttServerArgsOptions): string[] {
     "0",
     "-ngl",
     "all",
-    ...(opts.mmprojOffload === false ? ["--no-mmproj-offload"] : []),
-    ...(opts.threads && opts.threads > 0 ? ["-t", String(opts.threads)] : []),
     ...(opts.sleepIdleSeconds && opts.sleepIdleSeconds > 0
       ? ["--sleep-idle-seconds", String(opts.sleepIdleSeconds)]
       : []),
@@ -662,12 +649,6 @@ async function main(): Promise<void> {
   }
   const sttPreset = rawSttPreset as SttPreset;
   const selectedStt = STT_PRESETS[sttPreset];
-  // Only offload mmproj to CPU on the full Cohere 2.0 encoder (Nano's mmproj is ~0.38 GB).
-  const sttMmprojOffload =
-    sttPreset === "cohere-transcribe-2.0"
-      ? selectedProfile.sttMmprojOffload
-      : true;
-  const sttThreads = sttMmprojOffload ? undefined : resolveCpuSttThreads();
 
   const sleepIdleSeconds = process.env.LOCAL_AI_IDLE_SLEEP_SECONDS?.trim()
     ? parseBoundedInt(
@@ -749,10 +730,7 @@ async function main(): Promise<void> {
     !process.env.LLM_REPO?.trim() &&
     !process.env.STT_REPO?.trim();
   const estimatedAiGb =
-    selectedLlm.estimatedWiredGb +
-    (sttMmprojOffload
-      ? selectedStt.estimatedWiredGb
-      : selectedStt.estimatedCpuMmprojWiredGb);
+    selectedLlm.estimatedWiredGb + selectedStt.estimatedWiredGb;
   const lighterAdvice =
     profile === "best"
       ? " Try:\n  LOCAL_AI_PRESET=balanced bun run local-ai"
@@ -837,15 +815,10 @@ async function main(): Promise<void> {
     ctxSize: selectedStt.ctxSize,
     modelPath: sttModelPath || undefined,
     hfRepo: sttRepo,
-    mmprojOffload: sttMmprojOffload,
-    threads: sttThreads,
     sleepIdleSeconds,
     offline,
   });
   const sttDisplayModel = sttModelPath || sttRepo;
-  const sttRuntimeNote = sttMmprojOffload
-    ? "GPU"
-    : `CPU mmproj, -t ${sttThreads}`;
   const sleepLabel =
     sleepIdleSeconds > 0 ? `${sleepIdleSeconds}s idle sleep` : "no idle sleep";
 
@@ -856,7 +829,7 @@ async function main(): Promise<void> {
   console.log(
     `Starting local AI [${profile}${profileAuto ? " (auto)" : ""}, ${sleepLabel}]${modeTags.length > 0 ? ` (${modeTags.join(", ")})` : ""}:\n` +
       `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset}, ctx: ${llmCtxSize}, kv: ${llmKvType})\n` +
-      `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset}, ${sttRuntimeNote})\n` +
+      `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset})\n` +
       wiredSummary +
       `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
       `Tip: If your browser blocks or prompts for localhost access, allow "Apps on device" (Site settings) and reload.\n` +

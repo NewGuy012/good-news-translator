@@ -455,7 +455,7 @@ const EN: Strings = {
     preset === "best"
       ? "Recommended: 32 GB+ Mac (~16.7 GB wired). Starts Cohere 2.0 STT (:8081, GPU) and Gemma 4 26B-A4B UD-IQ4_XS (:8080)."
       : preset === "balanced"
-        ? "Recommended: 24 GB Mac (~11.4 GB wired + ~2.2 GB CPU, leaves ~5 GB wired free). Starts Cohere 2.0 STT (:8081, CPU encoder) and Gemma 4 26B-A4B UD-Q2_K_XL (:8080)."
+        ? "Recommended: 24 GB Mac (~13.7 GB wired, ~2.6 GB headroom). Starts Cohere 2.0 STT (:8081, GPU) and Gemma 4 26B-A4B UD-Q2_K_XL (:8080)."
         : "Recommended: 8–16 GB laptop/desktop (~3.6 GB wired). Starts Cohere 2.0 Nano STT (:8081) and Qwen3-4B (:8080).",
   localStartHeading: "Start Local Server",
   localStartHint:
@@ -606,7 +606,7 @@ const EN: Strings = {
   licensesColLicense: "License",
   modelHardware: {
     "cohere-2":
-      "Browser Nano: 16 GB+ · Local: Light Nano / Balanced CPU / Best GPU",
+      "Browser Nano: 16 GB+ · Local: Light Nano / Balanced & Best GPU",
     "qwen3-4b": "8–16 GB local (Light) · 16 GB+ WebGPU",
     "gemma4-26b": "24 GB Mac (Balanced) · 32 GB+ Mac (Best)",
     "silero-vad": "Any CPU (WASM)",
@@ -760,7 +760,7 @@ const KO: Strings = {
     preset === "best"
       ? "권장 사양: 32 GB+ Mac (~16.7 GB 와이어드). Cohere 2.0 STT(:8081, GPU)와 Gemma 4 26B-A4B UD-IQ4_XS(:8080)가 시작됩니다."
       : preset === "balanced"
-        ? "권장 사양: 24 GB Mac (~11.4 GB 와이어드 + ~2.2 GB CPU, 여유 약 5 GB). Cohere 2.0 STT(:8081, CPU 인코더)와 Gemma 4 26B-A4B UD-Q2_K_XL(:8080)가 시작됩니다."
+        ? "권장 사양: 24 GB Mac (~13.7 GB 와이어드, 여유 약 2.6 GB). Cohere 2.0 STT(:8081, GPU)와 Gemma 4 26B-A4B UD-Q2_K_XL(:8080)가 시작됩니다."
         : "권장 사양: 8–16 GB 노트북/데스크톱 (~3.6 GB 와이어드). Cohere 2.0 Nano STT(:8081)와 Qwen3-4B(:8080)가 시작됩니다.",
   localStartHeading: "로컬 서버 시작",
   localStartHint:
@@ -907,8 +907,7 @@ const KO: Strings = {
   licensesColHardware: "권장 사양",
   licensesColLicense: "라이선스",
   modelHardware: {
-    "cohere-2":
-      "브라우저 Nano: 16 GB+ · 로컬: 가벼움 Nano / 균형 CPU / 최고 GPU",
+    "cohere-2": "브라우저 Nano: 16 GB+ · 로컬: 가벼움 Nano / 균형·최고 GPU",
     "qwen3-4b": "8–16 GB 로컬 (가벼움) · 16 GB+ WebGPU",
     "gemma4-26b": "24 GB Mac (균형) · 32 GB+ Mac (최고)",
     "silero-vad": "모든 CPU (WASM)",

@@ -10,7 +10,6 @@ import {
   getUnavailableMessageForPhase,
   parseMacVmStat,
   recordRestartAttempt,
-  resolveCpuSttThreads,
   selectDefaultPresetForMemory,
   startCorsProxy,
 } from "../scripts/local-ai.ts";
@@ -1131,8 +1130,6 @@ describe("local-ai launcher and CORS proxy", () => {
       port: 18081,
       ctxSize: "2048",
       modelPath: "/models/cohere.gguf",
-      mmprojOffload: false,
-      threads: 12,
       sleepIdleSeconds: 900,
       offline: true,
     });
@@ -1143,32 +1140,27 @@ describe("local-ai launcher and CORS proxy", () => {
     expect(cohereArgs[cohereArgs.indexOf("--cache-type-k") + 1]).toBe("q8_0");
     expect(cohereArgs[cohereArgs.indexOf("--cache-ram") + 1]).toBe("0");
     expect(cohereArgs[cohereArgs.indexOf("-ngl") + 1]).toBe("all");
-    expect(cohereArgs).toContain("--no-mmproj-offload");
-    expect(cohereArgs[cohereArgs.indexOf("-t") + 1]).toBe("12");
     expect(cohereArgs[cohereArgs.indexOf("--sleep-idle-seconds") + 1]).toBe(
       "900",
     );
     expect(cohereArgs[cohereArgs.indexOf("--temp") + 1]).toBe("0");
-    const cohereGpu = buildSttServerArgs({
+    const cohereNoSleep = buildSttServerArgs({
       port: 18081,
       ctxSize: "2048",
       hfRepo: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
       sleepIdleSeconds: -1,
     });
-    expect(cohereGpu).not.toContain("--no-mmproj-offload");
-    expect(cohereGpu).not.toContain("-t");
-    expect(cohereGpu).not.toContain("--sleep-idle-seconds");
+    expect(cohereNoSleep).not.toContain("--sleep-idle-seconds");
 
     const gib = 1024 ** 3;
     expect(selectDefaultPresetForMemory(16 * gib)).toBe("light");
     expect(selectDefaultPresetForMemory(24 * gib)).toBe("balanced");
     expect(selectDefaultPresetForMemory(32 * gib)).toBe("best");
     expect(selectDefaultPresetForMemory(64 * gib)).toBe("best");
-    expect(LOCAL_AI_PRESETS.balanced.llmPreset).toBe("gemma4-26b-a4b-q2");
-    expect(LOCAL_AI_PRESETS.balanced.sttMmprojOffload).toBe(false);
-    expect(resolveCpuSttThreads(4)).toBe(4);
-    expect(resolveCpuSttThreads(15)).toBe(12);
-    expect(resolveCpuSttThreads(20)).toBe(12);
+    expect(LOCAL_AI_PRESETS.balanced).toEqual({
+      llmPreset: "gemma4-26b-a4b-q2",
+      sttPreset: "cohere-transcribe-2.0",
+    });
 
     const wiredBytes = parseMacVmStat(
       "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages wired down:   180000.\n",
