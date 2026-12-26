@@ -17,7 +17,7 @@
 
 - 🌐 **Korean → English first:** Live Korean ↔ English sermons, ready to expand to more languages.
 - 🎙️ **Zero-setup booth AI:** Run locally in **Browser (WebGPU)**, or use an optional **Local Server**.
-- 🗣️ **Built-in phone audio:** Selectable system voices, `0.75×–1.5×` playback speed, and one-tap replay.
+- 🗣️ **Consistent voice audio:** Local Server broadcasts **Supertonic 3** (English & Korean, `M1`–`M5` / `F1`–`F5`) so every phone hears the same voice; otherwise phones use built-in voices, `0.75×–1.5×` speed, and one-tap replay.
 - 📖 **Made for church:** 66 Bible books, 380+ terms, topic/notes, and `.txt` glossary import/export.
 - 📱 **Easy sharing & transcripts:** Printable QR codes, room links, and one-click transcript copy or download.
 
@@ -54,6 +54,7 @@ Run `llama.cpp` natively on the booth computer for ~1.4 s latency and `Gemma 4 2
    LOCAL_AI_PRESET=light bun run local-ai     # 8–16 GB (Qwen3-4B + Cohere 2.0 Nano)
    LOCAL_AI_PRESET=balanced bun run local-ai  # 24 GB Mac (Gemma 4 26B UD-Q2_K_XL + Cohere 2.0 GPU)
    LOCAL_AI_PRESET=best bun run local-ai      # 32 GB+ Mac (Gemma 4 26B UD-IQ4_XS + Cohere 2.0 GPU)
+   LOCAL_TTS=0 bun run local-ai               # Skip Supertonic 3 Booth Voice server (:8082)
    OFFLINE=1 bun run local-ai                 # Offline from cache
    ```
 

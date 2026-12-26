@@ -65,8 +65,14 @@ const savedGlobals = {
   clearTimeout: globalThis.clearTimeout,
   clearInterval: globalThis.clearInterval,
 };
-const savedCreateObjectURL = URL.createObjectURL;
-const savedRevokeObjectURL = URL.revokeObjectURL;
+const savedCreateObjectURLDesc = Object.getOwnPropertyDescriptor(
+  URL,
+  "createObjectURL",
+);
+const savedRevokeObjectURLDesc = Object.getOwnPropertyDescriptor(
+  URL,
+  "revokeObjectURL",
+);
 
 function setGlobal(key: string, value: unknown): void {
   Object.defineProperty(globalThis, key, {
@@ -80,8 +86,12 @@ function restoreGlobals(): void {
   for (const [key, value] of Object.entries(savedGlobals)) {
     setGlobal(key, value);
   }
-  URL.createObjectURL = savedCreateObjectURL;
-  URL.revokeObjectURL = savedRevokeObjectURL;
+  if (savedCreateObjectURLDesc) {
+    Object.defineProperty(URL, "createObjectURL", savedCreateObjectURLDesc);
+  }
+  if (savedRevokeObjectURLDesc) {
+    Object.defineProperty(URL, "revokeObjectURL", savedRevokeObjectURLDesc);
+  }
 }
 
 afterEach(restoreGlobals);
@@ -636,7 +646,7 @@ describe("TtsPlayer device voice hardening", () => {
 
     const plays: Array<{ src: string; rate: number; muted: boolean }> = [];
     let rejectNextPlay: Error | null = null;
-    let instance!: FakeAudio;
+    const instances: FakeAudio[] = [];
     class FakeAudio {
       src = "";
       muted = false;
@@ -650,7 +660,7 @@ describe("TtsPlayer device voice hardening", () => {
       onended: (() => void) | null = null;
       onerror: (() => void) | null = null;
       constructor() {
-        instance = this;
+        instances.push(this);
       }
       setAttribute() {}
       removeAttribute() {
@@ -692,8 +702,8 @@ describe("TtsPlayer device voice hardening", () => {
     player.enqueueClip("c1", blob, "en");
     player.enqueueClip("c2", blob, "en");
     expect(plays[1]).toEqual({ src: "blob:clip-1", rate: 1, muted: false });
-    expect(instance.preservesPitch).toBe(true);
-    expect(instance.webkitPreservesPitch).toBe(true);
+    expect(instances[0].preservesPitch).toBe(true);
+    expect(instances[0].webkitPreservesPitch).toBe(true);
 
     // Replay interrupts c1 without dropping c2; finishing replay revokes URL and plays c2 at 1.0x.
     let replayDone = false;
@@ -702,21 +712,21 @@ describe("TtsPlayer device voice hardening", () => {
     });
     expect(revokedUrls).toEqual(["blob:clip-1"]);
     expect(plays[2].src).toBe("blob:clip-2");
-    instance.onended?.();
+    instances[0].onended?.();
     await flushMicrotasks();
     expect(replayDone).toBe(true);
     expect(revokedUrls).toEqual(["blob:clip-1", "blob:clip-2"]);
     expect(plays[3].src).toBe("blob:clip-3");
 
     // Finish c2, enqueue 4 clips to verify catch-up rate boost (+0.20x at 2+ queued remaining).
-    instance.onended?.();
+    instances[0].onended?.();
     await flushMicrotasks();
     player.enqueueClip("c3", blob, "en");
     player.enqueueClip("c4", blob, "en");
     player.enqueueClip("c5", blob, "en");
     player.enqueueClip("c6", blob, "en");
     expect(plays[4].rate).toBe(1);
-    instance.onended?.();
+    instances[0].onended?.();
     await flushMicrotasks();
     expect(plays[5].rate).toBeCloseTo(1.2, 5);
 
@@ -724,7 +734,7 @@ describe("TtsPlayer device voice hardening", () => {
     const notAllowed = new Error("blocked");
     notAllowed.name = "NotAllowedError";
     rejectNextPlay = notAllowed;
-    instance.onended?.();
+    instances[0].onended?.();
     await flushMicrotasks();
     expect(blocked).toBe(1);
     player.dispose();

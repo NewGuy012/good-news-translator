@@ -128,7 +128,7 @@ Emitted clips must be `>= 0.45 s` with `>= 6` voiced frames and `>= 20%` voiced 
 
 ### Local Server Helper (`bun run local-ai`)
 
-Starts local STT (`:8081`, `llama-server` with `q8_0` KV + `--cache-ram 0`) and LLM (`:8080`, `llama-server` with `q8_0` KV, `--cache-reuse 256`, `--cache-ram 256`, `-c 2048`, `-fa on`, `--no-webui`, `-ngl all`, plus `--swa-full` for Gemma 4) in parallel behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`). Bare `bun run local-ai` auto-selects `light` (`<20 GiB`), `balanced` (`20–31 GiB`), or `best` (`≥32 GiB`), enables `--sleep-idle-seconds 900` to release Metal memory when idle, and checks macOS `vm.global_user_wire_limit` vs `vm_stat` wired usage at startup to warn before starving `coreaudiod`:
+Starts local STT (`:8081`, `llama-server` with `q8_0` KV + `--cache-ram 0`), LLM (`:8080`, `llama-server` with `q8_0` KV, `--cache-reuse 256`, `--cache-ram 256`, `-c 2048`, `-fa on`, `--no-webui`, `-ngl all`, plus `--swa-full` for Gemma 4), and **Supertonic 3 TTS** (`:8082`, `scripts/supertonic-tts.ts`, ONNX Runtime CPU + macOS `afconvert` AAC; opt out via `LOCAL_TTS=0`) in parallel behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`). Bare `bun run local-ai` auto-selects `light` (`<20 GiB`), `balanced` (`20–31 GiB`), or `best` (`≥32 GiB`), enables `--sleep-idle-seconds 900` to release Metal memory when idle, and checks macOS `vm.global_user_wire_limit` vs `vm_stat` wired usage at startup to warn before starving `coreaudiod`:
 
 ```mermaid
 flowchart LR
@@ -137,30 +137,36 @@ flowchart LR
   subgraph Helper["bun run local-ai (127.0.0.1)"]
     ProxyStt["CORS + PNA Proxy (:8081, Max-Age 600s)"]
     ProxyLlm["CORS + PNA Proxy (:8080, Max-Age 600s)"]
+    ProxyTts["CORS + PNA Proxy (:8082, Max-Age 600s)"]
     SttSrv["STT Server (llama-server, q8_0 KV, --cache-ram 0)"]
     LlmSrv["LLM Server (llama-server, -c 2048, q8_0 KV, --cache-ram 256)"]
+    TtsSrv["TTS Server (Supertonic 3 ONNX CPU + afconvert AAC)"]
     ProxyStt -- "ephemeral port" --> SttSrv
     ProxyLlm -- "ephemeral port" --> LlmSrv
+    ProxyTts -- "ephemeral port" --> TtsSrv
   end
 
   Browser -- "POST /v1/audio/transcriptions" --> ProxyStt
   Browser -- "POST /v1/chat/completions" --> ProxyLlm
+  Browser -- "POST /v1/audio/speech" --> ProxyTts
 ```
 
 Proxies validate `Origin` against `CORS_ORIGINS`, cache `OPTIONS` preflights (`Access-Control-Max-Age: 600`) with `Access-Control-Allow-Private-Network: true`, and return per-server `503` loading/downloading status until `/health` passes. Startup errors fail fast with the child's log tail; mid-service crashes auto-restart only the crashed server (up to 3 times in 60 s with backoff), and shutdown escalates to `SIGKILL` after 3 s.
 
-| Env Var                                  | Values / Presets                                                                          | Default                           |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------- |
-| `LOCAL_AI_PRESET`                        | `light` (`<20 GiB`), `balanced` (`20–31 GiB`), `best` (`≥32 GiB`)                         | auto-selected by `totalmem()`     |
-| `LOCAL_AI_IDLE_SLEEP_SECONDS`            | Idle seconds before `llama-server` releases GPU memory (`0`/`-1` disables)                | `900` (15 min)                    |
-| `STT_PRESET`                             | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`                                     | from `LOCAL_AI_PRESET`            |
-| `LLM_PRESET`                             | `gemma4-26b-a4b` (`UD-IQ4_XS`), `gemma4-26b-a4b-q2` (`UD-Q2_K_XL`), `qwen3-4b` (`Q4_K_M`) | from `LOCAL_AI_PRESET`            |
-| `OFFLINE`                                | `1` / `true` — passes `--offline` to `llama-server`                                       | off                               |
-| `LLM_MODEL` / `STT_MODEL`                | Local `.gguf` file path passed via `-m`                                                   | unset (`-hf` preset)              |
-| `LLM_REPO` / `STT_REPO`                  | Override Hugging Face `-hf` repo/quant (e.g. `unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0`)      | preset repo                       |
-| `LLM_CTX_SIZE` / `LLM_KV_TYPE`           | Context tokens (`512–131072`) / KV cache type (`f16`, `q8_0`, `q4_0`)                     | `2048` / `q8_0`                   |
-| `LLM_PORT` / `STT_PORT` / `CORS_ORIGINS` | Proxy bind ports and comma-separated allowed browser origins                              | `8080` / `8081` / app + localhost |
-| `LOCAL_AI_VERBOSE`                       | `1` / `true` — stream full `[LLM]` / `[STT]` prefixed child logs                          | off (clean summary)               |
+| Env Var                                    | Values / Presets                                                                          | Default                                                     |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `LOCAL_AI_PRESET`                          | `light` (`<20 GiB`), `balanced` (`20–31 GiB`), `best` (`≥32 GiB`)                         | auto-selected by `totalmem()`                               |
+| `LOCAL_TTS`                                | `1` / `true` or `0` / `false` — auto-start Supertonic 3 TTS server                        | `1` (enabled)                                               |
+| `TTS_PORT` / `TTS_MODEL_DIR` / `TTS_STEPS` | TTS proxy port, cache directory, and flow-matching steps (`1–20`)                         | `8082` / `~/.cache/good-news-translator/supertonic-3` / `5` |
+| `LOCAL_AI_IDLE_SLEEP_SECONDS`              | Idle seconds before `llama-server` releases GPU memory (`0`/`-1` disables)                | `900` (15 min)                                              |
+| `STT_PRESET`                               | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`                                     | from `LOCAL_AI_PRESET`                                      |
+| `LLM_PRESET`                               | `gemma4-26b-a4b` (`UD-IQ4_XS`), `gemma4-26b-a4b-q2` (`UD-Q2_K_XL`), `qwen3-4b` (`Q4_K_M`) | from `LOCAL_AI_PRESET`                                      |
+| `OFFLINE`                                  | `1` / `true` — passes `--offline` to `llama-server`                                       | off                                                         |
+| `LLM_MODEL` / `STT_MODEL`                  | Local `.gguf` file path passed via `-m`                                                   | unset (`-hf` preset)                                        |
+| `LLM_REPO` / `STT_REPO`                    | Override Hugging Face `-hf` repo/quant (e.g. `unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0`)      | preset repo                                                 |
+| `LLM_CTX_SIZE` / `LLM_KV_TYPE`             | Context tokens (`512–131072`) / KV cache type (`f16`, `q8_0`, `q4_0`)                     | `2048` / `q8_0`                                             |
+| `LLM_PORT` / `STT_PORT` / `CORS_ORIGINS`   | Proxy bind ports and comma-separated allowed browser origins                              | `8080` / `8081` / app + localhost                           |
+| `LOCAL_AI_VERBOSE`                         | `1` / `true` — stream full `[LLM]` / `[STT]` prefixed child logs                          | off (clean summary)                                         |
 
 Compare off-the-shelf models, prompts, and inference settings with `bun run eval-stt` and `bun run eval-translation`.
 
@@ -170,7 +176,7 @@ Each room ID (e.g. `sunday`) maps to one `TranslationRoom` SQLite Durable Object
 
 - **Auth:** Passcodes hash with SHA-256 (`gnt-v1:<roomId>:<passcode>`), sent via `Sec-WebSocket-Protocol` (`auth.<hash>`) or `x-host-token`. Optional `HOST_PASSCODE` secret restricts hosting; >10 auth failures/min per room return `429` with `Retry-After`.
 - **Keepalive & reconnect:** Clients ping every 25 s; the DO auto-replies `pong` while hibernated. `RoomClient` enforces an 8 s timeout (4 s on wake), backs off up to 10 s, verifies host credentials via `GET /api/rooms/:roomId` (`x-host-token`) after failed reconnects so expired/reclaimed hosts exit cleanly, and reconnects on visibility/online/bfcache (`pageshow`) changes.
-- **Storage:** Deduplicated by `id`, capped at **200** segments (and `768 KB` per WS `snapshot`), deleted by alarm after **2 hours** idle with no host. Binary WS frames are rejected.
+- **Storage & audio fan-out:** Deduplicated by `id`, capped at **200** segments (and `768 KB` per WS `snapshot`), deleted by alarm after **2 hours** idle with no host. Authenticated hosts may broadcast binary `"GNTA"` audio frames (≤`256 KB` payload, MP4/AAC or WAV) to listeners only — clips are never stored in SQLite, and `boothAudio` resets to `false` on `end`, room deletion/expiry, or when the last host disconnects.
 
 ```mermaid
 sequenceDiagram
@@ -272,6 +278,7 @@ flowchart LR
 | [`Cohere Transcribe 2.0 Nano (ONNX)`](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX) / [`Cohere 2.0 (GGUF)`](https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF) | Cohere Labs / `onnx-community` / `ggml-org` | Apache-2.0 |
 | [`Qwen3-4B-Instruct-2507-ONNX`](https://huggingface.co/onnx-community/Qwen3-4B-Instruct-2507-ONNX) / [`GGUF`](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF)                        | Alibaba / `onnx-community` / `unsloth`      | Apache-2.0 |
 | [`Gemma 4 26B-A4B (GGUF)`](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF) _(Local)_                                                                                                     | Google / `unsloth`                          | Apache-2.0 |
+| [`Supertonic 3 (ONNX)`](https://huggingface.co/Supertone/supertonic-3) _(Local CPU TTS)_                                                                                                         | Supertone                                   | OpenRAIL-M |
 | [`silero-vad`](https://huggingface.co/onnx-community/silero-vad)                                                                                                                                 | Silero Team / `onnx-community`              | MIT        |
 
 | Open-Source Software                                                                                                                                   | License           |
