@@ -351,55 +351,53 @@ async function readSseTranslation(
   let accumulated = "";
   let lastVisible = "";
   let done = false;
+  let eof = false;
+
+  const consumeSseLine = (rawLine: string, emit: boolean): boolean => {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith("data:")) return false;
+    const payload = trimmed.slice(5).trim();
+    if (!payload) return false;
+    if (payload === "[DONE]") return true;
+    try {
+      const parsed = JSON.parse(payload) as {
+        choices?: Array<{ delta?: { content?: unknown } }>;
+      };
+      const piece = parsed.choices?.[0]?.delta?.content;
+      if (typeof piece === "string" && piece) {
+        accumulated += piece;
+        if (emit) {
+          const visible = stripThinkingTags(accumulated);
+          if (visible && visible !== lastVisible) {
+            lastVisible = visible;
+            onDelta?.(visible);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed SSE keepalive or trailing partial frames.
+    }
+    return false;
+  };
+
   try {
     while (!done) {
       const chunk = await reader.read();
-      if (chunk.done) break;
+      if (chunk.done) {
+        eof = true;
+        break;
+      }
       buf += decoder.decode(chunk.value, { stream: true });
       const lines = buf.split(/\r?\n/);
       buf = lines.pop() ?? "";
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith("data:")) continue;
-        const payload = trimmed.slice(5).trim();
-        if (payload === "[DONE]") {
+        if (consumeSseLine(line, true)) {
           done = true;
           break;
         }
-        try {
-          const parsed = JSON.parse(payload) as {
-            choices?: Array<{ delta?: { content?: unknown } }>;
-          };
-          const piece = parsed.choices?.[0]?.delta?.content;
-          if (typeof piece === "string" && piece) {
-            accumulated += piece;
-            const visible = stripThinkingTags(accumulated);
-            if (visible && visible !== lastVisible) {
-              lastVisible = visible;
-              onDelta?.(visible);
-            }
-          }
-        } catch {
-          // Ignore malformed SSE keepalive payloads.
-        }
       }
     }
-    if (!done && buf.trim().startsWith("data:")) {
-      const payload = buf.trim().slice(5).trim();
-      if (payload && payload !== "[DONE]") {
-        try {
-          const parsed = JSON.parse(payload) as {
-            choices?: Array<{ delta?: { content?: unknown } }>;
-          };
-          const piece = parsed.choices?.[0]?.delta?.content;
-          if (typeof piece === "string" && piece) {
-            accumulated += piece;
-          }
-        } catch {
-          // Ignore trailing partial SSE frame.
-        }
-      }
-    }
+    if (!done) consumeSseLine(buf, false);
   } catch (err) {
     if (
       err instanceof Error &&
@@ -412,6 +410,8 @@ async function readSseTranslation(
       err instanceof Error ? err.message : String(err),
     );
   } finally {
+    // Cancel remaining body on [DONE] or error so single-slot llama-server frees the socket.
+    if (!eof) await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
   return stripThinkingTags(accumulated);

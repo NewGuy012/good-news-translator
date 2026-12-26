@@ -410,6 +410,7 @@ export function HostView({
   >([]);
   const ttsDrainingRef = useRef(false);
   const ttsQueueGenRef = useRef(0);
+  const ttsAbortRef = useRef<AbortController | null>(null);
   const boothAudioActiveRef = useRef(false);
   const probeLocalSilentRef = useRef<() => void>(() => {});
   const meterFillRef = useRef<HTMLDivElement | null>(null);
@@ -487,6 +488,7 @@ export function HostView({
     aiSettings.mode === "local" &&
     aiSettings.localTtsEnabled &&
     Boolean(localProbe.tts?.ok);
+  const roomBoothAudio = live && boothAudioActive;
   const browserAllReady = browserReady.stt && browserReady.translate;
   const sttReady =
     aiSettings.mode === "local" ? localSttReady : browserReady.stt;
@@ -498,7 +500,7 @@ export function HostView({
 
   micPipelineReadyRef.current = micPipelineReady;
   translateReadyRef.current = translateReady;
-  boothAudioActiveRef.current = boothAudioActive;
+  boothAudioActiveRef.current = roomBoothAudio;
 
   const emitListeningInterim = (
     srcLang: Lang,
@@ -522,12 +524,14 @@ export function HostView({
     });
   };
 
-  const clearListeningInterim = useCallback((clearLocal = false): void => {
-    if (!hasListeningInterimRef.current) return;
-    hasListeningInterimRef.current = false;
-    if (clearLocal) {
-      setInterim((prev) => (prev?.stage === "listening" ? null : prev));
-    }
+  const clearTtsQueue = useCallback((): void => {
+    ttsQueueGenRef.current += 1;
+    ttsQueueRef.current = [];
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+  }, []);
+
+  const sendEmptyInterim = useCallback((): void => {
     const { srcLang, tgtLang } = resolveDirection(directionRef.current);
     roomClientRef.current?.send({
       type: "interim",
@@ -538,18 +542,31 @@ export function HostView({
     });
   }, []);
 
+  const resetInterimRefs = useCallback((): void => {
+    hasListeningInterimRef.current = false;
+    hasTranslationInterimRef.current = false;
+    isTranslatingRef.current = false;
+    pendingListeningRef.current = null;
+    restoreListeningForIdRef.current = null;
+  }, []);
+
+  const clearListeningInterim = useCallback(
+    (clearLocal = false): void => {
+      if (!hasListeningInterimRef.current) return;
+      hasListeningInterimRef.current = false;
+      if (clearLocal) {
+        setInterim((prev) => (prev?.stage === "listening" ? null : prev));
+      }
+      sendEmptyInterim();
+    },
+    [sendEmptyInterim],
+  );
+
   const clearTranslationInterim = useCallback((): void => {
     if (!hasTranslationInterimRef.current) return;
     hasTranslationInterimRef.current = false;
-    const { srcLang, tgtLang } = resolveDirection(directionRef.current);
-    roomClientRef.current?.send({
-      type: "interim",
-      srcLang,
-      tgtLang,
-      sourceText: "",
-      translatedText: "",
-    });
-  }, []);
+    sendEmptyInterim();
+  }, [sendEmptyInterim]);
 
   const stopMic = useCallback(
     (flush = false): void => {
@@ -565,16 +582,26 @@ export function HostView({
           if (!isTranslatingRef.current) clearListeningInterim(true);
         });
       } else {
-        hasListeningInterimRef.current = false;
-        isTranslatingRef.current = false;
-        hasTranslationInterimRef.current = false;
+        resetInterimRefs();
       }
       setMicActive(false);
       if (meterFillRef.current) {
         meterFillRef.current.style.width = "0%";
       }
     },
-    [clearListeningInterim],
+    [clearListeningInterim, resetInterimRefs],
+  );
+
+  const resetSessionWork = useCallback(
+    (stopMicrophone = true): void => {
+      sessionGenRef.current += 1;
+      clearTtsQueue();
+      resetInterimRefs();
+      if (stopMicrophone) stopMic();
+      pipelineRef.current?.clearPendingWork();
+      pipelineRef.current?.resetContext();
+    },
+    [clearTtsQueue, resetInterimRefs, stopMic],
   );
 
   if (!pipelineRef.current) {
@@ -626,11 +653,8 @@ export function HostView({
         });
       },
       onTranslatingCancel: () => {
-        hasListeningInterimRef.current = false;
-        isTranslatingRef.current = false;
-        pendingListeningRef.current = null;
-        restoreListeningForIdRef.current = null;
         clearTranslationInterim();
+        resetInterimRefs();
         setInterim(null);
       },
       onPublish: (result) => {
@@ -681,12 +705,15 @@ export function HostView({
                   ) {
                     continue;
                   }
+                  const controller = new AbortController();
+                  ttsAbortRef.current = controller;
                   try {
                     const clip = await synthesizeLocalSpeech({
                       text: job.text,
                       lang: job.lang,
                       voice: job.voice,
                       baseUrl: job.baseUrl,
+                      signal: controller.signal,
                     });
                     if (
                       job.gen !== ttsQueueGenRef.current ||
@@ -702,8 +729,13 @@ export function HostView({
                     });
                     roomClientRef.current?.sendBinary(frame);
                   } catch {
+                    if (controller.signal.aborted) continue;
                     // Drop failed clip without falling back to phone female voices or pausing captions.
                     probeLocalSilentRef.current();
+                  } finally {
+                    if (ttsAbortRef.current === controller) {
+                      ttsAbortRef.current = null;
+                    }
                   }
                 }
               } finally {
@@ -733,11 +765,13 @@ export function HostView({
           return;
         }
         pipelineRef.current?.clearPendingWork();
-        isTranslatingRef.current = false;
-        pendingListeningRef.current = null;
-        restoreListeningForIdRef.current = null;
-        clearListeningInterim();
-        clearTranslationInterim();
+        if (
+          hasListeningInterimRef.current ||
+          hasTranslationInterimRef.current
+        ) {
+          sendEmptyInterim();
+        }
+        resetInterimRefs();
         setInterim(null);
 
         // If switching to Browser already started, commit immediately so we pause cleanly until Browser loads.
@@ -771,11 +805,8 @@ export function HostView({
         setLocalFailure(event);
       },
       onError: (message) => {
-        hasListeningInterimRef.current = false;
-        isTranslatingRef.current = false;
-        pendingListeningRef.current = null;
-        restoreListeningForIdRef.current = null;
         clearTranslationInterim();
+        resetInterimRefs();
         setInterim(null);
         setError(message);
       },
@@ -895,19 +926,28 @@ export function HostView({
   }, [aiSettings]);
 
   const probeLocalEndpoints = useCallback(
-    async (options?: { silent?: boolean }): Promise<void> => {
+    async (options?: {
+      silent?: boolean;
+      forceTts?: boolean;
+    }): Promise<void> => {
       const gen = ++localProbeGenRef.current;
-      const { localSttUrl, localTranslateUrl, localTtsUrl } =
+      const { localSttUrl, localTranslateUrl, localTtsUrl, localTtsEnabled } =
         aiSettingsRef.current;
       if (!options?.silent) setProbingLocal(true);
       try {
         const [stt, translate, tts] = await Promise.all([
           testLocalEndpoint(localSttUrl),
           testLocalEndpoint(localTranslateUrl),
-          testLocalEndpoint(localTtsUrl),
+          options?.forceTts || localTtsEnabled
+            ? testLocalEndpoint(localTtsUrl)
+            : Promise.resolve(undefined),
         ]);
         if (gen !== localProbeGenRef.current) return;
-        const next = { stt, translate, tts };
+        const next = {
+          stt,
+          translate,
+          ...(tts && aiSettingsRef.current.localTtsEnabled ? { tts } : {}),
+        };
         localProbeRef.current = next;
         setLocalProbe(next);
         if (
@@ -1037,17 +1077,16 @@ export function HostView({
   ]);
 
   useEffect(() => {
-    if (!boothAudioActive) {
-      ttsQueueGenRef.current += 1;
-      ttsQueueRef.current = [];
+    if (!roomBoothAudio) {
+      clearTtsQueue();
     }
     if (connState === "connected") {
       roomClientRef.current?.send({
         type: "booth_audio",
-        enabled: boothAudioActive,
+        enabled: roomBoothAudio,
       });
     }
-  }, [authSession, connState, boothAudioActive]);
+  }, [authSession, connState, roomBoothAudio, clearTtsQueue]);
 
   const stopTtsPreview = useCallback((): void => {
     previewAbortRef.current?.abort();
@@ -1135,8 +1174,7 @@ export function HostView({
   }, [initialRoomId]);
 
   useEffect(() => {
-    sessionGenRef.current += 1;
-    pipelineRef.current?.resetContext();
+    resetSessionWork(false);
     if (!authSession) {
       setConnState("closed");
       setLive(false);
@@ -1158,7 +1196,7 @@ export function HostView({
       },
       onAuthFailure: (reason) => {
         pendingStartRef.current = false;
-        stopMic();
+        resetSessionWork();
         clearStoredToken(authSession.roomId);
         setAuthSession(null);
         onShowSetupChangeRef.current(true);
@@ -1170,22 +1208,13 @@ export function HostView({
       onMessage: (msg) => {
         switch (msg.type) {
           case "snapshot":
-            hasListeningInterimRef.current = false;
-            hasTranslationInterimRef.current = false;
-            isTranslatingRef.current = false;
-            pendingListeningRef.current = null;
-            restoreListeningForIdRef.current = null;
+            resetInterimRefs();
             setInterim(null);
             setLive(msg.live);
             setListenerCount(msg.listenerCount);
             setSegments(msg.segments);
             if (!msg.live) {
-              sessionGenRef.current += 1;
-              ttsQueueGenRef.current += 1;
-              ttsQueueRef.current = [];
-              stopMic();
-              pipelineRef.current?.clearPendingWork();
-              pipelineRef.current?.resetContext();
+              resetSessionWork();
             } else {
               pipelineRef.current?.seedContext(msg.segments);
             }
@@ -1193,15 +1222,8 @@ export function HostView({
           case "status":
             setLive(msg.live);
             if (!msg.live) {
-              sessionGenRef.current += 1;
-              hasTranslationInterimRef.current = false;
-              isTranslatingRef.current = false;
-              pendingListeningRef.current = null;
-              restoreListeningForIdRef.current = null;
-              stopMic();
+              resetSessionWork();
               setInterim(null);
-              pipelineRef.current?.clearPendingWork();
-              pipelineRef.current?.resetContext();
             }
             break;
           case "segment":
@@ -1234,18 +1256,9 @@ export function HostView({
             setListenerCount(msg.listenerCount);
             break;
           case "cleared":
-            sessionGenRef.current += 1;
-            ttsQueueGenRef.current += 1;
-            ttsQueueRef.current = [];
-            hasListeningInterimRef.current = false;
-            hasTranslationInterimRef.current = false;
-            isTranslatingRef.current = false;
-            pendingListeningRef.current = null;
-            restoreListeningForIdRef.current = null;
+            resetSessionWork(false);
             setSegments([]);
             setInterim(null);
-            pipelineRef.current?.clearPendingWork();
-            pipelineRef.current?.resetContext();
             break;
           case "error":
             setError(msg.message);
@@ -1255,14 +1268,11 @@ export function HostView({
     });
     roomClientRef.current = client;
     return () => {
-      sessionGenRef.current += 1;
-      stopMic();
-      pipelineRef.current?.clearPendingWork();
-      pipelineRef.current?.resetContext();
+      resetSessionWork();
       client.close();
       roomClientRef.current = null;
     };
-  }, [authSession, stopMic]);
+  }, [authSession, resetInterimRefs, resetSessionWork]);
 
   const updatePreloadStatus = useCallback(
     (
@@ -1687,6 +1697,9 @@ export function HostView({
     } catch {
       if (previewAbortRef.current === controller) {
         stopTtsPreview();
+        if (!controller.signal.aborted) {
+          probeLocalSilentRef.current();
+        }
       }
     }
   }
@@ -2013,8 +2026,7 @@ export function HostView({
         clearStoredToken(targetRoomId);
         if (authSession?.roomId === targetRoomId) {
           pendingStartRef.current = false;
-          sessionGenRef.current += 1;
-          stopMic();
+          resetSessionWork();
           setInterim(null);
           setAuthSession(null);
           onShowSetupChange(true);
@@ -2090,11 +2102,8 @@ export function HostView({
   function handleEndService(): void {
     if (!window.confirm(strings.confirmEndService)) return;
     pendingStartRef.current = false;
-    sessionGenRef.current += 1;
-    stopMic();
+    resetSessionWork();
     setInterim(null);
-    pipelineRef.current?.clearPendingWork();
-    pipelineRef.current?.resetContext();
     onShowSetupChange(true);
     roomClientRef.current?.send({ type: "end" });
   }
@@ -2501,7 +2510,16 @@ export function HostView({
                       : "seg-btn"
                   }
                   aria-pressed={aiSettings.localTtsEnabled}
-                  onClick={() => updateAiSettings({ localTtsEnabled: true })}
+                  onClick={() => {
+                    const enabling = !aiSettings.localTtsEnabled;
+                    updateAiSettings({ localTtsEnabled: true });
+                    if (enabling && localActiveOrPending) {
+                      void probeLocalEndpoints({
+                        silent: true,
+                        forceTts: true,
+                      });
+                    }
+                  }}
                 >
                   {strings.boothVoiceOn}
                 </button>

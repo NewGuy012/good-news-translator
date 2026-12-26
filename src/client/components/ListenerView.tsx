@@ -142,9 +142,14 @@ export function ListenerView({
   );
   const [speed, setSpeed] = useState(initialPrefs.speed);
   const [skippedCount, setSkippedCount] = useState(0);
+  const [, setClipVersion] = useState(0);
   const [replayingId, setReplayingId] = useState<string | null>(null);
   const [previewingVoice, setPreviewingVoice] = useState(false);
   const [showQr, setShowQr] = useState(false);
+
+  const speechSupported =
+    typeof window !== "undefined" && "speechSynthesis" in window;
+  const audioSupported = speechSupported || boothAudio;
 
   const ttsRef = useRef<TtsPlayer | null>(null);
   const wakeLockRef = useRef<WakeLockController | null>(null);
@@ -209,6 +214,13 @@ export function ListenerView({
   }, [audioEnabled, speed, nativeVoiceUris]);
 
   useEffect(() => {
+    if (!audioSupported && audioEnabled) {
+      setAudioBlocked(false);
+      setAudioEnabled(false);
+    }
+  }, [audioSupported, audioEnabled]);
+
+  useEffect(() => {
     seenIdsRef.current.clear();
     audioClipsRef.current.clear();
     enqueuedClipIdsRef.current.clear();
@@ -241,6 +253,7 @@ export function ListenerView({
           const oldest = cache.keys().next().value;
           if (oldest !== undefined) cache.delete(oldest);
         }
+        if (!speechSupported) setClipVersion((v) => v + 1);
         if (!enqueuedClipIdsRef.current.has(frame.segmentId)) {
           enqueuedClipIdsRef.current.add(frame.segmentId);
           if (enqueuedClipIdsRef.current.size > MAX_SEGMENTS * 2) {
@@ -343,11 +356,7 @@ export function ListenerView({
     return () => {
       client.close();
     };
-  }, [roomId]);
-
-  const speechSupported =
-    typeof window !== "undefined" && "speechSynthesis" in window;
-  const audioSupported = speechSupported || boothAudio;
+  }, [roomId, speechSupported]);
 
   function setAudioActive(next: boolean): void {
     if (next && !audioSupported) return;
@@ -538,6 +547,11 @@ export function ListenerView({
             variant="listener"
             replayingId={replayingId}
             onReplay={audioSupported ? handleReplay : undefined}
+            canReplay={
+              speechSupported
+                ? undefined
+                : (seg) => audioClipsRef.current.has(seg.id)
+            }
             announceLive={!audioEnabled}
           />
         )}

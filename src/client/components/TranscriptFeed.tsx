@@ -118,6 +118,7 @@ interface TranscriptFeedProps {
   onClear?: () => void;
   replayingId?: string | null;
   onReplay?: (segment: TranscriptSegment) => void;
+  canReplay?: (segment: TranscriptSegment) => boolean;
   announceLive?: boolean;
 }
 
@@ -449,6 +450,7 @@ export function TranscriptFeed({
   onClear,
   replayingId = null,
   onReplay,
+  canReplay,
   announceLive = false,
 }: TranscriptFeedProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -721,7 +723,7 @@ export function TranscriptFeed({
                         {seg.sourceText}
                       </p>
                     ) : null}
-                    {onReplay && text ? (
+                    {onReplay && text && (canReplay?.(seg) ?? true) ? (
                       <div className="segment-translated-row">
                         <button
                           type="button"
