@@ -8,10 +8,12 @@ import {
   detectDownloadLogLine,
   evaluateWiredHeadroom,
   getUnavailableMessageForPhase,
+  parseLocalTtsEnabled,
   parseMacVmStat,
   recordRestartAttempt,
   selectDefaultPresetForMemory,
   startCorsProxy,
+  validateLocalAiPorts,
 } from "../scripts/local-ai.ts";
 import {
   MAX_SEGMENTS,
@@ -1311,5 +1313,14 @@ describe("local-ai launcher and CORS proxy", () => {
       allow: true,
       delayMs: 4_000,
     });
+
+    expect(parseLocalTtsEnabled(undefined)).toBe(true);
+    expect(parseLocalTtsEnabled("1")).toBe(true);
+    expect(parseLocalTtsEnabled("0")).toBe(false);
+    expect(parseLocalTtsEnabled("false")).toBe(false);
+    expect(validateLocalAiPorts(8080, 8081, 8082)).toBeNull();
+    expect(validateLocalAiPorts(8080, 8081, null)).toBeNull();
+    expect(validateLocalAiPorts(8080, 8080, 8082)).toContain("LLM_PORT");
+    expect(validateLocalAiPorts(8080, 8081, 8081)).toContain("TTS_PORT");
   });
 });

@@ -65,6 +65,27 @@ export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;
 export const MAX_VALID_TS_MS = 8_640_000_000_000_000;
 export const MAX_AUDIO_FRAME_BYTES = 256 * 1024;
+export const SUPERTONIC_VOICES = [
+  "M1",
+  "M2",
+  "M3",
+  "M4",
+  "M5",
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5",
+] as const;
+export type SupertonicVoiceId = (typeof SUPERTONIC_VOICES)[number];
+export const DEFAULT_SUPERTONIC_VOICE: SupertonicVoiceId = "M2";
+
+export function isSupertonicVoice(value: unknown): value is SupertonicVoiceId {
+  return (
+    typeof value === "string" &&
+    (SUPERTONIC_VOICES as readonly string[]).includes(value)
+  );
+}
 const AUDIO_FRAME_HEADER_BYTES = 8;
 const AUDIO_FRAME_VERSION = 1;
 const AUDIO_FRAME_MAGIC = [0x47, 0x4e, 0x54, 0x41] as const; // "GNTA"

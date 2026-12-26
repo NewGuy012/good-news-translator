@@ -17,6 +17,12 @@ import {
   saveHostAiSettings,
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
+import {
+  chunkSupertonicText,
+  downsampleLinear,
+  preprocessSupertonicText,
+  validateSpeechRequest,
+} from "../scripts/supertonic-tts.ts";
 import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
   BIBLE_BOOKS_GLOSSARY,
@@ -2195,5 +2201,61 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
       terminateVad();
       Object.assign(globalThis, prev);
     }
+  });
+});
+
+describe("supertonic-tts helpers", () => {
+  test("normalizes text with NFKD and language tags, chunks long inputs, validates requests, and downsamples", () => {
+    const ko = preprocessSupertonicText("은혜와 평강", "ko");
+    expect(ko.startsWith("<ko>")).toBe(true);
+    expect(ko.endsWith(".</ko>")).toBe(true);
+    expect(ko).toBe(`<ko>${"은혜와 평강".normalize("NFKD")}.</ko>`);
+    expect(preprocessSupertonicText("Grace — peace! e.g., amen 🙏", "en")).toBe(
+      "<en>Grace - peace! for example, amen.</en>",
+    );
+    expect(preprocessSupertonicText("   ", "en")).toBe("");
+
+    const chunks = chunkSupertonicText(
+      "First sentence. " + "word ".repeat(80) + "End.",
+      "en",
+    );
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(300);
+    }
+
+    expect(validateSpeechRequest({ input: "Grace" })).toEqual({
+      input: "Grace",
+      voice: "M2",
+      lang: "en",
+      speed: 1.05,
+    });
+    expect(
+      validateSpeechRequest({
+        input: "은혜",
+        voice: "M5",
+        lang: "ko",
+        speed: 3,
+      }),
+    ).toEqual({
+      input: "은혜",
+      voice: "M5",
+      lang: "ko",
+      speed: 1.5,
+    });
+    expect(validateSpeechRequest({ input: "" })).toBeNull();
+    expect(validateSpeechRequest({ input: "hi", voice: "invalid" })).toBeNull();
+    expect(validateSpeechRequest({ input: "hi", lang: "fr" })).toBeNull();
+    expect(
+      validateSpeechRequest({ input: "hi", speed: Number.NaN }),
+    ).toBeNull();
+
+    const down = downsampleLinear(
+      new Float32Array(44_100).fill(0.5),
+      44_100,
+      16_000,
+    );
+    expect(down.length).toBe(16_000);
+    expect(down[0]).toBeCloseTo(0.5, 5);
   });
 });

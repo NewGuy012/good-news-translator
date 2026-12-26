@@ -428,11 +428,37 @@ export function startCorsProxy(
   });
 }
 
+export function parseLocalTtsEnabled(raw: string | undefined): boolean {
+  const normalized = raw?.trim().toLowerCase() ?? "";
+  return normalized !== "0" && normalized !== "false";
+}
+
+export function validateLocalAiPorts(
+  llmPort: number,
+  sttPort: number,
+  ttsPort: number | null,
+): string | null {
+  const entries: Array<[string, number]> = [
+    ["LLM_PORT", llmPort],
+    ["STT_PORT", sttPort],
+    ...(ttsPort !== null ? [["TTS_PORT", ttsPort] as [string, number]] : []),
+  ];
+  for (let i = 0; i < entries.length; i++) {
+    for (let j = i + 1; j < entries.length; j++) {
+      if (entries[i][1] === entries[j][1]) {
+        return `${entries[i][0]} and ${entries[j][0]} cannot both be ${entries[i][1]}. Choose distinct ports.`;
+      }
+    }
+  }
+  return null;
+}
+
 interface ManagedServerOptions {
-  tag: "LLM" | "STT";
+  tag: "LLM" | "STT" | "TTS";
   label: string;
   bin: string;
   args: string[];
+  env?: Record<string, string | undefined>;
   internalPort: number;
   verbose: boolean;
   setPhase: (phase: ServerPhase) => void;
@@ -542,6 +568,7 @@ function startManagedServer(opts: ManagedServerOptions) {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
+        ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
       });
     } catch (err) {
       setPhase("stopped");
@@ -661,6 +688,7 @@ async function main(): Promise<void> {
 
   const offline = parseEnvFlag(process.env.OFFLINE);
   const verbose = parseEnvFlag(process.env.LOCAL_AI_VERBOSE);
+  const ttsEnabled = parseLocalTtsEnabled(process.env.LOCAL_TTS);
   const publicLlmPort = parseBoundedInt(
     process.env.LLM_PORT?.trim() || "8080",
     "LLM_PORT",
@@ -673,10 +701,21 @@ async function main(): Promise<void> {
     1,
     65_535,
   );
-  if (publicLlmPort === publicSttPort) {
-    console.error(
-      `LLM_PORT and STT_PORT cannot both be ${publicLlmPort}. Choose distinct ports.`,
-    );
+  const publicTtsPort = ttsEnabled
+    ? parseBoundedInt(
+        process.env.TTS_PORT?.trim() || "8082",
+        "TTS_PORT",
+        1,
+        65_535,
+      )
+    : null;
+  const portError = validateLocalAiPorts(
+    publicLlmPort,
+    publicSttPort,
+    publicTtsPort,
+  );
+  if (portError) {
+    console.error(portError);
     process.exit(1);
   }
 
@@ -768,18 +807,30 @@ async function main(): Promise<void> {
       .map((origin) => origin.trim().replace(/\/+$/, ""))
       .filter(Boolean),
   );
-  const [internalLlmPort, internalSttPort] = await pickFreeLoopbackPorts(2);
-  const phases: Record<"LLM" | "STT", ServerPhase> = {
+  const [internalLlmPort, internalSttPort, internalTtsPort] =
+    await pickFreeLoopbackPorts(ttsEnabled ? 3 : 2);
+  const phases: Record<"LLM" | "STT" | "TTS", ServerPhase> = {
     LLM: "loading",
     STT: "loading",
+    TTS: "loading",
   };
 
   // Bind CORS proxies before downloads/spawns so the browser receives 503 status instead of Failed to fetch.
-  const proxies: Array<ReturnType<typeof Bun.serve>> = [];
-  for (const [listenPort, upstreamPort, tag] of [
+  const proxyEntries: Array<
+    readonly [
+      listenPort: number,
+      upstreamPort: number,
+      tag: "LLM" | "STT" | "TTS",
+    ]
+  > = [
     [publicLlmPort, internalLlmPort, "LLM"],
     [publicSttPort, internalSttPort, "STT"],
-  ] as const) {
+    ...(publicTtsPort !== null && internalTtsPort !== undefined
+      ? [[publicTtsPort, internalTtsPort, "TTS"] as const]
+      : []),
+  ];
+  const proxies: Array<ReturnType<typeof Bun.serve>> = [];
+  for (const [listenPort, upstreamPort, tag] of proxyEntries) {
     try {
       proxies.push(
         startCorsProxy(listenPort, upstreamPort, allowedOrigins, () =>
@@ -790,7 +841,7 @@ async function main(): Promise<void> {
       for (const proxy of proxies) void proxy.stop(true);
       if ((err as { code?: string })?.code === "EADDRINUSE") {
         console.error(
-          `Port ${listenPort} (${tag}) is already in use — stop the other process or set LLM_PORT / STT_PORT.`,
+          `Port ${listenPort} (${tag}) is already in use — stop the other process or set LLM_PORT / STT_PORT / TTS_PORT.`,
         );
         process.exit(1);
       }
@@ -826,14 +877,19 @@ async function main(): Promise<void> {
     ...(offline ? ["offline"] : []),
     ...(verbose ? ["verbose"] : []),
   ];
+  const ttsLine =
+    publicTtsPort !== null
+      ? `  TTS: http://localhost:${publicTtsPort}/v1 (Supertone/supertonic-3, CPU)\n`
+      : `  TTS: disabled (LOCAL_TTS=0)\n`;
   console.log(
     `Starting local AI [${profile}${profileAuto ? " (auto)" : ""}, ${sleepLabel}]${modeTags.length > 0 ? ` (${modeTags.join(", ")})` : ""}:\n` +
       `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset}, ctx: ${llmCtxSize}, kv: ${llmKvType})\n` +
       `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset})\n` +
+      ttsLine +
       wiredSummary +
       `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
       `Tip: If your browser blocks or prompts for localhost access, allow "Apps on device" (Site settings) and reload.\n` +
-      `Press Ctrl+C to stop both servers.`,
+      `Press Ctrl+C to stop all servers.`,
   );
 
   let stopping = false;
@@ -879,19 +935,58 @@ async function main(): Promise<void> {
     onFatal,
   });
 
-  void Promise.all([llmServer.ready, sttServer.ready]).then(
-    ([llmMs, sttMs]) => {
-      if (stopping) return;
-      console.log(
-        `Ready — LLM :${publicLlmPort} (${(llmMs / 1_000).toFixed(1)}s) · STT :${publicSttPort} (${(sttMs / 1_000).toFixed(1)}s)`,
-      );
-    },
-  );
+  const ttsServer =
+    publicTtsPort !== null && internalTtsPort !== undefined
+      ? startManagedServer({
+          tag: "TTS",
+          label: "Supertonic 3 (TTS)",
+          bin: process.execPath,
+          args: [join(import.meta.dir, "supertonic-tts.ts")],
+          env: {
+            TTS_PORT: String(internalTtsPort),
+            ...(process.env.TTS_MODEL_DIR
+              ? { TTS_MODEL_DIR: process.env.TTS_MODEL_DIR }
+              : {}),
+            ...(process.env.TTS_STEPS
+              ? { TTS_STEPS: process.env.TTS_STEPS }
+              : {}),
+            OFFLINE: offline ? "1" : "0",
+          },
+          internalPort: internalTtsPort,
+          verbose,
+          setPhase: (p) => {
+            phases.TTS = p;
+          },
+          isStopping: () => stopping,
+          onFatal,
+        })
+      : null;
+
+  const managedServers = [
+    llmServer,
+    sttServer,
+    ...(ttsServer ? [ttsServer] : []),
+  ];
+
+  void Promise.all([
+    llmServer.ready,
+    sttServer.ready,
+    ...(ttsServer ? [ttsServer.ready] : []),
+  ]).then((times) => {
+    if (stopping) return;
+    const [llmMs, sttMs, ttsMs] = times;
+    const ttsSummary =
+      ttsMs !== undefined && publicTtsPort !== null
+        ? ` · TTS :${publicTtsPort} (${(ttsMs / 1_000).toFixed(1)}s)`
+        : "";
+    console.log(
+      `Ready — LLM :${publicLlmPort} (${(llmMs / 1_000).toFixed(1)}s) · STT :${publicSttPort} (${(sttMs / 1_000).toFixed(1)}s)${ttsSummary}`,
+    );
+  });
 
   const handleSignal = (code: number): void => {
     if (stopping) {
-      void llmServer.stop("SIGKILL");
-      void sttServer.stop("SIGKILL");
+      for (const srv of managedServers) void srv.stop("SIGKILL");
       process.exit(code);
     }
     finish(code);
@@ -901,7 +996,7 @@ async function main(): Promise<void> {
 
   const exitCode = await donePromise;
   for (const proxy of proxies) void proxy.stop(true);
-  const stopPromises = [llmServer.stop(), sttServer.stop()];
+  const stopPromises = managedServers.map((srv) => srv.stop());
   let allExited = false;
   await Promise.race([
     Promise.allSettled(stopPromises).then(() => {
@@ -910,8 +1005,7 @@ async function main(): Promise<void> {
     Bun.sleep(3_000),
   ]);
   if (!allExited) {
-    void llmServer.stop("SIGKILL");
-    void sttServer.stop("SIGKILL");
+    for (const srv of managedServers) void srv.stop("SIGKILL");
     await Promise.race([Promise.allSettled(stopPromises), Bun.sleep(500)]);
   }
   process.exit(exitCode);
