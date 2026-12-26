@@ -1313,6 +1313,13 @@ input[type="range"] {
   white-space: nowrap;
 }
 
+.dock-preview-btn {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+  gap: 5px;
+}
+
 .dock-size-stepper {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -1383,6 +1390,22 @@ input[type="range"] {
 }
 
 @media (max-width: 420px) {
+  .listener-dock {
+    gap: 2px;
+    padding: 4px 5px;
+  }
+
+  .listener-play-btn {
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
+  }
+
+  .listener-play-btn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .dock-panel {
     left: 50%;
     right: auto;
@@ -3390,11 +3413,6 @@ input[type="range"] {
     padding-right: max(6px, env(safe-area-inset-right));
   }
 
-  .listener-dock {
-    gap: 2px;
-    padding: 4px 5px;
-  }
-
   .dock-icon-btn {
     min-width: 36px;
     padding: 0 6px;
@@ -3405,17 +3423,9 @@ input[type="range"] {
   }
 
   .listener-play-btn {
-    min-width: 0;
-    flex-shrink: 1;
     padding: 0 10px;
     font-size: 0.84rem;
     gap: 5px;
-    overflow: hidden;
-  }
-
-  .listener-play-btn span {
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 }
 

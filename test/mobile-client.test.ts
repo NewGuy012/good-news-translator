@@ -3,7 +3,12 @@ import {
   type ConnectionState,
   RoomClient,
 } from "../src/client/lib/room-client.ts";
-import { TtsPlayer, splitSpeechChunks } from "../src/client/lib/tts.ts";
+import {
+  TtsPlayer,
+  formatNativeVoiceLabels,
+  listNativeVoicesByLang,
+  splitSpeechChunks,
+} from "../src/client/lib/tts.ts";
 import { WakeLockController } from "../src/client/lib/wake-lock.ts";
 import { PING_FRAME, type ServerMessage } from "../src/shared/protocol.ts";
 
@@ -255,7 +260,7 @@ describe("TtsPlayer device voice hardening", () => {
       onSkipChange: (count) => skipped.push(count),
     });
 
-    player.configure({ enabled: true, speed: 1.2, nativeVoiceUri: null });
+    player.configure({ enabled: true, speed: 1.2, nativeVoiceUris: {} });
     // Desktop Chromium must not emit an empty "" priming utterance that can wedge the queue.
     expect(env.spoken).toHaveLength(0);
 
@@ -285,7 +290,7 @@ describe("TtsPlayer device voice hardening", () => {
     });
     const player = new TtsPlayer();
 
-    player.configure({ enabled: true, speed: 1, nativeVoiceUri: null });
+    player.configure({ enabled: true, speed: 1, nativeVoiceUris: {} });
     expect(env.audioSession?.type).toBe("playback");
     expect(env.spoken).toHaveLength(1);
     expect(env.spoken[0].text).toBe(" ");
@@ -327,7 +332,7 @@ describe("TtsPlayer device voice hardening", () => {
     player.configure({
       enabled: true,
       speed: 1,
-      nativeVoiceUri: "broken-uk",
+      nativeVoiceUris: { en: "broken-uk" },
     });
 
     // Explicit voice uses its own BCP-47 lang and falls back to Samantha on synthesis-failed.
@@ -369,7 +374,7 @@ describe("TtsPlayer device voice hardening", () => {
         blockedCount += 1;
       },
     });
-    player.configure({ enabled: true, speed: 1, nativeVoiceUri: null });
+    player.configure({ enabled: true, speed: 1, nativeVoiceUris: {} });
 
     // Line 1 starts, then stalls mid-utterance: resume poll and visibilitychange unpause it.
     player.enqueueText("First line", "en");
@@ -422,7 +427,7 @@ describe("TtsPlayer device voice hardening", () => {
   test("speakNow replays even when disabled, supersedes prior replay, aborts multi-chunk replay on stop, and stopReplay preserves live lines", async () => {
     const env = setupSpeechEnv();
     const player = new TtsPlayer();
-    player.configure({ enabled: false, speed: 1.25, nativeVoiceUri: null });
+    player.configure({ enabled: false, speed: 1.25, nativeVoiceUris: {} });
 
     const done: string[] = [];
     player.speakNow("First line", "en", () => done.push("first"));
@@ -456,7 +461,7 @@ describe("TtsPlayer device voice hardening", () => {
     expect(done).toEqual(["first", "second", "multi"]);
 
     // Replay during live playback interrupts active line; stopReplay resumes queued live lines.
-    player.configure({ enabled: true, speed: 1, nativeVoiceUri: null });
+    player.configure({ enabled: true, speed: 1, nativeVoiceUris: {} });
     player.enqueueText("Live 1", "en");
     player.enqueueText("Live 2", "en");
     env.fireShortestTimeout();
@@ -478,6 +483,111 @@ describe("TtsPlayer device voice hardening", () => {
     await flushMicrotasks();
     expect(done).toEqual(["first", "second", "multi", "replay"]);
     expect(env.spoken.at(-1)?.text).toBe("Live 2");
+    player.dispose();
+  });
+
+  test("defaults to US male voice, selects per-language configured voices independently, deduplicates voice lists, and disambiguates labels", async () => {
+    const voices: FakeVoice[] = [
+      {
+        name: "Daniel (Enhanced)",
+        lang: "en-GB",
+        voiceURI: "daniel-gb",
+        localService: true,
+        default: true,
+      },
+      {
+        name: "Samantha",
+        lang: "en-US",
+        voiceURI: "com.apple.voice.compact.en-US.Samantha",
+        localService: true,
+      },
+      {
+        name: "Samantha",
+        lang: "en-US",
+        voiceURI: "com.apple.voice.enhanced.en-US.Samantha",
+        localService: true,
+      },
+      {
+        name: "Samantha",
+        lang: "en-US",
+        voiceURI: "com.apple.voice.compact.en-US.Samantha",
+        localService: true,
+      },
+      {
+        name: "Aaron",
+        lang: "en-US",
+        voiceURI: "aaron-us",
+        localService: true,
+      },
+      {
+        name: "English United States",
+        lang: "en-US",
+        voiceURI: "en-us-x-iom-local",
+        localService: true,
+      },
+      {
+        name: "English United States",
+        lang: "en-US",
+        voiceURI: "en-us-x-iom-network",
+        localService: false,
+      },
+      {
+        name: "Yuna",
+        lang: "ko-KR",
+        voiceURI: "yuna-ko",
+        localService: true,
+      },
+      {
+        name: "Minsu",
+        lang: "ko-KR",
+        voiceURI: "minsu-ko",
+        localService: true,
+      },
+    ];
+    const env = setupSpeechEnv({ voices });
+    const byLang = listNativeVoicesByLang();
+    expect(byLang.en.map((v) => v.voiceURI)).toEqual([
+      "aaron-us",
+      "en-us-x-iom-local",
+      "en-us-x-iom-network",
+      "daniel-gb",
+      "com.apple.voice.enhanced.en-US.Samantha",
+      "com.apple.voice.compact.en-US.Samantha",
+    ]);
+    expect(byLang.ko.map((v) => v.voiceURI)).toEqual(["minsu-ko", "yuna-ko"]);
+
+    expect(formatNativeVoiceLabels(byLang.en)).toEqual([
+      "Aaron · en-US",
+      "English United States · en-US (iom-local)",
+      "English United States · en-US (iom-network)",
+      "Daniel (Enhanced) · en-GB",
+      "Samantha · en-US (enhanced)",
+      "Samantha · en-US (compact)",
+    ]);
+
+    const player = new TtsPlayer();
+    // Auto mode defaults to US male Aaron (beating Enhanced UK Daniel).
+    player.configure({ enabled: false, speed: 1, nativeVoiceUris: {} });
+    player.speakNow("Grace and peace.", "en");
+    expect(env.spoken[0].voice).toBe(voices[4]);
+    env.spoken[0].onstart?.();
+    env.spoken[0].onend?.();
+    await flushMicrotasks();
+
+    // Per-language voice choices apply independently for English and Korean.
+    player.configure({
+      enabled: false,
+      speed: 1,
+      nativeVoiceUris: { en: "daniel-gb", ko: "yuna-ko" },
+    });
+    player.speakNow("Hello.", "en");
+    expect(env.spoken[1].voice).toBe(voices[0]);
+    env.spoken[1].onstart?.();
+    env.spoken[1].onend?.();
+    await flushMicrotasks();
+
+    player.speakNow("안녕하세요.", "ko");
+    expect(env.spoken[2].voice).toBe(voices[7]);
     player.dispose();
   });
 });

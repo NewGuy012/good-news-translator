@@ -1,6 +1,12 @@
 import { useRef, useState } from "react";
-import type { TranscriptSegment } from "../../shared/protocol.ts";
+import {
+  LANGUAGE_CODES,
+  type Lang,
+  SUPPORTED_LANGUAGES,
+  type TranscriptSegment,
+} from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
+import { type NativeVoiceMap, formatNativeVoiceLabels } from "../lib/tts.ts";
 import {
   FONT_SCALE_STEP,
   MAX_FONT_SCALE,
@@ -13,7 +19,7 @@ import {
   useDismissablePopover,
 } from "./TranscriptFeed.tsx";
 
-type OpenPanel = "display" | "audio" | "more" | null;
+type OpenPanel = "display" | "voice" | "speed" | "more" | null;
 
 const SPEED_PRESETS = [0.75, 1, 1.25, 1.5] as const;
 
@@ -34,9 +40,14 @@ interface ListenerDockProps {
   onBilingualChange: (bilingual: boolean) => void;
   fontScale: number;
   onFontScaleChange: (fontScale: number) => void;
-  nativeVoices: readonly SpeechSynthesisVoice[];
-  nativeVoiceUri: string;
-  onVoiceChange: (voiceUri: string) => void;
+  activeSpeechLang: Lang;
+  nativeVoicesByLang: Record<Lang, readonly SpeechSynthesisVoice[]>;
+  nativeVoiceUris: NativeVoiceMap;
+  onVoiceChange: (lang: Lang, voiceUri: string) => void;
+  onRefreshVoices: () => void;
+  previewingVoice: boolean;
+  onPreviewVoice: (lang: Lang) => void;
+  onStopPreview: () => void;
   speed: number;
   onSpeedChange: (speed: number) => void;
   skippedCount: number;
@@ -54,29 +65,38 @@ export function ListenerDock({
   onBilingualChange,
   fontScale,
   onFontScaleChange,
-  nativeVoices,
-  nativeVoiceUri,
+  activeSpeechLang,
+  nativeVoicesByLang,
+  nativeVoiceUris,
   onVoiceChange,
+  onRefreshVoices,
+  previewingVoice,
+  onPreviewVoice,
+  onStopPreview,
   speed,
   onSpeedChange,
   skippedCount,
   onShare,
 }: ListenerDockProps) {
   const [openPanel, setOpenPanel] = useState<OpenPanel>(null);
+  const [voiceLang, setVoiceLang] = useState<Lang>(activeSpeechLang);
   const { copied, triggerCopy } = useCopyFeedback();
 
   const dockRef = useRef<HTMLDivElement | null>(null);
   const displayBtnRef = useRef<HTMLButtonElement | null>(null);
-  const audioBtnRef = useRef<HTMLButtonElement | null>(null);
+  const voiceBtnRef = useRef<HTMLButtonElement | null>(null);
+  const speedBtnRef = useRef<HTMLButtonElement | null>(null);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   const activeTriggerRef =
     openPanel === "display"
       ? displayBtnRef
-      : openPanel === "audio"
-        ? audioBtnRef
-        : moreBtnRef;
+      : openPanel === "voice"
+        ? voiceBtnRef
+        : openPanel === "speed"
+          ? speedBtnRef
+          : moreBtnRef;
 
   useDismissablePopover(
     openPanel,
@@ -90,12 +110,43 @@ export function ListenerDock({
   );
 
   function togglePanel(panel: Exclude<OpenPanel, null>): void {
-    setOpenPanel((prev) => (prev === panel ? null : panel));
+    const opening = openPanel !== panel;
+    if (opening && panel === "voice") {
+      setVoiceLang(activeSpeechLang);
+      onRefreshVoices();
+    }
+    setOpenPanel(opening ? panel : null);
   }
 
   function handleCopy(): Promise<void> {
     return triggerCopy(() => copyTranscriptText(segments, roomId));
   }
+
+  const activeVoices = nativeVoicesByLang[activeSpeechLang] ?? [];
+  const activeVoiceLabels = formatNativeVoiceLabels(activeVoices);
+  const activeConfiguredUri = nativeVoiceUris[activeSpeechLang] ?? "";
+  const activeVoiceIdx = activeConfiguredUri
+    ? activeVoices.findIndex((voice) => voice.voiceURI === activeConfiguredUri)
+    : -1;
+  const activeVoiceSummary =
+    activeVoiceIdx >= 0
+      ? activeVoiceLabels[activeVoiceIdx]
+      : activeVoiceLabels[0];
+  const voiceButtonTitle = activeVoiceSummary
+    ? `${strings.ttsVoice}: ${activeVoiceSummary}`
+    : strings.ttsVoice;
+
+  const voicesForLang = nativeVoicesByLang[voiceLang] ?? [];
+  const voiceLabels = formatNativeVoiceLabels(voicesForLang);
+  const configuredUri = nativeVoiceUris[voiceLang] ?? "";
+  const selectedVoiceUri = voicesForLang.some(
+    (voice) => voice.voiceURI === configuredUri,
+  )
+    ? configuredUri
+    : "";
+  const autoVoiceOptionLabel = voiceLabels[0]
+    ? `${strings.ttsVoiceAuto} — ${voiceLabels[0]}`
+    : strings.ttsVoiceAuto;
 
   return (
     <div className="listener-dock-wrap no-print">
@@ -174,19 +225,52 @@ export function ListenerDock({
         </button>
 
         <button
-          ref={audioBtnRef}
+          ref={voiceBtnRef}
           type="button"
           className={
-            openPanel === "audio"
+            openPanel === "voice"
+              ? "dock-icon-btn dock-trigger dock-trigger-active"
+              : "dock-icon-btn dock-trigger"
+          }
+          aria-label={strings.ttsVoice}
+          title={voiceButtonTitle}
+          aria-haspopup="dialog"
+          aria-expanded={openPanel === "voice"}
+          aria-controls={openPanel === "voice" ? "dock-panel-voice" : undefined}
+          onClick={() => togglePanel("voice")}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="9" cy="8" r="3.5" />
+            <path d="M3 19a6 6 0 0 1 12 0" />
+            <path d="M16.5 8.5a4 4 0 0 1 0 5" />
+            <path d="M19.5 6a7.5 7.5 0 0 1 0 10" />
+          </svg>
+        </button>
+
+        <button
+          ref={speedBtnRef}
+          type="button"
+          className={
+            openPanel === "speed"
               ? "dock-icon-btn dock-trigger dock-speed-trigger dock-trigger-active"
               : "dock-icon-btn dock-trigger dock-speed-trigger"
           }
-          aria-label={strings.audioSettings}
-          title={strings.audioSettings}
+          aria-label={strings.ttsSpeed}
+          title={strings.ttsSpeed}
           aria-haspopup="dialog"
-          aria-expanded={openPanel === "audio"}
-          aria-controls={openPanel === "audio" ? "dock-panel-audio" : undefined}
-          onClick={() => togglePanel("audio")}
+          aria-expanded={openPanel === "speed"}
+          aria-controls={openPanel === "speed" ? "dock-panel-speed" : undefined}
+          onClick={() => togglePanel("speed")}
         >
           {formatSpeed(speed)}
         </button>
@@ -336,38 +420,123 @@ export function ListenerDock({
           </div>
         ) : null}
 
-        {openPanel === "audio" ? (
+        {openPanel === "voice" ? (
           <div
             ref={panelRef}
-            id="dock-panel-audio"
+            id="dock-panel-voice"
             className="dock-panel"
             role="dialog"
             tabIndex={-1}
-            aria-label={strings.audioSettings}
+            aria-label={strings.ttsVoice}
           >
             <div className="dock-panel-section">
-              <label htmlFor="tts-voice" className="dock-panel-label">
-                {strings.ttsVoice}
-              </label>
+              <div
+                className="segmented segmented-2"
+                role="group"
+                aria-label={strings.ttsVoiceLanguage}
+              >
+                {LANGUAGE_CODES.map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    className={
+                      voiceLang === code ? "seg-btn seg-active" : "seg-btn"
+                    }
+                    aria-pressed={voiceLang === code}
+                    onClick={() => {
+                      if (voiceLang !== code && previewingVoice) {
+                        onStopPreview();
+                      }
+                      setVoiceLang(code);
+                    }}
+                  >
+                    {SUPPORTED_LANGUAGES[code].nativeName}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="dock-panel-section">
+              <div className="dock-panel-row">
+                <label htmlFor="tts-voice" className="dock-panel-label">
+                  {strings.ttsVoice}
+                </label>
+                <button
+                  type="button"
+                  className={
+                    previewingVoice
+                      ? "btn-chip dock-preview-btn preset-chip-active"
+                      : "btn-chip dock-preview-btn"
+                  }
+                  disabled={!speechSupported}
+                  aria-pressed={previewingVoice}
+                  onClick={() => onPreviewVoice(voiceLang)}
+                >
+                  {previewingVoice ? (
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <rect x="6" y="6" width="12" height="12" rx="2" />
+                    </svg>
+                  ) : (
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                    </svg>
+                  )}
+                  <span>
+                    {previewingVoice
+                      ? strings.ttsVoiceStopPreview
+                      : strings.ttsVoicePreview}
+                  </span>
+                </button>
+              </div>
               <select
                 id="tts-voice"
                 title={strings.ttsPlaybackHint}
-                value={nativeVoiceUri}
+                value={selectedVoiceUri}
                 disabled={!speechSupported}
-                onChange={(event) => onVoiceChange(event.target.value)}
+                onChange={(event) =>
+                  onVoiceChange(voiceLang, event.target.value)
+                }
               >
-                <option value="">{strings.ttsVoiceAuto}</option>
-                {nativeVoices.map((voice) => (
+                <option value="">{autoVoiceOptionLabel}</option>
+                {voicesForLang.map((voice, idx) => (
                   <option
                     key={`${voice.voiceURI}|${voice.lang}|${voice.name}`}
                     value={voice.voiceURI}
                   >
-                    {voice.name} ({voice.lang})
+                    {voiceLabels[idx]}
                   </option>
                 ))}
               </select>
             </div>
+          </div>
+        ) : null}
 
+        {openPanel === "speed" ? (
+          <div
+            ref={panelRef}
+            id="dock-panel-speed"
+            className="dock-panel"
+            role="dialog"
+            tabIndex={-1}
+            aria-label={strings.ttsSpeed}
+          >
             <div className="dock-panel-section">
               <div className="dock-panel-row">
                 <label htmlFor="tts-speed" className="dock-panel-label">

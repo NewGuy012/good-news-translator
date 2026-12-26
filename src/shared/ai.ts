@@ -1584,12 +1584,16 @@ const MALE_VOICE_NAMES = new Set([
   "alex",
   "aman",
   "arthur",
+  "bruce",
+  "damon",
   "daniel",
   "evan",
   "gordon",
+  "gryphon",
   "jamie",
   "lee",
   "malcolm",
+  "martin",
   "minsu",
   "nathan",
   "oliver",
@@ -1599,16 +1603,20 @@ const MALE_VOICE_NAMES = new Set([
   // Microsoft Windows / Edge English & Korean
   "andrew",
   "bongjin",
+  "brandon",
   "brian",
   "christopher",
   "david",
+  "davis",
   "eric",
   "george",
   "gookmin",
   "guy",
   "hyunsu",
   "injoon",
+  "jacob",
   "james",
+  "jason",
   "liam",
   "mark",
   "richard",
@@ -1616,6 +1624,7 @@ const MALE_VOICE_NAMES = new Set([
   "ryan",
   "sean",
   "steffan",
+  "tony",
   "william",
   "국민",
   "봉진",
@@ -1624,7 +1633,10 @@ const MALE_VOICE_NAMES = new Set([
 ]);
 
 const ANDROID_MALE_VOICE_PATTERN =
-  /(?:en-us-x-(?:iol|iom|tpd)|en-gb-x-(?:gbb|gbd|rjs)|ko-kr-x-(?:koc|kod))\b/i;
+  /(?:en-us-x-(?:iol|iom|tpd)|en-gb-x-(?:gbb|gbd|rjs)|ko-kr-x-(?:koc|kod))(?:$|[^a-z0-9])/i;
+
+const SIRI_US_MALE_VOICE_PATTERN =
+  /(?:^|[^a-z0-9])voice[^a-z0-9]*[23](?:$|[^a-z0-9])/;
 
 const PREFERRED_EN_LOCALES = new Set(["en-gb", "en-au", "en-ca", "en-ie"]);
 
@@ -1644,17 +1656,32 @@ function isNoveltyVoice(name: string): boolean {
   return parenIdx > 0 && NOVELTY_VOICES.has(lower.slice(0, parenIdx).trim());
 }
 
-function isMaleVoice(voice: { name: string; voiceURI?: string }): boolean {
+function isMaleVoice(
+  voice: { name: string; voiceURI?: string },
+  normalizedLang: string,
+): boolean {
   const combined = `${voice.name} ${voice.voiceURI ?? ""}`.toLowerCase();
-  if (/\bfemale\b/.test(combined)) return false;
-  if (/\bmale\b/.test(combined) || ANDROID_MALE_VOICE_PATTERN.test(combined)) {
+  const tokens = combined.split(/[^a-z가-힣]+/).filter(Boolean);
+  if (tokens.includes("female")) return false;
+  if (
+    tokens.includes("male") ||
+    ANDROID_MALE_VOICE_PATTERN.test(combined.replace(/_/g, "-"))
+  ) {
     return true;
   }
-  const tokens = voice.name
-    .toLowerCase()
-    .split(/[^a-z가-힣]+/)
-    .filter(Boolean);
-  return tokens.some((token) => MALE_VOICE_NAMES.has(token));
+  if (
+    (normalizedLang === "en-us" || normalizedLang.startsWith("en-us-")) &&
+    tokens.includes("siri") &&
+    SIRI_US_MALE_VOICE_PATTERN.test(combined)
+  ) {
+    return true;
+  }
+  return tokens.some(
+    (token) =>
+      MALE_VOICE_NAMES.has(token) ||
+      (token.endsWith("multilingual") &&
+        MALE_VOICE_NAMES.has(token.slice(0, -"multilingual".length))),
+  );
 }
 
 function voiceQualityScore(
@@ -1667,28 +1694,52 @@ function voiceQualityScore(
   },
   lang: Lang,
 ): number {
-  const lower = voice.name.toLowerCase();
+  const qualityText = `${voice.name} ${voice.voiceURI ?? ""}`.toLowerCase();
   const normalizedLang = normalizeVoiceLang(voice.lang);
-  let score = 0;
-  // Prefer local on-device voices over remote cloud voices, which frequently stall in Chromium.
-  if (voice.localService) score += 40;
-  if (isMaleVoice(voice)) score += 20;
+  const targetBcp47 = normalizeVoiceLang(SUPPORTED_LANGUAGES[lang].bcp47);
+  const isTargetLocale =
+    normalizedLang === targetBcp47 ||
+    normalizedLang.startsWith(`${targetBcp47}-`);
+  const isMale = isMaleVoice(voice, normalizedLang);
+
+  // Space tiers by 20 (> max 15 intra-tier bonus) so target-locale male voices (e.g. en-US male) always win.
+  let score: number;
+  if (voice.localService && isTargetLocale && isMale) {
+    score = 160;
+  } else if (!voice.localService && isTargetLocale && isMale) {
+    score = 140;
+  } else if (voice.localService && isMale) {
+    score = 120;
+  } else if (voice.localService && isTargetLocale) {
+    score = 100;
+  } else if (voice.localService) {
+    score = 80;
+  } else if (isMale) {
+    score = 60;
+  } else if (isTargetLocale) {
+    score = 40;
+  } else {
+    score = 20;
+  }
+
   if (
-    lower.includes("premium") ||
-    lower.includes("enhanced") ||
-    lower.includes("neural")
+    qualityText.includes("premium") ||
+    qualityText.includes("enhanced") ||
+    qualityText.includes("neural")
   ) {
     score += 10;
   } else if (
-    lower.includes("natural") ||
-    lower.includes("siri") ||
-    lower.includes("google")
+    qualityText.includes("natural") ||
+    qualityText.includes("siri") ||
+    qualityText.includes("google")
   ) {
     score += 6;
   }
-  if (normalizedLang === normalizeVoiceLang(SUPPORTED_LANGUAGES[lang].bcp47)) {
-    score += 5;
-  } else if (lang === "en" && PREFERRED_EN_LOCALES.has(normalizedLang)) {
+  if (
+    !isTargetLocale &&
+    lang === "en" &&
+    PREFERRED_EN_LOCALES.has(normalizedLang)
+  ) {
     score += 2;
   }
   if (voice.default) score += 3;

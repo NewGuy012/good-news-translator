@@ -138,14 +138,90 @@ export function splitSpeechChunks(
   return out;
 }
 
-export function listNativeVoices(): SpeechSynthesisVoice[] {
-  if (!("speechSynthesis" in window)) return [];
-  const all = window.speechSynthesis.getVoices();
-  const ranked: SpeechSynthesisVoice[] = [];
-  for (const code of LANGUAGE_CODES) {
-    ranked.push(...rankNativeVoices(all, code));
+export type NativeVoiceMap = Partial<Record<Lang, string>>;
+
+export const VOICE_SAMPLE_TEXT: Record<Lang, string> = {
+  en: "Grace and peace to you.",
+  ko: "은혜와 평강이 함께하시기를 바랍니다.",
+};
+
+export function listNativeVoicesByLang(): Record<Lang, SpeechSynthesisVoice[]> {
+  const result = Object.fromEntries(
+    LANGUAGE_CODES.map((code) => [code, [] as SpeechSynthesisVoice[]]),
+  ) as Record<Lang, SpeechSynthesisVoice[]>;
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    return result;
   }
-  return ranked;
+  const all = window.speechSynthesis.getVoices();
+  for (const code of LANGUAGE_CODES) {
+    const seen = new Set<string>();
+    result[code] = rankNativeVoices(all, code).filter((voice) => {
+      if (seen.has(voice.voiceURI)) return false;
+      seen.add(voice.voiceURI);
+      return true;
+    });
+  }
+  return result;
+}
+
+function extractVoiceVariantTag(voice: {
+  name: string;
+  voiceURI: string;
+}): string | null {
+  const uri = voice.voiceURI.trim();
+  if (!uri) return null;
+  const androidMatch =
+    /(?:^|[-_])x[-_]([a-z0-9]+)(?:[-_](local|network))?$/i.exec(uri);
+  if (androidMatch) {
+    return androidMatch[2]
+      ? `${androidMatch[1].toLowerCase()}-${androidMatch[2].toLowerCase()}`
+      : androidMatch[1].toLowerCase();
+  }
+  const qualityMatch =
+    /(?:^|[._\s-])(premium|enhanced|compact|local|network)(?:$|[._\s-])/i.exec(
+      uri,
+    );
+  if (qualityMatch) return qualityMatch[1].toLowerCase();
+  const tail = uri
+    .split(/[./:#]/)
+    .filter(Boolean)
+    .at(-1);
+  if (tail && tail.toLowerCase() !== voice.name.trim().toLowerCase()) {
+    return tail;
+  }
+  return null;
+}
+
+export function formatNativeVoiceLabels(
+  voices: readonly { name: string; lang: string; voiceURI: string }[],
+): string[] {
+  const bases = voices.map((voice) => `${voice.name} · ${voice.lang}`);
+  const counts = new Map<string, number>();
+  for (const base of bases) {
+    counts.set(base, (counts.get(base) ?? 0) + 1);
+  }
+  const seenBase = new Map<string, number>();
+  const labels = voices.map((voice, idx) => {
+    const base = bases[idx];
+    if ((counts.get(base) ?? 0) <= 1) return base;
+    const tag = extractVoiceVariantTag(voice);
+    if (tag) return `${base} (${tag})`;
+    const n = (seenBase.get(base) ?? 0) + 1;
+    seenBase.set(base, n);
+    return `${base} (#${n})`;
+  });
+  // Ensure uniqueness even if two duplicate-named voices share the same extracted tag.
+  const finalCounts = new Map<string, number>();
+  for (const label of labels) {
+    finalCounts.set(label, (finalCounts.get(label) ?? 0) + 1);
+  }
+  const finalSeen = new Map<string, number>();
+  return labels.map((label) => {
+    if ((finalCounts.get(label) ?? 0) <= 1) return label;
+    const n = (finalSeen.get(label) ?? 0) + 1;
+    finalSeen.set(label, n);
+    return `${label} #${n}`;
+  });
 }
 
 export class TtsPlayer {
@@ -153,7 +229,7 @@ export class TtsPlayer {
   private playing = false;
   private enabled = false;
   private speed = 1;
-  private nativeVoiceUri: string | null = null;
+  private nativeVoiceUris: NativeVoiceMap = {};
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private primingUtterance: SpeechSynthesisUtterance | null = null;
   private primingTimer: number | null = null;
@@ -279,13 +355,20 @@ export class TtsPlayer {
   configure(opts: {
     enabled: boolean;
     speed: number;
-    nativeVoiceUri: string | null;
+    nativeVoiceUris: NativeVoiceMap;
   }): void {
     const wasEnabled = this.enabled;
-    const voiceChanged = this.nativeVoiceUri !== opts.nativeVoiceUri;
+    const nextVoices: NativeVoiceMap = {};
+    for (const code of LANGUAGE_CODES) {
+      const uri = opts.nativeVoiceUris[code]?.trim();
+      if (uri) nextVoices[code] = uri;
+    }
+    const voiceChanged = LANGUAGE_CODES.some(
+      (code) => this.nativeVoiceUris[code] !== nextVoices[code],
+    );
     this.enabled = opts.enabled;
     this.speed = Math.min(1.5, Math.max(0.75, opts.speed));
-    this.nativeVoiceUri = opts.nativeVoiceUri;
+    this.nativeVoiceUris = nextVoices;
     if (voiceChanged) {
       this.failedVoices.clear();
     }
@@ -462,14 +545,15 @@ export class TtsPlayer {
   ): SpeechSynthesisVoice | null {
     if (!("speechSynthesis" in window)) return null;
     const voices = window.speechSynthesis.getVoices();
+    const configuredUri = this.nativeVoiceUris[lang];
     if (
       allowConfigured &&
-      this.nativeVoiceUri &&
-      !this.failedVoices.has(this.nativeVoiceUri)
+      configuredUri &&
+      !this.failedVoices.has(configuredUri)
     ) {
       const exact = voices.find(
         (voice) =>
-          voice.voiceURI === this.nativeVoiceUri &&
+          voice.voiceURI === configuredUri &&
           voiceMatchesLang(voice.lang, lang),
       );
       if (exact) return exact;

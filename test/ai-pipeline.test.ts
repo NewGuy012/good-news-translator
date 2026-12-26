@@ -680,11 +680,17 @@ describe("VadChunker sermon timing", () => {
 });
 
 describe("native voice ranking", () => {
-  test("filters novelty/Eloquence voices, matches exact language prefixes, and prefers local male voices above female voices", () => {
+  test("filters novelty/Eloquence voices, prioritizes US male voices (local then cloud), and handles URI/multilingual male detection", () => {
     const fakeVoices = [
       { name: "Zarvox", lang: "en-US", localService: true },
       { name: "Eddy (English (US))", lang: "en-US", localService: true },
       { name: "Aman", lang: "en-IN", localService: true },
+      {
+        name: "Daniel (Enhanced)",
+        lang: "en-GB",
+        localService: true,
+        default: true,
+      },
       { name: "Daniel", lang: "en-GB", localService: true },
       {
         name: "Samantha (Enhanced)",
@@ -692,6 +698,19 @@ describe("native voice ranking", () => {
         localService: true,
         default: true,
       },
+      {
+        name: "Siri",
+        voiceURI: "com.apple.ttsbundle.siri_female_en-US_compact",
+        lang: "en-US",
+        localService: true,
+      },
+      {
+        name: "Siri Male",
+        voiceURI: "com.apple.ttsbundle.siri_male_en-US_compact",
+        lang: "en-US",
+        localService: true,
+      },
+      { name: "Siri Voice 2", lang: "en-US", localService: true },
       { name: "Aaron", lang: "en-US", localService: true },
       { name: "Evan (Enhanced)", lang: "en-US", localService: true },
       {
@@ -699,6 +718,11 @@ describe("native voice ranking", () => {
         voiceURI: "en-us-x-iom-local",
         lang: "en-US",
         localService: true,
+      },
+      {
+        name: "Microsoft AndrewMultilingual Online (Natural) - English (United States)",
+        lang: "en-US",
+        localService: false,
       },
       { name: "Google UK English Female", lang: "en-GB", localService: false },
       { name: "Google UK English Male", lang: "en-GB", localService: false },
@@ -710,22 +734,36 @@ describe("native voice ranking", () => {
       },
       { name: "Konkani", lang: "kok-IN", localService: true },
       { name: "Yuna", lang: "ko-KR", localService: true, default: true },
+      {
+        name: "Microsoft InJoon Online (Natural) - Korean (Korea)",
+        lang: "ko-KR",
+        localService: false,
+      },
       { name: "Minsu", lang: "ko-KR", localService: true },
     ];
     const rankedEn = rankNativeVoices(fakeVoices, "en");
     expect(rankedEn.map((v) => v.name)).toEqual([
       "Evan (Enhanced)",
+      "Siri Male",
+      "Siri Voice 2",
       "Aaron",
       "English United States",
+      "Microsoft AndrewMultilingual Online (Natural) - English (United States)",
+      "Daniel (Enhanced)",
       "Daniel",
       "Aman",
       "Samantha (Enhanced)",
+      "Siri",
       "Google UK English Male",
       "Google US English",
       "Google UK English Female",
     ]);
     const rankedKo = rankNativeVoices(fakeVoices, "ko");
-    expect(rankedKo.map((v) => v.name)).toEqual(["Minsu", "Yuna"]);
+    expect(rankedKo.map((v) => v.name)).toEqual([
+      "Minsu",
+      "Microsoft InJoon Online (Natural) - Korean (Korea)",
+      "Yuna",
+    ]);
   });
 });
 

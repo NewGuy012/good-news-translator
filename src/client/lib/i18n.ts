@@ -87,6 +87,9 @@ export interface Strings {
   ttsPlaybackHint: string;
   ttsVoice: string;
   ttsVoiceAuto: string;
+  ttsVoiceLanguage: string;
+  ttsVoicePreview: string;
+  ttsVoiceStopPreview: string;
   ttsSpeed: string;
   preparingModels: string;
   downloadingModel: (label: string) => string;
@@ -140,7 +143,6 @@ export interface Strings {
   confirmClearTranscript: string;
   readingModeLabel: string;
   displaySettings: string;
-  audioSettings: string;
   moreActions: string;
   textSizeLabel: string;
   decreaseTextSize: string;
@@ -353,6 +355,9 @@ const EN: Strings = {
     "Uses your device's built-in voice for live listening and line replay — no audio download needed.",
   ttsVoice: "Voice",
   ttsVoiceAuto: "Auto",
+  ttsVoiceLanguage: "Voice language",
+  ttsVoicePreview: "Preview",
+  ttsVoiceStopPreview: "Stop",
   ttsSpeed: "Speed",
   preparingModels: "Preparing models…",
   downloadingModel: (label) => `Downloading ${label}…`,
@@ -411,7 +416,6 @@ const EN: Strings = {
   confirmClearTranscript: "Clear all transcript lines for this room?",
   readingModeLabel: "Reading mode",
   displaySettings: "Display",
-  audioSettings: "Audio",
   moreActions: "More",
   textSizeLabel: "Text size",
   decreaseTextSize: "Decrease text size",
@@ -652,6 +656,9 @@ const KO: Strings = {
     "실시간 듣기와 이전 자막 다시 듣기에 기기 내장 음성을 사용합니다. 추가 다운로드가 필요 없습니다.",
   ttsVoice: "목소리",
   ttsVoiceAuto: "자동",
+  ttsVoiceLanguage: "음성 언어",
+  ttsVoicePreview: "미리 듣기",
+  ttsVoiceStopPreview: "중지",
   ttsSpeed: "속도",
   preparingModels: "모델 준비 중…",
   downloadingModel: (label) => `${label} 다운로드 중…`,
@@ -711,7 +718,6 @@ const KO: Strings = {
   confirmClearTranscript: "이 방의 모든 자막 기록을 지우시겠습니까?",
   readingModeLabel: "자막 표시",
   displaySettings: "화면",
-  audioSettings: "음성",
   moreActions: "더보기",
   textSizeLabel: "글자 크기",
   decreaseTextSize: "글자 크기 줄이기",

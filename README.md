@@ -31,7 +31,7 @@
 2. Pick **Sunday Service** or **Main Sanctuary** (or enter a **Room ID** manually and click **Join**).
 3. Captions appear live. Plug in headphones and tap **Start Listening** to hear them aloud.
 
-> **Controls:** **Aa** (text size & bilingual toggle) · **1.0×** (voice & speed) · **⋯** (QR code & transcript export).
+> **Controls:** **Aa** (text size & bilingual toggle) · **Voice** (voice picker & preview) · **1.0×** (playback speed) · **⋯** (QR code & transcript export).
 
 ### Broadcast (AV Booth)
 
