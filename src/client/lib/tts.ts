@@ -629,11 +629,11 @@ export class TtsPlayer {
       const url = URL.createObjectURL(blob);
       this.activeClipUrl = url;
 
-      const watchdog = setTimeout(() => finish("ok"), CLIP_WATCHDOG_MS);
+      const watchdog = window.setTimeout(() => finish("ok"), CLIP_WATCHDOG_MS);
       const finish = (outcome: ChunkOutcome) => {
         if (settled) return;
         settled = true;
-        clearTimeout(watchdog);
+        window.clearTimeout(watchdog);
         el.onended = null;
         el.onerror = null;
         el.pause();
@@ -653,10 +653,12 @@ export class TtsPlayer {
       el.onerror = () => finish("ok");
       el.muted = false;
       el.src = url;
-      el.playbackRate = rate;
+      el.defaultPlaybackRate = rate;
       if ("preservesPitch" in el) el.preservesPitch = true;
       if ("webkitPreservesPitch" in el) el.webkitPreservesPitch = true;
       el.load?.();
+      // load() resets playbackRate to defaultPlaybackRate per HTML media spec.
+      el.playbackRate = rate;
 
       void el.play().catch((err: unknown) => {
         const name =

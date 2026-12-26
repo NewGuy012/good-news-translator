@@ -498,10 +498,8 @@ export async function synthesizeLocalSpeech(params: {
     signal,
   });
   if (!res.ok) await throwHttpLocalError(res);
-  const codecHeader = res.headers.get("x-audio-codec")?.toLowerCase();
   const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
-  const codec: AudioCodec =
-    codecHeader === "mp4" || contentType.includes("audio/mp4") ? "mp4" : "wav";
+  const codec: AudioCodec = contentType.includes("audio/mp4") ? "mp4" : "wav";
   const bytes = new Uint8Array(await res.arrayBuffer());
   if (bytes.byteLength < 1 || bytes.byteLength > MAX_AUDIO_FRAME_BYTES) {
     throw new LocalRequestError("http", "Audio clip size out of bounds.");

@@ -5,7 +5,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,6 +20,7 @@ import {
   type SupertonicVoiceId,
   isLang,
   isSupertonicVoice,
+  readBoundedBody,
 } from "../src/shared/protocol.ts";
 
 const HF_BASE = "https://huggingface.co/Supertone/supertonic-3/resolve/main";
@@ -34,6 +34,8 @@ const DEFAULT_TTS_STEPS = 5;
 const DEFAULT_TTS_SPEED = 1.05;
 const CHUNK_SILENCE_SECONDS = 0.25;
 const TAIL_MARGIN_SECONDS = 0.06;
+const ENCODE_TIMEOUT_MS = 10_000;
+const MAX_PENDING_JOBS = 4;
 
 const REQUIRED_FILES = [
   "onnx/duration_predictor.onnx",
@@ -269,76 +271,95 @@ async function ensureModelFiles(
   console.log("Loading model…");
 }
 
-function encodeSpeechClip(
+interface EncodedSpeechClip {
+  bytes: Uint8Array<ArrayBuffer>;
+  codec: AudioCodec;
+  contentType: string;
+}
+
+async function runEncoderToMp4(
+  cmd: string[],
+  outPath: string,
+  stdin: "ignore" | Uint8Array,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const proc = Bun.spawn(cmd, { stdin, stdout: "ignore", stderr: "ignore" });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill("SIGKILL");
+  }, ENCODE_TIMEOUT_MS);
+  try {
+    const exitCode = await proc.exited;
+    if (timedOut || exitCode !== 0 || !existsSync(outPath)) return null;
+    const m4a = new Uint8Array(await Bun.file(outPath).arrayBuffer());
+    return m4a.byteLength > 0 && m4a.byteLength <= MAX_AUDIO_FRAME_BYTES
+      ? m4a
+      : null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function encodeSpeechClip(
   samples: Float32Array,
   sampleRate: number,
-): { bytes: Uint8Array<ArrayBuffer>; codec: AudioCodec; contentType: string } {
+): Promise<EncodedSpeechClip> {
   const wav = encodeWavMono(samples, sampleRate);
-  if (process.platform === "darwin" && existsSync("/usr/bin/afconvert")) {
+  const useAfconvert =
+    process.platform === "darwin" && existsSync("/usr/bin/afconvert");
+  const ffmpegBin = useAfconvert ? null : Bun.which("ffmpeg");
+  if (useAfconvert || ffmpegBin) {
     const dir = mkdtempSync(join(tmpdir(), "gnt-tts-"));
     try {
-      const inPath = join(dir, "in.wav");
       const outPath = join(dir, "out.m4a");
-      writeFileSync(inPath, new Uint8Array(wav));
-      const res = Bun.spawnSync(
-        [
-          "/usr/bin/afconvert",
-          "-f",
-          "m4af",
-          "-d",
-          "aac@24000",
-          "-b",
-          "32000",
-          inPath,
+      let m4a: Uint8Array<ArrayBuffer> | null;
+      if (useAfconvert) {
+        const inPath = join(dir, "in.wav");
+        await Bun.write(inPath, new Uint8Array(wav));
+        m4a = await runEncoderToMp4(
+          [
+            "/usr/bin/afconvert",
+            "-f",
+            "m4af",
+            "-d",
+            "aac@24000",
+            "-b",
+            "32000",
+            inPath,
+            outPath,
+          ],
           outPath,
-        ],
-        { stdin: "ignore", stdout: "ignore", stderr: "pipe" },
-      );
-      if (res.exitCode === 0 && existsSync(outPath)) {
-        const m4a = Uint8Array.from(readFileSync(outPath));
-        if (m4a.byteLength > 0 && m4a.byteLength <= MAX_AUDIO_FRAME_BYTES) {
-          return { bytes: m4a, codec: "mp4", contentType: "audio/mp4" };
-        }
+          "ignore",
+        );
+      } else {
+        m4a = await runEncoderToMp4(
+          [
+            ffmpegBin!,
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            "pipe:0",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "32k",
+            "-movflags",
+            "+frag_keyframe+empty_moov+default_base_moof",
+            "-f",
+            "mp4",
+            outPath,
+          ],
+          outPath,
+          new Uint8Array(wav),
+        );
       }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-
-  const ffmpegBin = Bun.which("ffmpeg");
-  if (ffmpegBin) {
-    const dir = mkdtempSync(join(tmpdir(), "gnt-tts-"));
-    try {
-      const outPath = join(dir, "out.m4a");
-      const res = Bun.spawnSync(
-        [
-          ffmpegBin,
-          "-loglevel",
-          "error",
-          "-y",
-          "-i",
-          "pipe:0",
-          "-ac",
-          "1",
-          "-ar",
-          "24000",
-          "-c:a",
-          "aac",
-          "-b:a",
-          "32k",
-          "-movflags",
-          "+frag_keyframe+empty_moov+default_base_moof",
-          "-f",
-          "mp4",
-          outPath,
-        ],
-        { stdin: new Uint8Array(wav), stdout: "ignore", stderr: "pipe" },
-      );
-      if (res.exitCode === 0 && existsSync(outPath)) {
-        const m4a = Uint8Array.from(readFileSync(outPath));
-        if (m4a.byteLength > 0 && m4a.byteLength <= MAX_AUDIO_FRAME_BYTES) {
-          return { bytes: m4a, codec: "mp4", contentType: "audio/mp4" };
-        }
+      if (m4a) {
+        return { bytes: m4a, codec: "mp4", contentType: "audio/mp4" };
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -356,7 +377,7 @@ function encodeSpeechClip(
   };
 }
 
-interface LoadedEngine {
+export interface SupertonicEngine {
   sampleRate: number;
   synthesize: (req: SpeechRequest) => Promise<Float32Array>;
 }
@@ -364,7 +385,7 @@ interface LoadedEngine {
 async function loadSupertonicEngine(
   modelDir: string,
   steps: number,
-): Promise<LoadedEngine> {
+): Promise<SupertonicEngine> {
   const ort: OrtModule = await import("onnxruntime-node");
   const onnxDir = join(modelDir, "onnx");
   const cfg = JSON.parse(
@@ -578,6 +599,139 @@ async function loadSupertonicEngine(
 const parseEnvFlag = (raw: string | undefined): boolean =>
   /^(?:1|true)$/i.test(raw?.trim() ?? "");
 
+export function createSupertonicHandler(
+  getEngine: () => SupertonicEngine | null,
+  options?: {
+    maxPending?: number;
+    encodeClip?: (
+      samples: Float32Array,
+      sampleRate: number,
+    ) => Promise<EncodedSpeechClip>;
+  },
+): (req: Request) => Promise<Response> {
+  const maxPending = options?.maxPending ?? MAX_PENDING_JOBS;
+  const encodeClip = options?.encodeClip ?? encodeSpeechClip;
+  let queue: Promise<void> = Promise.resolve();
+  let pendingJobs = 0;
+
+  return async function handleRequest(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    const engine = getEngine();
+    if (req.method === "GET" && url.pathname === "/health") {
+      return engine
+        ? Response.json({ ok: true })
+        : Response.json({ error: "Loading model…" }, { status: 503 });
+    }
+    if (req.method === "GET" && url.pathname === "/v1/models") {
+      if (!engine) {
+        return Response.json(
+          { error: { message: "Loading model…" } },
+          { status: 503 },
+        );
+      }
+      return Response.json({
+        data: [{ id: "supertonic-3", voices: [...SUPERTONIC_VOICES] }],
+      });
+    }
+    if (req.method === "POST" && url.pathname === "/v1/audio/speech") {
+      if (!engine) {
+        return Response.json(
+          { error: { message: "Loading model…" } },
+          { status: 503 },
+        );
+      }
+      let rawText: string | null;
+      try {
+        rawText = await readBoundedBody(req, MAX_FRAME_BYTES);
+      } catch (err) {
+        if (req.signal.aborted) return new Response(null, { status: 499 });
+        throw err;
+      }
+      if (rawText === null) {
+        return Response.json(
+          { error: { message: "Request body too large." } },
+          { status: 413 },
+        );
+      }
+      let body: unknown;
+      try {
+        body = JSON.parse(rawText);
+      } catch {
+        return Response.json(
+          { error: { message: "Invalid JSON body." } },
+          { status: 400 },
+        );
+      }
+      const parsed = validateSpeechRequest(body);
+      if (!parsed) {
+        return Response.json(
+          { error: { message: "Invalid speech request payload." } },
+          { status: 400 },
+        );
+      }
+      if (req.signal.aborted) {
+        return new Response(null, { status: 499 });
+      }
+      if (pendingJobs >= maxPending) {
+        return Response.json(
+          { error: { message: "TTS queue full." } },
+          { status: 429, headers: { "retry-after": "1" } },
+        );
+      }
+      pendingJobs += 1;
+      const activeEngine = engine;
+      const job = queue.then(async () => {
+        try {
+          if (req.signal.aborted) {
+            return new Response(null, { status: 499 });
+          }
+          const samples = await activeEngine.synthesize(parsed);
+          if (req.signal.aborted) {
+            return new Response(null, { status: 499 });
+          }
+          if (samples.length === 0) {
+            return Response.json(
+              { error: { message: "Empty audio output." } },
+              { status: 422 },
+            );
+          }
+          const clip = await encodeClip(samples, activeEngine.sampleRate);
+          if (clip.bytes.byteLength > MAX_AUDIO_FRAME_BYTES) {
+            return Response.json(
+              {
+                error: { message: "Synthesized clip exceeds frame limit." },
+              },
+              { status: 413 },
+            );
+          }
+          return new Response(clip.bytes, {
+            status: 200,
+            headers: {
+              "content-type": clip.contentType,
+              "cache-control": "no-store",
+            },
+          });
+        } finally {
+          pendingJobs -= 1;
+        }
+      });
+      queue = job.then(
+        () => undefined,
+        () => undefined,
+      );
+      try {
+        return await job;
+      } catch (err) {
+        if (req.signal.aborted) return new Response(null, { status: 499 });
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[TTS] synthesis error: ${msg}`);
+        return Response.json({ error: { message: msg } }, { status: 500 });
+      }
+    }
+    return Response.json({ error: { message: "Not found." } }, { status: 404 });
+  };
+}
+
 async function main(): Promise<void> {
   const port = Number(process.env.TTS_PORT?.trim() || "8082");
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
@@ -596,112 +750,12 @@ async function main(): Promise<void> {
   const modelDir = process.env.TTS_MODEL_DIR?.trim() || DEFAULT_MODEL_DIR;
   const offline = parseEnvFlag(process.env.OFFLINE);
 
-  let engine: LoadedEngine | null = null;
-  let queue: Promise<void> = Promise.resolve();
-
+  let engine: SupertonicEngine | null = null;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
     idleTimeout: 30,
-    async fetch(req) {
-      const url = new URL(req.url);
-      if (req.method === "GET" && url.pathname === "/health") {
-        return engine
-          ? Response.json({ ok: true })
-          : Response.json({ error: "Loading model…" }, { status: 503 });
-      }
-      if (req.method === "GET" && url.pathname === "/v1/models") {
-        if (!engine) {
-          return Response.json(
-            { error: { message: "Loading model…" } },
-            { status: 503 },
-          );
-        }
-        return Response.json({
-          data: [{ id: "supertonic-3", voices: [...SUPERTONIC_VOICES] }],
-        });
-      }
-      if (req.method === "POST" && url.pathname === "/v1/audio/speech") {
-        if (!engine) {
-          return Response.json(
-            { error: { message: "Loading model…" } },
-            { status: 503 },
-          );
-        }
-        const declared = Number(req.headers.get("content-length") ?? "0");
-        if (Number.isFinite(declared) && declared > MAX_FRAME_BYTES) {
-          return Response.json(
-            { error: { message: "Request body too large." } },
-            { status: 413 },
-          );
-        }
-        const rawText = await req.text();
-        if (rawText.length > MAX_FRAME_BYTES) {
-          return Response.json(
-            { error: { message: "Request body too large." } },
-            { status: 413 },
-          );
-        }
-        let body: unknown;
-        try {
-          body = JSON.parse(rawText);
-        } catch {
-          return Response.json(
-            { error: { message: "Invalid JSON body." } },
-            { status: 400 },
-          );
-        }
-        const parsed = validateSpeechRequest(body);
-        if (!parsed) {
-          return Response.json(
-            { error: { message: "Invalid speech request payload." } },
-            { status: 400 },
-          );
-        }
-        const activeEngine = engine;
-        const job = queue.then(async () => {
-          const samples = await activeEngine.synthesize(parsed);
-          if (samples.length === 0) {
-            return new Response(
-              JSON.stringify({ error: { message: "Empty audio output." } }),
-              { status: 422, headers: { "content-type": "application/json" } },
-            );
-          }
-          const clip = encodeSpeechClip(samples, activeEngine.sampleRate);
-          if (clip.bytes.byteLength > MAX_AUDIO_FRAME_BYTES) {
-            return new Response(
-              JSON.stringify({
-                error: { message: "Synthesized clip exceeds frame limit." },
-              }),
-              { status: 413, headers: { "content-type": "application/json" } },
-            );
-          }
-          return new Response(clip.bytes, {
-            status: 200,
-            headers: {
-              "content-type": clip.contentType,
-              "x-audio-codec": clip.codec,
-              "cache-control": "no-store",
-            },
-          });
-        });
-        queue = job.then(
-          () => undefined,
-          () => undefined,
-        );
-        try {
-          return await job;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          console.error(`[TTS] synthesis error: ${msg}`);
-          return Response.json({ error: { message: msg } }, { status: 500 });
-        }
-      }
-      return Response.json(
-        { error: { message: "Not found." } },
-        { status: 404 },
-      );
-    },
+    fetch: createSupertonicHandler(() => engine),
   });
 
   const shutdown = (): void => {
