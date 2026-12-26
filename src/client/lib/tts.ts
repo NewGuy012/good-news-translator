@@ -636,9 +636,15 @@ export class TtsPlayer {
         window.clearTimeout(watchdog);
         el.onended = null;
         el.onerror = null;
-        el.pause();
-        el.removeAttribute?.("src");
-        el.load?.();
+        const keepSourceSlot =
+          outcome === "ok" &&
+          gen === this.playbackGen &&
+          this.queue.length > 0;
+        if (!keepSourceSlot) {
+          el.pause();
+          el.removeAttribute?.("src");
+          el.load?.();
+        }
         this.revokeActiveClipUrl();
         if (this.cancelActive === abort) this.cancelActive = null;
         if (outcome === "blocked" && gen === this.playbackGen) {

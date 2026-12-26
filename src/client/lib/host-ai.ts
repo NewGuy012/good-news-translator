@@ -313,6 +313,7 @@ async function transcribeLocal(params: {
   srcLang: Lang;
   settings: HostAiSettings;
   timeoutMs: number;
+  signal?: AbortSignal;
 }): Promise<string> {
   const baseUrl = validateLocalBaseUrl(params.settings.localSttUrl);
   if (!baseUrl) {
@@ -331,10 +332,12 @@ async function transcribeLocal(params: {
     form.set("model", params.settings.localSttModel.trim());
   }
   form.set("response_format", "json");
+  const timeout = AbortSignal.timeout(params.timeoutMs);
+  const signal = params.signal ? AbortSignal.any([params.signal, timeout]) : timeout;
   const res = await fetchLocal(`${baseUrl}/audio/transcriptions`, {
     method: "POST",
     body: form,
-    signal: AbortSignal.timeout(params.timeoutMs),
+    signal,
   });
   if (!res.ok) await throwHttpLocalError(res);
   const data = (await res.json()) as { text?: unknown };
@@ -623,7 +626,7 @@ export class HostSpeechPipeline {
   private readonly clauseFlushTimeoutMs: number;
   private readonly maxBufferedChunks: number;
   private readonly maxBufferedChars: number;
-  private interimInFlight = false;
+  private interimAbort: AbortController | null = null;
   private interimGen = 0;
   private utteranceCommitted = "";
   private utteranceCommittedSentences = 0;
@@ -652,8 +655,16 @@ export class HostSpeechPipeline {
     }
   }
 
+  private abortLocalInterim(): void {
+    if (this.interimAbort) {
+      this.interimAbort.abort();
+      this.interimAbort = null;
+    }
+  }
+
   flushPendingClause(): void {
     this.interimGen += 1;
+    this.abortLocalInterim();
     this.clearClauseTimer();
     const pending = this.pendingClause;
     this.pendingClause = null;
@@ -697,6 +708,7 @@ export class HostSpeechPipeline {
 
   clearPendingWork(): void {
     this.interimGen += 1;
+    this.abortLocalInterim();
     this.clearClauseTimer();
     this.pendingClause = null;
     this.clearUtteranceCommit();
@@ -723,6 +735,7 @@ export class HostSpeechPipeline {
 
   resetContext(): void {
     this.interimGen += 1;
+    this.abortLocalInterim();
     this.clearClauseTimer();
     this.pendingClause = null;
     this.clearUtteranceCommit();
@@ -804,6 +817,7 @@ export class HostSpeechPipeline {
       weeklyGlossary: settings.weeklyGlossary,
       topic: settings.sermonTopic,
       notes: settings.sermonNotes,
+      onDelta,
     });
     return result.text;
   }
@@ -1005,20 +1019,25 @@ export class HostSpeechPipeline {
     };
 
     if (settings.mode === "local") {
-      if (this.interimInFlight) return;
-      this.interimInFlight = true;
+      // Avoid occupying single-slot local STT (-np 1) when an interim or final job is already running.
+      if (this.interimAbort || this.sttQueue.isBusy) return;
+      const controller = new AbortController();
+      this.interimAbort = controller;
       void transcribeLocal({
         audio,
         srcLang,
         settings,
         timeoutMs: LOCAL_INTERIM_TIMEOUT_MS,
+        signal: controller.signal,
       })
         .then(emit)
         .catch(() => {
-          // Ignore transient interim errors without interrupting live speech.
+          // Ignore transient or aborted interim errors without interrupting live speech.
         })
         .finally(() => {
-          this.interimInFlight = false;
+          if (this.interimAbort === controller) {
+            this.interimAbort = null;
+          }
         });
       return;
     }
@@ -1038,6 +1057,7 @@ export class HostSpeechPipeline {
     flushed = false,
   ): void {
     this.interimGen += 1;
+    this.abortLocalInterim();
     const committedForUtterance =
       this.interimCommitDir === direction ? this.utteranceCommitted : "";
     const committedCountForUtterance =

@@ -379,7 +379,7 @@ const EN: Strings = {
   boothVoiceOn: "On",
   boothVoiceOff: "Off",
   boothVoiceHint:
-    "Synthesizes English and Korean once on the booth CPU and broadcasts it to every phone so all listeners hear this voice.",
+    "Synthesizes English and Korean once on the booth computer (Browser WebGPU or Local Server) and broadcasts it to every phone so all listeners hear this voice.",
   boothVoiceActiveTitle: "Booth Voice active",
   boothVoiceActiveNote:
     "Audio is broadcast from the booth so every phone hears the same voice. Use Speed to adjust playback pace.",
@@ -472,7 +472,7 @@ const EN: Strings = {
   browserPresetLabel: "Quality preset",
   presetDefault: "Default",
   presetDefaultHint:
-    "Cohere 2.0 Nano (q4f16) + Qwen3-4B-Instruct (~3.3 GB cached). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
+    "Cohere 2.0 Nano (q4f16) + Qwen3-4B-Instruct (~3.3 GB cached), plus optional lazy-loaded Supertonic 3 Booth Voice (~0.4 GB). Recommended: 16 GB+ Apple Silicon Mac or WebGPU GPU. Supports sermon topic, custom/matched glossary, typo recovery & prior-line continuity.",
   aiModelsInfoHeading: "Model Details",
   webGpuRequiredHint:
     "WebGPU required (Chrome/Edge) — use Local Server or a WebGPU browser.",
@@ -490,10 +490,10 @@ const EN: Strings = {
   testConnection: "Test",
   localSetupHint: (preset) =>
     preset === "best"
-      ? "Recommended: 32 GB+ Mac (~16.7 GB wired). Starts Cohere 2.0 STT (:8081, GPU), Gemma 4 26B-A4B UD-IQ4_XS (:8080), and Supertonic 3 TTS (:8082, CPU)."
+      ? "Recommended: 32 GB+ Mac (~17.2 GB wired w/ GPU TTS). Starts Cohere 2.0 STT (:8081, GPU), Gemma 4 26B-A4B UD-IQ4_XS (:8080), and Supertonic 3 TTS (:8082, auto GPU/CPU)."
       : preset === "balanced"
-        ? "Recommended: 24 GB Mac (~13.7 GB wired, ~2.6 GB headroom). Starts Cohere 2.0 STT (:8081, GPU), Gemma 4 26B-A4B UD-Q2_K_XL (:8080), and Supertonic 3 TTS (:8082, CPU)."
-        : "Recommended: 8–16 GB laptop/desktop (~3.6 GB wired). Starts Cohere 2.0 Nano STT (:8081), Qwen3-4B (:8080), and Supertonic 3 TTS (:8082, CPU).",
+        ? "Recommended: 24 GB Mac (~14.2 GB wired w/ GPU TTS, ~2.2 GB headroom). Starts Cohere 2.0 STT (:8081, GPU), Gemma 4 26B-A4B UD-Q2_K_XL (:8080), and Supertonic 3 TTS (:8082, auto GPU/CPU)."
+        : "Recommended: 8–16 GB laptop/desktop (~3.6 GB wired + TTS). Starts Cohere 2.0 Nano STT (:8081), Qwen3-4B (:8080), and Supertonic 3 TTS (:8082, auto GPU/CPU).",
   localStartHeading: "Start Local Server",
   localStartHint:
     "Requires Bun and llama.cpp (brew install llama.cpp). Run bun run local-ai to auto-pick for your RAM, or copy the command above — status updates automatically once ready.",
@@ -646,7 +646,7 @@ const EN: Strings = {
       "Browser Nano: 16 GB+ · Local: Light Nano / Balanced & Best GPU",
     "qwen3-4b": "8–16 GB local (Light) · 16 GB+ WebGPU",
     "gemma4-26b": "24 GB Mac (Balanced) · 32 GB+ Mac (Best)",
-    "supertonic-3": "Local CPU (~400 MB)",
+    "supertonic-3": "Browser WebGPU or Local auto GPU/CPU (~401 MB)",
     "silero-vad": "Any CPU (WASM)",
   },
   footerVerses: [
@@ -706,7 +706,7 @@ const KO: Strings = {
   boothVoiceOn: "켜기",
   boothVoiceOff: "끄기",
   boothVoiceHint:
-    "방송실 CPU에서 영어·한국어 음성을 한 번 생성해 모든 휴대전화로 전송합니다.",
+    "방송실 컴퓨터(브라우저 WebGPU 또는 로컬 서버)에서 영어·한국어 음성을 한 번 생성해 모든 휴대전화로 전송합니다.",
   boothVoiceActiveTitle: "부스 음성 재생 중",
   boothVoiceActiveNote:
     "모든 청취자가 동일한 목소리를 듣도록 방송실 음성이 전송됩니다. 속도는 그대로 조절할 수 있습니다.",
@@ -800,7 +800,7 @@ const KO: Strings = {
   browserPresetLabel: "품질 프리셋",
   presetDefault: "기본",
   presetDefaultHint:
-    "Cohere 2.0 Nano (q4f16) + Qwen3-4B-Instruct (~3.3 GB 캐시). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
+    "Cohere 2.0 Nano (q4f16) + Qwen3-4B-Instruct (~3.3 GB 캐시) 및 백그라운드 로드되는 Supertonic 3 부스 음성(~0.4 GB). 권장 사양: 16 GB+ Apple Silicon Mac 또는 WebGPU GPU. 설교 주제·맞춤 용어집·오인식 보정·이전 문장 문맥 지원.",
   aiModelsInfoHeading: "모델 정보",
   webGpuRequiredHint: "WebGPU 필요 (Chrome/Edge) — 로컬 서버를 사용하세요.",
   localSttUrl: "로컬 STT URL",
@@ -817,10 +817,10 @@ const KO: Strings = {
   testConnection: "테스트",
   localSetupHint: (preset) =>
     preset === "best"
-      ? "권장 사양: 32 GB+ Mac (~16.7 GB 와이어드). Cohere 2.0 STT(:8081, GPU), Gemma 4 26B-A4B UD-IQ4_XS(:8080), Supertonic 3 TTS(:8082, CPU)가 시작됩니다."
+      ? "권장 사양: 32 GB+ Mac (~17.2 GB 와이어드, GPU TTS 포함). Cohere 2.0 STT(:8081, GPU), Gemma 4 26B-A4B UD-IQ4_XS(:8080), Supertonic 3 TTS(:8082, 자동 GPU/CPU)가 시작됩니다."
       : preset === "balanced"
-        ? "권장 사양: 24 GB Mac (~13.7 GB 와이어드, 여유 약 2.6 GB). Cohere 2.0 STT(:8081, GPU), Gemma 4 26B-A4B UD-Q2_K_XL(:8080), Supertonic 3 TTS(:8082, CPU)가 시작됩니다."
-        : "권장 사양: 8–16 GB 노트북/데스크톱 (~3.6 GB 와이어드). Cohere 2.0 Nano STT(:8081), Qwen3-4B(:8080), Supertonic 3 TTS(:8082, CPU)가 시작됩니다.",
+        ? "권장 사양: 24 GB Mac (~14.2 GB 와이어드, 여유 약 2.2 GB). Cohere 2.0 STT(:8081, GPU), Gemma 4 26B-A4B UD-Q2_K_XL(:8080), Supertonic 3 TTS(:8082, 자동 GPU/CPU)가 시작됩니다."
+        : "권장 사양: 8–16 GB 노트북/데스크톱 (~3.6 GB 와이어드 + TTS). Cohere 2.0 Nano STT(:8081), Qwen3-4B(:8080), Supertonic 3 TTS(:8082, 자동 GPU/CPU)가 시작됩니다.",
   localStartHeading: "로컬 서버 시작",
   localStartHint:
     "Bun과 llama.cpp (brew install llama.cpp)가 필요합니다. bun run local-ai 만 실행하면 RAM에 맞춰 자동 선택되며, 위 명령으로 직접 지정할 수도 있습니다.",
@@ -969,7 +969,7 @@ const KO: Strings = {
     "cohere-2": "브라우저 Nano: 16 GB+ · 로컬: 가벼움 Nano / 균형·최고 GPU",
     "qwen3-4b": "8–16 GB 로컬 (가벼움) · 16 GB+ WebGPU",
     "gemma4-26b": "24 GB Mac (균형) · 32 GB+ Mac (최고)",
-    "supertonic-3": "로컬 CPU (~400 MB)",
+    "supertonic-3": "브라우저 WebGPU 또는 로컬 자동 GPU/CPU (~401 MB)",
     "silero-vad": "모든 CPU (WASM)",
   },
   footerVerses: [

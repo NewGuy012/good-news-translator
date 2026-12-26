@@ -47,7 +47,7 @@ import {
   normalizeRoomId,
   resolveDirection,
 } from "../../shared/protocol.ts";
-import { sttClient, translateClient } from "../lib/ai-client.ts";
+import { sttClient, translateClient, ttsClient } from "../lib/ai-client.ts";
 import {
   type AudioInputDevice,
   VadAudioCapture,
@@ -359,7 +359,13 @@ export function HostView({
   const [browserReady, setBrowserReady] = useState<{
     stt: boolean;
     translate: boolean;
-  }>({ stt: false, translate: false });
+    tts: boolean;
+  }>({ stt: false, translate: false, tts: false });
+  const [browserTtsStatus, setBrowserTtsStatus] = useState<{
+    label: string;
+    percent: number | null;
+  } | null>(null);
+  const [browserTtsError, setBrowserTtsError] = useState<string | null>(null);
   const [browserModelsCached, setBrowserModelsCached] = useState(false);
   const [preloadError, setPreloadError] = useState<string | null>(null);
   const [preloadStatus, setPreloadStatus] = useState<{
@@ -401,6 +407,7 @@ export function HostView({
   const ttsQueueRef = useRef<
     Array<{
       id: string;
+      mode: AiMode;
       text: string;
       lang: Lang;
       voice: SupertonicVoiceId;
@@ -412,6 +419,10 @@ export function HostView({
   const ttsQueueGenRef = useRef(0);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const boothAudioActiveRef = useRef(false);
+  const listenerCountRef = useRef(listenerCount);
+  listenerCountRef.current = listenerCount;
+  const browserTtsGenRef = useRef(0);
+  const browserTtsLoadingRef = useRef(false);
   const probeLocalSilentRef = useRef<() => void>(() => {});
   const meterFillRef = useRef<HTMLDivElement | null>(null);
   const directionRef = useRef<Direction>(direction);
@@ -485,9 +496,10 @@ export function HostView({
     Boolean(localProbe.translate?.ok) && localFailure?.stage !== "translate";
   const localAllReady = localSttReady && localTranslateReady;
   const boothAudioActive =
-    aiSettings.mode === "local" &&
     aiSettings.localTtsEnabled &&
-    Boolean(localProbe.tts?.ok);
+    (aiSettings.mode === "local"
+      ? Boolean(localProbe.tts?.ok)
+      : browserReady.tts);
   const roomBoothAudio = live && boothAudioActive;
   const browserAllReady = browserReady.stt && browserReady.translate;
   const sttReady =
@@ -661,7 +673,8 @@ export function HostView({
         setLocalNotice(null);
         isTranslatingRef.current = false;
         hasTranslationInterimRef.current = false;
-        const shouldSynth = boothAudioActiveRef.current;
+        const shouldSynth =
+          boothAudioActiveRef.current && listenerCountRef.current > 0;
         const sent =
           roomClientRef.current?.send({
             type: "publish",
@@ -685,6 +698,7 @@ export function HostView({
           const queue = ttsQueueRef.current;
           queue.push({
             id: result.id,
+            mode: aiSettingsRef.current.mode,
             text: spokenText,
             lang: result.translatedText ? result.tgtLang : result.srcLang,
             voice: aiSettingsRef.current.localTtsVoice,
@@ -708,13 +722,20 @@ export function HostView({
                   const controller = new AbortController();
                   ttsAbortRef.current = controller;
                   try {
-                    const clip = await synthesizeLocalSpeech({
-                      text: job.text,
-                      lang: job.lang,
-                      voice: job.voice,
-                      baseUrl: job.baseUrl,
-                      signal: controller.signal,
-                    });
+                    const clip =
+                      job.mode === "browser"
+                        ? await ttsClient.synthesize(
+                            job.text,
+                            job.lang,
+                            job.voice,
+                          )
+                        : await synthesizeLocalSpeech({
+                            text: job.text,
+                            lang: job.lang,
+                            voice: job.voice,
+                            baseUrl: job.baseUrl,
+                            signal: controller.signal,
+                          });
                     if (
                       job.gen !== ttsQueueGenRef.current ||
                       !boothAudioActiveRef.current
@@ -731,7 +752,9 @@ export function HostView({
                   } catch {
                     if (controller.signal.aborted) continue;
                     // Drop failed clip without falling back to phone female voices or pausing captions.
-                    probeLocalSilentRef.current();
+                    if (job.mode === "local") {
+                      probeLocalSilentRef.current();
+                    }
                   } finally {
                     if (ttsAbortRef.current === controller) {
                       ttsAbortRef.current = null;
@@ -1380,42 +1403,106 @@ export function HostView({
         setInterim(null);
       }
     };
+    const handleTtsProgress = (event: WorkerProgressMessage) => {
+      if (
+        aiSettingsRef.current.mode !== "browser" ||
+        !aiSettingsRef.current.localTtsEnabled
+      ) {
+        return;
+      }
+      const s = stringsRef.current;
+      const label = event.label ?? "Supertonic 3";
+      if (event.status === "ready") {
+        setBrowserTtsStatus(null);
+        return;
+      }
+      if (event.status === "initializing") {
+        setBrowserTtsStatus({
+          label: s.initializingModel(label),
+          percent: null,
+        });
+        return;
+      }
+      const percent = Math.min(100, Math.max(0, Math.round(event.progress)));
+      setBrowserTtsStatus({
+        label:
+          event.status === "loading"
+            ? s.loadingCachedModel(label)
+            : s.downloadingModel(label),
+        percent,
+      });
+    };
+    const handleTtsCrash = () => {
+      browserTtsGenRef.current += 1;
+      browserTtsLoadingRef.current = false;
+      setBrowserTtsStatus(null);
+      if (!browserReadyRef.current.tts) return;
+      const next = { ...browserReadyRef.current, tts: false };
+      browserReadyRef.current = next;
+      setBrowserReady(next);
+      clearTtsQueue();
+    };
     const u1 = sttClient.onProgress(onProgress);
     const u2 = translateClient.onProgress(onProgress);
     const u3 = sttClient.onCrash(() => handleWorkerCrash("stt"));
     const u4 = translateClient.onCrash(() => handleWorkerCrash("translate"));
+    const u5 = ttsClient.onProgress(handleTtsProgress);
+    const u6 = ttsClient.onCrash(handleTtsCrash);
     return () => {
       u1();
       u2();
       u3();
       u4();
+      u5();
+      u6();
       if (preloadTimerRef.current !== null) {
         window.clearTimeout(preloadTimerRef.current);
         preloadTimerRef.current = null;
       }
       pendingPreloadStatusRef.current = null;
     };
-  }, [clearListeningInterim, reportModelPhase]);
+  }, [clearListeningInterim, clearTtsQueue, reportModelPhase]);
 
   useEffect(() => {
     return () => {
       preloadGenRef.current += 1;
+      browserTtsGenRef.current += 1;
       preloadingRef.current = false;
+      browserTtsLoadingRef.current = false;
       sttClient.terminateNow("Host view unmounted.");
       translateClient.terminateNow("Host view unmounted.");
+      ttsClient.terminateNow("Host view unmounted.");
       terminateVad();
     };
+  }, []);
+
+  const releaseBrowserTts = useCallback((kind: "idle" | "now") => {
+    browserTtsGenRef.current += 1;
+    browserTtsLoadingRef.current = false;
+    setBrowserTtsStatus(null);
+    setBrowserTtsError(null);
+    if (browserReadyRef.current.tts) {
+      const next = { ...browserReadyRef.current, tts: false };
+      browserReadyRef.current = next;
+      setBrowserReady(next);
+    }
+    if (kind === "idle") {
+      ttsClient.terminateWhenIdle();
+    } else {
+      ttsClient.terminateNow("Booth Voice disabled.");
+    }
   }, []);
 
   const releaseBrowserWorkers = useCallback(
     (kind: "idle" | "now") => {
       preloadGenRef.current += 1;
       preloadingRef.current = false;
-      const cleared = { stt: false, translate: false };
+      const cleared = { stt: false, translate: false, tts: false };
       browserReadyRef.current = cleared;
       setBrowserReady(cleared);
       setPreloadError(null);
       updatePreloadStatus(null, true);
+      releaseBrowserTts(kind);
       if (kind === "idle") {
         sttClient.terminateWhenIdle();
         translateClient.terminateWhenIdle();
@@ -1424,7 +1511,7 @@ export function HostView({
         translateClient.terminateNow("Cancelled model preload.");
       }
     },
-    [updatePreloadStatus],
+    [releaseBrowserTts, updatePreloadStatus],
   );
 
   const commitMode = useCallback(
@@ -1517,6 +1604,40 @@ export function HostView({
     [cancelPendingMode, commitMode, showingStudio, webgpuAvailable],
   );
 
+  const loadBrowserTts = useCallback(async (): Promise<void> => {
+    const settings = aiSettingsRef.current;
+    if (
+      settings.mode !== "browser" ||
+      !settings.localTtsEnabled ||
+      browserReadyRef.current.tts ||
+      browserTtsLoadingRef.current
+    ) {
+      return;
+    }
+    const gen = ++browserTtsGenRef.current;
+    browserTtsLoadingRef.current = true;
+    setBrowserTtsError(null);
+    setBrowserTtsStatus({
+      label: stringsRef.current.loadingCachedModel("Supertonic 3"),
+      percent: null,
+    });
+    try {
+      await ttsClient.load();
+      if (gen !== browserTtsGenRef.current) return;
+      const next = { ...browserReadyRef.current, tts: true };
+      browserReadyRef.current = next;
+      setBrowserReady(next);
+    } catch (err) {
+      if (gen !== browserTtsGenRef.current) return;
+      setBrowserTtsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (gen === browserTtsGenRef.current) {
+        browserTtsLoadingRef.current = false;
+        setBrowserTtsStatus(null);
+      }
+    }
+  }, []);
+
   const preloadModels = useCallback(async (): Promise<void> => {
     const settings = aiSettingsRef.current;
     const wantBrowser =
@@ -1559,6 +1680,13 @@ export function HostView({
         setBrowserReady(nextReady);
       }
       setBrowserModelsCached(true);
+      // Lazy-load Supertonic 3 after STT + LLM finish so captions never wait on TTS download/init.
+      if (
+        aiSettingsRef.current.mode === "browser" &&
+        aiSettingsRef.current.localTtsEnabled
+      ) {
+        void loadBrowserTts();
+      }
     } catch (err) {
       if (gen !== preloadGenRef.current) return;
       const reason = err instanceof Error ? err.message : String(err);
@@ -1581,11 +1709,25 @@ export function HostView({
     }
   }, [
     ensurePersistentStorage,
+    loadBrowserTts,
     releaseBrowserWorkers,
     reportModelPhase,
     updatePreloadStatus,
     webgpuAvailable,
   ]);
+
+  const shouldLoadBrowserTts =
+    showingStudio &&
+    aiSettings.mode === "browser" &&
+    browserAllReady &&
+    aiSettings.localTtsEnabled &&
+    !browserReady.tts &&
+    !browserTtsError;
+
+  useEffect(() => {
+    if (!shouldLoadBrowserTts) return;
+    void loadBrowserTts();
+  }, [shouldLoadBrowserTts, loadBrowserTts]);
 
   const shouldPreloadBrowser =
     ((showingStudio && aiSettings.mode === "browser") ||
@@ -1670,17 +1812,25 @@ export function HostView({
       stopTtsPreview();
       return;
     }
+    const mode = aiSettingsRef.current.mode;
     const controller = new AbortController();
     previewAbortRef.current = controller;
     setPreviewingTts(true);
     try {
-      const clip = await synthesizeLocalSpeech({
-        text: VOICE_SAMPLE_TEXT.en,
-        lang: "en",
-        voice: aiSettings.localTtsVoice,
-        baseUrl: aiSettings.localTtsUrl,
-        signal: controller.signal,
-      });
+      const clip =
+        mode === "browser"
+          ? await ttsClient.synthesize(
+              VOICE_SAMPLE_TEXT.en,
+              "en",
+              aiSettings.localTtsVoice,
+            )
+          : await synthesizeLocalSpeech({
+              text: VOICE_SAMPLE_TEXT.en,
+              lang: "en",
+              voice: aiSettings.localTtsVoice,
+              baseUrl: aiSettings.localTtsUrl,
+              signal: controller.signal,
+            });
       if (previewAbortRef.current !== controller) return;
       const audio = previewAudioRef.current ?? new Audio();
       previewAudioRef.current = audio;
@@ -1697,7 +1847,7 @@ export function HostView({
     } catch {
       if (previewAbortRef.current === controller) {
         stopTtsPreview();
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && mode === "local") {
           probeLocalSilentRef.current();
         }
       }
@@ -2478,86 +2628,6 @@ export function HostView({
               </div>
               <p className="hint-text">{strings.localStartHint}</p>
             </div>
-            <div className="field-row">
-              <div className="dock-panel-row">
-                <label htmlFor="local-tts-voice">
-                  {strings.boothVoiceLabel}
-                </label>
-                <button
-                  type="button"
-                  className={
-                    previewingTts ? "btn-chip preset-chip-active" : "btn-chip"
-                  }
-                  disabled={!aiSettings.localTtsEnabled || !localProbe.tts?.ok}
-                  aria-pressed={previewingTts}
-                  onClick={() => void handlePreviewTtsVoice()}
-                >
-                  {previewingTts
-                    ? strings.ttsVoiceStopPreview
-                    : strings.ttsVoicePreview}
-                </button>
-              </div>
-              <div
-                className="segmented segmented-2"
-                role="group"
-                aria-label={strings.boothVoiceLabel}
-              >
-                <button
-                  type="button"
-                  className={
-                    aiSettings.localTtsEnabled
-                      ? "seg-btn seg-active"
-                      : "seg-btn"
-                  }
-                  aria-pressed={aiSettings.localTtsEnabled}
-                  onClick={() => {
-                    const enabling = !aiSettings.localTtsEnabled;
-                    updateAiSettings({ localTtsEnabled: true });
-                    if (enabling && localActiveOrPending) {
-                      void probeLocalEndpoints({
-                        silent: true,
-                        forceTts: true,
-                      });
-                    }
-                  }}
-                >
-                  {strings.boothVoiceOn}
-                </button>
-                <button
-                  type="button"
-                  className={
-                    !aiSettings.localTtsEnabled
-                      ? "seg-btn seg-active"
-                      : "seg-btn"
-                  }
-                  aria-pressed={!aiSettings.localTtsEnabled}
-                  onClick={() => {
-                    stopTtsPreview();
-                    updateAiSettings({ localTtsEnabled: false });
-                  }}
-                >
-                  {strings.boothVoiceOff}
-                </button>
-              </div>
-              <select
-                id="local-tts-voice"
-                value={aiSettings.localTtsVoice}
-                disabled={!aiSettings.localTtsEnabled}
-                onChange={(event) => {
-                  stopTtsPreview();
-                  updateAiSettings({
-                    localTtsVoice: event.target.value as SupertonicVoiceId,
-                  });
-                }}
-              >
-                {SUPERTONIC_VOICES.map((voiceId) => (
-                  <option key={voiceId} value={voiceId}>
-                    {strings.supertonicVoiceLabels[voiceId]}
-                  </option>
-                ))}
-              </select>
-              <p className="hint-text">{strings.boothVoiceHint}</p>
-            </div>
             <details className="local-advanced">
               <summary>
                 <ChevronIcon />
@@ -2624,6 +2694,124 @@ export function HostView({
             </details>
           </div>
         )}
+        <div className="field-row">
+          <div className="dock-panel-row">
+            <label htmlFor="local-tts-voice">{strings.boothVoiceLabel}</label>
+            <button
+              type="button"
+              className={
+                previewingTts ? "btn-chip preset-chip-active" : "btn-chip"
+              }
+              disabled={
+                !aiSettings.localTtsEnabled ||
+                !(displayedAiMode === "local"
+                  ? Boolean(localProbe.tts?.ok)
+                  : browserReady.tts)
+              }
+              aria-pressed={previewingTts}
+              onClick={() => void handlePreviewTtsVoice()}
+            >
+              {previewingTts
+                ? strings.ttsVoiceStopPreview
+                : strings.ttsVoicePreview}
+            </button>
+          </div>
+          <div
+            className="segmented segmented-2"
+            role="group"
+            aria-label={strings.boothVoiceLabel}
+          >
+            <button
+              type="button"
+              className={
+                aiSettings.localTtsEnabled ? "seg-btn seg-active" : "seg-btn"
+              }
+              aria-pressed={aiSettings.localTtsEnabled}
+              onClick={() => {
+                const enabling = !aiSettings.localTtsEnabled;
+                updateAiSettings({ localTtsEnabled: true });
+                if (enabling && localActiveOrPending) {
+                  void probeLocalEndpoints({
+                    silent: true,
+                    forceTts: true,
+                  });
+                } else if (
+                  enabling &&
+                  aiSettingsRef.current.mode === "browser" &&
+                  browserReadyRef.current.stt &&
+                  browserReadyRef.current.translate
+                ) {
+                  setBrowserTtsError(null);
+                  void loadBrowserTts();
+                }
+              }}
+            >
+              {strings.boothVoiceOn}
+            </button>
+            <button
+              type="button"
+              className={
+                !aiSettings.localTtsEnabled ? "seg-btn seg-active" : "seg-btn"
+              }
+              aria-pressed={!aiSettings.localTtsEnabled}
+              onClick={() => {
+                stopTtsPreview();
+                clearTtsQueue();
+                if (aiSettingsRef.current.mode === "browser") {
+                  releaseBrowserTts("now");
+                }
+                updateAiSettings({ localTtsEnabled: false });
+              }}
+            >
+              {strings.boothVoiceOff}
+            </button>
+          </div>
+          <select
+            id="local-tts-voice"
+            value={aiSettings.localTtsVoice}
+            disabled={!aiSettings.localTtsEnabled}
+            onChange={(event) => {
+              stopTtsPreview();
+              updateAiSettings({
+                localTtsVoice: event.target.value as SupertonicVoiceId,
+              });
+            }}
+          >
+            {SUPERTONIC_VOICES.map((voiceId) => (
+              <option key={voiceId} value={voiceId}>
+                {strings.supertonicVoiceLabels[voiceId]}
+              </option>
+            ))}
+          </select>
+          {displayedAiMode === "browser" &&
+          aiSettings.localTtsEnabled &&
+          (browserTtsStatus || browserTtsError) ? (
+            <div className="preload-row">
+              {browserTtsStatus ? (
+                <span className="pill-meta" role="status">
+                  {browserTtsStatus.percent !== null
+                    ? `${browserTtsStatus.label} ${browserTtsStatus.percent}%`
+                    : browserTtsStatus.label}
+                </span>
+              ) : null}
+              {browserTtsError ? (
+                <>
+                  <span className="error-text" role="alert">
+                    {browserTtsError}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    onClick={() => void loadBrowserTts()}
+                  >
+                    {strings.retry}
+                  </button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          <p className="hint-text">{strings.boothVoiceHint}</p>
+        </div>
       </section>
 
       <section className="sheet-group sheet-disclosure-group">
