@@ -336,9 +336,9 @@ Every candidate `llama-server` and `whisper-server` flag was A/B benchmarked bef
 # Local AI servers (auto-selects light/balanced/best by RAM)
 bun run local-ai
 # Explicit presets:
-LOCAL_AI_PRESET=light bun run local-ai     # 8–16 GB (cohere-nano + qwen3-4b)
-LOCAL_AI_PRESET=balanced bun run local-ai  # 24 GB Mac (cohere-2.0 GPU + gemma4-26b UD-Q2_K_XL)
-LOCAL_AI_PRESET=best bun run local-ai      # 32 GB+ Mac (cohere-2.0 GPU + gemma4-26b UD-IQ4_XS)
+bun run local-ai light     # 8–16 GB (cohere-nano + qwen3-4b)
+bun run local-ai balanced  # 24 GB Mac (cohere-2.0 GPU + gemma4-26b UD-Q2_K_XL)
+bun run local-ai best      # 32 GB+ Mac (cohere-2.0 GPU + gemma4-26b UD-IQ4_XS)
 
 # STT (207 clips; --profile fast for 72)
 bun run eval-stt --preset cohere-transcribe-2.0 --profile full --prompt-mode none --post-correct --out /tmp/stt-cohere2.json
