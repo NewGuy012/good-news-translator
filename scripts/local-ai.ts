@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { totalmem } from "node:os";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 
 export const LLM_PRESETS = {
   "gemma4-26b-a4b": {
@@ -60,10 +61,212 @@ export type LocalAiPreset = keyof typeof LOCAL_AI_PRESETS;
 
 const GIB = 1024 ** 3;
 const DEFAULT_IDLE_SLEEP_SECONDS = 900;
+const DEFAULT_IDLE_EXIT_SECONDS = 2_700;
 const WIRED_HEADROOM_WARN_GB = 4.0;
 const WIRED_HEADROOM_CRITICAL_GB = 2.0;
 export const TTS_GPU_WIRED_GB = 0.45;
 const VALID_TTS_DEVICES = new Set(["auto", "gpu", "cpu"]);
+
+function formatIdleDuration(seconds: number): string {
+  return seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`;
+}
+
+export interface LocalAiCliOptions {
+  preset?: LocalAiPreset;
+  offline?: boolean;
+  noTts?: boolean;
+  ttsCpu?: boolean;
+  idleSleepSeconds?: number;
+  idleExitSeconds?: number;
+  verbose?: boolean;
+  help?: boolean;
+}
+
+export function formatLocalAiHelp(): string {
+  return [
+    "Usage: bun run local-ai [light|balanced|best] [options]",
+    "",
+    "Starts local translation (LLM), speech-to-text (STT), and Booth Voice (TTS).",
+    "When no preset is given, one is picked automatically for your computer's memory.",
+    "",
+    "Options:",
+    "  -p, --preset <name>    Preset: light (8–16 GB), balanced (24 GB), best (32 GB+)",
+    "      --offline          Use cached models only (no downloads)",
+    "      --no-tts           Skip Booth Voice (Supertonic 3 TTS)",
+    "      --tts-cpu          Run Booth Voice on CPU instead of GPU",
+    "      --idle-sleep <m>   Release GPU/TTS memory after idle minutes (default: 15, 0 = off)",
+    "      --idle-exit <m>    Shut down completely after idle minutes (default: 45, 0 = off)",
+    "  -v, --verbose          Show full server logs",
+    "  -h, --help             Show this help message",
+    "",
+    "Advanced: LLM_PORT, STT_PORT, TTS_PORT, LLM_MODEL, STT_MODEL, LLM_REPO, STT_REPO,",
+    "          LLM_CTX_SIZE, LLM_KV_TYPE, TTS_STEPS, TTS_MODEL_DIR, CORS_ORIGINS",
+  ].join("\n");
+}
+
+function parseMinutesFlag(
+  raw: string,
+  flag: string,
+): { ok: true; seconds: number } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: `Invalid ${flag} "${raw}". Expected whole minutes 0–1440 (0 disables).`,
+    };
+  }
+  const minutes = Number(trimmed);
+  if (!Number.isSafeInteger(minutes) || minutes > 1_440) {
+    return {
+      ok: false,
+      error: `Invalid ${flag} "${raw}". Expected whole minutes 0–1440 (0 disables).`,
+    };
+  }
+  return { ok: true, seconds: minutes * 60 };
+}
+
+export function parseLocalAiCli(
+  argv: string[],
+): { ok: true; options: LocalAiCliOptions } | { ok: false; error: string } {
+  let parsed: ReturnType<typeof parseArgs>;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        preset: { type: "string", short: "p" },
+        offline: { type: "boolean" },
+        "no-tts": { type: "boolean" },
+        "tts-cpu": { type: "boolean" },
+        "idle-sleep": { type: "string" },
+        "idle-exit": { type: "string" },
+        verbose: { type: "boolean", short: "v" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      error: `${msg} Run "bun run local-ai --help" for usage.`,
+    };
+  }
+
+  const { values, positionals } = parsed;
+  if (values.help === true) {
+    return { ok: true, options: { help: true } };
+  }
+  if (positionals.length > 1) {
+    return {
+      ok: false,
+      error: `Unexpected extra arguments: ${positionals.slice(1).join(" ")}. Run "bun run local-ai --help" for usage.`,
+    };
+  }
+
+  let posPreset: LocalAiPreset | undefined;
+  if (positionals.length === 1) {
+    const candidate = positionals[0].trim().toLowerCase();
+    if (!Object.hasOwn(LOCAL_AI_PRESETS, candidate)) {
+      return {
+        ok: false,
+        error: `Unknown preset "${positionals[0]}". Expected ${Object.keys(LOCAL_AI_PRESETS).join(", ")}.`,
+      };
+    }
+    posPreset = candidate as LocalAiPreset;
+  }
+
+  let flagPreset: LocalAiPreset | undefined;
+  if (typeof values.preset === "string") {
+    const candidate = values.preset.trim().toLowerCase();
+    if (!Object.hasOwn(LOCAL_AI_PRESETS, candidate)) {
+      return {
+        ok: false,
+        error: `Unknown preset "${values.preset}". Expected ${Object.keys(LOCAL_AI_PRESETS).join(", ")}.`,
+      };
+    }
+    flagPreset = candidate as LocalAiPreset;
+  }
+
+  if (posPreset && flagPreset && posPreset !== flagPreset) {
+    return {
+      ok: false,
+      error: `Conflicting presets "${posPreset}" and "--preset ${flagPreset}". Specify only one.`,
+    };
+  }
+
+  const options: LocalAiCliOptions = {};
+  const preset = flagPreset ?? posPreset;
+  if (preset) options.preset = preset;
+  if (values.offline === true) options.offline = true;
+  if (values["no-tts"] === true) options.noTts = true;
+  if (values["tts-cpu"] === true) options.ttsCpu = true;
+  if (values.verbose === true) options.verbose = true;
+
+  if (typeof values["idle-sleep"] === "string") {
+    const sleep = parseMinutesFlag(values["idle-sleep"], "--idle-sleep");
+    if (!sleep.ok) return sleep;
+    options.idleSleepSeconds = sleep.seconds;
+  }
+  if (typeof values["idle-exit"] === "string") {
+    const exit = parseMinutesFlag(values["idle-exit"], "--idle-exit");
+    if (!exit.ok) return exit;
+    options.idleExitSeconds = exit.seconds;
+  }
+
+  return { ok: true, options };
+}
+
+export function createIdleMonitor(opts: {
+  timeoutMs: number;
+  onIdle: () => void;
+}) {
+  let armed = false;
+  let stopped = false;
+  let inFlight = 0;
+  let timer: Timer | null = null;
+
+  const clear = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const schedule = (): void => {
+    clear();
+    if (!armed || stopped || inFlight > 0 || opts.timeoutMs <= 0) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (!armed || stopped || inFlight > 0) return;
+      stopped = true;
+      opts.onIdle();
+    }, opts.timeoutMs);
+  };
+
+  return {
+    arm(): void {
+      if (stopped || armed) return;
+      armed = true;
+      schedule();
+    },
+    beginRequest(): () => void {
+      inFlight += 1;
+      clear();
+      let ended = false;
+      return () => {
+        if (ended) return;
+        ended = true;
+        inFlight = Math.max(0, inFlight - 1);
+        if (inFlight === 0) schedule();
+      };
+    },
+    stop(): void {
+      stopped = true;
+      clear();
+    },
+  };
+}
 
 export function resolveTtsDevice(params: {
   raw?: string;
@@ -363,10 +566,11 @@ export async function pickFreeLoopbackPorts(count: number): Promise<number[]> {
   }
 }
 
-function buildCorsHeaders(origin: string | null): Headers {
+function buildCorsHeaders(origin: string | null, proxyTag?: string): Headers {
   const headers = new Headers({
     "Cross-Origin-Resource-Policy": "cross-origin",
   });
+  if (proxyTag) headers.set("X-Gnt-Local-Ai", proxyTag);
   if (origin) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Vary", "Origin");
@@ -384,8 +588,13 @@ export function startCorsProxy(
   upstreamPort: number,
   allowedOrigins: Set<string>,
   getUnavailableMessage: () => string,
+  options?: {
+    tag?: "LLM" | "STT" | "TTS";
+    onRequest?: () => () => void;
+  },
 ) {
   const upstreamBase = `http://127.0.0.1:${upstreamPort}`;
+  const proxyTag = options?.tag ?? "1";
   return Bun.serve({
     hostname: "127.0.0.1",
     port: listenPort,
@@ -398,7 +607,7 @@ export function startCorsProxy(
       ) {
         return new Response("Forbidden origin", { status: 403 });
       }
-      const corsHeaders = buildCorsHeaders(origin);
+      const corsHeaders = buildCorsHeaders(origin, proxyTag);
       if (req.method === "OPTIONS") {
         return new Response(null, { status: 204, headers: corsHeaders });
       }
@@ -414,6 +623,8 @@ export function startCorsProxy(
       }
 
       const url = new URL(req.url);
+      const finishRequest =
+        url.pathname === "/health" ? undefined : options?.onRequest?.();
       const forwardHeaders = new Headers(req.headers);
       for (const name of STRIP_REQ_HEADERS) forwardHeaders.delete(name);
       try {
@@ -444,6 +655,8 @@ export function startCorsProxy(
           JSON.stringify({ error: { message: getUnavailableMessage() } }),
           { status: 503, headers: corsHeaders },
         );
+      } finally {
+        finishRequest?.();
       }
     },
   });
@@ -474,12 +687,35 @@ export function validateLocalAiPorts(
   return null;
 }
 
+async function probeExistingLocalAi(
+  port: number,
+): Promise<"ready" | "loading" | null> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/health`, {
+      signal: AbortSignal.timeout(1_000),
+    });
+    await res.body?.cancel();
+    if (!res.headers.has("x-gnt-local-ai")) return null;
+    return res.status === 503 ? "loading" : "ready";
+  } catch {
+    return null;
+  }
+}
+
+function getBroadcastUrl(allowedOrigins: Set<string>): string {
+  const firstOrigin = allowedOrigins.values().next().value;
+  const base =
+    firstOrigin ?? "https://good-news-translator.juyoung-m-yoo.workers.dev";
+  return `${base}/host`;
+}
+
 interface ManagedServerOptions {
   tag: "LLM" | "STT" | "TTS";
   label: string;
   bin: string;
   args: string[];
   env?: Record<string, string | undefined>;
+  publicPort: number;
   internalPort: number;
   verbose: boolean;
   setPhase: (phase: ServerPhase) => void;
@@ -491,6 +727,7 @@ function startManagedServer(opts: ManagedServerOptions) {
   let phase: ServerPhase = "loading";
   let everReady = false;
   let loggedDownload = false;
+  let loggedLoading = false;
   let child: ReturnType<typeof Bun.spawn> | null = null;
   const recentLogs: string[] = [];
   const restartTimes: number[] = [];
@@ -530,6 +767,10 @@ function startManagedServer(opts: ManagedServerOptions) {
         /\b(?:llama_model_load|load_model|loading model)\b/i.test(line)
       ) {
         setPhase("loading");
+        if (!opts.verbose && !loggedLoading) {
+          loggedLoading = true;
+          console.log(`[${opts.tag}] Loading model…`);
+        }
       }
     };
     try {
@@ -566,6 +807,9 @@ function startManagedServer(opts: ManagedServerOptions) {
               `[${opts.tag}] Recovered and ready (${(elapsedMs / 1_000).toFixed(1)}s).`,
             );
           } else {
+            console.log(
+              `[${opts.tag}] Ready (:${opts.publicPort}, ${(elapsedMs / 1_000).toFixed(1)}s)`,
+            );
             resolveReady(elapsedMs);
           }
           return;
@@ -663,8 +907,20 @@ function startManagedServer(opts: ManagedServerOptions) {
 
 // Top-level CLI validation runs inside main() so callers can import helpers without side effects.
 async function main(): Promise<void> {
+  const cliResult = parseLocalAiCli(Bun.argv.slice(2));
+  if (!cliResult.ok) {
+    console.error(cliResult.error);
+    process.exit(1);
+  }
+  const cli = cliResult.options;
+  if (cli.help) {
+    console.log(formatLocalAiHelp());
+    process.exit(0);
+  }
+
   const totalBytes = totalmem();
-  const rawProfile = process.env.LOCAL_AI_PRESET?.trim().toLowerCase() || "";
+  const rawProfile =
+    cli.preset || process.env.LOCAL_AI_PRESET?.trim().toLowerCase() || "";
   if (rawProfile && !Object.hasOwn(LOCAL_AI_PRESETS, rawProfile)) {
     console.error(
       `Unknown LOCAL_AI_PRESET "${rawProfile}". Valid presets: ${Object.keys(LOCAL_AI_PRESETS).join(", ")}.`,
@@ -698,18 +954,34 @@ async function main(): Promise<void> {
   const sttPreset = rawSttPreset as SttPreset;
   const selectedStt = STT_PRESETS[sttPreset];
 
-  const sleepIdleSeconds = process.env.LOCAL_AI_IDLE_SLEEP_SECONDS?.trim()
-    ? parseBoundedInt(
-        process.env.LOCAL_AI_IDLE_SLEEP_SECONDS.trim(),
-        "LOCAL_AI_IDLE_SLEEP_SECONDS",
-        -1,
-        86_400,
-      )
-    : DEFAULT_IDLE_SLEEP_SECONDS;
+  const sleepIdleSeconds =
+    cli.idleSleepSeconds !== undefined
+      ? cli.idleSleepSeconds
+      : process.env.LOCAL_AI_IDLE_SLEEP_SECONDS?.trim()
+        ? parseBoundedInt(
+            process.env.LOCAL_AI_IDLE_SLEEP_SECONDS.trim(),
+            "LOCAL_AI_IDLE_SLEEP_SECONDS",
+            -1,
+            86_400,
+          )
+        : DEFAULT_IDLE_SLEEP_SECONDS;
+  const idleExitSeconds =
+    cli.idleExitSeconds !== undefined
+      ? cli.idleExitSeconds
+      : process.env.LOCAL_AI_IDLE_EXIT_SECONDS?.trim()
+        ? parseBoundedInt(
+            process.env.LOCAL_AI_IDLE_EXIT_SECONDS.trim(),
+            "LOCAL_AI_IDLE_EXIT_SECONDS",
+            -1,
+            86_400,
+          )
+        : DEFAULT_IDLE_EXIT_SECONDS;
 
-  const offline = parseEnvFlag(process.env.OFFLINE);
-  const verbose = parseEnvFlag(process.env.LOCAL_AI_VERBOSE);
-  const ttsEnabled = parseLocalTtsEnabled(process.env.LOCAL_TTS);
+  const offline = cli.offline ?? parseEnvFlag(process.env.OFFLINE);
+  const verbose = cli.verbose ?? parseEnvFlag(process.env.LOCAL_AI_VERBOSE);
+  const ttsEnabled = cli.noTts
+    ? false
+    : parseLocalTtsEnabled(process.env.LOCAL_TTS);
   const publicLlmPort = parseBoundedInt(
     process.env.LLM_PORT?.trim() || "8080",
     "LLM_PORT",
@@ -784,7 +1056,9 @@ async function main(): Promise<void> {
   }
 
   const macWired = readMacWiredMemory();
-  const rawTtsDevice = process.env.TTS_DEVICE?.trim().toLowerCase() || "auto";
+  const rawTtsDevice = cli.ttsCpu
+    ? "cpu"
+    : process.env.TTS_DEVICE?.trim().toLowerCase() || "auto";
   if (!VALID_TTS_DEVICES.has(rawTtsDevice)) {
     console.error(
       `Invalid TTS_DEVICE "${rawTtsDevice}". Expected auto, gpu, or cpu.`,
@@ -810,9 +1084,9 @@ async function main(): Promise<void> {
     (ttsEnabled && resolvedTtsDevice === "gpu" ? TTS_GPU_WIRED_GB : 0);
   const lighterAdvice =
     profile === "best"
-      ? " Try:\n  LOCAL_AI_PRESET=balanced bun run local-ai"
+      ? " Try:\n  bun run local-ai balanced"
       : profile === "balanced"
-        ? " Try:\n  LOCAL_AI_PRESET=light bun run local-ai"
+        ? " Try:\n  bun run local-ai light"
         : " Close other GPU-heavy apps to free wired memory.";
   let wiredSummary = "";
   if (macWired) {
@@ -845,6 +1119,7 @@ async function main(): Promise<void> {
       .map((origin) => origin.trim().replace(/\/+$/, ""))
       .filter(Boolean),
   );
+  const broadcastUrl = getBroadcastUrl(allowedOrigins);
   const [internalLlmPort, internalSttPort, internalTtsPort] =
     await pickFreeLoopbackPorts(ttsEnabled ? 3 : 2);
   const phases: Record<"LLM" | "STT" | "TTS", ServerPhase> = {
@@ -852,6 +1127,32 @@ async function main(): Promise<void> {
     STT: "loading",
     TTS: "loading",
   };
+
+  let stopping = false;
+  let resolveDone!: (exitCode: number) => void;
+  const donePromise = new Promise<number>((resolve) => {
+    resolveDone = resolve;
+  });
+  const finish = (code: number): void => {
+    if (stopping) return;
+    stopping = true;
+    resolveDone(code);
+  };
+  const onFatal = (reason: string, code: number): void => {
+    if (stopping) return;
+    console.error(reason);
+    finish(code);
+  };
+  const idleMonitor = createIdleMonitor({
+    timeoutMs: idleExitSeconds > 0 ? idleExitSeconds * 1_000 : 0,
+    onIdle: () => {
+      if (stopping) return;
+      console.log(
+        `Idle for ${formatIdleDuration(idleExitSeconds)} — shutting down local AI servers.`,
+      );
+      finish(0);
+    },
+  });
 
   // Bind CORS proxies before downloads/spawns so the browser receives 503 status instead of Failed to fetch.
   const proxyEntries: Array<
@@ -871,15 +1172,32 @@ async function main(): Promise<void> {
   for (const [listenPort, upstreamPort, tag] of proxyEntries) {
     try {
       proxies.push(
-        startCorsProxy(listenPort, upstreamPort, allowedOrigins, () =>
-          getUnavailableMessageForPhase(phases[tag]),
+        startCorsProxy(
+          listenPort,
+          upstreamPort,
+          allowedOrigins,
+          () => getUnavailableMessageForPhase(phases[tag]),
+          {
+            tag,
+            onRequest: () => idleMonitor.beginRequest(),
+          },
         ),
       );
     } catch (err) {
       for (const proxy of proxies) void proxy.stop(true);
       if ((err as { code?: string })?.code === "EADDRINUSE") {
+        const existing = await probeExistingLocalAi(listenPort);
+        if (existing) {
+          const loadingNote =
+            existing === "loading" ? " (still loading models…)" : "";
+          console.log(
+            `Local AI is already running on :${listenPort}${loadingNote}.\n` +
+              `Broadcast console: ${broadcastUrl}`,
+          );
+          process.exit(0);
+        }
         console.error(
-          `Port ${listenPort} (${tag}) is already in use — stop the other process or set LLM_PORT / STT_PORT / TTS_PORT.`,
+          `Port ${listenPort} (${tag}) is already in use by another app — stop it or set LLM_PORT / STT_PORT / TTS_PORT.`,
         );
         process.exit(1);
       }
@@ -908,8 +1226,17 @@ async function main(): Promise<void> {
     offline,
   });
   const sttDisplayModel = sttModelPath || sttRepo;
-  const sleepLabel =
-    sleepIdleSeconds > 0 ? `${sleepIdleSeconds}s idle sleep` : "no idle sleep";
+  const idleParts = [
+    ...(sleepIdleSeconds > 0
+      ? [`sleep ${formatIdleDuration(sleepIdleSeconds)}`]
+      : []),
+    ...(idleExitSeconds > 0
+      ? [`auto-exit ${formatIdleDuration(idleExitSeconds)}`]
+      : []),
+  ];
+  const idleLabel =
+    idleParts.length > 0 ? idleParts.join(" · ") : "no idle timeout";
+  const idleSuffix = idleParts.length > 0 ? ` (${idleLabel})` : "";
 
   const modeTags = [
     ...(offline ? ["offline"] : []),
@@ -919,9 +1246,9 @@ async function main(): Promise<void> {
   const ttsLine =
     publicTtsPort !== null
       ? `  TTS: http://localhost:${publicTtsPort}/v1 (Supertone/supertonic-3, ${ttsDeviceLabel})\n`
-      : `  TTS: disabled (LOCAL_TTS=0)\n`;
+      : `  TTS: disabled (--no-tts)\n`;
   console.log(
-    `Starting local AI [${profile}${profileAuto ? " (auto)" : ""}, ${sleepLabel}]${modeTags.length > 0 ? ` (${modeTags.join(", ")})` : ""}:\n` +
+    `Starting local AI [${profile}${profileAuto ? " (auto)" : ""}, ${idleLabel}]${modeTags.length > 0 ? ` (${modeTags.join(", ")})` : ""}:\n` +
       `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset}, ctx: ${llmCtxSize}, kv: ${llmKvType})\n` +
       `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset})\n` +
       ttsLine +
@@ -931,27 +1258,12 @@ async function main(): Promise<void> {
       `Press Ctrl+C to stop all servers.`,
   );
 
-  let stopping = false;
-  let resolveDone!: (exitCode: number) => void;
-  const donePromise = new Promise<number>((resolve) => {
-    resolveDone = resolve;
-  });
-  const finish = (code: number): void => {
-    if (stopping) return;
-    stopping = true;
-    resolveDone(code);
-  };
-  const onFatal = (reason: string, code: number): void => {
-    if (stopping) return;
-    console.error(reason);
-    finish(code);
-  };
-
   const llmServer = startManagedServer({
     tag: "LLM",
     label: "llama-server (LLM)",
     bin: llamaBin,
     args: llamaArgs,
+    publicPort: publicLlmPort,
     internalPort: internalLlmPort,
     verbose,
     setPhase: (p) => {
@@ -965,6 +1277,7 @@ async function main(): Promise<void> {
     label: "llama-server (STT)",
     bin: llamaBin,
     args: sttArgs,
+    publicPort: publicSttPort,
     internalPort: internalSttPort,
     verbose,
     setPhase: (p) => {
@@ -984,6 +1297,7 @@ async function main(): Promise<void> {
           env: {
             TTS_PORT: String(internalTtsPort),
             TTS_DEVICE: resolvedTtsDevice,
+            TTS_IDLE_SLEEP_SECONDS: String(sleepIdleSeconds),
             ...(process.env.TTS_MODEL_DIR
               ? { TTS_MODEL_DIR: process.env.TTS_MODEL_DIR }
               : {}),
@@ -992,6 +1306,7 @@ async function main(): Promise<void> {
               : {}),
             OFFLINE: offline ? "1" : "0",
           },
+          publicPort: publicTtsPort,
           internalPort: internalTtsPort,
           verbose,
           setPhase: (p) => {
@@ -1012,15 +1327,13 @@ async function main(): Promise<void> {
     llmServer.ready,
     sttServer.ready,
     ...(ttsServer ? [ttsServer.ready] : []),
-  ]).then((times) => {
+  ]).then(() => {
     if (stopping) return;
-    const [llmMs, sttMs, ttsMs] = times;
-    const ttsSummary =
-      ttsMs !== undefined && publicTtsPort !== null
-        ? ` · TTS :${publicTtsPort} (${(ttsMs / 1_000).toFixed(1)}s)`
-        : "";
+    idleMonitor.arm();
+    const ttsSummary = publicTtsPort !== null ? ` · TTS :${publicTtsPort}` : "";
     console.log(
-      `Ready — LLM :${publicLlmPort} (${(llmMs / 1_000).toFixed(1)}s) · STT :${publicSttPort} (${(sttMs / 1_000).toFixed(1)}s)${ttsSummary}`,
+      `Ready — LLM :${publicLlmPort} · STT :${publicSttPort}${ttsSummary}${idleSuffix}\n` +
+        `Broadcast console: ${broadcastUrl}`,
     );
   });
 
@@ -1035,6 +1348,7 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => handleSignal(143));
 
   const exitCode = await donePromise;
+  idleMonitor.stop();
   for (const proxy of proxies) void proxy.stop(true);
   const stopPromises = managedServers.map((srv) => srv.stop());
   let allExited = false;
