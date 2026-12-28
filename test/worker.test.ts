@@ -6,9 +6,11 @@ import {
   TTS_GPU_WIRED_GB,
   buildLlamaServerArgs,
   buildSttServerArgs,
+  createIdleMonitor,
   detectDownloadLogLine,
   evaluateWiredHeadroom,
   getUnavailableMessageForPhase,
+  parseLocalAiCli,
   parseLocalTtsEnabled,
   parseMacVmStat,
   recordRestartAttempt,
@@ -1092,11 +1094,22 @@ describe("local-ai launcher and CORS proxy", () => {
       },
     });
     let phase: ServerPhase = "downloading";
+    let trackedRequests = 0;
+    let finishedRequests = 0;
     const proxy = startCorsProxy(
       0,
       upstream.port!,
       new Set(["https://app.example"]),
       () => getUnavailableMessageForPhase(phase),
+      {
+        tag: "LLM",
+        onRequest: () => {
+          trackedRequests += 1;
+          return () => {
+            finishedRequests += 1;
+          };
+        },
+      },
     );
     const base = `http://127.0.0.1:${proxy.port}`;
     try {
@@ -1105,6 +1118,7 @@ describe("local-ai launcher and CORS proxy", () => {
         headers: { Origin: "https://app.example" },
       });
       expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("x-gnt-local-ai")).toBe("LLM");
       expect(preflight.headers.get("access-control-allow-origin")).toBe(
         "https://app.example",
       );
@@ -1116,6 +1130,11 @@ describe("local-ai launcher and CORS proxy", () => {
         "cross-origin",
       );
 
+      const health = await fetch(`${base}/health`);
+      expect(health.status).toBe(200);
+      expect(health.headers.get("x-gnt-local-ai")).toBe("LLM");
+      expect(trackedRequests).toBe(0);
+
       const allowed = await fetch(`${base}/v1/models`, {
         headers: {
           Origin: "https://app.example",
@@ -1125,6 +1144,7 @@ describe("local-ai launcher and CORS proxy", () => {
         },
       });
       expect(allowed.status).toBe(200);
+      expect(allowed.headers.get("x-gnt-local-ai")).toBe("LLM");
       expect(allowed.headers.get("access-control-allow-origin")).toBe(
         "https://app.example",
       );
@@ -1134,6 +1154,8 @@ describe("local-ai launcher and CORS proxy", () => {
         secFetchMode: null,
         keepAlive: null,
       });
+      expect(trackedRequests).toBe(1);
+      expect(finishedRequests).toBe(1);
 
       const noOrigin = await fetch(`${base}/v1/models`);
       expect(noOrigin.status).toBe(200);
@@ -1169,6 +1191,7 @@ describe("local-ai launcher and CORS proxy", () => {
         headers: { Origin: "https://app.example" },
       });
       expect(downloading.status).toBe(503);
+      expect(downloading.headers.get("x-gnt-local-ai")).toBe("LLM");
       expect(downloading.headers.get("access-control-allow-origin")).toBe(
         "https://app.example",
       );
@@ -1374,5 +1397,81 @@ describe("local-ai launcher and CORS proxy", () => {
         hasKnownWeights: true,
       }),
     ).toBe("gpu");
+  });
+
+  test("parses local-ai CLI flags and enforces idle auto-exit monitor", async () => {
+    expect(parseLocalAiCli([])).toEqual({ ok: true, options: {} });
+    expect(parseLocalAiCli(["light"])).toEqual({
+      ok: true,
+      options: { preset: "light" },
+    });
+    expect(
+      parseLocalAiCli([
+        "--preset",
+        "best",
+        "--offline",
+        "--no-tts",
+        "--tts-cpu",
+        "--idle-sleep",
+        "10",
+        "--idle-exit",
+        "0",
+        "-v",
+      ]),
+    ).toEqual({
+      ok: true,
+      options: {
+        preset: "best",
+        offline: true,
+        noTts: true,
+        ttsCpu: true,
+        idleSleepSeconds: 600,
+        idleExitSeconds: 0,
+        verbose: true,
+      },
+    });
+    expect(parseLocalAiCli(["--help"])).toEqual({
+      ok: true,
+      options: { help: true },
+    });
+    for (const badArgs of [
+      ["unknown"],
+      ["light", "best"],
+      ["light", "--preset", "best"],
+      ["--idle-exit", "-1"],
+      ["--idle-sleep", "1.5"],
+      ["--bogus"],
+    ]) {
+      expect(parseLocalAiCli(badArgs).ok).toBe(false);
+    }
+
+    let fired = 0;
+    const monitor = createIdleMonitor({
+      timeoutMs: 25,
+      onIdle: () => {
+        fired += 1;
+      },
+    });
+    await Bun.sleep(40);
+    expect(fired).toBe(0);
+    monitor.arm();
+    const endReq = monitor.beginRequest();
+    await Bun.sleep(40);
+    expect(fired).toBe(0);
+    endReq();
+    await Bun.sleep(45);
+    expect(fired).toBe(1);
+
+    let stoppedFired = 0;
+    const cancelled = createIdleMonitor({
+      timeoutMs: 25,
+      onIdle: () => {
+        stoppedFired += 1;
+      },
+    });
+    cancelled.arm();
+    cancelled.stop();
+    await Bun.sleep(40);
+    expect(stoppedFired).toBe(0);
   });
 });

@@ -53,6 +53,7 @@ import {
   encodeWavMono,
   muxAacToMp4,
 } from "../src/shared/audio-codec.ts";
+import { createSupertonicEngine } from "../src/shared/supertonic.ts";
 
 const FRAME_SAMPLES = 512;
 
@@ -1100,7 +1101,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     }
   });
 
-  test("resets local LLM preset and booth voice to defaults on load and omits them on save", () => {
+  test("ignores removed local LLM preset, resets booth voice to default on load, and omits it on save", () => {
     const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
     const store = new Map<string, string>();
     (globalThis as { localStorage?: Storage }).localStorage = {
@@ -2528,5 +2529,116 @@ describe("supertonic-tts helpers", () => {
     );
     expect(deltas).toEqual(["Grace", "Grace and peace."]);
     expect(res).toEqual({ text: "Grace and peace." });
+  });
+
+  test("keeps health/models ready while sleeping, wakes once on concurrent speech, and disposes sessions once", async () => {
+    let loadedEngine: Pick<
+      SupertonicEngine,
+      "sampleRate" | "synthesize"
+    > | null = null;
+    let wakeCalls = 0;
+    let synthCalls = 0;
+    const busyEvents: boolean[] = [];
+
+    const handler = createSupertonicHandler(() => loadedEngine, {
+      isReady: () => true,
+      onBusyChange: (busy) => busyEvents.push(busy),
+      ensureEngine: async () => {
+        wakeCalls += 1;
+        await Bun.sleep(10);
+        loadedEngine = {
+          sampleRate: 24_000,
+          synthesize: () => {
+            synthCalls += 1;
+            return Promise.resolve(new Float32Array([0.1, -0.1]));
+          },
+        };
+        return loadedEngine;
+      },
+      encodeClip: () =>
+        Promise.resolve({
+          bytes: new Uint8Array([1, 2, 3]),
+          codec: "wav",
+          contentType: "audio/wav",
+        }),
+    });
+
+    const health = await handler(new Request("http://127.0.0.1:8082/health"));
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ ok: true, sleeping: true });
+    const models = await handler(
+      new Request("http://127.0.0.1:8082/v1/models"),
+    );
+    expect(models.status).toBe(200);
+    expect(wakeCalls).toBe(0);
+
+    const speechReq = (input: string) =>
+      new Request("http://127.0.0.1:8082/v1/audio/speech", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input }),
+      });
+    const [r1, r2] = await Promise.all([
+      handler(speechReq("First")),
+      handler(speechReq("Second")),
+    ]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(wakeCalls).toBe(1);
+    expect(synthCalls).toBe(2);
+    expect(busyEvents).toEqual([true, false]);
+
+    const awakeHealth = await handler(
+      new Request("http://127.0.0.1:8082/health"),
+    );
+    expect(await awakeHealth.json()).toEqual({ ok: true });
+
+    let disposedTensors = 0;
+    let releasedSessions = 0;
+    class FakeTensor {
+      readonly data: Float32Array | BigInt64Array;
+      constructor(
+        _type: "float32" | "int64",
+        data: Float32Array | BigInt64Array,
+        _dims: readonly number[],
+      ) {
+        this.data = data;
+      }
+      dispose() {
+        disposedTensors += 1;
+      }
+    }
+    const fakeSession = () => ({
+      run: () => Promise.resolve({}),
+      release: () => {
+        releasedSessions += 1;
+        return Promise.resolve();
+      },
+    });
+    const engine = createSupertonicEngine<FakeTensor>({
+      Tensor: FakeTensor,
+      sessions: {
+        dp: fakeSession(),
+        textEnc: fakeSession(),
+        vectorEst: fakeSession(),
+        vocoder: fakeSession(),
+      },
+      config: {
+        ae: { sample_rate: 24_000, base_chunk_size: 512 },
+        ttl: { chunk_compress_factor: 6, latent_dim: 24 },
+      },
+      indexer: [],
+      loadVoiceStyle: () =>
+        Promise.resolve({
+          style_ttl: { dims: [1, 1], data: [[0]] },
+          style_dp: { dims: [1, 1], data: [[0]] },
+        }),
+      steps: 2,
+    });
+    await engine.dispose();
+    await engine.dispose();
+    // 1 totalStepTensor + 2 stepTensors = 3 tensors; 4 sessions released once.
+    expect(disposedTensors).toBe(3);
+    expect(releasedSessions).toBe(4);
   });
 });
