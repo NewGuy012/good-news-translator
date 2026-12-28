@@ -59,10 +59,8 @@ import {
   type AiMode,
   type HostAiSettings,
   HostSpeechPipeline,
-  LOCAL_LLM_PRESET_IDS,
   type LocalEndpointProbe,
   type LocalFailureEvent,
-  type LocalLlmPreset,
   loadHostAiSettings,
   saveHostAiSettings,
   synthesizeLocalSpeech,
@@ -128,6 +126,7 @@ const HOST_MAIN_MIN_WIDTH = 320;
 const DEFAULT_HOST_FONT_SCALE = 1.1;
 const DEFAULT_HOST_PASSCODE = "8491";
 const LOCAL_POLL_INTERVAL_MS = 2_000;
+const LOCAL_START_COMMAND = "bun run local-ai";
 
 function getOwn<T>(record: Record<string, T>, key: string): T | undefined {
   return Object.hasOwn(record, key) ? record[key] : undefined;
@@ -1093,7 +1092,6 @@ export function HostView({
     aiSettings.mode,
     aiSettings.localSttUrl,
     aiSettings.localSttModel,
-    aiSettings.localLlmPreset,
     aiSettings.localTranslateUrl,
     aiSettings.localTranslateModel,
     aiSettings.localTtsUrl,
@@ -2427,8 +2425,6 @@ export function HostView({
     </>
   );
 
-  const localStartCommand = `LOCAL_AI_PRESET=${aiSettings.localLlmPreset} bun run local-ai`;
-
   const formatModelStatus = (status: {
     label: string;
     percent: number | null;
@@ -2582,9 +2578,7 @@ export function HostView({
             ) : null}
             <div className="field-row">
               <div className="field-inline">
-                <label htmlFor="local-llm-preset">
-                  {strings.localLlmPresetLabel}
-                </label>
+                <span className="field-label">{strings.localStartHeading}</span>
                 <button
                   type="button"
                   className="icon-btn"
@@ -2596,35 +2590,14 @@ export function HostView({
                   <RefreshIcon />
                 </button>
               </div>
-              <select
-                id="local-llm-preset"
-                value={aiSettings.localLlmPreset}
-                onChange={(event) =>
-                  updateAiSettings({
-                    localLlmPreset: event.target.value as LocalLlmPreset,
-                  })
-                }
-              >
-                {LOCAL_LLM_PRESET_IDS.map((presetId) => (
-                  <option key={presetId} value={presetId}>
-                    {strings.localLlmPresetLabels[presetId]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <p className="hint-text">
-              {strings.localSetupHint(aiSettings.localLlmPreset)}
-            </p>
-            <div className="field-row">
-              <span className="field-label">{strings.localStartHeading}</span>
               <div className="local-cmd-box">
-                <code className="local-cmd-code">{localStartCommand}</code>
+                <code className="local-cmd-code">{LOCAL_START_COMMAND}</code>
                 <button
                   type="button"
                   className="btn-chip"
                   onClick={() =>
                     void triggerCopyLocalCmd(() =>
-                      copyTextToClipboard(localStartCommand),
+                      copyTextToClipboard(LOCAL_START_COMMAND),
                     )
                   }
                 >

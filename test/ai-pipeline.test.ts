@@ -897,7 +897,6 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
     glossary: "",
     localSttUrl: "http://localhost:8081/v1",
     localSttModel: "cohere-transcribe-2.0",
-    localLlmPreset: "light",
     localTranslateUrl: "http://localhost:8080/v1",
     localTranslateModel: "",
     localTtsEnabled: true,
@@ -1117,7 +1116,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       length: 0,
     };
     try {
-      expect(loadHostAiSettings().localLlmPreset).toBe("balanced");
       expect(loadHostAiSettings().localTtsVoice).toBe("M2");
       store.set(
         "gnt-host-ai-settings-v3",
@@ -1137,14 +1135,13 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       expect(loaded.sermonNotes).toBe("");
       expect(loaded.weeklyGlossary).toBe("");
       expect(loaded.glossary).toBe("은혜교회 = Grace Church");
-      expect(loaded.localLlmPreset).toBe("balanced");
+      expect("localLlmPreset" in loaded).toBe(false);
       expect(loaded.localTtsEnabled).toBe(true);
       expect(loaded.localTtsUrl).toBe("http://localhost:8082/v1");
       expect(loaded.localTtsVoice).toBe("M2");
 
       saveHostAiSettings({
         ...loaded,
-        localLlmPreset: "best",
         localTtsEnabled: false,
         localTtsVoice: "M3",
       });
@@ -1157,7 +1154,6 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       expect("localTtsVoice" in saved).toBe(false);
       expect(saved.localTtsEnabled).toBe(false);
       const reloaded = loadHostAiSettings();
-      expect(reloaded.localLlmPreset).toBe("balanced");
       expect(reloaded.localTtsEnabled).toBe(false);
       expect(reloaded.localTtsVoice).toBe("M2");
     } finally {

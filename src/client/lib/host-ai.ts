@@ -31,8 +31,6 @@ import { sttClient, translateClient } from "./ai-client.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
 export type AiMode = "browser" | "local";
-export const LOCAL_LLM_PRESET_IDS = ["light", "balanced", "best"] as const;
-export type LocalLlmPreset = (typeof LOCAL_LLM_PRESET_IDS)[number];
 
 export interface HostAiSettings {
   mode: AiMode;
@@ -43,7 +41,6 @@ export interface HostAiSettings {
   glossary: string;
   localSttUrl: string;
   localSttModel: string;
-  localLlmPreset: LocalLlmPreset;
   localTranslateUrl: string;
   localTranslateModel: string;
   localTtsEnabled: boolean;
@@ -91,7 +88,6 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   glossary: "",
   localSttUrl: "http://localhost:8081/v1",
   localSttModel: "cohere-transcribe-2.0",
-  localLlmPreset: "balanced",
   localTranslateUrl: "http://localhost:8080/v1",
   localTranslateModel: "",
   localTtsEnabled: true,
@@ -132,8 +128,6 @@ export function loadHostAiSettings(): HostAiSettings {
       localSttModel: /whisper/i.test(rawLocalSttModel)
         ? DEFAULT_HOST_AI_SETTINGS.localSttModel
         : rawLocalSttModel,
-      // Always reset preset picks to defaults on reload.
-      localLlmPreset: DEFAULT_HOST_AI_SETTINGS.localLlmPreset,
       localTranslateUrl: readString(
         parsed.localTranslateUrl,
         DEFAULT_HOST_AI_SETTINGS.localTranslateUrl,
@@ -148,7 +142,7 @@ export function loadHostAiSettings(): HostAiSettings {
         parsed.localTtsUrl,
         DEFAULT_HOST_AI_SETTINGS.localTtsUrl,
       ),
-      // Always reset preset and booth voice picks to defaults on reload.
+      // Always reset booth voice pick to default on reload.
       localTtsVoice: DEFAULT_SUPERTONIC_VOICE,
     };
   } catch {
@@ -157,11 +151,7 @@ export function loadHostAiSettings(): HostAiSettings {
 }
 
 export function saveHostAiSettings(settings: HostAiSettings): void {
-  const {
-    localLlmPreset: _localLlmPreset,
-    localTtsVoice: _localTtsVoice,
-    ...persisted
-  } = settings;
+  const { localTtsVoice: _localTtsVoice, ...persisted } = settings;
   writeStorage(SETTINGS_STORAGE_KEY, JSON.stringify(persisted));
 }
 

@@ -1,5 +1,5 @@
 import type { PresetRoomId, SupertonicVoiceId } from "../../shared/protocol.ts";
-import type { LocalLlmPreset, LocalLoadingPhase } from "./host-ai.ts";
+import type { LocalLoadingPhase } from "./host-ai.ts";
 
 import { readStorage, writeStorage } from "./storage.ts";
 
@@ -181,13 +181,10 @@ export interface Strings {
   webGpuRequiredHint: string;
   localSttUrl: string;
   localSttModel: string;
-  localLlmPresetLabel: string;
-  localLlmPresetLabels: Record<LocalLlmPreset, string>;
   localTranslateUrl: string;
   localTranslateModel: string;
   localTranslateModelPlaceholder: string;
   testConnection: string;
-  localSetupHint: (preset: LocalLlmPreset) => string;
   localStartHeading: string;
   localStartHint: string;
   localStatusChecking: string;
@@ -479,25 +476,13 @@ const EN: Strings = {
     "WebGPU required (Chrome/Edge) — use Local Server or a WebGPU browser.",
   localSttUrl: "Local STT URL",
   localSttModel: "Local STT model",
-  localLlmPresetLabel: "Local preset",
-  localLlmPresetLabels: {
-    light: "Light — 8–16 GB (Fastest)",
-    balanced: "Balanced — 24 GB Mac (Recommended)",
-    best: "Best — 32 GB+ Mac (Highest quality)",
-  },
   localTranslateUrl: "Local LLM URL",
   localTranslateModel: "Local LLM model",
   localTranslateModelPlaceholder: "Blank = auto-use loaded llama-server model",
   testConnection: "Test",
-  localSetupHint: (preset) =>
-    preset === "best"
-      ? "Recommended: 32 GB+ Mac (~17.2 GB wired w/ GPU TTS). Starts Cohere 2.0 STT (:8081, GPU), Gemma 4 26B-A4B UD-IQ4_XS (:8080), and Supertonic 3 TTS (:8082, auto GPU/CPU)."
-      : preset === "balanced"
-        ? "Recommended: 24 GB Mac (~14.2 GB wired w/ GPU TTS, ~2.2 GB headroom). Starts Cohere 2.0 STT (:8081, GPU), Gemma 4 26B-A4B UD-Q2_K_XL (:8080), and Supertonic 3 TTS (:8082, auto GPU/CPU)."
-        : "Recommended: 8–16 GB laptop/desktop (~3.6 GB wired + TTS). Starts Cohere 2.0 Nano STT (:8081), Qwen3-4B (:8080), and Supertonic 3 TTS (:8082, auto GPU/CPU).",
   localStartHeading: "Start Local Server",
   localStartHint:
-    "Requires Bun and llama.cpp (brew install llama.cpp). Run bun run local-ai to auto-pick for your RAM, or copy the command above — status updates automatically once ready.",
+    "Run this in the project folder on this computer — it picks the right settings automatically and connects once ready.",
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusLoading: "Loading model…",
@@ -807,25 +792,13 @@ const KO: Strings = {
   webGpuRequiredHint: "WebGPU 필요 (Chrome/Edge) — 로컬 서버를 사용하세요.",
   localSttUrl: "로컬 STT URL",
   localSttModel: "로컬 STT 모델",
-  localLlmPresetLabel: "로컬 프리셋",
-  localLlmPresetLabels: {
-    light: "가벼움 — 8–16 GB (가장 빠름)",
-    balanced: "균형 — 24 GB Mac (권장)",
-    best: "최고 — 32 GB+ Mac (최고 품질)",
-  },
   localTranslateUrl: "로컬 LLM URL",
   localTranslateModel: "로컬 LLM 모델",
   localTranslateModelPlaceholder: "비워 두면 llama-server 로드 모델 자동 사용",
   testConnection: "테스트",
-  localSetupHint: (preset) =>
-    preset === "best"
-      ? "권장 사양: 32 GB+ Mac (~17.2 GB 와이어드, GPU TTS 포함). Cohere 2.0 STT(:8081, GPU), Gemma 4 26B-A4B UD-IQ4_XS(:8080), Supertonic 3 TTS(:8082, 자동 GPU/CPU)가 시작됩니다."
-      : preset === "balanced"
-        ? "권장 사양: 24 GB Mac (~14.2 GB 와이어드, 여유 약 2.2 GB). Cohere 2.0 STT(:8081, GPU), Gemma 4 26B-A4B UD-Q2_K_XL(:8080), Supertonic 3 TTS(:8082, 자동 GPU/CPU)가 시작됩니다."
-        : "권장 사양: 8–16 GB 노트북/데스크톱 (~3.6 GB 와이어드 + TTS). Cohere 2.0 Nano STT(:8081), Qwen3-4B(:8080), Supertonic 3 TTS(:8082, 자동 GPU/CPU)가 시작됩니다.",
   localStartHeading: "로컬 서버 시작",
   localStartHint:
-    "Bun과 llama.cpp (brew install llama.cpp)가 필요합니다. bun run local-ai 만 실행하면 RAM에 맞춰 자동 선택되며, 위 명령으로 직접 지정할 수도 있습니다.",
+    "이 컴퓨터의 프로젝트 폴더에서 실행하면 사양에 맞춰 자동으로 시작되며 준비되면 바로 연결됩니다.",
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusLoading: "모델 로딩 중…",
