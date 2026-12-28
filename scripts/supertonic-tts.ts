@@ -428,7 +428,7 @@ export function createSupertonicHandler(
         let activeEngine: Pick<
           SupertonicEngine,
           "sampleRate" | "synthesize"
-        > | null = null;
+        > | null;
         let samples: Float32Array;
         try {
           await prevTurn;
