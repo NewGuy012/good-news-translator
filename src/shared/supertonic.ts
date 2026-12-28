@@ -163,6 +163,7 @@ export interface SupertonicEngine {
   sampleRate: number;
   synthesize: (req: SupertonicSpeechRequest) => Promise<Float32Array>;
   warmup: () => Promise<void>;
+  dispose: () => Promise<void>;
 }
 
 export interface OrtTensorLike {
@@ -172,6 +173,7 @@ export interface OrtTensorLike {
 
 interface OrtSessionLike<T extends OrtTensorLike> {
   run(feeds: Record<string, T>): Promise<Record<string, T>>;
+  release?: () => Promise<void>;
 }
 
 interface OrtTensorCtor<T extends OrtTensorLike> {
@@ -379,6 +381,25 @@ export function createSupertonicEngine<T extends OrtTensorLike>(deps: {
     return merged;
   };
 
+  let disposed = false;
+  const dispose = async (): Promise<void> => {
+    if (disposed) return;
+    disposed = true;
+    disposeOrtTensor(totalStepTensor);
+    for (const tensor of stepTensors) disposeOrtTensor(tensor);
+    for (const style of styleCache.values()) {
+      disposeOrtTensor(style.ttl);
+      disposeOrtTensor(style.dp);
+    }
+    styleCache.clear();
+    await Promise.allSettled([
+      sessions.dp.release?.(),
+      sessions.textEnc.release?.(),
+      sessions.vectorEst.release?.(),
+      sessions.vocoder.release?.(),
+    ]);
+  };
+
   return {
     sampleRate,
     synthesize,
@@ -390,5 +411,6 @@ export function createSupertonicEngine<T extends OrtTensorLike>(deps: {
         speed: DEFAULT_TTS_SPEED,
       });
     },
+    dispose,
   };
 }

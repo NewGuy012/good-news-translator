@@ -49,6 +49,11 @@ const DEFAULT_MODEL_DIR = join(
 );
 const ENCODE_TIMEOUT_MS = 10_000;
 const MAX_PENDING_JOBS = 4;
+const DEFAULT_IDLE_SLEEP_SECONDS = 900;
+
+function formatIdleDuration(seconds: number): string {
+  return seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`;
+}
 
 type TtsDeviceMode = "auto" | "gpu" | "cpu";
 export type TtsBackend = "gpu" | "cpu";
@@ -230,6 +235,7 @@ async function loadSupertonicEngine(
   modelDir: string,
   steps: number,
   device: TtsDeviceMode,
+  skipWarmup = false,
 ): Promise<{ engine: SupertonicEngine; backend: TtsBackend }> {
   const ort: OrtModule = await import("onnxruntime-node");
   const onnxDir = join(modelDir, "onnx");
@@ -298,7 +304,7 @@ async function loadSupertonicEngine(
       ),
     steps,
   });
-  await engine.warmup();
+  if (!skipWarmup) await engine.warmup();
   return { engine, backend };
 }
 
@@ -319,6 +325,12 @@ export function createSupertonicHandler(
   options?: {
     maxPending?: number;
     getBackend?: () => TtsBackend;
+    isReady?: () => boolean;
+    ensureEngine?: () => Promise<Pick<
+      SupertonicEngine,
+      "sampleRate" | "synthesize"
+    > | null>;
+    onBusyChange?: (busy: boolean) => void;
     encodeClip?: (
       samples: Float32Array,
       sampleRate: number,
@@ -327,19 +339,23 @@ export function createSupertonicHandler(
 ): (req: Request) => Promise<Response> {
   const maxPending = options?.maxPending ?? MAX_PENDING_JOBS;
   const encodeClip = options?.encodeClip ?? encodeSpeechClip;
+  const checkReady = () => options?.isReady?.() ?? getEngine() !== null;
   let synthQueue: Promise<void> = Promise.resolve();
   let pendingJobs = 0;
 
   return async function handleRequest(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    const engine = getEngine();
+    const ready = checkReady();
     if (req.method === "GET" && url.pathname === "/health") {
-      return engine
-        ? Response.json({ ok: true })
-        : Response.json({ error: "Loading model…" }, { status: 503 });
+      if (!ready) {
+        return Response.json({ error: "Loading model…" }, { status: 503 });
+      }
+      return Response.json(
+        getEngine() ? { ok: true } : { ok: true, sleeping: true },
+      );
     }
     if (req.method === "GET" && url.pathname === "/v1/models") {
-      if (!engine) {
+      if (!ready) {
         return Response.json(
           { error: { message: "Loading model…" } },
           { status: 503 },
@@ -356,7 +372,7 @@ export function createSupertonicHandler(
       });
     }
     if (req.method === "POST" && url.pathname === "/v1/audio/speech") {
-      if (!engine) {
+      if (!ready) {
         return Response.json(
           { error: { message: "Loading model…" } },
           { status: 503 },
@@ -400,18 +416,33 @@ export function createSupertonicHandler(
           { status: 429, headers: { "retry-after": "1" } },
         );
       }
+      if (pendingJobs === 0) options?.onBusyChange?.(true);
       pendingJobs += 1;
-      const activeEngine = engine;
-      // Serialize ONNX inference only so audio encoding overlaps with the next sentence.
+      // Serialize ONNX inference (and lazy wake) only so audio encoding overlaps with the next sentence.
       const prevTurn = synthQueue;
       let releaseTurn!: () => void;
       synthQueue = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
       const job = (async () => {
+        let activeEngine: Pick<
+          SupertonicEngine,
+          "sampleRate" | "synthesize"
+        > | null = null;
         let samples: Float32Array;
         try {
           await prevTurn;
+          if (req.signal.aborted) {
+            return new Response(null, { status: 499 });
+          }
+          activeEngine =
+            getEngine() ?? (await options?.ensureEngine?.()) ?? null;
+          if (!activeEngine) {
+            return Response.json(
+              { error: { message: "Loading model…" } },
+              { status: 503 },
+            );
+          }
           if (req.signal.aborted) {
             return new Response(null, { status: 499 });
           }
@@ -446,6 +477,7 @@ export function createSupertonicHandler(
         });
       })().finally(() => {
         pendingJobs -= 1;
+        if (pendingJobs === 0) options?.onBusyChange?.(false);
       });
       try {
         return await job;
@@ -475,24 +507,127 @@ async function main(): Promise<void> {
     );
     process.exit(1);
   }
+  const rawIdleSleep = process.env.TTS_IDLE_SLEEP_SECONDS?.trim();
+  const idleSleepSeconds = rawIdleSleep
+    ? Number(rawIdleSleep)
+    : DEFAULT_IDLE_SLEEP_SECONDS;
+  if (
+    !Number.isInteger(idleSleepSeconds) ||
+    idleSleepSeconds < -1 ||
+    idleSleepSeconds > 86_400
+  ) {
+    console.error(
+      `Invalid TTS_IDLE_SLEEP_SECONDS "${rawIdleSleep}". Expected -1–86400.`,
+    );
+    process.exit(1);
+  }
   const device = parseTtsDevice(process.env.TTS_DEVICE);
   const modelDir = process.env.TTS_MODEL_DIR?.trim() || DEFAULT_MODEL_DIR;
   const offline = parseEnvFlag(process.env.OFFLINE);
 
   let engine: SupertonicEngine | null = null;
   let backend: TtsBackend = "cpu";
+  let sleeping = false;
+  let stopping = false;
+  let busy = false;
+  let idleTimer: Timer | null = null;
+  let wakePromise: Promise<SupertonicEngine | null> | null = null;
+  let disposePromise: Promise<void> | null = null;
+
+  const clearIdleTimer = (): void => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const sleepIfIdle = async (): Promise<void> => {
+    if (stopping || busy || !engine || wakePromise || disposePromise) return;
+    const prev = engine;
+    engine = null;
+    sleeping = true;
+    const dp = prev.dispose().finally(() => {
+      if (disposePromise === dp) disposePromise = null;
+    });
+    disposePromise = dp;
+    await dp;
+    if (!stopping) {
+      console.log(
+        `[TTS] Sleeping after ${formatIdleDuration(idleSleepSeconds)} idle (memory released).`,
+      );
+    }
+  };
+
+  const scheduleIdleSleep = (): void => {
+    clearIdleTimer();
+    if (stopping || busy || !engine || idleSleepSeconds <= 0) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      void sleepIfIdle();
+    }, idleSleepSeconds * 1_000);
+  };
+
+  const ensureEngine = async (): Promise<SupertonicEngine | null> => {
+    if (stopping) return null;
+    if (engine) return engine;
+    if (wakePromise) return wakePromise;
+    const wp = (async () => {
+      if (disposePromise) await disposePromise;
+      if (stopping) return null;
+      if (engine) return engine;
+      console.log("[TTS] Waking model…");
+      const loaded = await loadSupertonicEngine(modelDir, steps, device, true);
+      if (stopping) {
+        await loaded.engine.dispose();
+        return null;
+      }
+      backend = loaded.backend;
+      engine = loaded.engine;
+      sleeping = false;
+      const label = backend === "gpu" ? "hybrid WebGPU" : "CPU";
+      console.log(`[TTS] Awake (${label}).`);
+      return engine;
+    })().finally(() => {
+      if (wakePromise === wp) wakePromise = null;
+    });
+    wakePromise = wp;
+    return wp;
+  };
+
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
     idleTimeout: 30,
     fetch: createSupertonicHandler(() => engine, {
       getBackend: () => backend,
+      isReady: () => !stopping && (engine !== null || sleeping),
+      ensureEngine,
+      onBusyChange: (nextBusy) => {
+        busy = nextBusy;
+        if (nextBusy) {
+          clearIdleTimer();
+        } else {
+          scheduleIdleSleep();
+        }
+      },
     }),
   });
 
   const shutdown = (): void => {
+    if (stopping) process.exit(0);
+    stopping = true;
+    clearIdleTimer();
     void server.stop(true);
-    process.exit(0);
+    const prev = engine;
+    engine = null;
+    const cleanup = prev ? prev.dispose() : disposePromise;
+    if (!cleanup) {
+      process.exit(0);
+      return;
+    }
+    void Promise.race([cleanup, Bun.sleep(1_500)]).finally(() => {
+      process.exit(0);
+    });
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
@@ -500,8 +635,13 @@ async function main(): Promise<void> {
   try {
     await ensureModelFiles(modelDir, offline);
     const loaded = await loadSupertonicEngine(modelDir, steps, device);
+    if (stopping) {
+      await loaded.engine.dispose();
+      return;
+    }
     backend = loaded.backend;
     engine = loaded.engine;
+    scheduleIdleSleep();
     const label = backend === "gpu" ? "hybrid WebGPU" : "CPU";
     console.log(
       `Supertonic 3 ready on http://127.0.0.1:${port} (${label}, steps=${steps})`,
