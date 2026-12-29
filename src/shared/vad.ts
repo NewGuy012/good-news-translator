@@ -346,3 +346,86 @@ export class VadChunker {
     return events;
   }
 }
+
+export interface VadFrameEntry {
+  samples: Float32Array;
+  rms: number;
+}
+
+const DEFAULT_BUSY_THRESHOLD = 2;
+
+export class VadFrameQueue {
+  private pending: VadFrameEntry[] = [];
+  private drainPromise: Promise<void> | null = null;
+  private epoch = 0;
+  private wasBusy = false;
+  private readonly busyThreshold: number;
+  private readonly onFrame: (
+    frame: VadFrameEntry,
+    busy: boolean,
+    isCurrent: () => boolean,
+  ) => Promise<void>;
+  private readonly onBusySkip?: () => void;
+
+  constructor(options: {
+    busyThreshold?: number;
+    onFrame: (
+      frame: VadFrameEntry,
+      busy: boolean,
+      isCurrent: () => boolean,
+    ) => Promise<void>;
+    onBusySkip?: () => void;
+  }) {
+    this.busyThreshold = Math.max(
+      1,
+      options.busyThreshold ?? DEFAULT_BUSY_THRESHOLD,
+    );
+    this.onFrame = options.onFrame;
+    this.onBusySkip = options.onBusySkip;
+  }
+
+  push(frame: VadFrameEntry): void {
+    this.pending.push(frame);
+    if (this.drainPromise) return;
+    const runEpoch = this.epoch;
+    const isCurrent = () => runEpoch === this.epoch;
+    const next = this.loop(isCurrent).finally(() => {
+      if (this.drainPromise === next) this.drainPromise = null;
+    });
+    this.drainPromise = next;
+  }
+
+  reset(): void {
+    this.epoch += 1;
+    this.pending.length = 0;
+    this.wasBusy = false;
+  }
+
+  async drain(): Promise<void> {
+    while (this.drainPromise) {
+      await this.drainPromise;
+    }
+  }
+
+  private async loop(isCurrent: () => boolean): Promise<void> {
+    while (isCurrent() && this.pending.length > 0) {
+      // Shed neural scoring to RMS fallback once newer frames back up behind the current frame.
+      const busy = this.pending.length >= this.busyThreshold;
+      const frame = this.pending.shift();
+      if (!frame) break;
+      if (busy) {
+        if (!this.wasBusy) {
+          this.wasBusy = true;
+          this.onBusySkip?.();
+        }
+      } else {
+        this.wasBusy = false;
+      }
+      try {
+        await this.onFrame(frame, busy, isCurrent);
+      } catch {
+        // Keep draining subsequent frames if a single frame handler throws.
+      }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { conditionSpeechAudio } from "./audio-codec.ts";
+import { applyEdgeFade, conditionSpeechAudio } from "./audio-codec.ts";
 import {
   DEFAULT_SUPERTONIC_VOICE,
   SUPERTONIC_VOICES,
@@ -61,24 +61,6 @@ const SENTENCE_SPLIT_PATTERN =
   /(?<!Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.|Sr\.|Jr\.|Ph\.D\.|etc\.|e\.g\.|i\.e\.|vs\.|Inc\.|Ltd\.|Co\.|Corp\.|St\.|Ave\.|Blvd\.)(?<!\b[A-Z]\.)(?:(?<=[.!?]["'”’)\]]?)|(?<=[。！？…]))\s+/;
 const CLAUSE_SPLIT_PATTERN = /(?<=[,;:])\s+/;
 const MAX_CHUNK_DURATION_SECONDS = 30;
-const CHUNK_EDGE_FADE_SECONDS = 0.005;
-
-function applyEdgeFade(
-  samples: Float32Array,
-  sampleRate: number,
-): Float32Array {
-  const fadeLen = Math.min(
-    Math.round(sampleRate * CHUNK_EDGE_FADE_SECONDS),
-    Math.floor(samples.length / 2),
-  );
-  if (fadeLen <= 0) return samples;
-  for (let i = 0; i < fadeLen; i++) {
-    const g = i / fadeLen;
-    samples[i] *= g;
-    samples[samples.length - 1 - i] *= g;
-  }
-  return samples;
-}
 
 export function preprocessSupertonicText(text: string, lang: Lang): string {
   // NFKD is required so Hangul syllables decompose into the Jamo code points indexed by unicode_indexer.json.
@@ -448,7 +430,8 @@ export function createSupertonicEngine<T extends OrtTensorLike>(deps: {
         parts.push(new Float32Array(silenceLen));
         totalSamples += silenceLen;
       }
-      parts.push(applyEdgeFade(wav, sampleRate));
+      // Single-chunk output is faded once by conditionSpeechAudio.
+      parts.push(chunks.length > 1 ? applyEdgeFade(wav, sampleRate) : wav);
       totalSamples += wav.length;
     }
     if (parts.length === 0) return new Float32Array(0);

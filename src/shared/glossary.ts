@@ -922,11 +922,19 @@ export function parseImportedGlossaryText(
   return { ok: true, text: acc, truncated };
 }
 
+const CUSTOM_GLOSSARY_CACHE_MAX = 4;
+const customGlossaryCache = new Map<
+  string,
+  Array<{ source: string; target: string }>
+>();
+
 export function parseCustomGlossary(
   customGlossary?: string,
 ): Array<{ source: string; target: string }> {
   const bounded = (customGlossary ?? "").trim().slice(0, MAX_GLOSSARY_LENGTH);
   if (!bounded) return [];
+  const cached = customGlossaryCache.get(bounded);
+  if (cached) return cached;
   const bySource = new Map<string, { source: string; target: string }>();
   for (const rawLine of bounded.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -944,7 +952,13 @@ export function parseCustomGlossary(
     if (!source || !target) continue;
     bySource.set(source.toLowerCase(), { source, target });
   }
-  return Array.from(bySource.values());
+  const parsed = Array.from(bySource.values());
+  if (customGlossaryCache.size >= CUSTOM_GLOSSARY_CACHE_MAX) {
+    const oldest = customGlossaryCache.keys().next().value;
+    if (oldest !== undefined) customGlossaryCache.delete(oldest);
+  }
+  customGlossaryCache.set(bounded, parsed);
+  return parsed;
 }
 
 export function parseGlossaryEntries(
@@ -1176,21 +1190,28 @@ function consumeTerm(
   return out;
 }
 
-export function selectMatchedGlossaryTerms(params: {
-  sourceText: string;
-  srcLang: Lang;
-  tgtLang: Lang;
-  glossary?: string;
-  weeklyGlossary?: string;
-}): GlossaryEntry[] {
-  const currentTrimmed = params.sourceText.trim();
-  const currentLower = currentTrimmed.toLowerCase();
-  if (!currentLower) return [];
+let cachedCustomLayer: {
+  glossary: string;
+  weeklyGlossary: string;
+  customByKey: Map<string, GlossaryEntry>;
+  weeklyIndexed: IndexedGlossaryEntry[];
+  churchIndexed: IndexedGlossaryEntry[];
+} | null = null;
 
+function getCustomGlossaryLayer(glossary?: string, weeklyGlossary?: string) {
+  const g = glossary ?? "";
+  const w = weeklyGlossary ?? "";
+  if (
+    cachedCustomLayer &&
+    cachedCustomLayer.glossary === g &&
+    cachedCustomLayer.weeklyGlossary === w
+  ) {
+    return cachedCustomLayer;
+  }
   const customByKey = new Map<string, GlossaryEntry>();
   for (const [text, category] of [
-    [params.glossary, "church"],
-    [params.weeklyGlossary, "weekly"],
+    [g, "church"],
+    [w, "weekly"],
   ] as const) {
     for (const { source, target } of parseCustomGlossary(text)) {
       if (!target) continue;
@@ -1208,6 +1229,31 @@ export function selectMatchedGlossaryTerms(params: {
     if (entry.category === "weekly") weeklyEntries.push(entry);
     else churchEntries.push(entry);
   }
+  cachedCustomLayer = {
+    glossary: g,
+    weeklyGlossary: w,
+    customByKey,
+    weeklyIndexed: indexEntries(weeklyEntries),
+    churchIndexed: indexEntries(churchEntries),
+  };
+  return cachedCustomLayer;
+}
+
+export function selectMatchedGlossaryTerms(params: {
+  sourceText: string;
+  srcLang: Lang;
+  tgtLang: Lang;
+  glossary?: string;
+  weeklyGlossary?: string;
+}): GlossaryEntry[] {
+  const currentTrimmed = params.sourceText.trim();
+  const currentLower = currentTrimmed.toLowerCase();
+  if (!currentLower) return [];
+
+  const { customByKey, weeklyIndexed, churchIndexed } = getCustomGlossaryLayer(
+    params.glossary,
+    params.weeklyGlossary,
+  );
 
   // Precedence: weekly > church > surname+title > EN multi-word phrases > Bible books > built-in.
   const selected: GlossaryEntry[] = [];
@@ -1245,8 +1291,8 @@ export function selectMatchedGlossaryTerms(params: {
     }
   };
 
-  runEntries(indexEntries(weeklyEntries));
-  runEntries(indexEntries(churchEntries));
+  runEntries(weeklyIndexed);
+  runEntries(churchIndexed);
   if (params.srcLang === "ko" && params.tgtLang === "en") {
     const nextRemaining = matchKoreanSurnameTitles(remaining, seen, selected);
     if (nextRemaining !== remaining) {

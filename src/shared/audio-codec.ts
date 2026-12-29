@@ -163,6 +163,25 @@ export function decodeWavMonoWithRate(
   };
 }
 
+export function applyEdgeFade(
+  samples: Float32Array,
+  sampleRate: number,
+  fadeSeconds = EDGE_FADE_SECONDS,
+): Float32Array {
+  const fadeLen = Math.min(
+    Math.round(sampleRate * fadeSeconds),
+    Math.floor(samples.length / 2),
+  );
+  if (fadeLen > 0) {
+    for (let i = 0; i < fadeLen; i++) {
+      const g = i / fadeLen;
+      samples[i] *= g;
+      samples[samples.length - 1 - i] *= g;
+    }
+  }
+  return samples;
+}
+
 export function conditionSpeechAudio(
   samples: Float32Array,
   sampleRate: number,
@@ -226,18 +245,7 @@ export function conditionSpeechAudio(
     out[i] = v;
   }
 
-  const fadeLen = Math.min(
-    Math.round(sampleRate * EDGE_FADE_SECONDS),
-    Math.floor(len / 2),
-  );
-  if (fadeLen > 0) {
-    for (let i = 0; i < fadeLen; i++) {
-      const g = i / fadeLen;
-      out[i] *= g;
-      out[len - 1 - i] *= g;
-    }
-  }
-  return out;
+  return applyEdgeFade(out, sampleRate);
 }
 
 export function resampleAudio(
@@ -317,7 +325,9 @@ function buildAacAudioSpecificConfig(
   ]);
 }
 
-function concatBytes(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+export function concatBytes(
+  parts: readonly Uint8Array[],
+): Uint8Array<ArrayBuffer> {
   let total = 0;
   for (const part of parts) total += part.byteLength;
   const out = new Uint8Array(new ArrayBuffer(total));
