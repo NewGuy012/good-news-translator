@@ -654,11 +654,10 @@ const EN: Strings = {
     "silero-vad": "Detect speech pauses (VAD)",
   },
   modelHardware: {
-    "cohere-2":
-      "Browser Nano: 16 GB+ · Local: Light Nano / Balanced & Best GPU",
-    "qwen3-4b": "8–16 GB local (Light) · 16 GB+ WebGPU",
-    "gemma4-26b": "24 GB Mac (Balanced) · 32 GB+ Mac (Best)",
-    "supertonic-3": "Browser WebGPU or Local auto GPU/CPU (~401 MB)",
+    "cohere-2": "Nano: 8–16 GB · Full: 24 GB+ GPU",
+    "qwen3-4b": "8–16 GB Local · 16 GB+ WebGPU",
+    "gemma4-26b": "24 GB+ Mac (Balanced / Best)",
+    "supertonic-3": "WebGPU or GPU/CPU (~0.4 GB)",
     "silero-vad": "Any CPU (WASM)",
   },
   footerVerses: [
@@ -988,10 +987,10 @@ const KO: Strings = {
     "silero-vad": "음성·침묵 감지 (VAD)",
   },
   modelHardware: {
-    "cohere-2": "브라우저 Nano: 16 GB+ · 로컬: 가벼움 Nano / 균형·최고 GPU",
-    "qwen3-4b": "8–16 GB 로컬 (가벼움) · 16 GB+ WebGPU",
-    "gemma4-26b": "24 GB Mac (균형) · 32 GB+ Mac (최고)",
-    "supertonic-3": "브라우저 WebGPU 또는 로컬 자동 GPU/CPU (~401 MB)",
+    "cohere-2": "Nano: 8–16 GB · 전체: 24 GB+ GPU",
+    "qwen3-4b": "8–16 GB 로컬 · 16 GB+ WebGPU",
+    "gemma4-26b": "24 GB+ Mac (균형 / 최고)",
+    "supertonic-3": "WebGPU 또는 GPU/CPU (~0.4 GB)",
     "silero-vad": "모든 CPU (WASM)",
   },
   footerVerses: [

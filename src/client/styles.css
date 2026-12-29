@@ -1781,6 +1781,13 @@ input[type="range"] {
   overflow: hidden;
 }
 
+.modal-card.modal-licenses {
+  width: min(
+    100% - max(32px, env(safe-area-inset-left) + env(safe-area-inset-right)),
+    820px
+  );
+}
+
 .modal-licenses .modal-body {
   gap: 12px;
   padding: 14px 20px 16px;
@@ -1883,10 +1890,12 @@ input[type="range"] {
 
 .info-panels {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .info-panel {
   grid-area: 1 / 1;
+  min-width: 0;
 }
 
 .info-panel-inactive {
