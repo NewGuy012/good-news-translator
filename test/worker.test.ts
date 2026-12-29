@@ -7,8 +7,10 @@ import {
   buildLlamaServerArgs,
   buildSttServerArgs,
   createIdleMonitor,
+  createStartupProgressRenderer,
   detectDownloadLogLine,
   evaluateWiredHeadroom,
+  formatStartupStatusRow,
   getUnavailableMessageForPhase,
   parseLocalAiCli,
   parseLocalTtsEnabled,
@@ -1626,5 +1628,100 @@ describe("local-ai launcher and CORS proxy", () => {
     cancelled.stop();
     await Bun.sleep(40);
     expect(stoppedFired).toBe(0);
+  });
+
+  test("formats per-server startup rows and manages TTY cursor/log lifecycle", () => {
+    expect(
+      formatStartupStatusRow(
+        { tag: "LLM", port: 8080, phase: "loading", elapsedMs: 3_420 },
+        0,
+        80,
+      ),
+    ).toBe("[LLM] Loading…     ⠋ 3.4s");
+    expect(
+      formatStartupStatusRow(
+        { tag: "STT", port: 8081, phase: "downloading", elapsedMs: 1_200 },
+        1,
+        80,
+      ),
+    ).toBe("[STT] Downloading… ⠙ 1.2s");
+    expect(
+      formatStartupStatusRow(
+        {
+          tag: "TTS",
+          port: 8082,
+          phase: "ready",
+          elapsedMs: 900,
+          readyMs: 740,
+        },
+        2,
+        80,
+      ),
+    ).toBe("[TTS] Ready (:8082, 0.7s)");
+    expect(
+      formatStartupStatusRow(
+        {
+          tag: "TTS",
+          port: 8082,
+          phase: "stopped",
+          elapsedMs: 500,
+          failed: true,
+        },
+        0,
+        80,
+      ),
+    ).toBe("[TTS] Failed");
+    expect(
+      formatStartupStatusRow(
+        { tag: "LLM", port: 8080, phase: "downloading", elapsedMs: 12_340 },
+        0,
+        14,
+      ).length,
+    ).toBe(14);
+
+    const events: string[] = [];
+    let clock = 1_000;
+    const renderer = createStartupProgressRenderer(
+      [
+        { tag: "LLM", port: 8080 },
+        { tag: "TTS", port: 8082 },
+      ],
+      {
+        write: (chunk) => {
+          events.push(chunk);
+        },
+        getColumns: () => 80,
+        now: () => clock,
+        intervalMs: 60_000,
+      },
+    );
+    expect(renderer.isActive()).toBe(false);
+    renderer.start();
+    expect(renderer.isActive()).toBe(true);
+    expect(events[0]).toBe("\x1b[?25l");
+
+    clock = 1_700;
+    renderer.logAbove(() => {
+      events.push("WARN");
+    });
+    const warnIdx = events.indexOf("WARN");
+    expect(events[warnIdx - 1]).toBe("\x1b[2A\r\x1b[J");
+    expect(events[warnIdx + 1]).toContain("[LLM] Loading…");
+
+    renderer.setFailed("TTS");
+    expect(renderer.isActive()).toBe(true);
+    renderer.setPhase("LLM", "downloading");
+    clock = 3_500;
+    renderer.setReady("LLM", 2_500);
+    expect(renderer.isActive()).toBe(false);
+
+    const out = events.join("");
+    expect(out).toContain("[LLM] Downloading…");
+    expect(out).toContain("[LLM] Ready (:8080, 2.5s)");
+    expect(out).toContain("[TTS] Failed");
+    expect(out.split("\x1b[?25h").length - 1).toBe(1);
+
+    renderer.finish();
+    expect(events.join("").split("\x1b[?25h").length - 1).toBe(1);
   });
 });

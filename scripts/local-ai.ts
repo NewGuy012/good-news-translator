@@ -750,8 +750,177 @@ function getBroadcastUrl(allowedOrigins: Set<string>): string {
   return `${base}/host`;
 }
 
+export type ServerTag = "LLM" | "STT" | "TTS";
+
+const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+export interface StartupStatusRow {
+  tag: ServerTag;
+  port: number;
+  phase: ServerPhase;
+  elapsedMs: number;
+  readyMs?: number;
+  failed?: boolean;
+}
+
+export function formatStartupStatusRow(
+  row: StartupStatusRow,
+  tick: number,
+  maxWidth: number,
+): string {
+  let line: string;
+  if (row.readyMs !== undefined) {
+    line = `[${row.tag}] Ready (:${row.port}, ${(row.readyMs / 1_000).toFixed(1)}s)`;
+  } else if (row.phase === "stopped") {
+    line = `[${row.tag}] ${row.failed ? "Failed" : "Stopped"}`;
+  } else {
+    const label =
+      row.phase === "downloading"
+        ? "Downloading…"
+        : row.phase === "restarting"
+          ? "Restarting… "
+          : "Loading…    ";
+    const spinner = SPINNER_FRAMES[Math.abs(tick) % SPINNER_FRAMES.length];
+    const elapsed = `${(Math.max(0, row.elapsedMs) / 1_000).toFixed(1)}s`;
+    line = `[${row.tag}] ${label} ${spinner} ${elapsed}`;
+  }
+  return maxWidth > 0 && line.length > maxWidth
+    ? line.slice(0, maxWidth)
+    : line;
+}
+
+export function createStartupProgressRenderer(
+  entries: ReadonlyArray<{ tag: ServerTag; port: number }>,
+  options?: {
+    write?: (chunk: string) => void;
+    getColumns?: () => number;
+    now?: () => number;
+    intervalMs?: number;
+  },
+) {
+  const write =
+    options?.write ?? ((chunk: string) => process.stdout.write(chunk));
+  const getColumns =
+    options?.getColumns ?? (() => process.stdout.columns || 80);
+  const now = options?.now ?? (() => performance.now());
+  const intervalMs = options?.intervalMs ?? 100;
+  const startedAt = now();
+  const rows: StartupStatusRow[] = entries.map((entry) => ({
+    tag: entry.tag,
+    port: entry.port,
+    phase: "loading",
+    elapsedMs: 0,
+  }));
+  const rowByTag = new Map(rows.map((row) => [row.tag, row]));
+  let tick = 0;
+  let renderedLines = 0;
+  let started = false;
+  let finished = false;
+  let cursorHidden = false;
+  let timer: Timer | null = null;
+
+  const restoreCursor = (): void => {
+    if (!cursorHidden) return;
+    cursorHidden = false;
+    write("\x1b[?25h");
+  };
+
+  const clearBlock = (): void => {
+    if (renderedLines === 0) return;
+    write(`\x1b[${renderedLines}A\r\x1b[J`);
+    renderedLines = 0;
+  };
+
+  const draw = (): void => {
+    const maxWidth = Math.max(20, getColumns() - 1);
+    const elapsedMs = Math.max(0, now() - startedAt);
+    let out = renderedLines > 0 ? `\x1b[${renderedLines}A` : "";
+    for (const row of rows) {
+      if (row.readyMs === undefined && row.phase !== "stopped") {
+        row.elapsedMs = elapsedMs;
+      }
+      out += `\r\x1b[2K${formatStartupStatusRow(row, tick, maxWidth)}\n`;
+    }
+    write(out);
+    renderedLines = rows.length;
+  };
+
+  const allSettled = (): boolean =>
+    rows.every((row) => row.readyMs !== undefined || row.phase === "stopped");
+
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+    if (started) draw();
+    restoreCursor();
+    process.removeListener("exit", restoreCursor);
+  };
+
+  return {
+    isActive: (): boolean => started && !finished,
+    start(): void {
+      if (started || finished || rows.length === 0) return;
+      started = true;
+      cursorHidden = true;
+      write("\x1b[?25l");
+      process.once("exit", restoreCursor);
+      draw();
+      timer = setInterval(() => {
+        tick += 1;
+        draw();
+      }, intervalMs);
+    },
+    setPhase(tag: ServerTag, phase: ServerPhase): void {
+      if (finished) return;
+      const row = rowByTag.get(tag);
+      if (!row || row.readyMs !== undefined) return;
+      row.phase = phase;
+      if (started) draw();
+      if (phase === "stopped" && allSettled()) finish();
+    },
+    setReady(tag: ServerTag, elapsedMs: number): void {
+      if (finished) return;
+      const row = rowByTag.get(tag);
+      if (!row) return;
+      row.phase = "ready";
+      row.readyMs = elapsedMs;
+      if (allSettled()) {
+        finish();
+      } else if (started) {
+        draw();
+      }
+    },
+    setFailed(tag: ServerTag): void {
+      if (finished) return;
+      const row = rowByTag.get(tag);
+      if (!row) return;
+      row.phase = "stopped";
+      row.failed = true;
+      if (allSettled()) {
+        finish();
+      } else if (started) {
+        draw();
+      }
+    },
+    logAbove(fn: () => void): void {
+      if (!started || finished) {
+        fn();
+        return;
+      }
+      clearBlock();
+      fn();
+      draw();
+    },
+    finish,
+  };
+}
+
 interface ManagedServerOptions {
-  tag: "LLM" | "STT" | "TTS";
+  tag: ServerTag;
   label: string;
   bin: string;
   args: string[];
@@ -760,6 +929,9 @@ interface ManagedServerOptions {
   internalPort: number;
   verbose: boolean;
   setPhase: (phase: ServerPhase) => void;
+  isLiveStartup?: () => boolean;
+  onReady?: (elapsedMs: number) => void;
+  logAbove?: (fn: () => void) => void;
   isStopping: () => boolean;
   onFatal: (reason: string, code: number) => void;
 }
@@ -799,7 +971,7 @@ function startManagedServer(opts: ManagedServerOptions) {
       if (phase === "ready") return;
       if (detectDownloadLogLine(line)) {
         setPhase("downloading");
-        if (!opts.verbose && !loggedDownload) {
+        if (!opts.verbose && !opts.isLiveStartup?.() && !loggedDownload) {
           loggedDownload = true;
           console.log(`[${opts.tag}] Downloading model…`);
         }
@@ -808,7 +980,7 @@ function startManagedServer(opts: ManagedServerOptions) {
         /\b(?:llama_model_load|load_model|loading model)\b/i.test(line)
       ) {
         setPhase("loading");
-        if (!opts.verbose && !loggedLoading) {
+        if (!opts.verbose && !opts.isLiveStartup?.() && !loggedLoading) {
           loggedLoading = true;
           console.log(`[${opts.tag}] Loading model…`);
         }
@@ -842,15 +1014,20 @@ function startManagedServer(opts: ManagedServerOptions) {
           const elapsedMs = performance.now() - bootStart;
           const wasReady = everReady;
           everReady = true;
-          setPhase("ready");
           if (wasReady) {
+            setPhase("ready");
             console.log(
               `[${opts.tag}] Recovered and ready (${(elapsedMs / 1_000).toFixed(1)}s).`,
             );
           } else {
-            console.log(
-              `[${opts.tag}] Ready (:${opts.publicPort}, ${(elapsedMs / 1_000).toFixed(1)}s)`,
-            );
+            const liveAtReady = opts.isLiveStartup?.() ?? false;
+            opts.onReady?.(elapsedMs);
+            setPhase("ready");
+            if (!liveAtReady) {
+              console.log(
+                `[${opts.tag}] Ready (:${opts.publicPort}, ${(elapsedMs / 1_000).toFixed(1)}s)`,
+              );
+            }
             resolveReady(elapsedMs);
           }
           return;
@@ -898,9 +1075,10 @@ function startManagedServer(opts: ManagedServerOptions) {
     }
 
     const tail = recentLogs.slice(-15).join("\n");
+    const log = opts.logAbove ?? ((fn: () => void) => fn());
     if (!everReady) {
       setPhase("stopped");
-      if (tail) console.error(`[${opts.tag}] Last output:\n${tail}`);
+      if (tail) log(() => console.error(`[${opts.tag}] Last output:\n${tail}`));
       const reason = `${opts.label} exited during startup (code ${code}).`;
       opts.onFatal(reason, code || 1);
       return;
@@ -909,7 +1087,7 @@ function startManagedServer(opts: ManagedServerOptions) {
     const attempt = recordRestartAttempt(restartTimes, Date.now());
     if (!attempt.allow) {
       setPhase("stopped");
-      if (tail) console.error(`[${opts.tag}] Last output:\n${tail}`);
+      if (tail) log(() => console.error(`[${opts.tag}] Last output:\n${tail}`));
       opts.onFatal(
         `${opts.label} crashed repeatedly (last exit code ${code}). Stopping…`,
         code || 1,
@@ -918,12 +1096,14 @@ function startManagedServer(opts: ManagedServerOptions) {
     }
 
     setPhase("restarting");
-    console.error(
-      `[${opts.tag}] ${opts.label} exited unexpectedly (code ${code}); restarting in ${attempt.delayMs / 1_000}s…`,
-    );
-    if (tail && !opts.verbose) {
-      console.error(`[${opts.tag}] Last output:\n${tail}`);
-    }
+    log(() => {
+      console.error(
+        `[${opts.tag}] ${opts.label} exited unexpectedly (code ${code}); restarting in ${attempt.delayMs / 1_000}s…`,
+      );
+      if (tail && !opts.verbose) {
+        console.error(`[${opts.tag}] Last output:\n${tail}`);
+      }
+    });
     await Bun.sleep(attempt.delayMs);
     if (!opts.isStopping()) void launch();
   }
@@ -1170,6 +1350,7 @@ async function main(): Promise<void> {
   };
 
   let stopping = false;
+  let renderer: ReturnType<typeof createStartupProgressRenderer> | null = null;
   let resolveDone!: (exitCode: number) => void;
   const donePromise = new Promise<number>((resolve) => {
     resolveDone = resolve;
@@ -1177,10 +1358,12 @@ async function main(): Promise<void> {
   const finish = (code: number): void => {
     if (stopping) return;
     stopping = true;
+    renderer?.finish();
     resolveDone(code);
   };
   const onFatal = (reason: string, code: number): void => {
     if (stopping) return;
+    renderer?.finish();
     console.error(reason);
     finish(code);
   };
@@ -1303,6 +1486,28 @@ async function main(): Promise<void> {
       `Press Ctrl+C to stop all servers.`,
   );
 
+  const useLiveProgress =
+    process.stdout.isTTY === true && !verbose && process.env.TERM !== "dumb";
+  if (useLiveProgress) {
+    renderer = createStartupProgressRenderer(
+      proxyEntries.map(([listenPort, , tag]) => ({ tag, port: listenPort })),
+    );
+    renderer.start();
+  }
+  const makeServerHooks = (tag: ServerTag) => ({
+    setPhase: (p: ServerPhase) => {
+      phases[tag] = p;
+      // Ready transitions go through onReady so readyMs is recorded before finishing.
+      if (p !== "ready" && p !== "stopped") renderer?.setPhase(tag, p);
+    },
+    isLiveStartup: () => renderer?.isActive() ?? false,
+    onReady: (elapsedMs: number) => renderer?.setReady(tag, elapsedMs),
+    logAbove: (fn: () => void) => {
+      if (renderer) renderer.logAbove(fn);
+      else fn();
+    },
+  });
+
   const llmServer = startManagedServer({
     tag: "LLM",
     label: "llama-server (LLM)",
@@ -1311,11 +1516,12 @@ async function main(): Promise<void> {
     publicPort: publicLlmPort,
     internalPort: internalLlmPort,
     verbose,
-    setPhase: (p) => {
-      phases.LLM = p;
-    },
+    ...makeServerHooks("LLM"),
     isStopping: () => stopping,
-    onFatal,
+    onFatal: (reason, code) => {
+      renderer?.setFailed("LLM");
+      onFatal(reason, code);
+    },
   });
   const sttServer = startManagedServer({
     tag: "STT",
@@ -1325,11 +1531,12 @@ async function main(): Promise<void> {
     publicPort: publicSttPort,
     internalPort: internalSttPort,
     verbose,
-    setPhase: (p) => {
-      phases.STT = p;
-    },
+    ...makeServerHooks("STT"),
     isStopping: () => stopping,
-    onFatal,
+    onFatal: (reason, code) => {
+      renderer?.setFailed("STT");
+      onFatal(reason, code);
+    },
   });
 
   const ttsServer =
@@ -1354,16 +1561,18 @@ async function main(): Promise<void> {
           publicPort: publicTtsPort,
           internalPort: internalTtsPort,
           verbose,
-          setPhase: (p) => {
-            phases.TTS = p;
-          },
+          ...makeServerHooks("TTS"),
           isStopping: () => stopping,
           // Keep live STT and LLM captions running if optional Booth Voice TTS fails.
           onFatal: (reason) => {
             phases.TTS = "stopped";
-            console.warn(
-              `[TTS] Disabled after error (captions remain live): ${reason}`,
-            );
+            const warn = () =>
+              console.warn(
+                `[TTS] Disabled after error (captions remain live): ${reason}`,
+              );
+            if (renderer) renderer.logAbove(warn);
+            else warn();
+            renderer?.setFailed("TTS");
           },
         })
       : null;
@@ -1380,6 +1589,7 @@ async function main(): Promise<void> {
     ...(ttsServer ? [ttsServer.ready] : []),
   ]).then(() => {
     if (stopping) return;
+    renderer?.finish();
     idleMonitor.arm();
     const ttsSummary = publicTtsPort !== null ? ` · TTS :${publicTtsPort}` : "";
     console.log(
