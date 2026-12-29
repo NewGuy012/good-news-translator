@@ -730,6 +730,23 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(afterGlossary[1].content).toContain("은혜교회 = Grace Church");
     expect(afterGlossary[1].content).toContain("김목사님 = Pastor Kim");
     expect(afterGlossary[1].content).not.toContain("\n목사님 = Pastor");
+
+    // Built-in church pastor entries match spaced/unspaced KO and reverse EN->KO.
+    const builtInPastorsKo = buildSermonTranslationMessages({
+      text: "나 목사님과 토니목사님께서 기도하셨습니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(builtInPastorsKo[1].content).toContain("나목사님 = Pastor Na");
+    expect(builtInPastorsKo[1].content).toContain("토니목사님 = Pastor Tony");
+    expect(builtInPastorsKo[1].content).not.toContain("\n- 목사님 = Pastor");
+    const builtInPastorsEn = buildSermonTranslationMessages({
+      text: "Pastor Na and Pastor Tony prayed together.",
+      srcLang: "en",
+      tgtLang: "ko",
+    });
+    expect(builtInPastorsEn[1].content).toContain("Pastor Na = 나목사님");
+    expect(builtInPastorsEn[1].content).toContain("Pastor Tony = 토니목사님");
   });
 
   test("validates and caps imported glossary files at whole-line boundaries", () => {

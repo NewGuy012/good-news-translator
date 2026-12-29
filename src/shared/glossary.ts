@@ -301,6 +301,8 @@ const WORSHIP_GLOSSARY: ReadonlyArray<GlossaryPair> = [
   ["협동목사님", "Cooperating Pastor"],
   ["교육목사님", "Education Pastor"],
   ["목사님", "Pastor"],
+  ["나목사님", "Pastor Na"],
+  ["토니목사님", "Pastor Tony"],
   ["사모님", "Pastor's wife"],
   ["선교사님", "Missionary"],
   ["원로장로님", "Elder Emeritus"],
