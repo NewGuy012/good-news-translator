@@ -129,6 +129,26 @@ const DEFAULT_HOST_FONT_SCALE = 1.1;
 const DEFAULT_HOST_PASSCODE = "8491";
 const LOCAL_POLL_INTERVAL_MS = 2_000;
 const LOCAL_START_COMMAND = "bun run local-ai";
+const LOCAL_AUTO_TIERS = [
+  {
+    preset: "light",
+    ram: "<20 GB",
+    stt: "Cohere 2.0 Nano",
+    llm: "Qwen3-4B",
+  },
+  {
+    preset: "balanced",
+    ram: "20–31 GB",
+    stt: "Cohere 2.0",
+    llm: "Gemma 4 26B UD-Q2_K_XL",
+  },
+  {
+    preset: "best",
+    ram: "32 GB+",
+    stt: "Cohere 2.0",
+    llm: "Gemma 4 26B UD-IQ4_XS",
+  },
+] as const;
 
 function getOwn<T>(record: Record<string, T>, key: string): T | undefined {
   return Object.hasOwn(record, key) ? record[key] : undefined;
@@ -2632,6 +2652,32 @@ export function HostView({
               <p className="hint-text">
                 {strings.localStartHint(aiSettings.localPreset)}
               </p>
+              {aiSettings.localPreset === "auto" ? (
+                <div className="licenses-table-wrap">
+                  <table className="local-tiers-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">{strings.localAutoTierColumns.ram}</th>
+                        <th scope="col">
+                          {strings.localAutoTierColumns.preset}
+                        </th>
+                        <th scope="col">{strings.localAutoTierColumns.stt}</th>
+                        <th scope="col">{strings.localAutoTierColumns.llm}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {LOCAL_AUTO_TIERS.map((tier) => (
+                        <tr key={tier.preset}>
+                          <td>{tier.ram}</td>
+                          <td>{strings.localAutoTierPresets[tier.preset]}</td>
+                          <td>{tier.stt}</td>
+                          <td>{tier.llm}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
             </div>
           </div>
         )}

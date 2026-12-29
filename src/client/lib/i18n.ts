@@ -188,6 +188,13 @@ export interface Strings {
   localStartHeading: string;
   localPresetLabel: string;
   localPresetLabels: Record<LocalAiPresetOption, string>;
+  localAutoTierColumns: {
+    ram: string;
+    preset: string;
+    stt: string;
+    llm: string;
+  };
+  localAutoTierPresets: Record<Exclude<LocalAiPresetOption, "auto">, string>;
   localStartHint: (preset: LocalAiPresetOption) => string;
   localStatusChecking: string;
   localStatusReady: string;
@@ -492,6 +499,17 @@ const EN: Strings = {
     balanced: "Balanced — 24 GB Mac",
     best: "Best — 32 GB+ Mac",
   },
+  localAutoTierColumns: {
+    ram: "RAM",
+    preset: "Preset",
+    stt: "STT",
+    llm: "LLM",
+  },
+  localAutoTierPresets: {
+    light: "Light",
+    balanced: "Balanced",
+    best: "Best",
+  },
   localStartHint: (preset) =>
     preset === "best"
       ? "32 GB+ Mac (~17.2 GB wired). Starts Cohere 2.0 STT, Gemma 4 26B UD-IQ4_XS LLM, and Supertonic 3 TTS."
@@ -499,7 +517,7 @@ const EN: Strings = {
         ? "24 GB Mac (~14.2 GB wired). Starts Cohere 2.0 STT, Gemma 4 26B UD-Q2_K_XL LLM, and Supertonic 3 TTS."
         : preset === "light"
           ? "8–16 GB laptop/desktop (~4.1 GB wired). Starts Cohere 2.0 Nano STT, Qwen3-4B LLM, and Supertonic 3 TTS."
-          : "Run this in the project folder on this computer — picks by RAM (<20 GB: Light, 20–31 GB: Balanced, 32 GB+: Best) and connects once ready.",
+          : "Run this in the project folder on this computer — picks by RAM (all include Supertonic 3 TTS) and connects once ready.",
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusLoading: "Loading model…",
@@ -828,6 +846,17 @@ const KO: Strings = {
     balanced: "균형 — 24 GB Mac",
     best: "최고 — 32 GB+ Mac",
   },
+  localAutoTierColumns: {
+    ram: "RAM",
+    preset: "프리셋",
+    stt: "STT",
+    llm: "LLM",
+  },
+  localAutoTierPresets: {
+    light: "가벼움",
+    balanced: "균형",
+    best: "최고",
+  },
   localStartHint: (preset) =>
     preset === "best"
       ? "32 GB+ Mac (~17.2 GB 와이어드). Cohere 2.0 STT, Gemma 4 26B UD-IQ4_XS LLM, Supertonic 3 TTS를 시작합니다."
@@ -835,7 +864,7 @@ const KO: Strings = {
         ? "24 GB Mac (~14.2 GB 와이어드). Cohere 2.0 STT, Gemma 4 26B UD-Q2_K_XL LLM, Supertonic 3 TTS를 시작합니다."
         : preset === "light"
           ? "8–16 GB 노트북/데스크톱 (~4.1 GB 와이어드). Cohere 2.0 Nano STT, Qwen3-4B LLM, Supertonic 3 TTS를 시작합니다."
-          : "이 컴퓨터의 프로젝트 폴더에서 실행하면 메모리에 맞춰 자동 선택되며(20 GB 미만: 가벼움, 20–31 GB: 균형, 32 GB+: 최고), 준비되면 바로 연결됩니다.",
+          : "이 컴퓨터의 프로젝트 폴더에서 실행하면 메모리에 맞춰 자동 선택되며(모두 Supertonic 3 TTS 포함), 준비되면 바로 연결됩니다.",
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusLoading: "모델 로딩 중…",
