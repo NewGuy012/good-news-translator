@@ -451,6 +451,7 @@ async function translateLocal(params: {
   maxTokens: number;
   settings: HostAiSettings;
   onDelta?: (partialText: string) => void;
+  signal?: AbortSignal;
 }): Promise<string> {
   const baseUrl = validateLocalBaseUrl(params.settings.localTranslateUrl);
   if (!baseUrl) {
@@ -460,6 +461,10 @@ async function translateLocal(params: {
     );
   }
   const model = params.settings.localTranslateModel.trim();
+  const timeout = AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS);
+  const signal = params.signal
+    ? AbortSignal.any([params.signal, timeout])
+    : timeout;
   const res = await fetchLocal(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -472,7 +477,7 @@ async function translateLocal(params: {
       stream: true,
       chat_template_kwargs: { enable_thinking: false },
     }),
-    signal: AbortSignal.timeout(LOCAL_TRANSLATE_TIMEOUT_MS),
+    signal,
   });
   if (!res.ok) await throwHttpLocalError(res);
   const contentType = res.headers.get("content-type") ?? "";
@@ -608,7 +613,7 @@ interface PendingJob {
   onDrop?: () => void;
 }
 
-class SerialQueue {
+export class SerialQueue {
   private pending: PendingJob[] = [];
   private running = false;
   private readonly maxPending: number;
@@ -675,6 +680,8 @@ export class HostSpeechPipeline {
   private readonly maxBufferedChunks: number;
   private readonly maxBufferedChars: number;
   private interimAbort: AbortController | null = null;
+  private activeSttAbort: AbortController | null = null;
+  private activeTranslateAbort: AbortController | null = null;
   private interimGen = 0;
   private utteranceCommitted = "";
   private utteranceCommittedSentences = 0;
@@ -711,6 +718,17 @@ export class HostSpeechPipeline {
     if (this.interimAbort) {
       this.interimAbort.abort();
       this.interimAbort = null;
+    }
+  }
+
+  private abortActiveLocalRequests(): void {
+    if (this.activeSttAbort) {
+      this.activeSttAbort.abort();
+      this.activeSttAbort = null;
+    }
+    if (this.activeTranslateAbort) {
+      this.activeTranslateAbort.abort();
+      this.activeTranslateAbort = null;
     }
   }
 
@@ -794,6 +812,7 @@ export class HostSpeechPipeline {
   clearPendingWork(): void {
     this.interimGen += 1;
     this.abortLocalInterim();
+    this.abortActiveLocalRequests();
     this.clearClauseTimer();
     this.pendingClause = null;
     this.pendingFlushCallback = null;
@@ -822,6 +841,7 @@ export class HostSpeechPipeline {
   resetContext(): void {
     this.interimGen += 1;
     this.abortLocalInterim();
+    this.abortActiveLocalRequests();
     this.clearClauseTimer();
     this.pendingClause = null;
     this.clearUtteranceCommit();
@@ -855,16 +875,24 @@ export class HostSpeechPipeline {
     const { srcLang } = resolveDirection(direction);
 
     if (settings.mode === "local") {
+      const controller = new AbortController();
+      this.activeSttAbort = controller;
       try {
         return await transcribeLocal({
           audio,
           srcLang,
           settings,
           timeoutMs: LOCAL_STT_TIMEOUT_MS,
+          signal: controller.signal,
         });
       } catch (err) {
+        if (controller.signal.aborted) return null;
         this.emitLocalFailure("stt", err);
         return null;
+      } finally {
+        if (this.activeSttAbort === controller) {
+          this.activeSttAbort = null;
+        }
       }
     }
 
@@ -891,18 +919,27 @@ export class HostSpeechPipeline {
     });
     const maxTokens = computeMaxTranslationTokens(text, tgtLang);
     if (settings.mode === "local") {
+      const controller = new AbortController();
+      this.activeTranslateAbort = controller;
       try {
         const translated = await translateLocal({
           messages,
           maxTokens,
           settings,
           onDelta,
+          signal: controller.signal,
         });
+        if (controller.signal.aborted) return null;
         if (translated) return translated;
         throw new LocalRequestError("empty", "Empty translation response.");
       } catch (err) {
+        if (controller.signal.aborted) return null;
         this.emitLocalFailure("translate", err);
         return null;
+      } finally {
+        if (this.activeTranslateAbort === controller) {
+          this.activeTranslateAbort = null;
+        }
       }
     }
 
@@ -1033,87 +1070,88 @@ export class HostSpeechPipeline {
         onInterim(pending);
         return;
       }
-      if (settings.mode === "local") {
-        const committedForDir =
-          this.interimCommitDir === direction ? this.utteranceCommitted : "";
-        const committedCountForDir =
-          this.interimCommitDir === direction
-            ? this.utteranceCommittedSentences
-            : 0;
-        const rawUncommitted = committedForDir
-          ? stripCommittedPrefix(
-              cleaned,
-              committedForDir,
-              committedCountForDir,
-              srcLang,
-            )
-          : cleaned;
-        if (!rawUncommitted) {
-          onInterim(pending);
-          return;
-        }
-        const candidate = pending
-          ? this.joinClauseText(pending, rawUncommitted)
-          : rawUncommitted;
-        if (!this.sttQueue.isBusy && this.translateQueue.length < 2) {
-          const picked = pickInterimCommit(candidate, srcLang);
-          if (picked) {
-            const liveSettings = this.callbacks.getSettings();
-            const corrected = applyConservativeSttCorrections(
-              picked.commitText,
-              srcLang,
-              liveSettings.glossary,
-              liveSettings.sermonTopic,
-              liveSettings.sermonNotes,
-              liveSettings.weeklyGlossary,
-            );
-            if (pending) {
-              this.clearClauseTimer();
-              this.pendingClause = null;
-              let consumedFromRaw: string;
-              if (!picked.remainder) {
-                consumedFromRaw = rawUncommitted;
-              } else if (rawUncommitted.endsWith(picked.remainder)) {
-                consumedFromRaw = rawUncommitted
-                  .slice(0, rawUncommitted.length - picked.remainder.length)
-                  .trim();
-              } else {
-                consumedFromRaw = stripCommittedPrefix(
-                  picked.commitText,
-                  pending,
-                  0,
-                  srcLang,
-                );
-              }
-              if (consumedFromRaw) {
-                this.utteranceCommitted = committedForDir
-                  ? `${committedForDir} ${consumedFromRaw}`
-                  : consumedFromRaw;
-                this.utteranceCommittedSentences =
-                  committedCountForDir +
-                  splitCompletedSentences(consumedFromRaw, srcLang).completed
-                    .length;
-                this.interimCommitDir = direction;
-              }
-            } else {
-              this.utteranceCommitted = committedForDir
-                ? `${committedForDir} ${picked.commitText}`
-                : picked.commitText;
-              this.utteranceCommittedSentences =
-                committedCountForDir + picked.commitCount;
-              this.interimCommitDir = direction;
-            }
-            this.lastSourceText = corrected;
-            this.enqueueTranslation(corrected, direction, commitIsActive);
-            onInterim(picked.remainder);
-            return;
-          }
-        }
-        onInterim(candidate);
+      const committedForDir =
+        this.interimCommitDir === direction ? this.utteranceCommitted : "";
+      const committedCountForDir =
+        this.interimCommitDir === direction
+          ? this.utteranceCommittedSentences
+          : 0;
+      const rawUncommitted = committedForDir
+        ? stripCommittedPrefix(
+            cleaned,
+            committedForDir,
+            committedCountForDir,
+            srcLang,
+          )
+        : cleaned;
+      if (!rawUncommitted) {
+        onInterim(pending);
         return;
       }
-      const display = pending ? this.joinClauseText(pending, cleaned) : cleaned;
-      onInterim(display);
+      const candidate = pending
+        ? this.joinClauseText(pending, rawUncommitted)
+        : rawUncommitted;
+      // Gate Browser WebGPU commits on an idle translator to avoid queuing behind slower GPU decodes.
+      const canCommit =
+        !this.sttQueue.isBusy &&
+        (settings.mode === "local"
+          ? this.translateQueue.length < 2
+          : !this.translateQueue.isBusy);
+      if (canCommit) {
+        const picked = pickInterimCommit(candidate, srcLang);
+        if (picked) {
+          const liveSettings = this.callbacks.getSettings();
+          const corrected = applyConservativeSttCorrections(
+            picked.commitText,
+            srcLang,
+            liveSettings.glossary,
+            liveSettings.sermonTopic,
+            liveSettings.sermonNotes,
+            liveSettings.weeklyGlossary,
+          );
+          if (pending) {
+            this.clearClauseTimer();
+            this.pendingClause = null;
+            let consumedFromRaw: string;
+            if (!picked.remainder) {
+              consumedFromRaw = rawUncommitted;
+            } else if (rawUncommitted.endsWith(picked.remainder)) {
+              consumedFromRaw = rawUncommitted
+                .slice(0, rawUncommitted.length - picked.remainder.length)
+                .trim();
+            } else {
+              consumedFromRaw = stripCommittedPrefix(
+                picked.commitText,
+                pending,
+                0,
+                srcLang,
+              );
+            }
+            if (consumedFromRaw) {
+              this.utteranceCommitted = committedForDir
+                ? `${committedForDir} ${consumedFromRaw}`
+                : consumedFromRaw;
+              this.utteranceCommittedSentences =
+                committedCountForDir +
+                splitCompletedSentences(consumedFromRaw, srcLang).completed
+                  .length;
+              this.interimCommitDir = direction;
+            }
+          } else {
+            this.utteranceCommitted = committedForDir
+              ? `${committedForDir} ${picked.commitText}`
+              : picked.commitText;
+            this.utteranceCommittedSentences =
+              committedCountForDir + picked.commitCount;
+            this.interimCommitDir = direction;
+          }
+          this.lastSourceText = corrected;
+          this.enqueueTranslation(corrected, direction, commitIsActive);
+          onInterim(picked.remainder);
+          return;
+        }
+      }
+      onInterim(candidate);
     };
 
     if (settings.mode === "local") {

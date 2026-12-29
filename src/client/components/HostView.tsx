@@ -17,6 +17,7 @@ import {
   MAX_GLOSSARY_LENGTH,
   MAX_SERMON_NOTES_LENGTH,
   MAX_TOPIC_LENGTH,
+  buildSermonTranslationMessages,
   formatGlossaryFile,
   listGlossaryDisplayEntries,
   parseImportedGlossaryText,
@@ -37,7 +38,6 @@ import {
   type SupertonicVoiceId,
   type TranscriptSegment,
   audioCodecToMime,
-  encodeAudioFrame,
   formatDirectionLabel,
   hashHostToken,
   isHexHash,
@@ -53,6 +53,10 @@ import {
   preloadVad,
   terminateVad,
 } from "../lib/audio-capture.ts";
+import {
+  BoothVoiceDispatcher,
+  InterimCaptionController,
+} from "../lib/booth-controllers.ts";
 import {
   type AiMode,
   type HostAiSettings,
@@ -423,20 +427,6 @@ export function HostView({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
-  const ttsQueueRef = useRef<
-    Array<{
-      id: string;
-      mode: AiMode;
-      text: string;
-      lang: Lang;
-      voice: SupertonicVoiceId;
-      baseUrl: string;
-      gen: number;
-    }>
-  >([]);
-  const ttsDrainingRef = useRef(false);
-  const ttsQueueGenRef = useRef(0);
-  const ttsAbortRef = useRef<AbortController | null>(null);
   const boothAudioActiveRef = useRef(false);
   const listenerCountRef = useRef(listenerCount);
   listenerCountRef.current = listenerCount;
@@ -450,17 +440,10 @@ export function HostView({
   stringsRef.current = strings;
   const storagePersistedRef = useRef(false);
   const pipelineRef = useRef<HostSpeechPipeline | null>(null);
+  const boothVoiceRef = useRef<BoothVoiceDispatcher | null>(null);
+  const interimCtrlRef = useRef<InterimCaptionController | null>(null);
   const pendingStartRef = useRef(false);
   const startingMicRef = useRef(false);
-  const hasListeningInterimRef = useRef(false);
-  const hasTranslationInterimRef = useRef(false);
-  const isTranslatingRef = useRef(false);
-  const pendingListeningRef = useRef<{
-    srcLang: Lang;
-    tgtLang: Lang;
-    sourceText: string;
-  } | null>(null);
-  const restoreListeningForIdRef = useRef<string | null>(null);
   const micGenRef = useRef(0);
   const sessionGenRef = useRef(0);
   const roomRefreshGenRef = useRef(0);
@@ -477,7 +460,6 @@ export function HostView({
     translate: string;
     tts: string;
   } | null>(null);
-  const ttsFailureStreakRef = useRef(0);
   const sidebarDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -541,35 +523,6 @@ export function HostView({
   translateReadyRef.current = translateReady;
   boothAudioActiveRef.current = roomBoothAudio;
 
-  const emitListeningInterim = (
-    srcLang: Lang,
-    tgtLang: Lang,
-    sourceText: string,
-  ) => {
-    hasListeningInterimRef.current = true;
-    setInterim({
-      srcLang,
-      tgtLang,
-      sourceText,
-      translatedText: "",
-      stage: "listening",
-    });
-    roomClientRef.current?.send({
-      type: "interim",
-      srcLang,
-      tgtLang,
-      sourceText,
-      translatedText: "",
-    });
-  };
-
-  const clearTtsQueue = useCallback((): void => {
-    ttsQueueGenRef.current += 1;
-    ttsQueueRef.current = [];
-    ttsAbortRef.current?.abort();
-    ttsAbortRef.current = null;
-  }, []);
-
   const sendEmptyInterim = useCallback((): void => {
     const { srcLang, tgtLang } = resolveDirection(directionRef.current);
     roomClientRef.current?.send({
@@ -581,97 +534,71 @@ export function HostView({
     });
   }, []);
 
-  const resetInterimRefs = useCallback((): void => {
-    hasListeningInterimRef.current = false;
-    hasTranslationInterimRef.current = false;
-    isTranslatingRef.current = false;
-    pendingListeningRef.current = null;
-    restoreListeningForIdRef.current = null;
-  }, []);
+  if (!boothVoiceRef.current) {
+    boothVoiceRef.current = new BoothVoiceDispatcher({
+      isActive: () => boothAudioActiveRef.current,
+      getListenerCount: () => listenerCountRef.current,
+      sendBinary: (frame) => roomClientRef.current?.sendBinary(frame) ?? false,
+      onWarning: setTtsWarning,
+      onLocalFailure: () => probeLocalSilentRef.current(),
+    });
+  }
 
-  const clearListeningInterim = useCallback(
-    (clearLocal = false): void => {
-      if (!hasListeningInterimRef.current) return;
-      hasListeningInterimRef.current = false;
-      if (clearLocal) {
-        setInterim((prev) => (prev?.stage === "listening" ? null : prev));
-      }
-      sendEmptyInterim();
-    },
-    [sendEmptyInterim],
-  );
+  if (!interimCtrlRef.current) {
+    interimCtrlRef.current = new InterimCaptionController({
+      setInterim,
+      sendInterim: (msg) => {
+        roomClientRef.current?.send({ type: "interim", ...msg });
+      },
+      sendEmptyInterim,
+    });
+  }
 
-  const clearTranslationInterim = useCallback((): void => {
-    if (!hasTranslationInterimRef.current) return;
-    hasTranslationInterimRef.current = false;
-    sendEmptyInterim();
-  }, [sendEmptyInterim]);
-
-  const stopMic = useCallback(
-    (flush = false): void => {
-      micGenRef.current += 1;
-      pendingListeningRef.current = null;
-      restoreListeningForIdRef.current = null;
-      const capture = vadRef.current;
-      vadRef.current = null;
-      if (flush) {
-        const sessionGen = sessionGenRef.current;
-        const scheduleFlush = () => {
+  const stopMic = useCallback((flush = false): void => {
+    micGenRef.current += 1;
+    interimCtrlRef.current?.onStopMic(flush);
+    const capture = vadRef.current;
+    vadRef.current = null;
+    if (flush) {
+      const sessionGen = sessionGenRef.current;
+      const scheduleFlush = () => {
+        if (sessionGen !== sessionGenRef.current) return;
+        pipelineRef.current?.enqueueFlush(() => {
           if (sessionGen !== sessionGenRef.current) return;
-          pipelineRef.current?.enqueueFlush(() => {
-            if (sessionGen !== sessionGenRef.current) return;
-            if (!isTranslatingRef.current) clearListeningInterim(true);
-          });
-        };
-        if (capture) capture.stop({ flush: true, onFlushed: scheduleFlush });
-        else scheduleFlush();
-      } else {
-        capture?.stop({ flush: false });
-        resetInterimRefs();
-      }
-      setMicActive(false);
-      if (meterFillRef.current) {
-        meterFillRef.current.style.width = "0%";
-      }
-    },
-    [clearListeningInterim, resetInterimRefs],
-  );
+          interimCtrlRef.current?.onMicFlushIdle();
+        });
+      };
+      if (capture) capture.stop({ flush: true, onFlushed: scheduleFlush });
+      else scheduleFlush();
+    } else {
+      capture?.stop({ flush: false });
+    }
+    setMicActive(false);
+    if (meterFillRef.current) {
+      meterFillRef.current.style.width = "0%";
+    }
+  }, []);
 
   const resetSessionWork = useCallback(
     (stopMicrophone = true): void => {
       sessionGenRef.current += 1;
-      clearTtsQueue();
-      resetInterimRefs();
+      boothVoiceRef.current?.clear();
+      interimCtrlRef.current?.reset(false);
       if (stopMicrophone) stopMic();
       pipelineRef.current?.clearPendingWork();
       pipelineRef.current?.resetContext();
     },
-    [clearTtsQueue, resetInterimRefs, stopMic],
+    [stopMic],
   );
 
   if (!pipelineRef.current) {
     pipelineRef.current = new HostSpeechPipeline({
       getSettings: () => aiSettingsRef.current,
       onClauseBuffered: ({ srcLang, tgtLang, sourceText }) => {
-        if (isTranslatingRef.current) {
-          pendingListeningRef.current = { srcLang, tgtLang, sourceText };
-          return;
-        }
-        pendingListeningRef.current = null;
-        emitListeningInterim(srcLang, tgtLang, sourceText);
+        interimCtrlRef.current?.onListening(srcLang, tgtLang, sourceText);
       },
       onTranslating: ({ srcLang, tgtLang, sourceText }) => {
-        hasListeningInterimRef.current = false;
-        isTranslatingRef.current = true;
-        pendingListeningRef.current = null;
-        restoreListeningForIdRef.current = null;
-        setInterim({
-          srcLang,
-          tgtLang,
-          sourceText,
-          translatedText: "",
-          stage: "translating",
-        });
+        interimCtrlRef.current?.onTranslating(srcLang, tgtLang, sourceText);
       },
       onTranslationDelta: ({
         srcLang,
@@ -679,33 +606,18 @@ export function HostView({
         sourceText,
         translatedText,
       }) => {
-        if (!isTranslatingRef.current) return;
-        hasListeningInterimRef.current = false;
-        hasTranslationInterimRef.current = true;
-        setInterim({
+        interimCtrlRef.current?.onTranslationDelta(
           srcLang,
           tgtLang,
           sourceText,
           translatedText,
-          stage: "translating",
-        });
-        roomClientRef.current?.send({
-          type: "interim",
-          srcLang,
-          tgtLang,
-          sourceText,
-          translatedText,
-        });
+        );
       },
       onTranslatingCancel: () => {
-        clearTranslationInterim();
-        resetInterimRefs();
-        setInterim(null);
+        interimCtrlRef.current?.onTranslatingCancel();
       },
       onPublish: (result) => {
         setLocalNotice(null);
-        isTranslatingRef.current = false;
-        hasTranslationInterimRef.current = false;
         const shouldSynth =
           boothAudioActiveRef.current && listenerCountRef.current > 0;
         const sent =
@@ -719,115 +631,21 @@ export function HostView({
             ts: Date.now(),
             ...(shouldSynth ? { hasAudio: true } : {}),
           }) ?? false;
+        interimCtrlRef.current?.onPublish(result.id, sent);
         if (!sent) {
-          pendingListeningRef.current = null;
-          restoreListeningForIdRef.current = null;
-          setInterim(null);
           setError(stringsRef.current.offlineError);
           return;
         }
         const spokenText = (result.translatedText || result.sourceText).trim();
         if (shouldSynth && spokenText) {
-          const queue = ttsQueueRef.current;
-          queue.push({
+          boothVoiceRef.current?.enqueue({
             id: result.id,
             mode: aiSettingsRef.current.mode,
             text: spokenText,
             lang: result.translatedText ? result.tgtLang : result.srcLang,
             voice: aiSettingsRef.current.localTtsVoice,
             baseUrl: aiSettingsRef.current.localTtsUrl,
-            gen: ttsQueueGenRef.current,
           });
-          if (queue.length > 4) {
-            queue.splice(0, queue.length - 4);
-            setTtsWarning("Booth Voice fell behind and skipped an older line.");
-          }
-          if (!ttsDrainingRef.current) {
-            ttsDrainingRef.current = true;
-            void (async () => {
-              try {
-                while (ttsQueueRef.current.length > 0) {
-                  const job = ttsQueueRef.current.shift();
-                  if (
-                    !job ||
-                    job.gen !== ttsQueueGenRef.current ||
-                    !boothAudioActiveRef.current ||
-                    listenerCountRef.current <= 0
-                  ) {
-                    continue;
-                  }
-                  const controller = new AbortController();
-                  ttsAbortRef.current = controller;
-                  try {
-                    const clip =
-                      job.mode === "browser"
-                        ? await ttsClient.synthesize(
-                            job.text,
-                            job.lang,
-                            job.voice,
-                          )
-                        : await synthesizeLocalSpeech({
-                            text: job.text,
-                            lang: job.lang,
-                            voice: job.voice,
-                            baseUrl: job.baseUrl,
-                            signal: controller.signal,
-                          });
-                    if (
-                      job.gen !== ttsQueueGenRef.current ||
-                      !boothAudioActiveRef.current
-                    ) {
-                      continue;
-                    }
-                    const frame = encodeAudioFrame({
-                      segmentId: job.id,
-                      lang: job.lang,
-                      codec: clip.codec,
-                      bytes: clip.bytes,
-                    });
-                    const delivered =
-                      roomClientRef.current?.sendBinary(frame) ?? false;
-                    if (!delivered) {
-                      setTtsWarning("Booth Voice clip could not be sent.");
-                    } else if (ttsFailureStreakRef.current > 0) {
-                      ttsFailureStreakRef.current = 0;
-                      setTtsWarning(null);
-                    }
-                  } catch (err) {
-                    if (controller.signal.aborted) continue;
-                    // Drop failed clip without falling back to phone device voices or pausing captions.
-                    ttsFailureStreakRef.current += 1;
-                    const reason =
-                      err instanceof Error ? err.message : String(err);
-                    setTtsWarning(`Booth Voice clip skipped: ${reason}`);
-                    if (job.mode === "local") {
-                      probeLocalSilentRef.current();
-                    }
-                  } finally {
-                    if (ttsAbortRef.current === controller) {
-                      ttsAbortRef.current = null;
-                    }
-                  }
-                }
-              } finally {
-                ttsDrainingRef.current = false;
-              }
-            })();
-          }
-        }
-        const pending = pendingListeningRef.current;
-        if (pending) {
-          restoreListeningForIdRef.current = result.id;
-          hasListeningInterimRef.current = true;
-          roomClientRef.current?.send({
-            type: "interim",
-            srcLang: pending.srcLang,
-            tgtLang: pending.tgtLang,
-            sourceText: pending.sourceText,
-            translatedText: "",
-          });
-        } else {
-          restoreListeningForIdRef.current = null;
         }
       },
       onLocalFailure: (event) => {
@@ -836,14 +654,7 @@ export function HostView({
           return;
         }
         pipelineRef.current?.clearPendingWork();
-        if (
-          hasListeningInterimRef.current ||
-          hasTranslationInterimRef.current
-        ) {
-          sendEmptyInterim();
-        }
-        resetInterimRefs();
-        setInterim(null);
+        interimCtrlRef.current?.reset(true);
 
         // If switching to Browser already started, commit immediately so we pause cleanly until Browser loads.
         if (pendingModeRef.current === "browser") {
@@ -876,9 +687,7 @@ export function HostView({
         setLocalFailure(event);
       },
       onError: (message) => {
-        clearTranslationInterim();
-        resetInterimRefs();
-        setInterim(null);
+        interimCtrlRef.current?.onTranslatingCancel();
         setError(message);
       },
     });
@@ -1160,7 +969,7 @@ export function HostView({
 
   useEffect(() => {
     if (!roomBoothAudio) {
-      clearTtsQueue();
+      boothVoiceRef.current?.clear();
     }
     if (connState === "connected") {
       roomClientRef.current?.send({
@@ -1169,13 +978,7 @@ export function HostView({
         ...(roomBoothAudio ? { voice: aiSettings.localTtsVoice } : {}),
       });
     }
-  }, [
-    authSession,
-    connState,
-    roomBoothAudio,
-    aiSettings.localTtsVoice,
-    clearTtsQueue,
-  ]);
+  }, [authSession, connState, roomBoothAudio, aiSettings.localTtsVoice]);
 
   const stopTtsPreview = useCallback((): void => {
     previewAbortRef.current?.abort();
@@ -1297,7 +1100,7 @@ export function HostView({
       onMessage: (msg) => {
         switch (msg.type) {
           case "snapshot":
-            resetInterimRefs();
+            interimCtrlRef.current?.reset(false);
             setInterim(null);
             setLive(msg.live);
             setListenerCount(msg.listenerCount);
@@ -1322,24 +1125,7 @@ export function HostView({
                 ? prev
                 : [...prev, msg.segment].slice(-MAX_SEGMENTS),
             );
-            if (
-              restoreListeningForIdRef.current === msg.segment.id &&
-              pendingListeningRef.current
-            ) {
-              const pending = pendingListeningRef.current;
-              restoreListeningForIdRef.current = null;
-              hasListeningInterimRef.current = true;
-              setInterim({
-                srcLang: pending.srcLang,
-                tgtLang: pending.tgtLang,
-                sourceText: pending.sourceText,
-                translatedText: "",
-                stage: "listening",
-              });
-            } else if (!isTranslatingRef.current) {
-              hasListeningInterimRef.current = false;
-              setInterim(null);
-            }
+            interimCtrlRef.current?.onSegmentEcho(msg.segment.id);
             break;
           case "presence":
             setListenerCount(msg.listenerCount);
@@ -1361,7 +1147,7 @@ export function HostView({
       client.close();
       roomClientRef.current = null;
     };
-  }, [authSession, resetInterimRefs, resetSessionWork]);
+  }, [authSession, resetSessionWork]);
 
   const updatePreloadStatus = useCallback(
     (
@@ -1465,7 +1251,7 @@ export function HostView({
           translateReadyRef.current = false;
         }
         pipelineRef.current?.clearPendingWork();
-        clearListeningInterim();
+        interimCtrlRef.current?.clearListening();
         setInterim(null);
         // Set error so shouldPreloadBrowser pauses instead of crash-respawning in a tight loop.
         setPreloadError(
@@ -1511,7 +1297,7 @@ export function HostView({
       const next = { ...browserReadyRef.current, tts: false };
       browserReadyRef.current = next;
       setBrowserReady(next);
-      clearTtsQueue();
+      boothVoiceRef.current?.clear();
     };
     const u1 = sttClient.onProgress(onProgress);
     const u2 = translateClient.onProgress(onProgress);
@@ -1532,7 +1318,7 @@ export function HostView({
       }
       pendingPreloadStatusRef.current = null;
     };
-  }, [clearListeningInterim, clearTtsQueue, reportModelPhase]);
+  }, [reportModelPhase]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1618,15 +1404,15 @@ export function HostView({
       setLocalNotice(null);
       setPreloadError(null);
       setTtsWarning(null);
-      ttsFailureStreakRef.current = 0;
-      clearTtsQueue();
+      boothVoiceRef.current?.resetFailures();
+      boothVoiceRef.current?.clear();
       setAiSettings(nextSettings);
 
       if (nextMode === "local" && releaseBrowser !== "none") {
         releaseBrowserWorkers(releaseBrowser);
       }
     },
-    [clearTtsQueue, releaseBrowserWorkers],
+    [releaseBrowserWorkers],
   );
   commitModeRef.current = commitMode;
 
@@ -1752,7 +1538,16 @@ export function HostView({
         setBrowserReady(nextReady);
       }
       if (!browserReadyRef.current.translate) {
-        await translateClient.load();
+        const { srcLang, tgtLang } = resolveDirection(directionRef.current);
+        const current = aiSettingsRef.current;
+        const warmupMessages = buildSermonTranslationMessages({
+          text: srcLang === "ko" ? "안녕" : "Hi",
+          srcLang,
+          tgtLang,
+          topic: current.sermonTopic,
+          notes: current.sermonNotes,
+        });
+        await translateClient.load(warmupMessages);
         if (gen !== preloadGenRef.current) return;
         const nextReady = { ...browserReadyRef.current, translate: true };
         browserReadyRef.current = nextReady;
@@ -2023,20 +1818,10 @@ export function HostView({
             () => gen === micGenRef.current && micPipelineReadyRef.current,
             (text) => {
               if (!text) {
-                pendingListeningRef.current = null;
-                if (!isTranslatingRef.current) clearListeningInterim(true);
+                interimCtrlRef.current?.onInterimEmpty();
                 return;
               }
-              if (isTranslatingRef.current) {
-                pendingListeningRef.current = {
-                  srcLang,
-                  tgtLang,
-                  sourceText: text,
-                };
-                return;
-              }
-              pendingListeningRef.current = null;
-              emitListeningInterim(srcLang, tgtLang, text);
+              interimCtrlRef.current?.onListening(srcLang, tgtLang, text);
             },
             () => sessionGen === sessionGenRef.current,
           );
@@ -2827,7 +2612,7 @@ export function HostView({
                 aria-pressed={!aiSettings.localTtsEnabled}
                 onClick={() => {
                   stopTtsPreview();
-                  clearTtsQueue();
+                  boothVoiceRef.current?.clear();
                   if (aiSettingsRef.current.mode === "browser") {
                     releaseBrowserTts("now");
                   }
