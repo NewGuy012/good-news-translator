@@ -7,10 +7,15 @@ import {
   isHexHash,
 } from "../../shared/protocol.ts";
 
-export async function fetchRoomStatus(
+interface RoomStatusResult {
+  status: RoomStatus | null;
+  httpStatus: number | null;
+}
+
+async function fetchRoomStatusResult(
   roomId: string,
   options?: { tokenHash?: string; signal?: AbortSignal },
-): Promise<RoomStatus | null> {
+): Promise<RoomStatusResult> {
   try {
     const headers: Record<string, string> = {};
     if (options?.tokenHash && isHexHash(options.tokenHash)) {
@@ -21,11 +26,19 @@ export async function fetchRoomStatus(
       headers,
       signal: options?.signal,
     });
-    if (!res.ok) return null;
-    return (await res.json()) as RoomStatus;
+    if (!res.ok) return { status: null, httpStatus: res.status };
+    const status = (await res.json()) as RoomStatus;
+    return { status, httpStatus: res.status };
   } catch {
-    return null;
+    return { status: null, httpStatus: null };
   }
+}
+
+export async function fetchRoomStatus(
+  roomId: string,
+  options?: { tokenHash?: string; signal?: AbortSignal },
+): Promise<RoomStatus | null> {
+  return (await fetchRoomStatusResult(roomId, options)).status;
 }
 
 export type ConnectionState =
@@ -45,12 +58,16 @@ const PING_INTERVAL_MS = 25_000;
 const PONG_TIMEOUT_MS = 8_000;
 const WAKE_PING_TIMEOUT_MS = 4_000;
 const HEALTH_PROBE_TIMEOUT_MS = 5_000;
+const INTERIM_MAX_BUFFERED_BYTES = 64_000;
 
 export class RoomClient {
   private ws: WebSocket | null = null;
   private disposed = false;
   private probing = false;
+  private openedOnce = false;
   private retryCount = 0;
+  private lastSeq = 0;
+  private roomEpoch: number | null = null;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
   private pongTimer: number | null = null;
@@ -94,6 +111,12 @@ export class RoomClient {
 
   send(msg: ClientMessage): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (
+      msg.type === "interim" &&
+      this.ws.bufferedAmount > INTERIM_MAX_BUFFERED_BYTES
+    ) {
+      return false;
+    }
     try {
       this.ws.send(JSON.stringify(msg));
       return true;
@@ -171,7 +194,14 @@ export class RoomClient {
   private connect(): void {
     if (this.disposed) return;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-    const query = this.options.role === "host" ? "?role=host" : "";
+    const params = new URLSearchParams();
+    if (this.options.role === "host") {
+      params.set("role", "host");
+    } else if (this.roomEpoch !== null && this.lastSeq > 0) {
+      params.set("since", String(this.lastSeq));
+      params.set("epoch", String(this.roomEpoch));
+    }
+    const query = params.size > 0 ? `?${params.toString()}` : "";
     const url = `${scheme}//${location.host}/ws/${encodeURIComponent(this.options.roomId)}${query}`;
     const protocols =
       this.options.role === "host" && this.options.hostTokenHash
@@ -181,12 +211,19 @@ export class RoomClient {
     this.options.onStateChange(
       this.retryCount === 0 ? "connecting" : "reconnecting",
     );
-    const ws = new WebSocket(url, protocols);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(url, protocols);
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
     ws.binaryType = "arraybuffer";
     this.ws = ws;
 
     ws.addEventListener("open", () => {
       if (this.disposed || this.ws !== ws) return;
+      this.openedOnce = true;
       this.retryCount = 0;
       this.options.onStateChange("connected");
       if (this.pingTimer !== null) clearInterval(this.pingTimer);
@@ -219,7 +256,23 @@ export class RoomClient {
       ) {
         return;
       }
-      this.options.onMessage(parsed as ServerMessage);
+      const msg = parsed as ServerMessage;
+      if (msg.type === "snapshot") {
+        if (typeof msg.epoch === "number") {
+          this.roomEpoch = msg.epoch;
+        }
+        if (!msg.delta) {
+          this.lastSeq = 0;
+        }
+        for (const seg of msg.segments) {
+          if (seg.seq > this.lastSeq) this.lastSeq = seg.seq;
+        }
+      } else if (msg.type === "segment") {
+        if (msg.segment.seq > this.lastSeq) this.lastSeq = msg.segment.seq;
+      } else if (msg.type === "cleared") {
+        this.lastSeq = 0;
+      }
+      this.options.onMessage(msg);
     });
 
     ws.addEventListener("close", (event) => {
@@ -233,7 +286,10 @@ export class RoomClient {
         this.options.onAuthFailure?.(event.reason);
         return;
       }
-      if (this.options.role === "host" && this.retryCount >= 1) {
+      if (
+        this.options.role === "host" &&
+        (this.retryCount >= 1 || (!this.openedOnce && event.code === 1006))
+      ) {
         void this.probeAndReconnect();
         return;
       }
@@ -245,31 +301,28 @@ export class RoomClient {
     if (this.probing) return;
     this.probing = true;
     try {
-      const headers: Record<string, string> = {};
-      if (this.options.hostTokenHash) {
-        headers["x-host-token"] = this.options.hostTokenHash;
-      }
-      const res = await fetch(
-        `/api/rooms/${encodeURIComponent(this.options.roomId)}`,
+      const { status, httpStatus } = await fetchRoomStatusResult(
+        this.options.roomId,
         {
-          cache: "no-store",
-          headers,
+          tokenHash: this.options.hostTokenHash,
           signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
         },
       );
       if (this.disposed || this.ws) return;
-      if (res.ok) {
-        const status = (await res.json().catch(() => null)) as {
-          isHost?: unknown;
-        } | null;
-        if (this.disposed || this.ws) return;
-        if (status?.isHost === false) {
-          this.disposed = true;
-          this.detachWindowListeners();
-          this.options.onStateChange("closed");
-          this.options.onAuthFailure?.("");
-          return;
-        }
+      if (
+        httpStatus === 403 ||
+        httpStatus === 429 ||
+        status?.isHost === false
+      ) {
+        this.disposed = true;
+        this.detachWindowListeners();
+        this.options.onStateChange("closed");
+        this.options.onAuthFailure?.(
+          httpStatus === 429
+            ? "Too many authentication attempts. Try again shortly."
+            : "",
+        );
+        return;
       }
     } catch {
       if (this.disposed || this.ws) return;
@@ -282,7 +335,8 @@ export class RoomClient {
 
   private scheduleReconnect(): void {
     if (this.disposed) return;
-    const delay = Math.min(10_000, 800 * 2 ** this.retryCount);
+    const base = Math.min(10_000, 800 * 2 ** this.retryCount);
+    const delay = Math.round(base * (0.7 + Math.random() * 0.6));
     this.retryCount += 1;
     this.options.onStateChange("reconnecting");
     this.reconnectTimer = window.setTimeout(() => this.connect(), delay);

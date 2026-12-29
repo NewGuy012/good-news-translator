@@ -1,5 +1,7 @@
 /*
-  Content-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss: ws: http://localhost:* http://127.0.0.1:* http://[::1]:* https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Permissions-Policy: microphone=(self), camera=(), geolocation=()
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
@@ -9,23 +11,5 @@
 /sw.js
   Cache-Control: no-cache
 
-/app-*
-  Cache-Control: public, max-age=31536000, immutable
-
-/stt.worker-*
-  Cache-Control: public, max-age=31536000, immutable
-
-/translate.worker-*
-  Cache-Control: public, max-age=31536000, immutable
-
-/tts.worker-*
-  Cache-Control: public, max-age=31536000, immutable
-
-/vad.worker-*
-  Cache-Control: public, max-age=31536000, immutable
-
-/pcm-worklet-*
-  Cache-Control: public, max-age=31536000, immutable
-
-/chunk-*
+/assets/*
   Cache-Control: public, max-age=31536000, immutable

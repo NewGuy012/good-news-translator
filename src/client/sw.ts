@@ -2,11 +2,25 @@
 
 const CACHE_PREFIX = "gnt-shell-";
 const CACHE_NAME = __SW_CACHE_NAME__;
-const HASHED_ASSET_PATTERN =
-  /^\/(?:app(?:-chunk)?|stt\.worker|translate\.worker|tts\.worker|vad\.worker|pcm-worklet|chunk)-[a-z0-9]+\.(?:js|css)$/;
-const SHELL_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
+const HASHED_ASSET_PATTERN = /^\/assets\/[a-z0-9._-]+-[a-z0-9]+\.(?:js|css)$/i;
+const SHELL_URLS = [
+  "/",
+  "/manifest.webmanifest",
+  "/icon.svg",
+  ...__SW_SHELL_ASSETS__,
+];
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
+
+function isCacheableStaticResponse(response: Response): boolean {
+  if (!response.ok || response.type !== "basic") return false;
+  const contentType = response.headers.get("content-type") ?? "";
+  return !contentType.includes("text/html");
+}
+
+function matchShell(request: RequestInfo | URL): Promise<Response | undefined> {
+  return caches.match(request, { cacheName: CACHE_NAME });
+}
 
 sw.addEventListener("install", (event) => {
   event.waitUntil(
@@ -72,17 +86,17 @@ sw.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(async () => (await caches.match("/")) ?? Response.error()),
+        .catch(async () => (await matchShell("/")) ?? Response.error()),
     );
     return;
   }
 
   if (HASHED_ASSET_PATTERN.test(url.pathname)) {
     event.respondWith(
-      caches.match(request).then(async (cached) => {
+      matchShell(request).then(async (cached) => {
         if (cached) return cached;
         const response = await fetch(request);
-        if (response.ok && response.type === "basic") {
+        if (isCacheableStaticResponse(response)) {
           cachePut(event, request, response);
         }
         return response;
@@ -96,21 +110,21 @@ sw.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok && response.type === "basic") {
+          if (isCacheableStaticResponse(response)) {
             cachePut(event, request, response);
           }
           return response;
         })
-        .catch(async () => (await caches.match(request)) ?? Response.error()),
+        .catch(async () => (await matchShell(request)) ?? Response.error()),
     );
     return;
   }
 
   event.respondWith(
-    caches.match(request).then((cached) => {
+    matchShell(request).then((cached) => {
       const revalidate = fetch(request)
         .then((response) => {
-          if (response.ok && response.type === "basic") {
+          if (isCacheableStaticResponse(response)) {
             cachePut(event, request, response);
           }
           return response;

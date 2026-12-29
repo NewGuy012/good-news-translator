@@ -79,6 +79,7 @@ function createFakeSocket(): FakeSocket {
 
 function createRoomHarness() {
   const db = new Database(":memory:");
+  const kv = new Map<string, unknown>();
   const sockets: FakeSocket[] = [];
   let alarmAt: number | null = null;
   let autoResponse: { req: string; resp: string } | null = null;
@@ -99,6 +100,21 @@ function createRoomHarness() {
           return { toArray: () => rows };
         },
       },
+      transactionSync: <T>(fn: () => T): T => db.transaction(fn)(),
+      get: <T>(key: string) => Promise.resolve(kv.get(key) as T | undefined),
+      put: (key: string, value: unknown) => {
+        kv.set(key, structuredClone(value));
+        return Promise.resolve();
+      },
+      deleteAll: () => {
+        kv.clear();
+        db.run(
+          "DROP TABLE IF EXISTS segments; DROP TABLE IF EXISTS meta; PRAGMA user_version = 0;",
+        );
+        alarmAt = null;
+        return Promise.resolve();
+      },
+      getAlarm: () => Promise.resolve(alarmAt),
       setAlarm: (ts: number) => {
         alarmAt = ts;
         return Promise.resolve();
@@ -159,6 +175,7 @@ function createRoomHarness() {
   async function connect(
     role: "host" | "listener",
     tokenHash?: string,
+    query?: { since?: number; epoch?: number },
   ): Promise<{ res: Response; ws: FakeSocket | null }> {
     lastServer = null;
     const headers: Record<string, string> = {
@@ -172,7 +189,12 @@ function createRoomHarness() {
     } else {
       headers["Sec-WebSocket-Protocol"] = WS_PROTOCOL;
     }
-    const url = `https://room.internal/ws/sunday${role === "host" ? "?role=host" : ""}`;
+    const params = new URLSearchParams();
+    if (role === "host") params.set("role", "host");
+    if (query?.since !== undefined) params.set("since", String(query.since));
+    if (query?.epoch !== undefined) params.set("epoch", String(query.epoch));
+    const qs = params.size > 0 ? `?${params.toString()}` : "";
+    const url = `https://room.internal/ws/sunday${qs}`;
     const res = await room.fetch(new Request(url, { headers }));
     return { res, ws: res.status === 101 ? lastServer : null };
   }
@@ -227,19 +249,29 @@ function createRoomHarness() {
       }),
     );
 
-  const tableCount = (table: "meta" | "segments") =>
-    (
+  const tableCount = (table: "meta" | "segments") => {
+    const exists = db
+      .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table);
+    if (!exists) return 0;
+    return (
       db.query(`SELECT COUNT(*) as count FROM ${table}`).get() as {
         count: number;
       }
     ).count;
+  };
 
   const hasEvent = (ws: FakeSocket, needle: string) =>
     ws.sent.some((raw) => typeof raw === "string" && raw.includes(needle));
 
+  const invalidateMetaCache = () => {
+    (room as unknown as { metaCache: null }).metaCache = null;
+  };
+
   return {
     room,
     db,
+    kv,
     connect,
     claim,
     status,
@@ -247,10 +279,12 @@ function createRoomHarness() {
     publish,
     tableCount,
     hasEvent,
+    invalidateMetaCache,
     getAlarm: () => alarmAt,
     getAutoResponse: () => autoResponse,
     backdateActivity: (ts: number) => {
       db.query("UPDATE meta SET last_activity_at = ? WHERE id = 1").run(ts);
+      invalidateMetaCache();
     },
     restore: () => {
       db.close();
@@ -528,6 +562,33 @@ describe("cloudflare worker router", () => {
       (await worker.fetch(new Request("https://example.test/ws/sunday"), env))
         .status,
     ).toBe(426);
+    expect(
+      (
+        await worker.fetch(
+          new Request("https://example.test/ws/sunday", {
+            headers: {
+              Upgrade: "websocket",
+              Origin: "https://evil.example",
+            },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await worker.fetch(new Request("https://example.test/api/rooms"), env))
+        .status,
+    ).toBe(405);
+    expect(
+      (
+        await worker.fetch(
+          new Request("https://example.test/api/rooms/sunday", {
+            method: "POST",
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(405);
     expect(doWakes).toBe(0);
   });
 
@@ -701,11 +762,11 @@ describe("TranslationRoom Durable Object", () => {
     expect(snap2.live).toBe(true);
     expect(snap2.segments).toHaveLength(1);
 
+    // Active host past TTL cannot be hijacked; once disconnected past TTL, tokenB reclaims and clears.
+    expect((await claim(tokenB)).status).toBe(403);
+    hostA.ws.close(1000, "done");
+    backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
     expect((await claim(tokenB)).status).toBe(200);
-    expect(hostA.ws.closedWith).toEqual({
-      code: 4001,
-      reason: "Room reclaimed",
-    });
     expect(hasEvent(listener.ws, '"type":"cleared"')).toBe(true);
     expect(hasEvent(listener.ws, '"live":false')).toBe(true);
 
@@ -729,28 +790,78 @@ describe("TranslationRoom Durable Object", () => {
     expect(parsedSnap.segments.at(-1)?.id).toBe("big-140");
   });
 
-  test("throttles repeated auth failures with 429 without blocking unauthenticated /status checks", async () => {
+  test("throttles repeated auth failures durably with 429 without letting /status spoof-lock hosts", async () => {
     activeHarness = createRoomHarness();
-    const { claim, status, del, connect } = activeHarness;
+    const { claim, status, del, connect, kv } = activeHarness;
     const tokenA = await hashHostToken("sunday", "pass-a");
     const wrong = await hashHostToken("sunday", "wrong");
 
     await claim(tokenA);
-    for (let i = 0; i < 4; i++) expect((await claim(wrong)).status).toBe(403);
-    for (let i = 0; i < 3; i++) expect((await del(wrong)).status).toBe(403);
-    for (let i = 0; i < 3; i++) {
+    // Spoofed x-host-token on public GET /status never records auth failures.
+    for (let i = 0; i < 12; i++) {
       expect((await status(wrong)).status).toBe(200);
     }
+    expect(kv.has("authFailures")).toBe(false);
+
+    for (let i = 0; i < 5; i++) expect((await claim(wrong)).status).toBe(403);
+    for (let i = 0; i < 5; i++) expect((await del(wrong)).status).toBe(403);
+    expect((kv.get("authFailures") as number[]).length).toBe(10);
 
     const limitedClaim = await claim(wrong);
     expect(limitedClaim.status).toBe(429);
     expect(
       Number(limitedClaim.headers.get("retry-after")),
     ).toBeGreaterThanOrEqual(1);
-    expect((await status(wrong)).status).toBe(429);
     expect((await connect("host", wrong)).res.status).toBe(429);
-    // Listeners reading public /status without x-host-token are never rate-limited.
+    // Public GET /status remains available during auth lockouts.
     expect((await status()).status).toBe(200);
+    expect((await status(wrong)).status).toBe(200);
+  });
+
+  test("blocks reclaim hijack while host is connected and serves delta snapshots with audio ring replay", async () => {
+    activeHarness = createRoomHarness();
+    const { room, connect, claim, publish, backdateActivity } = activeHarness;
+    const tokenA = await hashHostToken("sunday", "pass-a");
+    const tokenB = await hashHostToken("sunday", "pass-b");
+
+    await claim(tokenA);
+    const host = await connect("host", tokenA);
+    if (!host.ws) return;
+    await room.webSocketMessage(
+      host.ws as unknown as WebSocket,
+      JSON.stringify({ type: "booth_audio", enabled: true, voice: "M2" }),
+    );
+    await publish(host.ws, "seg-1", "첫째", "First");
+    await publish(host.ws, "seg-2", "둘째", "Second");
+    const clip2 = encodeAudioFrame({
+      segmentId: "seg-2",
+      lang: "en",
+      codec: "mp4",
+      bytes: new Uint8Array([1, 2, 3, 4]),
+    });
+    await room.webSocketMessage(host.ws as unknown as WebSocket, clip2);
+
+    // Active host past TTL cannot be hijacked with a different passcode.
+    backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
+    expect((await claim(tokenB)).status).toBe(403);
+
+    // Listener reconnecting with matching epoch receives only seq > 1 plus missed clip from ring buffer.
+    const full = await connect("listener");
+    const epoch = (JSON.parse(full.ws!.sent[0] as string) as { epoch: number })
+      .epoch;
+    const delta = await connect("listener", undefined, { since: 1, epoch });
+    const deltaSnap = JSON.parse(delta.ws!.sent[0] as string) as {
+      delta?: boolean;
+      epoch: number;
+      segments: Array<{ id: string }>;
+    };
+    expect(deltaSnap.delta).toBe(true);
+    expect(deltaSnap.epoch).toBe(epoch);
+    expect(deltaSnap.segments.map((s) => s.id)).toEqual(["seg-2"]);
+    expect(delta.ws!.sent[1]).toBeInstanceOf(ArrayBuffer);
+    expect(new Uint8Array(delta.ws!.sent[1] as ArrayBuffer)).toEqual(
+      new Uint8Array(clip2),
+    );
   });
 
   test("registers ping auto-response and trims SQLite to MAX_SEGMENTS", async () => {
@@ -977,6 +1088,7 @@ describe("TranslationRoom Durable Object", () => {
     activeHarness.db
       .query("UPDATE meta SET host_token_hash = ? WHERE id = 1")
       .run(tokenB);
+    activeHarness.invalidateMetaCache();
     const listenerBeforeStale = listener.ws.sent.length;
     await room.webSocketMessage(
       staleHost.ws as unknown as WebSocket,
@@ -1051,12 +1163,13 @@ describe("TranslationRoom Durable Object", () => {
     expect(tableCount("meta")).toBe(0);
     expect(tableCount("segments")).toBe(0);
 
-    // Reclaim by host B after TTL; stale host A socket must not write into host B's room.
+    // Reclaim by host B after host A disconnects past TTL; stale host A socket must not write into host B's room.
     await claim(tokenA);
     const staleHostA = await connect("host", tokenA);
     if (!staleHostA.ws) return;
+    staleHostA.ws.close(1000, "dropped");
     backdateActivity(Date.now() - ROOM_TTL_MS - 1_000);
-    await claim(tokenB);
+    expect((await claim(tokenB)).status).toBe(200);
     await room.webSocketMessage(
       staleHostA.ws as unknown as WebSocket,
       JSON.stringify({ type: "start" }),

@@ -941,11 +941,12 @@ describe("RoomClient mobile reconnect and liveness", () => {
 
     const states: ConnectionState[] = [];
     let authFailures = 0;
+    const validHexToken = "a".repeat(64);
     const makeHost = () =>
       new RoomClient({
         roomId: "sunday",
         role: "host",
-        hostTokenHash: "token-hash",
+        hostTokenHash: validHexToken,
         onMessage: () => {},
         onStateChange: (state) => states.push(state),
         onAuthFailure: () => {
@@ -956,30 +957,28 @@ describe("RoomClient mobile reconnect and liveness", () => {
     const hostClient = makeHost();
     env.sockets[0].readyState = 3;
     env.sockets[0].emit("close", { code: 1006, reason: "" });
-    expect(env.fireNext(false)).toBe(true);
-    env.sockets[1].readyState = 3;
-    env.sockets[1].emit("close", { code: 1006, reason: "" });
     expect(statusRequests).toEqual([
-      { url: "/api/rooms/sunday", token: "token-hash" },
+      { url: "/api/rooms/sunday", token: validHexToken },
     ]);
 
     // Concurrent wake events during active probe must not open a parallel socket.
     env.setVisibility("visible");
     env.emitOnline();
-    expect(env.sockets).toHaveLength(2);
+    expect(env.sockets).toHaveLength(1);
 
     resolveStatus(Response.json({ isHost: false }, { status: 200 }));
     await flushMicrotasks();
     expect(authFailures).toBe(1);
     expect(states.at(-1)).toBe("closed");
     env.emitOnline();
-    expect(env.sockets).toHaveLength(2);
+    expect(env.sockets).toHaveLength(1);
 
     // close() while probe res.json() is pending must not emit post-close authFailure or reconnect.
     let resolveJson!: (v: { isHost: boolean }) => void;
     setGlobal("fetch", () =>
       Promise.resolve({
         ok: true,
+        status: 200,
         json: () => new Promise((r) => (resolveJson = r)),
       }),
     );
@@ -987,9 +986,6 @@ describe("RoomClient mobile reconnect and liveness", () => {
     const baseIdx = env.sockets.length - 1;
     env.sockets[baseIdx].readyState = 3;
     env.sockets[baseIdx].emit("close", { code: 1006, reason: "" });
-    expect(env.fireNext(false)).toBe(true);
-    env.sockets[baseIdx + 1].readyState = 3;
-    env.sockets[baseIdx + 1].emit("close", { code: 1006, reason: "" });
     await flushMicrotasks(2);
     racingHost.close();
     const statesAfterClose = states.length;
@@ -1029,7 +1025,7 @@ describe("RoomClient mobile reconnect and liveness", () => {
     const hostClient = new RoomClient({
       roomId: "sunday",
       role: "host",
-      hostTokenHash: "token-hash",
+      hostTokenHash: "b".repeat(64),
       onMessage: () => {},
       onStateChange: (state) => states.push(state),
       onAuthFailure: () => {
@@ -1197,10 +1193,16 @@ describe("Service worker caching & bypass invariants", () => {
       clients: (self as unknown as Record<string, unknown>).clients,
       __SW_CACHE_NAME__: (globalThis as Record<string, unknown>)
         .__SW_CACHE_NAME__,
+      __SW_SHELL_ASSETS__: (globalThis as Record<string, unknown>)
+        .__SW_SHELL_ASSETS__,
     };
     let claimed = false;
     let skipped = false;
     setGlobal("__SW_CACHE_NAME__", "gnt-shell-new");
+    setGlobal("__SW_SHELL_ASSETS__", [
+      "/assets/shell-000.js",
+      "/theme-init.js",
+    ]);
     setGlobal("location", new URL("https://app.example/sw.js"));
     setGlobal("addEventListener", (type: string, fn: (e: unknown) => void) => {
       swListeners.set(type, fn);
@@ -1273,14 +1275,26 @@ describe("Service worker caching & bypass invariants", () => {
         expect(await dispatchFetch(url, { method })).toBeNull();
       }
 
-      // Hashed assets: cache-first, and non-basic/non-ok responses are never cached.
+      // Hashed assets: cache-first, and non-basic/non-ok/text-html responses are never cached.
       const opaqueAsset = new Response("x", { status: 200 });
       Object.defineProperty(opaqueAsset, "type", { value: "cors" });
       setGlobal("fetch", () => Promise.resolve(opaqueAsset));
-      await dispatchFetch("https://app.example/app-abc123.js");
-      expect(cacheStore.get("gnt-shell-new")?.has("/app-abc123.js")).toBe(
-        false,
-      );
+      await dispatchFetch("https://app.example/assets/app-abc123.js");
+      expect(
+        cacheStore.get("gnt-shell-new")?.has("/assets/app-abc123.js"),
+      ).toBe(false);
+
+      // SPA HTML fallback for a missing static asset must not poison the cache.
+      const htmlFallback = new Response("<html></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+      Object.defineProperty(htmlFallback, "type", { value: "basic" });
+      setGlobal("fetch", () => Promise.resolve(htmlFallback));
+      await dispatchFetch("https://app.example/assets/missing-deadbeef.js");
+      expect(
+        cacheStore.get("gnt-shell-new")?.has("/assets/missing-deadbeef.js"),
+      ).toBe(false);
 
       let fetchCalls = 0;
       setGlobal("fetch", () => {
@@ -1291,23 +1305,25 @@ describe("Service worker caching & bypass invariants", () => {
       });
       expect(
         await (await dispatchFetch(
-          "https://app.example/app-abc123.js",
+          "https://app.example/assets/app-abc123.js",
         ))!.text(),
       ).toBe("bundle-v1");
-      expect(cacheStore.get("gnt-shell-new")?.has("/app-abc123.js")).toBe(true);
+      expect(
+        cacheStore.get("gnt-shell-new")?.has("/assets/app-abc123.js"),
+      ).toBe(true);
       expect(
         await (await dispatchFetch(
-          "https://app.example/app-abc123.js",
+          "https://app.example/assets/app-abc123.js",
         ))!.text(),
       ).toBe("bundle-v1");
       expect(fetchCalls).toBe(1);
       expect(
         await (
-          await dispatchFetch("https://app.example/tts.worker-xyz789.js")
+          await dispatchFetch("https://app.example/assets/tts.worker-xyz789.js")
         )?.text(),
       ).toBe("bundle-v1");
       expect(
-        cacheStore.get("gnt-shell-new")?.has("/tts.worker-xyz789.js"),
+        cacheStore.get("gnt-shell-new")?.has("/assets/tts.worker-xyz789.js"),
       ).toBe(true);
 
       // Navigation falls back to cached "/" when offline.
@@ -1321,6 +1337,7 @@ describe("Service worker caching & bypass invariants", () => {
       setGlobal("skipWaiting", prevSelfProps.skipWaiting);
       setGlobal("clients", prevSelfProps.clients);
       setGlobal("__SW_CACHE_NAME__", prevSelfProps.__SW_CACHE_NAME__);
+      setGlobal("__SW_SHELL_ASSETS__", prevSelfProps.__SW_SHELL_ASSETS__);
     }
   });
 });
