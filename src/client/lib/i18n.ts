@@ -647,11 +647,11 @@ const EN: Strings = {
   licensesColHardware: "Hardware",
   licensesColLicense: "License",
   modelRole: {
-    "cohere-2": "Transcribe speech (STT)",
-    "qwen3-4b": "Translate captions (LLM)",
-    "gemma4-26b": "Translate captions (LLM)",
-    "supertonic-3": "Speak translated audio (TTS)",
-    "silero-vad": "Detect speech pauses (VAD)",
+    "cohere-2": "Transcribe (STT)",
+    "qwen3-4b": "Translate (LLM)",
+    "gemma4-26b": "Translate (LLM)",
+    "supertonic-3": "Speak (TTS)",
+    "silero-vad": "Detect (VAD)",
   },
   modelHardware: {
     "cohere-2": "Nano: 8–16 GB · Full: 24 GB+ GPU",
@@ -980,11 +980,11 @@ const KO: Strings = {
   licensesColHardware: "권장 사양",
   licensesColLicense: "라이선스",
   modelRole: {
-    "cohere-2": "음성 받아쓰기 (STT)",
-    "qwen3-4b": "자막 번역 (LLM)",
-    "gemma4-26b": "자막 번역 (LLM)",
-    "supertonic-3": "번역 음성 생성 (TTS)",
-    "silero-vad": "음성·침묵 감지 (VAD)",
+    "cohere-2": "음성 인식 (STT)",
+    "qwen3-4b": "번역 (LLM)",
+    "gemma4-26b": "번역 (LLM)",
+    "supertonic-3": "음성 합성 (TTS)",
+    "silero-vad": "음성 감지 (VAD)",
   },
   modelHardware: {
     "cohere-2": "Nano: 8–16 GB · 전체: 24 GB+ GPU",
