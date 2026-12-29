@@ -168,21 +168,34 @@ export function App() {
 
   useEffect(() => {
     if (route.kind !== "home") return;
-    const controller = new AbortController();
-    void Promise.all(
-      PRESET_ROOMS.map((roomId) =>
-        fetchRoomStatus(roomId, { signal: controller.signal }),
-      ),
-    ).then((results) => {
-      if (controller.signal.aborted) return;
-      const next: Record<string, RoomStatus> = {};
-      for (const status of results) {
-        if (status) next[status.roomId] = status;
-      }
-      setPresetStatuses(next);
-    });
+    let activeController: AbortController | null = null;
+    const refreshStatuses = () => {
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      void Promise.all(
+        PRESET_ROOMS.map((roomId) =>
+          fetchRoomStatus(roomId, { signal: controller.signal }),
+        ),
+      ).then((results) => {
+        if (controller.signal.aborted) return;
+        const next: Record<string, RoomStatus> = {};
+        for (const status of results) {
+          if (status) next[status.roomId] = status;
+        }
+        setPresetStatuses(next);
+      });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refreshStatuses();
+    };
+    refreshStatuses();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", refreshStatuses);
     return () => {
-      controller.abort();
+      activeController?.abort();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", refreshStatuses);
     };
   }, [route.kind]);
 
@@ -354,6 +367,7 @@ export function App() {
 
       {route.kind === "listener" ? (
         <ListenerView
+          key={route.roomId}
           roomId={route.roomId}
           strings={strings}
           onGoHome={() => navigate("/")}

@@ -81,6 +81,7 @@ export interface Strings {
   waitingBadge: string;
   connectingBadge: string;
   reconnectingBadge: string;
+  disconnectedBadge: string;
   offlineError: string;
   waitingTitle: string;
   waitingSubtitle: string;
@@ -105,6 +106,8 @@ export interface Strings {
   boothVoiceHint: string;
   boothVoiceActiveTitle: string;
   boothVoiceActiveNote: string;
+  boothVoiceReadyTitle: string;
+  boothVoiceReadyNote: string;
   supertonicVoiceLabels: Record<SupertonicVoiceId, string>;
   localTtsUrl: string;
   preparingModels: string;
@@ -358,17 +361,18 @@ const EN: Strings = {
   hostPasscodePlaceholder: "Enter room passcode",
   invalidRoomError: "Use 2–32 lowercase letters, numbers, or hyphens.",
   onDeviceNote:
-    "AI runs locally on the booth computer only (no API keys); phones use built-in voice. Benchmarks: Apple M5 Pro (24 GB). Browser Default caches Cohere 2.0 Nano + Qwen3-4B (~3.3 GB).",
+    "AI runs locally on the booth computer only (no API keys); listeners hear built-in device voice or optional Booth Voice (Supertonic 3). Benchmarks: Apple M5 Pro (24 GB). Browser Default caches Cohere 2.0 Nano + Qwen3-4B (~3.3 GB).",
   liveBadge: "LIVE",
   waitingBadge: "Waiting",
   connectingBadge: "Connecting",
   reconnectingBadge: "Reconnecting",
+  disconnectedBadge: "Disconnected",
   offlineError: "Connection lost. Retrying automatically…",
   waitingTitle: "Waiting for service to begin…",
   waitingSubtitle:
     "Keep this page open. Live translation will appear here as soon as the speaker begins.",
   listenersCount: (n) => `${n} listening`,
-  startListening: "Resume Audio",
+  startListening: "Start Audio",
   listeningActive: "Pause Audio",
   audioBlockedBanner: "Audio was paused by your device.",
   speechUnsupportedBanner:
@@ -392,6 +396,9 @@ const EN: Strings = {
   boothVoiceActiveTitle: "Booth Voice active",
   boothVoiceActiveNote:
     "Audio is broadcast from the booth so every phone hears the same voice. Use Speed to adjust playback pace.",
+  boothVoiceReadyTitle: "Booth Voice ready",
+  boothVoiceReadyNote:
+    "Tap Start Audio to hear the broadcast voice from the booth. Use Speed to adjust playback pace.",
   supertonicVoiceLabels: {
     M1: "M1 — Male (Lively)",
     M2: "M2 — Male (Deep, calm)",
@@ -705,17 +712,18 @@ const KO: Strings = {
   hostPasscodePlaceholder: "방 암호 입력",
   invalidRoomError: "2~32자의 영문 소문자, 숫자, 하이픈만 사용할 수 있습니다.",
   onDeviceNote:
-    "AI는 방송실 컴퓨터에서만 로컬 실행되며(API 키 불필요), 휴대전화는 내장 음성을 사용합니다. 벤치마크: Apple M5 Pro (24 GB). 브라우저 기본 모드는 Cohere 2.0 Nano + Qwen3-4B(~3.3 GB)를 캐시합니다.",
+    "AI는 방송실 컴퓨터에서만 로컬 실행되며(API 키 불필요), 청취자는 기기 내장 음성 또는 선택 사항인 부스 음성(Supertonic 3)을 듣습니다. 벤치마크: Apple M5 Pro (24 GB). 브라우저 기본 모드는 Cohere 2.0 Nano + Qwen3-4B(~3.3 GB)를 캐시합니다.",
   liveBadge: "LIVE",
   waitingBadge: "대기 중",
   connectingBadge: "연결 중",
   reconnectingBadge: "재연결 중",
+  disconnectedBadge: "연결 끊김",
   offlineError: "연결이 끊겼습니다. 자동으로 다시 연결하는 중…",
   waitingTitle: "예배 시작을 기다리는 중…",
   waitingSubtitle:
     "이 화면을 열어 두시면 설교가 시작되는 즉시 실시간 번역이 표시됩니다.",
   listenersCount: (n) => `${n}명 청취 중`,
-  startListening: "음성 다시 듣기",
+  startListening: "음성 듣기",
   listeningActive: "음성 일시 중지",
   audioBlockedBanner: "기기에서 음성 재생이 일시 중지되었습니다.",
   speechUnsupportedBanner:
@@ -739,6 +747,9 @@ const KO: Strings = {
   boothVoiceActiveTitle: "부스 음성 재생 중",
   boothVoiceActiveNote:
     "모든 청취자가 동일한 목소리를 듣도록 방송실 음성이 전송됩니다. 속도는 그대로 조절할 수 있습니다.",
+  boothVoiceReadyTitle: "부스 음성 준비됨",
+  boothVoiceReadyNote:
+    "음성 듣기를 눌러 방송실 음성을 들으세요. 속도는 그대로 조절할 수 있습니다.",
   supertonicVoiceLabels: {
     M1: "M1 — 남성 (활기찬)",
     M2: "M2 — 남성 (깊고 차분한)",

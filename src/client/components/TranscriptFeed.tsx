@@ -1,6 +1,8 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
+  memo,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -430,13 +432,125 @@ function TranscriptExportMenu({
   );
 }
 
+const timeFormatter =
+  typeof Intl !== "undefined"
+    ? new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" })
+    : null;
+
 export function formatLocalTime(ts: number): string {
   if (!Number.isFinite(ts) || ts <= 0 || ts > MAX_VALID_TS_MS) return "";
-  return new Date(ts).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return timeFormatter
+    ? timeFormatter.format(new Date(ts))
+    : new Date(ts).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
 }
+
+interface TranscriptRowProps {
+  seg: TranscriptSegment;
+  showDir: boolean;
+  isLatest: boolean;
+  bilingual: boolean;
+  showReplay: boolean;
+  isReplaying: boolean;
+  replayLabel: string;
+  onReplay: (seg: TranscriptSegment) => void;
+}
+
+const TranscriptRow = memo(function TranscriptRow({
+  seg,
+  showDir,
+  isLatest,
+  bilingual,
+  showReplay,
+  isReplaying,
+  replayLabel,
+  onReplay,
+}: TranscriptRowProps) {
+  const text = seg.translatedText || seg.sourceText;
+  const translatedEl = (
+    <p
+      className="segment-translated"
+      lang={seg.translatedText ? seg.tgtLang : seg.srcLang}
+    >
+      {text}
+    </p>
+  );
+  return (
+    <article
+      className={isLatest ? "segment-row segment-latest" : "segment-row"}
+    >
+      <div className="segment-meta">
+        <time
+          dateTime={
+            Number.isFinite(seg.ts) && seg.ts > 0 && seg.ts <= MAX_VALID_TS_MS
+              ? new Date(seg.ts).toISOString()
+              : undefined
+          }
+        >
+          {formatLocalTime(seg.ts)}
+        </time>
+        {showDir ? (
+          <span className="segment-dir">
+            {formatDirectionLabel(seg.srcLang, seg.tgtLang)}
+          </span>
+        ) : null}
+      </div>
+      {bilingual && seg.sourceText && seg.translatedText ? (
+        <p className="segment-source" lang={seg.srcLang}>
+          {seg.sourceText}
+        </p>
+      ) : null}
+      {showReplay && text ? (
+        <div className="segment-translated-row">
+          <button
+            type="button"
+            className={
+              isReplaying
+                ? "segment-replay-btn segment-replay-active no-print"
+                : "segment-replay-btn no-print"
+            }
+            aria-label={replayLabel}
+            title={replayLabel}
+            aria-pressed={isReplaying}
+            onClick={() => onReplay(seg)}
+          >
+            {isReplaying ? (
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+            ) : (
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              </svg>
+            )}
+          </button>
+          {translatedEl}
+        </div>
+      ) : (
+        translatedEl
+      )}
+    </article>
+  );
+});
 
 export function TranscriptFeed({
   roomId,
@@ -465,13 +579,42 @@ export function TranscriptFeed({
   }>({ len: 0, lastId: undefined });
   const [showJumpLive, setShowJumpLive] = useState(false);
 
+  const onReplayRef = useRef(onReplay);
+  onReplayRef.current = onReplay;
+  const stableReplay = useCallback((seg: TranscriptSegment) => {
+    onReplayRef.current?.(seg);
+  }, []);
+
   const lastSegmentId = segments[segments.length - 1]?.id;
   const hasContent =
     segments.length > 0 ||
     Boolean(interim?.translatedText || interim?.sourceText);
 
   useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const onScrollEnd = () => {
+      if (scrollEndTimerRef.current !== null) {
+        clearTimeout(scrollEndTimerRef.current);
+        scrollEndTimerRef.current = null;
+      }
+      programmaticScrollRef.current = false;
+      lastScrollTopRef.current = el.scrollTop;
+    };
+    el.addEventListener("scrollend", onScrollEnd);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            if (stickBottomRef.current) {
+              el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+              lastScrollTopRef.current = el.scrollTop;
+            }
+          })
+        : null;
+    ro?.observe(el);
     return () => {
+      el.removeEventListener("scrollend", onScrollEnd);
+      ro?.disconnect();
       if (scrollEndTimerRef.current !== null) {
         clearTimeout(scrollEndTimerRef.current);
       }
@@ -680,96 +823,23 @@ export function TranscriptFeed({
                   prev.srcLang !== seg.srcLang ||
                   prev.tgtLang !== seg.tgtLang;
                 const isLatest = idx === segments.length - 1 && !interim;
-                const text = seg.translatedText || seg.sourceText;
                 const isReplaying = replayingId === seg.id;
-                const replayLabel = isReplaying
-                  ? strings.stopReplaySegment
-                  : strings.replaySegment;
-                const translatedEl = (
-                  <p
-                    className="segment-translated"
-                    lang={seg.translatedText ? seg.tgtLang : seg.srcLang}
-                  >
-                    {text}
-                  </p>
-                );
                 return (
-                  <article
+                  <TranscriptRow
                     key={seg.id}
-                    className={
-                      isLatest ? "segment-row segment-latest" : "segment-row"
+                    seg={seg}
+                    showDir={showDir}
+                    isLatest={isLatest}
+                    bilingual={bilingual}
+                    showReplay={Boolean(onReplay && (canReplay?.(seg) ?? true))}
+                    isReplaying={isReplaying}
+                    replayLabel={
+                      isReplaying
+                        ? strings.stopReplaySegment
+                        : strings.replaySegment
                     }
-                  >
-                    <div className="segment-meta">
-                      <time
-                        dateTime={
-                          Number.isFinite(seg.ts) &&
-                          seg.ts > 0 &&
-                          seg.ts <= MAX_VALID_TS_MS
-                            ? new Date(seg.ts).toISOString()
-                            : undefined
-                        }
-                      >
-                        {formatLocalTime(seg.ts)}
-                      </time>
-                      {showDir ? (
-                        <span className="segment-dir">
-                          {formatDirectionLabel(seg.srcLang, seg.tgtLang)}
-                        </span>
-                      ) : null}
-                    </div>
-                    {bilingual && seg.sourceText && seg.translatedText ? (
-                      <p className="segment-source" lang={seg.srcLang}>
-                        {seg.sourceText}
-                      </p>
-                    ) : null}
-                    {onReplay && text && (canReplay?.(seg) ?? true) ? (
-                      <div className="segment-translated-row">
-                        <button
-                          type="button"
-                          className={
-                            isReplaying
-                              ? "segment-replay-btn segment-replay-active no-print"
-                              : "segment-replay-btn no-print"
-                          }
-                          aria-label={replayLabel}
-                          title={replayLabel}
-                          aria-pressed={isReplaying}
-                          onClick={() => onReplay(seg)}
-                        >
-                          {isReplaying ? (
-                            <svg
-                              width="13"
-                              height="13"
-                              viewBox="0 0 24 24"
-                              fill="currentColor"
-                              aria-hidden="true"
-                            >
-                              <rect x="6" y="6" width="12" height="12" rx="2" />
-                            </svg>
-                          ) : (
-                            <svg
-                              width="15"
-                              height="15"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              aria-hidden="true"
-                            >
-                              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                            </svg>
-                          )}
-                        </button>
-                        {translatedEl}
-                      </div>
-                    ) : (
-                      translatedEl
-                    )}
-                  </article>
+                    onReplay={stableReplay}
+                  />
                 );
               })}
             </div>
@@ -789,14 +859,16 @@ export function TranscriptFeed({
                     {interim.sourceText}
                   </p>
                 ) : null}
-                <p
-                  className="segment-translated"
-                  lang={
-                    interim.translatedText ? interim.tgtLang : interim.srcLang
-                  }
-                >
-                  {interim.translatedText || interim.sourceText}
-                </p>
+                {interim.translatedText || bilingual || variant === "host" ? (
+                  <p
+                    className="segment-translated"
+                    lang={
+                      interim.translatedText ? interim.tgtLang : interim.srcLang
+                    }
+                  >
+                    {interim.translatedText || interim.sourceText}
+                  </p>
+                ) : null}
               </article>
             ) : null}
           </div>

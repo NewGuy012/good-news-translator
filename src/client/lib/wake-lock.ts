@@ -4,13 +4,21 @@ export class WakeLockController {
   private acquiring = false;
 
   private readonly handleVisibility = (): void => {
-    if (this.wanted && document.visibilityState === "visible") {
+    if (
+      this.wanted &&
+      typeof document !== "undefined" &&
+      document.visibilityState === "visible"
+    ) {
       void this.acquire();
     }
   };
 
   async setActive(active: boolean): Promise<void> {
     this.wanted = active;
+    if (typeof document === "undefined") {
+      if (!active) await this.release();
+      return;
+    }
     if (active) {
       document.addEventListener("visibilitychange", this.handleVisibility);
       await this.acquire();
@@ -21,7 +29,14 @@ export class WakeLockController {
   }
 
   private async acquire(): Promise<void> {
-    if (!("wakeLock" in navigator) || this.sentinel || this.acquiring) return;
+    if (
+      typeof navigator === "undefined" ||
+      !("wakeLock" in navigator) ||
+      this.sentinel ||
+      this.acquiring
+    ) {
+      return;
+    }
     this.acquiring = true;
     try {
       const sentinel = await navigator.wakeLock.request("screen");
@@ -33,6 +48,13 @@ export class WakeLockController {
       sentinel.addEventListener("release", () => {
         if (this.sentinel === sentinel) {
           this.sentinel = null;
+          if (
+            this.wanted &&
+            typeof document !== "undefined" &&
+            document.visibilityState === "visible"
+          ) {
+            void this.acquire();
+          }
         }
       });
     } catch {

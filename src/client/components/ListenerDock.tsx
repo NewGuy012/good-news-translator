@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   LANGUAGE_CODES,
   type Lang,
@@ -111,6 +111,7 @@ export function ListenerDock({
   function togglePanel(panel: Exclude<OpenPanel, null>): void {
     const opening = openPanel !== panel;
     if (opening && panel === "voice") {
+      setVoiceLang(activeSpeechLang);
       onRefreshVoices();
     }
     setOpenPanel(opening ? panel : null);
@@ -120,8 +121,11 @@ export function ListenerDock({
     return triggerCopy(() => copyTranscriptText(segments, roomId));
   }
 
-  const activeVoices = nativeVoicesByLang[activeSpeechLang] ?? [];
-  const activeVoiceLabels = formatNativeVoiceLabels(activeVoices);
+  const activeVoices = nativeVoicesByLang[activeSpeechLang];
+  const activeVoiceLabels = useMemo(
+    () => formatNativeVoiceLabels(activeVoices),
+    [activeVoices],
+  );
   const activeConfiguredUri = nativeVoiceUris[activeSpeechLang] ?? "";
   const activeVoiceIdx = activeConfiguredUri
     ? activeVoices.findIndex((voice) => voice.voiceURI === activeConfiguredUri)
@@ -133,16 +137,25 @@ export function ListenerDock({
   const boothVoiceLabel = boothVoice
     ? strings.supertonicVoiceLabels[boothVoice]
     : null;
+  const boothStatusTitle = audioEnabled
+    ? strings.boothVoiceActiveTitle
+    : strings.boothVoiceReadyTitle;
+  const boothStatusNote = audioEnabled
+    ? strings.boothVoiceActiveNote
+    : strings.boothVoiceReadyNote;
   const voiceButtonTitle = boothAudio
     ? boothVoiceLabel
-      ? `${strings.ttsVoice}: ${strings.boothVoiceActiveTitle} (${boothVoiceLabel})`
-      : `${strings.ttsVoice}: ${strings.boothVoiceActiveTitle}`
+      ? `${strings.ttsVoice}: ${boothStatusTitle} (${boothVoiceLabel})`
+      : `${strings.ttsVoice}: ${boothStatusTitle}`
     : activeVoiceSummary
       ? `${strings.ttsVoice}: ${activeVoiceSummary}`
       : strings.ttsVoice;
 
-  const voicesForLang = nativeVoicesByLang[voiceLang] ?? [];
-  const voiceLabels = formatNativeVoiceLabels(voicesForLang);
+  const voicesForLang = nativeVoicesByLang[voiceLang];
+  const voiceLabels = useMemo(
+    () => formatNativeVoiceLabels(voicesForLang),
+    [voicesForLang],
+  );
   const configuredUri = nativeVoiceUris[voiceLang] ?? "";
   const selectedVoiceUri = voicesForLang.some(
     (voice) => voice.voiceURI === configuredUri,
@@ -228,10 +241,10 @@ export function ListenerDock({
           type="button"
           className={
             openPanel === "voice"
-              ? "dock-icon-btn dock-trigger dock-trigger-active"
-              : "dock-icon-btn dock-trigger"
+              ? "dock-icon-btn dock-trigger dock-voice-trigger dock-trigger-active"
+              : "dock-icon-btn dock-trigger dock-voice-trigger"
           }
-          aria-label={strings.ttsVoice}
+          aria-label={boothAudio ? voiceButtonTitle : strings.ttsVoice}
           title={voiceButtonTitle}
           aria-haspopup="dialog"
           aria-expanded={openPanel === "voice"}
@@ -254,6 +267,9 @@ export function ListenerDock({
             <path d="M16.5 8.5a4 4 0 0 1 0 5" />
             <path d="M19.5 6a7.5 7.5 0 0 1 0 10" />
           </svg>
+          {boothAudio ? (
+            <span className="dock-voice-dot" aria-hidden="true" />
+          ) : null}
         </button>
 
         <button
@@ -435,12 +451,12 @@ export function ListenerDock({
                     className="status-dot status-dot-live"
                     aria-hidden="true"
                   />
-                  <span>{strings.boothVoiceActiveTitle}</span>
+                  <span>{boothStatusTitle}</span>
                 </div>
                 {boothVoiceLabel ? (
                   <div className="booth-voice-name">{boothVoiceLabel}</div>
                 ) : null}
-                <p className="hint-text">{strings.boothVoiceActiveNote}</p>
+                <p className="hint-text">{boothStatusNote}</p>
               </div>
             ) : (
               <>

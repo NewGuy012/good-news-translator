@@ -699,26 +699,27 @@ describe("TtsPlayer device voice hardening", () => {
       },
     });
     player.configure({ enabled: true, speed: 1, nativeVoiceUris: {} });
-    // Silent WAV unlock fires synchronously inside enable gesture.
+    // Silent WAV unlock fires synchronously inside enable gesture, unmuted so iOS/Android unlock real playback.
     expect(plays).toHaveLength(1);
-    expect(plays[0].muted).toBe(true);
+    expect(plays[0].muted).toBe(false);
     expect(plays[0].src.startsWith("data:audio/wav;base64,")).toBe(true);
 
     // Enqueue 2 clips: clip 1 plays at 1.0x immediately (unmuted, preservesPitch=true).
     const blob = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/mp4" });
-    player.enqueueClip("c1", blob, "en");
-    player.enqueueClip("c2", blob, "en");
+    player.enqueueClip(blob);
+    player.enqueueClip(blob);
     expect(plays[1]).toEqual({ src: "blob:clip-1", rate: 1, muted: false });
     expect(instances[0].preservesPitch).toBe(true);
     expect(instances[0].webkitPreservesPitch).toBe(true);
 
-    // Replay interrupts c1 without dropping c2; finishing replay revokes URL and plays c2 at 1.0x.
+    // Replay interrupts c1 without dropping c2 and ignores catch-up boost; next live clip revokes replay URL.
     let replayDone = false;
     player.playClipNow(blob, () => {
       replayDone = true;
     });
     expect(revokedUrls).toEqual(["blob:clip-1"]);
     expect(plays[2].src).toBe("blob:clip-2");
+    expect(plays[2].rate).toBe(1);
     instances[0].onended?.();
     await flushMicrotasks();
     expect(replayDone).toBe(true);
@@ -728,10 +729,10 @@ describe("TtsPlayer device voice hardening", () => {
     // Finish c2, enqueue 4 clips to verify catch-up rate boost (+0.20x at 2+ queued remaining).
     instances[0].onended?.();
     await flushMicrotasks();
-    player.enqueueClip("c3", blob, "en");
-    player.enqueueClip("c4", blob, "en");
-    player.enqueueClip("c5", blob, "en");
-    player.enqueueClip("c6", blob, "en");
+    player.enqueueClip(blob);
+    player.enqueueClip(blob);
+    player.enqueueClip(blob);
+    player.enqueueClip(blob);
     expect(plays[4].rate).toBe(1);
     const removesBeforeBackToBack = removeAttrCalls;
     instances[0].onended?.();
@@ -750,12 +751,17 @@ describe("TtsPlayer device voice hardening", () => {
 
     // User speed > 1.0 survives load() and stalled clips advance via window watchdog timer.
     player.configure({ enabled: true, speed: 1.25, nativeVoiceUris: {} });
-    player.enqueueClip("c7", blob, "en");
+    player.enqueueClip(blob);
     expect(plays[plays.length - 1].rate).toBeCloseTo(1.25, 5);
     expect(env.timers.size).toBe(1);
     expect(env.fireShortestTimeout()).toBe(45_000);
     await flushMicrotasks();
     expect(env.timers.size).toBe(0);
+    // CJK sentences split at the shorter ~65-char budget and honor CJK punctuation.
+    const longKo = `${"주님의 은혜가 여러분 모두와 함께하시기를 간절히 축원합니다".repeat(3)}。아멘`;
+    const koChunks = splitSpeechChunks(longKo);
+    expect(koChunks.length).toBeGreaterThan(1);
+    expect(koChunks.every((chunk) => chunk.length <= 65)).toBe(true);
     player.dispose();
   });
 });

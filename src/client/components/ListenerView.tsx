@@ -44,6 +44,8 @@ interface ListenerPrefs {
 }
 
 const PREFS_STORAGE_KEY = "gnt-listener-prefs-v1";
+const MAX_CACHED_CLIPS = 60;
+const MAX_CACHED_CLIP_BYTES = 12 * 1024 * 1024;
 const DEFAULT_PREFS: ListenerPrefs = {
   bilingual: true,
   fontScale: 1.1,
@@ -131,7 +133,7 @@ export function ListenerView({
   const [interim, setInterim] = useState<InterimCaption | null>(null);
 
   const [initialPrefs] = useState<ListenerPrefs>(loadListenerPrefs);
-  const [audioEnabled, setAudioEnabled] = useState(true);
+  const [audioEnabled, setAudioEnabled] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [boothAudio, setBoothAudio] = useState(false);
   const [boothVoice, setBoothVoice] = useState<SupertonicVoiceId | null>(null);
@@ -159,9 +161,13 @@ export function ListenerView({
   const wakeLockRef = useRef<WakeLockController | null>(null);
   const seenIdsRef = useRef(new Set<string>());
   const audioClipsRef = useRef(new Map<string, Blob>());
+  const audioClipBytesRef = useRef(0);
   const enqueuedClipIdsRef = useRef(new Set<string>());
   const hasSnapshotRef = useRef(false);
   const previewTokenRef = useRef(0);
+  const roomDisplayName = isPresetRoomId(roomId)
+    ? strings.presetRoomLabels[roomId]
+    : `/${roomId}`;
 
   function refreshNativeVoices(): void {
     setNativeVoicesByLang(listNativeVoicesByLang());
@@ -173,7 +179,6 @@ export function ListenerView({
 
   useEffect(() => {
     const refresh = () => setNativeVoicesByLang(listNativeVoicesByLang());
-    refresh();
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
       return undefined;
     }
@@ -188,11 +193,26 @@ export function ListenerView({
     };
   }, []);
 
+  const audioSupportedRef = useRef(audioSupported);
+  audioSupportedRef.current = audioSupported;
+
+  const roomDisplayNameRef = useRef(roomDisplayName);
+  roomDisplayNameRef.current = roomDisplayName;
+
   useEffect(() => {
     const tts = new TtsPlayer({
+      mediaTitle: roomDisplayNameRef.current,
       onSkipChange: (count) => setSkippedCount(count),
       onPlaybackBlocked: () => {
         setAudioBlocked(true);
+        setAudioEnabled(false);
+      },
+      onMediaPlay: () => {
+        if (!audioSupportedRef.current) return;
+        setAudioBlocked(false);
+        setAudioEnabled(true);
+      },
+      onMediaPause: () => {
         setAudioEnabled(false);
       },
     });
@@ -218,6 +238,7 @@ export function ListenerView({
   useEffect(() => {
     seenIdsRef.current.clear();
     audioClipsRef.current.clear();
+    audioClipBytesRef.current = 0;
     enqueuedClipIdsRef.current.clear();
     hasSnapshotRef.current = false;
     previewTokenRef.current += 1;
@@ -236,18 +257,32 @@ export function ListenerView({
       role: "listener",
       onStateChange: (state) => {
         setConnState(state);
+        if (state === "reconnecting" || state === "closed") {
+          setInterim(null);
+        }
       },
       onBinary: (data) => {
         const frame = decodeAudioFrame(data);
         if (!frame) return;
-        const blob = new Blob([Uint8Array.from(frame.bytes)], {
+        const blob = new Blob([frame.bytes.slice()], {
           type: audioCodecToMime(frame.codec),
         });
         const cache = audioClipsRef.current;
+        const existing = cache.get(frame.segmentId);
+        if (existing) {
+          audioClipBytesRef.current -= existing.size;
+          cache.delete(frame.segmentId);
+        }
         cache.set(frame.segmentId, blob);
-        if (cache.size > MAX_SEGMENTS) {
-          const oldest = cache.keys().next().value;
-          if (oldest !== undefined) cache.delete(oldest);
+        audioClipBytesRef.current += blob.size;
+        while (
+          cache.size > MAX_CACHED_CLIPS ||
+          audioClipBytesRef.current > MAX_CACHED_CLIP_BYTES
+        ) {
+          const oldest = cache.entries().next().value;
+          if (!oldest) break;
+          cache.delete(oldest[0]);
+          audioClipBytesRef.current -= oldest[1].size;
         }
         if (!speechSupported) setClipVersion((v) => v + 1);
         if (!enqueuedClipIdsRef.current.has(frame.segmentId)) {
@@ -256,7 +291,7 @@ export function ListenerView({
             const oldest = enqueuedClipIdsRef.current.values().next().value;
             if (oldest !== undefined) enqueuedClipIdsRef.current.delete(oldest);
           }
-          ttsRef.current?.enqueueClip(frame.segmentId, blob, frame.lang);
+          ttsRef.current?.enqueueClip(blob);
         }
       },
       onMessage: (msg) => {
@@ -275,8 +310,24 @@ export function ListenerView({
                 : null,
             );
             setListenerCount(msg.listenerCount);
-            setSegments(msg.segments);
-            seenIdsRef.current = new Set(msg.segments.map((seg) => seg.id));
+            if (msg.delta) {
+              if (missed.length > 0) {
+                for (const seg of missed) {
+                  seenIdsRef.current.add(seg.id);
+                }
+                setSegments((prev) => {
+                  const byId = new Map<string, TranscriptSegment>();
+                  for (const seg of prev) byId.set(seg.id, seg);
+                  for (const seg of missed) byId.set(seg.id, seg);
+                  return Array.from(byId.values())
+                    .sort((a, b) => a.seq - b.seq)
+                    .slice(-MAX_SEGMENTS);
+                });
+              }
+            } else {
+              setSegments(msg.segments);
+              seenIdsRef.current = new Set(msg.segments.map((seg) => seg.id));
+            }
             // Speak only recent lines missed across a reconnect, never initial room history or when booth voice is on.
             if (!msg.boothAudio) {
               for (const seg of missed.slice(-2)) {
@@ -303,16 +354,7 @@ export function ListenerView({
               const lang = msg.segment.translatedText
                 ? msg.segment.tgtLang
                 : msg.segment.srcLang;
-              if (msg.segment.hasAudio) {
-                const cachedClip = audioClipsRef.current.get(msg.segment.id);
-                if (
-                  cachedClip &&
-                  !enqueuedClipIdsRef.current.has(msg.segment.id)
-                ) {
-                  enqueuedClipIdsRef.current.add(msg.segment.id);
-                  ttsRef.current?.enqueueClip(msg.segment.id, cachedClip, lang);
-                }
-              } else {
+              if (!msg.segment.hasAudio) {
                 ttsRef.current?.enqueueText(
                   msg.segment.translatedText || msg.segment.sourceText,
                   lang,
@@ -350,6 +392,7 @@ export function ListenerView({
           case "cleared":
             seenIdsRef.current.clear();
             audioClipsRef.current.clear();
+            audioClipBytesRef.current = 0;
             enqueuedClipIdsRef.current.clear();
             setSegments([]);
             setInterim(null);
@@ -376,6 +419,7 @@ export function ListenerView({
   function setAudioActive(next: boolean): void {
     if (next && !audioSupported) return;
     setAudioBlocked(false);
+    // Synchronous call keeps unmuted unlockAudio() inside the user tap gesture on iOS Safari.
     ttsRef.current?.configure({
       enabled: next,
       speed,
@@ -398,11 +442,6 @@ export function ListenerView({
     } else {
       delete next[lang];
     }
-    ttsRef.current?.configure({
-      enabled: audioActive,
-      speed,
-      nativeVoiceUris: next,
-    });
     setNativeVoiceUris(next);
   }
 
@@ -447,11 +486,13 @@ export function ListenerView({
   const badgeText =
     connState === "connecting"
       ? strings.connectingBadge
-      : connState === "reconnecting" || connState === "closed"
+      : connState === "reconnecting"
         ? strings.reconnectingBadge
-        : live
-          ? strings.liveBadge
-          : strings.waitingBadge;
+        : connState === "closed"
+          ? strings.disconnectedBadge
+          : live
+            ? strings.liveBadge
+            : strings.waitingBadge;
 
   const statusTone =
     connState === "connecting" ||
@@ -472,10 +513,6 @@ export function ListenerView({
       : "en";
 
   const listenerUrl = `${location.origin}/r/${roomId}`;
-
-  const roomDisplayName = isPresetRoomId(roomId)
-    ? strings.presetRoomLabels[roomId]
-    : `/${roomId}`;
 
   return (
     <div className="listener-root">

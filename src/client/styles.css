@@ -1135,7 +1135,8 @@ input[type="range"] {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 10px max(16px, env(safe-area-inset-right)) 10px
+  padding: 10px max(16px, env(safe-area-inset-right))
+    calc(10px + env(safe-area-inset-bottom))
     max(16px, env(safe-area-inset-left));
   background: linear-gradient(
     to top,
@@ -1232,6 +1233,21 @@ input[type="range"] {
 .dock-trigger {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.dock-voice-trigger {
+  position: relative;
+}
+
+.dock-voice-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+  box-shadow: 0 0 0 2px var(--surface-raised);
 }
 
 .dock-speed-trigger {
@@ -1560,7 +1576,7 @@ input[type="range"] {
   width: 28px;
   height: 28px;
   /* Center against the first line of .segment-translated across font scales. */
-  margin: calc((1.18 * 1.55em - 28px) / 2) 0 0 -6px;
+  margin: calc((1.18 * 1.55em - 28px) / 2) 0 0 0;
   padding: 0;
   border-radius: 999px;
   border: none;
@@ -1607,7 +1623,7 @@ input[type="range"] {
 }
 
 .segment-latest .segment-translated {
-  font-weight: 600;
+  color: var(--text);
 }
 
 .segment-source {
@@ -3381,7 +3397,7 @@ input[type="range"] {
   .segment-replay-btn {
     width: 44px;
     height: 44px;
-    margin: calc((1.18 * 1.55em - 44px) / 2) 0 0 -12px;
+    margin: calc((1.18 * 1.55em - 44px) / 2) 0 0 0;
   }
 
   .sidebar-sort-btn,
@@ -3478,11 +3494,6 @@ input[type="range"] {
     padding-right: max(6px, env(safe-area-inset-right));
   }
 
-  .dock-icon-btn {
-    min-width: 36px;
-    padding: 0 6px;
-  }
-
   .dock-speed-trigger {
     min-width: 44px;
   }
@@ -3494,8 +3505,12 @@ input[type="range"] {
   }
 }
 
+.app-root:has(.listener-root) .verse-footer {
+  display: none;
+}
+
 @media (max-height: 500px) {
-  .app-root:has(.listener-root, .host-is-studio) .verse-footer {
+  .app-root:has(.host-is-studio) .verse-footer {
     display: none;
   }
 }
