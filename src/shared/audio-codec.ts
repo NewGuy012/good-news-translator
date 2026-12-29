@@ -42,11 +42,35 @@ export function encodeWavMono(
   return buffer;
 }
 
-export function decodeWavMono(buffer: ArrayBuffer): Float32Array {
+const SILENCE_THRESHOLD = 0.005;
+const ACTIVE_RMS_THRESHOLD = 0.01;
+const TARGET_RMS = 0.16;
+const MIN_NORM_GAIN = 0.25;
+const MAX_NORM_GAIN = 3.0;
+const LIMITER_KNEE = 0.9;
+const LIMITER_HEADROOM = 0.08;
+const TRIM_PAD_SECONDS = 0.025;
+const EDGE_FADE_SECONDS = 0.005;
+
+interface WavChunks {
+  audioFormat: number | null;
+  channels: number | null;
+  sampleRate: number | null;
+  bitsPerSample: number | null;
+  dataOffset: number | null;
+  dataBytes: number;
+}
+
+function readWavChunks(buffer: ArrayBuffer): WavChunks {
   const view = new DataView(buffer);
   let offset = 12;
-  let dataOffset = 44;
-  let dataBytes = Math.max(0, buffer.byteLength - 44);
+  let audioFormat: number | null = null;
+  let channels: number | null = null;
+  let sampleRate: number | null = null;
+  let bitsPerSample: number | null = null;
+  let dataOffset: number | null = null;
+  let dataBytes = 0;
+
   while (offset + 8 <= buffer.byteLength) {
     const id = String.fromCharCode(
       view.getUint8(offset),
@@ -55,17 +79,203 @@ export function decodeWavMono(buffer: ArrayBuffer): Float32Array {
       view.getUint8(offset + 3),
     );
     const size = view.getUint32(offset + 4, true);
-    if (id === "data") {
+    if (id === "fmt " && size >= 16 && offset + 8 + size <= buffer.byteLength) {
+      audioFormat = view.getUint16(offset + 8, true);
+      channels = view.getUint16(offset + 10, true);
+      sampleRate = view.getUint32(offset + 12, true);
+      bitsPerSample = view.getUint16(offset + 22, true);
+    } else if (id === "data") {
       dataOffset = offset + 8;
       dataBytes = Math.min(size, buffer.byteLength - dataOffset);
-      break;
     }
     offset += 8 + size + (size % 2);
   }
+  return {
+    audioFormat,
+    channels,
+    sampleRate,
+    bitsPerSample,
+    dataOffset,
+    dataBytes,
+  };
+}
+
+function decodePcm16(
+  buffer: ArrayBuffer,
+  dataOffset: number,
+  dataBytes: number,
+): Float32Array {
+  const view = new DataView(buffer);
   const sampleCount = Math.floor(dataBytes / 2);
   const out = new Float32Array(sampleCount);
   for (let i = 0; i < sampleCount; i++) {
     out[i] = view.getInt16(dataOffset + i * 2, true) / 32768;
+  }
+  return out;
+}
+
+export function decodeWavMono(buffer: ArrayBuffer): Float32Array {
+  const chunks = readWavChunks(buffer);
+  const dataOffset = chunks.dataOffset ?? 44;
+  const dataBytes =
+    chunks.dataOffset !== null
+      ? chunks.dataBytes
+      : Math.max(0, buffer.byteLength - 44);
+  return decodePcm16(buffer, dataOffset, dataBytes);
+}
+
+export function decodeWavMonoWithRate(
+  buffer: ArrayBuffer,
+): { samples: Float32Array; sampleRate: number } | null {
+  if (buffer.byteLength < 44) return null;
+  const view = new DataView(buffer);
+  const riff = String.fromCharCode(
+    view.getUint8(0),
+    view.getUint8(1),
+    view.getUint8(2),
+    view.getUint8(3),
+  );
+  const wave = String.fromCharCode(
+    view.getUint8(8),
+    view.getUint8(9),
+    view.getUint8(10),
+    view.getUint8(11),
+  );
+  if (riff !== "RIFF" || wave !== "WAVE") return null;
+  const chunks = readWavChunks(buffer);
+  if (
+    chunks.audioFormat !== 1 ||
+    chunks.channels !== 1 ||
+    chunks.bitsPerSample !== 16 ||
+    chunks.sampleRate === null ||
+    chunks.sampleRate < 1_000 ||
+    chunks.sampleRate > 192_000 ||
+    chunks.dataOffset === null ||
+    chunks.dataBytes < 2
+  ) {
+    return null;
+  }
+  return {
+    samples: decodePcm16(buffer, chunks.dataOffset, chunks.dataBytes),
+    sampleRate: chunks.sampleRate,
+  };
+}
+
+export function conditionSpeechAudio(
+  samples: Float32Array,
+  sampleRate: number,
+): Float32Array {
+  if (samples.length === 0 || !Number.isFinite(sampleRate) || sampleRate <= 0) {
+    return samples;
+  }
+  let firstActive = -1;
+  let lastActive = -1;
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i];
+    if (Number.isFinite(v) && Math.abs(v) >= SILENCE_THRESHOLD) {
+      if (firstActive === -1) firstActive = i;
+      lastActive = i;
+    }
+  }
+  if (firstActive === -1) return samples;
+
+  const pad = Math.round(sampleRate * TRIM_PAD_SECONDS);
+  const start = Math.max(0, firstActive - pad);
+  const end = Math.min(samples.length, lastActive + 1 + pad);
+  const len = end - start;
+
+  let activeSumSq = 0;
+  let activeCount = 0;
+  let fullSumSq = 0;
+  for (let i = start; i < end; i++) {
+    const v = Number.isFinite(samples[i]) ? samples[i] : 0;
+    const sq = v * v;
+    fullSumSq += sq;
+    if (Math.abs(v) >= ACTIVE_RMS_THRESHOLD) {
+      activeSumSq += sq;
+      activeCount += 1;
+    }
+  }
+  const rms = Math.sqrt(
+    activeCount > 0 ? activeSumSq / activeCount : fullSumSq / len,
+  );
+  const gain =
+    rms > 1e-6
+      ? Math.min(MAX_NORM_GAIN, Math.max(MIN_NORM_GAIN, TARGET_RMS / rms))
+      : 1;
+
+  const out = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const raw = samples[start + i];
+    let v = (Number.isFinite(raw) ? raw : 0) * gain;
+    const abs = Math.abs(v);
+    if (abs > LIMITER_KNEE) {
+      v =
+        Math.sign(v) *
+        (LIMITER_KNEE +
+          LIMITER_HEADROOM *
+            Math.tanh((abs - LIMITER_KNEE) / LIMITER_HEADROOM));
+    }
+    out[i] = v;
+  }
+
+  const fadeLen = Math.min(
+    Math.round(sampleRate * EDGE_FADE_SECONDS),
+    Math.floor(len / 2),
+  );
+  if (start > 0 && fadeLen > 0) {
+    for (let i = 0; i < fadeLen; i++) {
+      out[i] *= i / fadeLen;
+    }
+  }
+  if (end < samples.length && fadeLen > 0) {
+    for (let i = 0; i < fadeLen; i++) {
+      out[len - 1 - i] *= i / fadeLen;
+    }
+  }
+  return out;
+}
+
+export function resampleAudio(
+  samples: Float32Array,
+  fromRate: number,
+  toRate: number,
+): Float32Array {
+  if (fromRate === toRate || samples.length === 0) return samples;
+  const ratio = fromRate / toRate;
+  const outLen = Math.max(1, Math.floor(samples.length / ratio));
+  const out = new Float32Array(outLen);
+  if (toRate > fromRate) {
+    for (let i = 0; i < outLen; i++) {
+      const srcIdx = i * ratio;
+      const left = Math.floor(srcIdx);
+      const right = Math.min(samples.length - 1, left + 1);
+      const frac = srcIdx - left;
+      out[i] = samples[left] * (1 - frac) + samples[right] * frac;
+    }
+    return out;
+  }
+  // Normalized Hann-windowed low-pass kernel prevents aliasing during WAV fallback decimation.
+  const halfWidth = Math.ceil(ratio);
+  for (let i = 0; i < outLen; i++) {
+    const center = (i + 0.5) * ratio - 0.5;
+    const jStart = Math.max(0, Math.floor(center - halfWidth));
+    const jEnd = Math.min(samples.length - 1, Math.ceil(center + halfWidth));
+    let sum = 0;
+    let weightSum = 0;
+    for (let j = jStart; j <= jEnd; j++) {
+      const d = j - center;
+      if (Math.abs(d) > ratio) continue;
+      const weight = 0.5 * (1 + Math.cos((Math.PI * d) / ratio));
+      sum += samples[j] * weight;
+      weightSum += weight;
+    }
+    out[i] =
+      weightSum > 0
+        ? sum / weightSum
+        : samples[
+            Math.min(samples.length - 1, Math.max(0, Math.round(center)))
+          ];
   }
   return out;
 }
@@ -95,7 +305,7 @@ const AAC_SAMPLE_RATES = [
 ] as const;
 
 const AAC_FRAME_SAMPLES = 1_024;
-const BROWSER_AAC_BITRATE = 32_000;
+const BROWSER_AAC_BITRATES = [64_000, 32_000] as const;
 const BROWSER_AAC_CANDIDATE_RATES = [44_100, 48_000, 24_000] as const;
 const IDENTITY_MATRIX = [
   0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000,
@@ -162,7 +372,7 @@ export function muxAacToMp4(params: {
     throw new Error("Cannot mux empty AAC frame list.");
   }
   const asc = params.asc ?? buildAacAudioSpecificConfig(sampleRate, 1);
-  const bitrate = params.bitrate ?? BROWSER_AAC_BITRATE;
+  const bitrate = params.bitrate ?? BROWSER_AAC_BITRATES[0];
   const duration = frames.length * AAC_FRAME_SAMPLES;
 
   const ftypBody = new Uint8Array(20);
@@ -366,6 +576,7 @@ function copyBufferSource(source: BufferSource): Uint8Array {
 async function encodeAacWebCodecs(
   samples: Float32Array,
   sampleRate: number,
+  bitrate: number,
 ): Promise<Uint8Array<ArrayBuffer> | null> {
   const { AudioEncoder: AudioEncoderCtor, AudioData: AudioDataCtor } =
     globalThis as unknown as WebCodecsGlobals;
@@ -386,7 +597,7 @@ async function encodeAacWebCodecs(
       codec: "mp4a.40.2",
       sampleRate: rate,
       numberOfChannels: 1,
-      bitrate: BROWSER_AAC_BITRATE,
+      bitrate,
       aac: { format: "aac" },
     };
     const support = await AudioEncoderCtor.isConfigSupported(candidate).catch(
@@ -400,7 +611,7 @@ async function encodeAacWebCodecs(
   }
   if (!config || targetRate === null) return null;
 
-  const pcm = downsampleLinear(samples, sampleRate, targetRate);
+  const pcm = resampleAudio(samples, sampleRate, targetRate);
   if (pcm.length === 0) return null;
 
   const frames: Uint8Array[] = [];
@@ -441,7 +652,7 @@ async function encodeAacWebCodecs(
       frames,
       sampleRate: targetRate,
       asc,
-      bitrate: BROWSER_AAC_BITRATE,
+      bitrate,
     });
   } catch {
     return null;
@@ -455,18 +666,21 @@ export async function encodeAudioClipBrowser(
   sampleRate: number,
   maxBytes: number,
 ): Promise<{ bytes: Uint8Array<ArrayBuffer>; codec: AudioCodec }> {
-  const m4a = await encodeAacWebCodecs(samples, sampleRate);
-  if (m4a && m4a.byteLength > 0 && m4a.byteLength <= maxBytes) {
-    return { bytes: m4a, codec: "mp4" };
+  for (const bitrate of BROWSER_AAC_BITRATES) {
+    const m4a = await encodeAacWebCodecs(samples, sampleRate, bitrate);
+    if (!m4a) break;
+    if (m4a.byteLength > 0 && m4a.byteLength <= maxBytes) {
+      return { bytes: m4a, codec: "mp4" };
+    }
   }
   const wav16k = new Uint8Array(
-    encodeWavMono(downsampleLinear(samples, sampleRate, 16_000), 16_000),
+    encodeWavMono(resampleAudio(samples, sampleRate, 16_000), 16_000),
   );
   if (wav16k.byteLength <= maxBytes) {
     return { bytes: wav16k, codec: "wav" };
   }
   const wav12k = new Uint8Array(
-    encodeWavMono(downsampleLinear(samples, sampleRate, 12_000), 12_000),
+    encodeWavMono(resampleAudio(samples, sampleRate, 12_000), 12_000),
   );
   return { bytes: wav12k, codec: "wav" };
 }

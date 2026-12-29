@@ -1,3 +1,4 @@
+import { conditionSpeechAudio } from "./audio-codec.ts";
 import {
   DEFAULT_SUPERTONIC_VOICE,
   SUPERTONIC_VOICES,
@@ -8,6 +9,7 @@ import {
 export const SUPERTONIC_HF_BASE =
   "https://huggingface.co/Supertone/supertonic-3/resolve/main";
 export const DEFAULT_TTS_STEPS = 5;
+export const DEFAULT_GPU_TTS_STEPS = 8;
 export const DEFAULT_TTS_SPEED = 1.05;
 const CHUNK_SILENCE_SECONDS = 0.25;
 const TAIL_MARGIN_SECONDS = 0.06;
@@ -371,14 +373,14 @@ export function createSupertonicEngine<T extends OrtTensorLike>(deps: {
       totalSamples += wav.length;
     }
     if (parts.length === 0) return new Float32Array(0);
-    if (parts.length === 1) return parts[0];
+    if (parts.length === 1) return conditionSpeechAudio(parts[0], sampleRate);
     const merged = new Float32Array(totalSamples);
     let offset = 0;
     for (const part of parts) {
       merged.set(part, offset);
       offset += part.length;
     }
-    return merged;
+    return conditionSpeechAudio(merged, sampleRate);
   };
 
   let disposed = false;

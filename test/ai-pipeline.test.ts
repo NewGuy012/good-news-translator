@@ -49,9 +49,13 @@ import {
   validateLocalBaseUrl,
 } from "../src/shared/ai.ts";
 import {
+  conditionSpeechAudio,
   decodeWavMono,
+  decodeWavMonoWithRate,
+  encodeAudioClipBrowser,
   encodeWavMono,
   muxAacToMp4,
+  resampleAudio,
 } from "../src/shared/audio-codec.ts";
 import { createSupertonicEngine } from "../src/shared/supertonic.ts";
 
@@ -120,6 +124,143 @@ describe("audio codec", () => {
     expect(decoded[1]).toBeCloseTo(-0.5, 4);
     expect(decoded[2]).toBe(0);
     expect(decoded[4]).toBeCloseTo(32767 / 32768, 4);
+
+    const parsed = decodeWavMonoWithRate(encoded);
+    expect(parsed?.sampleRate).toBe(22_050);
+    expect(parsed?.samples).toHaveLength(5);
+    expect(decodeWavMonoWithRate(new ArrayBuffer(12))).toBeNull();
+    const stereo = new Uint8Array(encoded.slice(0));
+    new DataView(stereo.buffer).setUint16(22, 2, true);
+    expect(decodeWavMonoWithRate(stereo.buffer)).toBeNull();
+  });
+
+  test("conditions speech (trim, active-RMS level, soft limit, silence safety) and anti-aliases decimation", () => {
+    const sr = 16_000;
+    const pureSilence = new Float32Array(sr / 2);
+    expect(conditionSpeechAudio(pureSilence, sr)).toBe(pureSilence);
+
+    const noisy = new Float32Array(sr);
+    // 0.25 s lead silence, 0.25 s quiet speech, 0.5 s tail silence
+    for (let i = sr / 4; i < sr / 2; i++) {
+      noisy[i] = 0.08 * Math.sin((2 * Math.PI * 440 * i) / sr);
+    }
+    const leveled = conditionSpeechAudio(noisy, sr);
+    const pad = Math.round(sr * 0.025);
+    expect(leveled.length).toBeLessThan(sr / 2);
+    expect(leveled.length).toBeGreaterThanOrEqual(sr / 4 + pad);
+    expect(leveled[0]).toBe(0);
+    expect(leveled[leveled.length - 1]).toBe(0);
+    let sumSq = 0;
+    let active = 0;
+    for (const v of leveled) {
+      if (Math.abs(v) >= 0.01) {
+        sumSq += v * v;
+        active += 1;
+      }
+    }
+    expect(Math.sqrt(sumSq / active)).toBeCloseTo(0.16, 2);
+
+    const hot = new Float32Array(sr / 4);
+    for (let i = 0; i < hot.length; i++) {
+      hot[i] = i % 2 === 0 ? 2.5 : -2.5;
+    }
+    const limited = conditionSpeechAudio(hot, sr);
+    for (const v of limited) {
+      expect(Math.abs(v)).toBeLessThan(0.98);
+    }
+
+    // DC gain preservation & high-frequency aliasing attenuation on 44.1 kHz -> 16 kHz.
+    const dc = resampleAudio(
+      new Float32Array(44_100).fill(0.5),
+      44_100,
+      16_000,
+    );
+    expect(dc.length).toBe(16_000);
+    expect(dc[8_000]).toBeCloseTo(0.5, 5);
+
+    const hi = new Float32Array(44_100);
+    for (let i = 0; i < hi.length; i++) {
+      hi[i] = Math.sin((2 * Math.PI * 19_000 * i) / 44_100);
+    }
+    const decimated = resampleAudio(hi, 44_100, 16_000);
+    let peak = 0;
+    for (let i = 100; i < decimated.length - 100; i++) {
+      peak = Math.max(peak, Math.abs(decimated[i]));
+    }
+    expect(peak).toBeLessThan(0.1);
+  });
+
+  test("tries 64 kbps then 32 kbps AAC in WebCodecs and falls back to WAV when unavailable", async () => {
+    const prevGlobals = {
+      AudioEncoder: (globalThis as Record<string, unknown>).AudioEncoder,
+      AudioData: (globalThis as Record<string, unknown>).AudioData,
+    };
+    const seenBitrates: number[] = [];
+    try {
+      class MockAudioData {
+        close() {}
+      }
+      class MockAudioEncoder {
+        state = "unconfigured";
+        private activeBitrate = 0;
+        private readonly out: (chunk: {
+          byteLength: number;
+          copyTo: (dst: Uint8Array) => void;
+        }) => void;
+        constructor(init: {
+          output: (chunk: {
+            byteLength: number;
+            copyTo: (dst: Uint8Array) => void;
+          }) => void;
+        }) {
+          this.out = init.output;
+        }
+        static isConfigSupported() {
+          return Promise.resolve({ supported: true });
+        }
+        configure(cfg: { bitrate: number }) {
+          this.state = "configured";
+          this.activeBitrate = cfg.bitrate;
+          seenBitrates.push(cfg.bitrate);
+        }
+        encode() {
+          const size = this.activeBitrate === 64_000 ? 10_000 : 100;
+          this.out({
+            byteLength: size,
+            copyTo: (dst) => dst.fill(0x21),
+          });
+        }
+        flush() {
+          return Promise.resolve();
+        }
+        close() {
+          this.state = "closed";
+        }
+      }
+      Object.assign(globalThis, {
+        AudioEncoder: MockAudioEncoder,
+        AudioData: MockAudioData,
+      });
+
+      const samples = new Float32Array(4_410).fill(0.1);
+      const stepped = await encodeAudioClipBrowser(samples, 44_100, 2_000);
+      expect(stepped.codec).toBe("mp4");
+      expect(seenBitrates).toEqual([64_000, 32_000]);
+
+      delete (globalThis as Record<string, unknown>).AudioEncoder;
+      delete (globalThis as Record<string, unknown>).AudioData;
+      const wavFallback = await encodeAudioClipBrowser(
+        samples,
+        44_100,
+        100_000,
+      );
+      expect(wavFallback.codec).toBe("wav");
+      expect(decodeWavMonoWithRate(wavFallback.bytes.buffer)?.sampleRate).toBe(
+        16_000,
+      );
+    } finally {
+      Object.assign(globalThis, prevGlobals);
+    }
   });
 });
 
