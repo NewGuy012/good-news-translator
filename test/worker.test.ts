@@ -863,20 +863,32 @@ describe("TranslationRoom Durable Object", () => {
     const listener = await connect("listener");
     if (!host.ws || !listener.ws) return;
 
-    // Enable booth audio and verify snapshot/status state.
+    // Enable booth audio with a Supertonic voice and verify snapshot/status updates and resets.
     await room.webSocketMessage(
       host.ws as unknown as WebSocket,
-      JSON.stringify({ type: "booth_audio", enabled: true }),
+      JSON.stringify({ type: "booth_audio", enabled: true, voice: "M3" }),
     );
     expect(JSON.parse(listener.ws.sent.at(-1) as string)).toEqual({
       type: "status",
       live: false,
       boothAudio: true,
+      boothVoice: "M3",
     });
     const lateListener = await connect("listener");
     expect(JSON.parse(lateListener.ws!.sent[0] as string)).toMatchObject({
       type: "snapshot",
       boothAudio: true,
+      boothVoice: "M3",
+    });
+    await room.webSocketMessage(
+      host.ws as unknown as WebSocket,
+      JSON.stringify({ type: "booth_audio", enabled: true, voice: "F2" }),
+    );
+    expect(JSON.parse(listener.ws.sent.at(-1) as string)).toEqual({
+      type: "status",
+      live: false,
+      boothAudio: true,
+      boothVoice: "F2",
     });
 
     // Live publish carries hasAudio on broadcast only; SQLite snapshot omits it.
@@ -892,6 +904,12 @@ describe("TranslationRoom Durable Object", () => {
         hasAudio: true,
       }),
     );
+    expect(JSON.parse(listener.ws.sent.at(-2) as string)).toEqual({
+      type: "status",
+      live: true,
+      boothAudio: true,
+      boothVoice: "F2",
+    });
     expect(JSON.parse(listener.ws.sent.at(-1) as string)).toMatchObject({
       type: "segment",
       segment: { id: "seg-audio-1", hasAudio: true },
@@ -938,13 +956,21 @@ describe("TranslationRoom Durable Object", () => {
       code: "read_only",
     });
 
-    // Disconnecting the last host resets boothAudio to false.
+    // Disconnecting the last host resets boothAudio and clears boothVoice.
     room.webSocketClose(host.ws as unknown as WebSocket, 1000, "bye");
     expect(JSON.parse(listener.ws.sent.at(-1) as string)).toEqual({
       type: "status",
       live: true,
       boothAudio: false,
     });
+    const afterDisconnect = await connect("listener");
+    expect(
+      (
+        JSON.parse(afterDisconnect.ws!.sent[0] as string) as {
+          boothVoice?: string;
+        }
+      ).boothVoice,
+    ).toBeUndefined();
 
     // Stale host token binary frame is rejected with 4001 without fanning out.
     const staleHost = await connect("host", tokenA);

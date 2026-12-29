@@ -84,6 +84,21 @@ describe("protocol", () => {
     ).toEqual({ type: "booth_audio", enabled: true });
     expect(
       parseClientMessage(
+        JSON.stringify({ type: "booth_audio", enabled: true, voice: "M2" }),
+      ),
+    ).toEqual({ type: "booth_audio", enabled: true, voice: "M2" });
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: "booth_audio", enabled: false, voice: "M2" }),
+      ),
+    ).toEqual({ type: "booth_audio", enabled: false });
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: "booth_audio", enabled: true, voice: "X9" }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
         JSON.stringify({ type: "booth_audio", enabled: "yes" }),
       ),
     ).toBeNull();

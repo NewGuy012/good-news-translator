@@ -4,10 +4,12 @@ import {
   LANGUAGE_CODES,
   type Lang,
   MAX_SEGMENTS,
+  type SupertonicVoiceId,
   type TranscriptSegment,
   audioCodecToMime,
   decodeAudioFrame,
   isPresetRoomId,
+  isSupertonicVoice,
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
@@ -132,6 +134,7 @@ export function ListenerView({
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [boothAudio, setBoothAudio] = useState(false);
+  const [boothVoice, setBoothVoice] = useState<SupertonicVoiceId | null>(null);
   const [bilingual, setBilingual] = useState(initialPrefs.bilingual);
   const [fontScale, setFontScale] = useState(initialPrefs.fontScale);
   const [nativeVoicesByLang, setNativeVoicesByLang] = useState<
@@ -220,6 +223,7 @@ export function ListenerView({
     previewTokenRef.current += 1;
     setLive(false);
     setBoothAudio(false);
+    setBoothVoice(null);
     setListenerCount(0);
     setSegments([]);
     setInterim(null);
@@ -265,6 +269,11 @@ export function ListenerView({
             setInterim(null);
             setLive(msg.live);
             setBoothAudio(Boolean(msg.boothAudio));
+            setBoothVoice(
+              msg.boothAudio && isSupertonicVoice(msg.boothVoice)
+                ? msg.boothVoice
+                : null,
+            );
             setListenerCount(msg.listenerCount);
             setSegments(msg.segments);
             seenIdsRef.current = new Set(msg.segments.map((seg) => seg.id));
@@ -330,6 +339,11 @@ export function ListenerView({
             setLive(msg.live);
             if (typeof msg.boothAudio === "boolean") {
               setBoothAudio(msg.boothAudio);
+              setBoothVoice(
+                msg.boothAudio && isSupertonicVoice(msg.boothVoice)
+                  ? msg.boothVoice
+                  : null,
+              );
             }
             if (!msg.live) setInterim(null);
             break;
@@ -564,6 +578,7 @@ export function ListenerView({
         strings={strings}
         audioEnabled={audioActive}
         boothAudio={boothAudio}
+        boothVoice={boothVoice}
         speechSupported={audioSupported}
         onToggleAudio={() => setAudioActive(!audioActive)}
         bilingual={bilingual}

@@ -3,6 +3,7 @@ import {
   LANGUAGE_CODES,
   type Lang,
   SUPPORTED_LANGUAGES,
+  type SupertonicVoiceId,
   type TranscriptSegment,
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
@@ -29,6 +30,7 @@ interface ListenerDockProps {
   strings: Strings;
   audioEnabled: boolean;
   boothAudio: boolean;
+  boothVoice: SupertonicVoiceId | null;
   speechSupported: boolean;
   onToggleAudio: () => void;
   bilingual: boolean;
@@ -55,6 +57,7 @@ export function ListenerDock({
   strings,
   audioEnabled,
   boothAudio,
+  boothVoice,
   speechSupported,
   onToggleAudio,
   bilingual,
@@ -127,8 +130,13 @@ export function ListenerDock({
     activeVoiceIdx >= 0
       ? activeVoiceLabels[activeVoiceIdx]
       : activeVoiceLabels[0];
+  const boothVoiceLabel = boothVoice
+    ? strings.supertonicVoiceLabels[boothVoice]
+    : null;
   const voiceButtonTitle = boothAudio
-    ? `${strings.ttsVoice}: ${strings.boothVoiceActiveTitle}`
+    ? boothVoiceLabel
+      ? `${strings.ttsVoice}: ${strings.boothVoiceActiveTitle} (${boothVoiceLabel})`
+      : `${strings.ttsVoice}: ${strings.boothVoiceActiveTitle}`
     : activeVoiceSummary
       ? `${strings.ttsVoice}: ${activeVoiceSummary}`
       : strings.ttsVoice;
@@ -429,6 +437,9 @@ export function ListenerDock({
                   />
                   <span>{strings.boothVoiceActiveTitle}</span>
                 </div>
+                {boothVoiceLabel ? (
+                  <div className="booth-voice-name">{boothVoiceLabel}</div>
+                ) : null}
                 <p className="hint-text">{strings.boothVoiceActiveNote}</p>
               </div>
             ) : (

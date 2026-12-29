@@ -9,8 +9,10 @@ import {
   type Role,
   type RoomStatus,
   type ServerMessage,
+  type SupertonicVoiceId,
   type TranscriptSegment,
   isHexHash,
+  isSupertonicVoice,
   decodeAudioFrame,
   parseClientMessage,
 } from "../shared/protocol.ts";
@@ -45,6 +47,7 @@ interface MetaRow {
   host_token_hash: string | null;
   live: number;
   booth_audio: number;
+  booth_voice: string | null;
   next_seq: number;
   created_at: number;
   last_activity_at: number;
@@ -98,6 +101,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 					host_token_hash TEXT,
 					live INTEGER NOT NULL DEFAULT 0,
 					booth_audio INTEGER NOT NULL DEFAULT 0,
+					booth_voice TEXT,
 					next_seq INTEGER NOT NULL DEFAULT 1,
 					created_at INTEGER NOT NULL DEFAULT 0,
 					last_activity_at INTEGER NOT NULL DEFAULT 0
@@ -125,6 +129,11 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
           "ALTER TABLE meta ADD COLUMN booth_audio INTEGER NOT NULL DEFAULT 0",
         );
       }
+      if (!metaCols.some((col) => col.name === "booth_voice")) {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE meta ADD COLUMN booth_voice TEXT",
+        );
+      }
       return Promise.resolve();
     });
   }
@@ -132,7 +141,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
   private readMeta(fallbackRoomId = ""): RoomMeta {
     const row = this.ctx.storage.sql
       .exec<MetaRow>(
-        "SELECT room_id, host_token_hash, live, booth_audio, next_seq, created_at, last_activity_at FROM meta WHERE id = 1",
+        "SELECT room_id, host_token_hash, live, booth_audio, booth_voice, next_seq, created_at, last_activity_at FROM meta WHERE id = 1",
       )
       .toArray()[0];
     if (!row) {
@@ -143,6 +152,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       hostTokenHash: row.host_token_hash,
       live: row.live === 1,
       boothAudio: row.booth_audio === 1,
+      boothVoice: isSupertonicVoice(row.booth_voice) ? row.booth_voice : null,
       nextSeq: row.next_seq,
       createdAt: row.created_at || row.last_activity_at,
       lastActivityAt: row.last_activity_at,
@@ -151,13 +161,14 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 
   private writeMeta(meta: RoomMeta): void {
     this.ctx.storage.sql.exec(
-      `INSERT INTO meta (id, room_id, host_token_hash, live, booth_audio, next_seq, created_at, last_activity_at)
-			 VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO meta (id, room_id, host_token_hash, live, booth_audio, booth_voice, next_seq, created_at, last_activity_at)
+			 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET
 			   room_id = excluded.room_id,
 			   host_token_hash = excluded.host_token_hash,
 			   live = excluded.live,
 			   booth_audio = excluded.booth_audio,
+			   booth_voice = excluded.booth_voice,
 			   next_seq = excluded.next_seq,
 			   created_at = excluded.created_at,
 			   last_activity_at = excluded.last_activity_at`,
@@ -165,6 +176,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       meta.hostTokenHash,
       meta.live ? 1 : 0,
       meta.boothAudio ? 1 : 0,
+      meta.boothVoice,
       meta.nextSeq,
       meta.createdAt,
       meta.lastActivityAt,
@@ -251,8 +263,8 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         .filter((socket) => socket !== ws).length;
       if (remainingHosts === 0) {
         const meta = this.readMeta();
-        if (meta.boothAudio) {
-          this.writeMeta({ ...meta, boothAudio: false });
+        if (meta.boothAudio || meta.boothVoice !== null) {
+          this.writeMeta({ ...meta, boothAudio: false, boothVoice: null });
           this.broadcast(
             { type: "status", live: meta.live, boothAudio: false },
             ws,
@@ -336,6 +348,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     roomId: string,
     live: boolean,
     boothAudio: boolean,
+    boothVoice: SupertonicVoiceId | null,
     listenerCount: number,
     segments: TranscriptSegment[],
   ): string {
@@ -345,6 +358,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         roomId,
         live,
         boothAudio,
+        ...(boothVoice ? { boothVoice } : {}),
         listenerCount,
         segments: [],
       } satisfies ServerMessage),
@@ -363,6 +377,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       roomId,
       live,
       boothAudio,
+      ...(boothVoice ? { boothVoice } : {}),
       listenerCount,
       segments: startIdx === 0 ? segments : segments.slice(startIdx),
     } satisfies ServerMessage);
@@ -558,6 +573,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         meta.roomId,
         meta.live,
         meta.boothAudio,
+        meta.boothVoice,
         listenerCount,
         this.readSegments(),
       ),
@@ -639,16 +655,19 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const now = Date.now();
 
     if (msg.type === "booth_audio") {
-      if (meta.boothAudio !== msg.enabled) {
+      const nextVoice = msg.enabled ? (msg.voice ?? null) : null;
+      if (meta.boothAudio !== msg.enabled || meta.boothVoice !== nextVoice) {
         this.writeMeta({
           ...meta,
           boothAudio: msg.enabled,
+          boothVoice: nextVoice,
           lastActivityAt: now,
         });
         this.broadcast({
           type: "status",
           live: meta.live,
           boothAudio: msg.enabled,
+          ...(nextVoice ? { boothVoice: nextVoice } : {}),
         });
       }
       await this.scheduleCleanup(now);
@@ -677,6 +696,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
           type: "status",
           live: true,
           boothAudio: meta.boothAudio,
+          ...(meta.boothVoice ? { boothVoice: meta.boothVoice } : {}),
         });
       }
       return;
@@ -699,6 +719,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         ...meta,
         live: false,
         boothAudio: false,
+        boothVoice: null,
         lastActivityAt: now,
       });
       await this.scheduleCleanup(now, true);
@@ -738,6 +759,9 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         type: "status",
         live: true,
         boothAudio: updated.meta.boothAudio,
+        ...(updated.meta.boothVoice
+          ? { boothVoice: updated.meta.boothVoice }
+          : {}),
       });
     }
     this.broadcast({

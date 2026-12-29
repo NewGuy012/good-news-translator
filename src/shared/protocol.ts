@@ -154,7 +154,7 @@ export type ClientMessage =
       sourceText: string;
       translatedText: string;
     }
-  | { type: "booth_audio"; enabled: boolean }
+  | { type: "booth_audio"; enabled: boolean; voice?: SupertonicVoiceId }
   | { type: "start" }
   | { type: "clear" }
   | { type: "end" }
@@ -166,6 +166,7 @@ export type ServerMessage =
       roomId: string;
       live: boolean;
       boothAudio?: boolean;
+      boothVoice?: SupertonicVoiceId;
       listenerCount: number;
       segments: TranscriptSegment[];
     }
@@ -178,7 +179,12 @@ export type ServerMessage =
       translatedText: string;
     }
   | { type: "presence"; listenerCount: number }
-  | { type: "status"; live: boolean; boothAudio?: boolean }
+  | {
+      type: "status";
+      live: boolean;
+      boothAudio?: boolean;
+      boothVoice?: SupertonicVoiceId;
+    }
   | { type: "cleared" }
   | { type: "error"; code: string; message: string }
   | { type: "pong" };
@@ -327,7 +333,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: "end" };
     case "booth_audio":
       if (typeof data.enabled !== "boolean") return null;
-      return { type: "booth_audio", enabled: data.enabled };
+      if (data.voice !== undefined && !isSupertonicVoice(data.voice)) {
+        return null;
+      }
+      return {
+        type: "booth_audio",
+        enabled: data.enabled,
+        ...(data.enabled && isSupertonicVoice(data.voice)
+          ? { voice: data.voice }
+          : {}),
+      };
     case "interim": {
       if (!isLang(data.srcLang) || !isLang(data.tgtLang)) return null;
       const sourceText = readBoundedText(data.sourceText);

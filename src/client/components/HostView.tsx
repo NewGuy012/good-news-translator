@@ -1127,9 +1127,16 @@ export function HostView({
       roomClientRef.current?.send({
         type: "booth_audio",
         enabled: roomBoothAudio,
+        ...(roomBoothAudio ? { voice: aiSettings.localTtsVoice } : {}),
       });
     }
-  }, [authSession, connState, roomBoothAudio, clearTtsQueue]);
+  }, [
+    authSession,
+    connState,
+    roomBoothAudio,
+    aiSettings.localTtsVoice,
+    clearTtsQueue,
+  ]);
 
   const stopTtsPreview = useCallback((): void => {
     previewAbortRef.current?.abort();
