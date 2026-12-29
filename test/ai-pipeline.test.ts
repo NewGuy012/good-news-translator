@@ -10,6 +10,11 @@ import {
   terminateVad,
 } from "../src/client/lib/audio-capture.ts";
 import {
+  BoothVoiceDispatcher,
+  InterimCaptionController,
+  type InterimState,
+} from "../src/client/lib/booth-controllers.ts";
+import {
   type HostAiSettings,
   HostSpeechPipeline,
   type LocalFailureEvent,
@@ -60,6 +65,8 @@ import {
   resampleAudio,
 } from "../src/shared/audio-codec.ts";
 import { createSupertonicEngine } from "../src/shared/supertonic.ts";
+import { VadFrameQueue } from "../src/shared/vad.ts";
+import { decodeAudioFrame } from "../src/shared/protocol.ts";
 
 const FRAME_SAMPLES = 512;
 
@@ -2919,5 +2926,403 @@ describe("supertonic-tts helpers", () => {
     // 1 totalStepTensor + 2 stepTensors = 3 tensors; 4 sessions released once.
     expect(disposedTensors).toBe(3);
     expect(releasedSessions).toBe(4);
+  });
+});
+
+describe("pipeline hardening and booth controllers", () => {
+  test("VadFrameQueue sheds backlog to RMS fallback, resets once per burst, and drains cleanly after reset", async () => {
+    const seen: Array<{ id: number; busy: boolean }> = [];
+    let busySkips = 0;
+    let releaseFirst!: () => void;
+    let firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const queue = new VadFrameQueue({
+      busyThreshold: 2,
+      onBusySkip: () => {
+        busySkips += 1;
+      },
+      onFrame: async ({ rms }, busy) => {
+        const id = Math.round(rms * 100);
+        seen.push({ id, busy });
+        if (id === 1) await firstGate;
+      },
+    });
+
+    queue.push({ samples: makeFrame(0.01), rms: 0.01 });
+    queue.push({ samples: makeFrame(0.02), rms: 0.02 });
+    queue.push({ samples: makeFrame(0.03), rms: 0.03 });
+    queue.push({ samples: makeFrame(0.04), rms: 0.04 });
+    releaseFirst();
+    await queue.drain();
+
+    // Frame 1 runs normally; frames 2 & 3 see backlog >= 2 (one burst reset); frame 4 resumes normal scoring.
+    expect(seen).toEqual([
+      { id: 1, busy: false },
+      { id: 2, busy: true },
+      { id: 3, busy: true },
+      { id: 4, busy: false },
+    ]);
+    expect(busySkips).toBe(1);
+
+    // reset() cancels queued frames without emitting them during drain().
+    firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    seen.length = 0;
+    queue.push({ samples: makeFrame(0.01), rms: 0.01 });
+    queue.push({ samples: makeFrame(0.05), rms: 0.05 });
+    queue.reset();
+    releaseFirst();
+    await queue.drain();
+    expect(seen).toEqual([{ id: 1, busy: false }]);
+  });
+
+  test("WorkerRpcClient crashes wedged workers on timeout only when crashOnTimeout is set", async () => {
+    type Req = { id: number; type: "work" };
+    type Res =
+      | { id: number; ok: true; data: string }
+      | { id: number; ok: false; error: string };
+    const makeWorker = () => {
+      let terminated = 0;
+      let onMsg: ((ev: MessageEvent<Res>) => void) | null = null;
+      const posted: Req[] = [];
+      return {
+        posted,
+        get terminated() {
+          return terminated;
+        },
+        reply(msg: Res) {
+          onMsg?.({ data: msg } as MessageEvent<Res>);
+        },
+        worker: {
+          addEventListener(type: string, fn: (ev: MessageEvent<Res>) => void) {
+            if (type === "message") onMsg = fn;
+          },
+          postMessage(msg: Req) {
+            posted.push(msg);
+          },
+          terminate() {
+            terminated += 1;
+          },
+        } as unknown as Worker,
+      };
+    };
+
+    const workers: Array<ReturnType<typeof makeWorker>> = [];
+    let crashes = 0;
+    const rpc = new WorkerRpcClient<Req, Res>(() => {
+      const next = makeWorker();
+      workers.push(next);
+      return next.worker;
+    }, "TimeoutTest");
+    rpc.onCrash(() => {
+      crashes += 1;
+    });
+
+    // Non-fatal timeout keeps worker alive and pumps queued job.
+    const soft = rpc.call<string>({ type: "work" }, "high", [], undefined, {
+      timeoutMs: 15,
+    });
+    const afterSoft = rpc.call<string>({ type: "work" }, "high");
+    await expect(soft).rejects.toThrow("timed out");
+    expect(workers[0].terminated).toBe(0);
+    expect(crashes).toBe(0);
+    workers[0].reply({ id: workers[0].posted[1].id, ok: true, data: "ok" });
+    expect(await afterSoft).toBe("ok");
+
+    // Fatal timeout terminates wedged worker, invokes onCrash, and rejects queued high job.
+    const hard = rpc.call<string>({ type: "work" }, "high", [], undefined, {
+      timeoutMs: 15,
+      crashOnTimeout: true,
+    });
+    const queued = rpc.call<string>({ type: "work" }, "high");
+    await expect(hard).rejects.toThrow("timed out");
+    await expect(queued).rejects.toThrow("timed out");
+    expect(workers[0].terminated).toBe(1);
+    expect(crashes).toBe(1);
+  });
+
+  test("clearPendingWork aborts in-flight local STT and translation finals without emitting local failure", async () => {
+    const prevFetch = globalThis.fetch;
+    const aborts: string[] = [];
+    const failures: LocalFailureEvent[] = [];
+    let mode: "hang-stt" | "hang-mt" = "hang-stt";
+
+    globalThis.fetch = ((input: string | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/audio/transcriptions") && mode === "hang-stt") {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            aborts.push("stt");
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      }
+      if (url.endsWith("/chat/completions") && mode === "hang-mt") {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            aborts.push("mt");
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      }
+      return Promise.resolve(Response.json({ text: "은혜입니다." }));
+    }) as unknown as typeof fetch;
+
+    try {
+      const pipeline = makePipeline(
+        { onLocalFailure: (ev) => failures.push(ev) },
+        { mode: "local" },
+      );
+
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      await flushMicrotasks();
+      pipeline.clearPendingWork();
+      await flushMicrotasks();
+
+      mode = "hang-mt";
+      const manual = pipeline.sendManualText("은혜입니다.", "ko-en");
+      await flushMicrotasks();
+      pipeline.clearPendingWork();
+      expect(await manual).toBe(false);
+
+      expect(aborts).toEqual(["stt", "mt"]);
+      expect(failures).toHaveLength(0);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  test("Browser WebGPU commits completed sentences mid-speech only when translator is idle and strips them on final", async () => {
+    let releaseMt!: () => void;
+    const mtGate = new Promise<void>((resolve) => {
+      releaseMt = resolve;
+    });
+    const interimSpy = spyOn(sttClient, "transcribeInterim").mockResolvedValue({
+      text: "오늘 하나님께서 우리에게 크신 은혜를 부어 주셨습니다. 그리고",
+    });
+    const sttSpy = spyOn(sttClient, "transcribe").mockResolvedValue({
+      text: "오늘 하나님께서 우리에게 크신 은혜를 부어 주셨습니다. 그리고 기도합시다.",
+    });
+    const translated: string[] = [];
+    const translateSpy = spyOn(translateClient, "translate").mockImplementation(
+      async (messages) => {
+        const text =
+          /Translate to (?:English|Korean):\n([\s\S]*)$/.exec(
+            messages[1]?.content ?? "",
+          )?.[1] ?? "";
+        translated.push(text);
+        if (text === "busy") await mtGate;
+        return { text: `EN:${text}` };
+      },
+    );
+    const previews: string[] = [];
+    const published: string[] = [];
+    let waitPub!: () => void;
+    const nextPub = (n: number) =>
+      new Promise<void>((resolve) => {
+        if (published.length >= n) {
+          resolve();
+          return;
+        }
+        waitPub = () => {
+          if (published.length >= n) resolve();
+        };
+      });
+
+    try {
+      const pipeline = makePipeline({
+        onPublish: (seg) => {
+          published.push(seg.sourceText);
+          waitPub?.();
+        },
+      });
+
+      // While translator is busy, Browser interim stays preview-only.
+      const busyManual = pipeline.sendManualText("busy", "ko-en");
+      await new Promise<void>((resolve) => {
+        pipeline.enqueueInterim(
+          makeFrame(0.1),
+          "ko-en",
+          () => true,
+          (text) => {
+            previews.push(text);
+            resolve();
+          },
+        );
+      });
+      expect(previews).toEqual([
+        "오늘 하나님께서 우리에게 크신 은혜를 부어 주셨습니다. 그리고",
+      ]);
+      releaseMt();
+      await busyManual;
+
+      // Once idle, Browser commits the completed sentence mid-speech and strips it on final.
+      previews.length = 0;
+      let p = nextPub(2);
+      pipeline.enqueueInterim(
+        makeFrame(0.1),
+        "ko-en",
+        () => true,
+        (text) => previews.push(text),
+      );
+      await p;
+      expect(previews).toEqual(["그리고"]);
+      expect(published[1]).toBe(
+        "오늘 하나님께서 우리에게 크신 은혜를 부어 주셨습니다.",
+      );
+
+      p = nextPub(3);
+      pipeline.enqueueAudio(makeFrame(0.1), "ko-en", () => true);
+      await p;
+      expect(published[2]).toBe("그리고 기도합시다.");
+    } finally {
+      interimSpy.mockRestore();
+      sttSpy.mockRestore();
+      translateSpy.mockRestore();
+    }
+  });
+
+  test("BoothVoiceDispatcher enforces cap-4 overflow, skips zero listeners, aborts on clear, and clears warning on recovery", async () => {
+    let listeners = 1;
+    let active = true;
+    const warnings: Array<string | null> = [];
+    const sentIds: string[] = [];
+    let localFailures = 0;
+    let failId = "";
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let aborted = 0;
+
+    const dispatcher = new BoothVoiceDispatcher({
+      isActive: () => active,
+      getListenerCount: () => listeners,
+      sendBinary: (frame) => {
+        const decoded = decodeAudioFrame(frame);
+        if (decoded) sentIds.push(decoded.segmentId);
+        return true;
+      },
+      onWarning: (msg) => warnings.push(msg),
+      onLocalFailure: () => {
+        localFailures += 1;
+      },
+      synthesizeBrowser: async (text) => {
+        if (text === "s0") await firstGate;
+        if (text === failId) {
+          failId = "";
+          throw new Error("synth error");
+        }
+        return { bytes: new Uint8Array([1, 2, 3]), codec: "mp4" };
+      },
+      synthesizeLocal: ({ signal }) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            aborted += 1;
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    });
+
+    const job = (id: string, mode: "browser" | "local" = "browser") => ({
+      id,
+      mode,
+      text: id,
+      lang: "en" as const,
+      voice: "M2" as const,
+      baseUrl: "http://localhost:8082/v1",
+    });
+
+    // Overflow past 4 pending drops s1 with warning.
+    dispatcher.enqueue(job("s0"));
+    dispatcher.enqueue(job("s1"));
+    dispatcher.enqueue(job("s2"));
+    dispatcher.enqueue(job("s3"));
+    dispatcher.enqueue(job("s4"));
+    dispatcher.enqueue(job("s5"));
+    failId = "s2";
+    releaseFirst();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(sentIds).toEqual(["s0", "s3", "s4", "s5"]);
+    expect(warnings.some((w) => w?.includes("skipped an older line"))).toBe(
+      true,
+    );
+    expect(warnings.some((w) => w?.includes("synth error"))).toBe(true);
+    expect(warnings.at(-1)).toBeNull();
+
+    // Zero listeners skips synthesis silently.
+    listeners = 0;
+    dispatcher.enqueue(job("skip"));
+    await flushMicrotasks();
+    expect(sentIds).not.toContain("skip");
+
+    // clear() aborts active local synthesis without warning or local failure callback.
+    listeners = 1;
+    warnings.length = 0;
+    dispatcher.enqueue(job("local-1", "local"));
+    await flushMicrotasks();
+    dispatcher.clear();
+    await flushMicrotasks();
+    expect(aborted).toBe(1);
+    expect(localFailures).toBe(0);
+    expect(warnings).toEqual([]);
+    active = false;
+  });
+
+  test("InterimCaptionController restores pending listening on segment echo and cleans up cancel/flush", () => {
+    let current: InterimState | null = null;
+    const sent: Array<{ sourceText: string; translatedText: string }> = [];
+    let empties = 0;
+    const ctrl = new InterimCaptionController({
+      setInterim: (next) => {
+        current = typeof next === "function" ? next(current) : next;
+      },
+      sendInterim: (msg) =>
+        sent.push({
+          sourceText: msg.sourceText,
+          translatedText: msg.translatedText,
+        }),
+      sendEmptyInterim: () => {
+        empties += 1;
+      },
+    });
+
+    // Translating holds incoming listening interim until matching segment echo restores it.
+    ctrl.onListening("ko", "en", "첫 문장");
+    expect(current).toMatchObject({
+      sourceText: "첫 문장",
+      stage: "listening",
+    });
+    ctrl.onTranslating("ko", "en", "첫 문장");
+    ctrl.onTranslationDelta("ko", "en", "첫 문장", "First");
+    ctrl.onListening("ko", "en", "둘째 문장");
+    expect(current).toMatchObject({
+      translatedText: "First",
+      stage: "translating",
+    });
+    ctrl.onPublish("seg-1", true);
+    expect(sent.at(-1)).toEqual({
+      sourceText: "둘째 문장",
+      translatedText: "",
+    });
+    ctrl.onSegmentEcho("seg-1");
+    expect(current).toMatchObject({
+      sourceText: "둘째 문장",
+      stage: "listening",
+    });
+
+    // Mic flush idle clears dangling listening interim; cancel clears active translation.
+    ctrl.onStopMic(true);
+    ctrl.onMicFlushIdle();
+    expect(current).toBeNull();
+    expect(empties).toBe(1);
+
+    ctrl.onTranslating("ko", "en", "셋째");
+    ctrl.onTranslationDelta("ko", "en", "셋째", "Third");
+    ctrl.onTranslatingCancel();
+    expect(current).toBeNull();
+    expect(empties).toBe(2);
   });
 });
