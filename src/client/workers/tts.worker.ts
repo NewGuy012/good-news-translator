@@ -22,11 +22,11 @@ import {
 } from "../../shared/supertonic.ts";
 import {
   BROWSER_MODELS,
-  type WorkerProgressMessage,
-  type WorkerRpcResponse,
   detectWebGpuCapabilities,
   isHfModelCached,
   makeProgressReporter,
+  postRpcError,
+  postTaskStatus,
 } from "./worker-utils.ts";
 
 export type TtsRequest =
@@ -187,83 +187,82 @@ async function loadModel(): Promise<LoadedTtsState> {
     report({ status: "progress", progress: pct });
   };
 
-  const [dpBytes, teBytes, veBytes, vocBytes, config, indexer] =
-    await Promise.all([
-      fetchModelBytes(SUPERTONIC_CORE_FILES[0], cache, onBytes),
-      fetchModelBytes(SUPERTONIC_CORE_FILES[1], cache, onBytes),
-      fetchModelBytes(SUPERTONIC_CORE_FILES[2], cache, onBytes),
-      fetchModelBytes(SUPERTONIC_CORE_FILES[3], cache, onBytes),
-      fetchJsonModel<SupertonicConfig>(
-        SUPERTONIC_CORE_FILES[4],
-        cache,
-        onBytes,
-      ),
-      fetchJsonModel<number[]>(SUPERTONIC_CORE_FILES[5], cache, onBytes),
-    ]);
-
-  workerScope.postMessage({
-    type: "progress",
-    task: "tts",
-    label: ttsLabel,
-    progress: 100,
-    status: "initializing",
-  } satisfies WorkerProgressMessage);
-
-  // Keep the 3 tiny models on WASM to reduce WebGPU memory/shader overhead; accelerate vector_estimator when available.
+  // Fetch and create ONNX sessions sequentially so peak RAM holds 1 model buffer at a time alongside STT/LLM.
   const wasmOpts: ort.InferenceSession.SessionOptions = {
     executionProviders: ["wasm"],
   };
-  const createVectorEst = async (): Promise<{
-    session: ort.InferenceSession;
-    backend: TtsBackend;
-  }> => {
+  const created: ort.InferenceSession[] = [];
+  const releaseCreated = async () => {
+    await Promise.allSettled(created.map((s) => s.release()));
+    created.length = 0;
+  };
+  const createWasm = async (relPath: string): Promise<ort.InferenceSession> => {
+    const bytes = await fetchModelBytes(relPath, cache, onBytes);
+    const session = await ort.InferenceSession.create(bytes, wasmOpts);
+    created.push(session);
+    return session;
+  };
+
+  let backend: TtsBackend = "wasm";
+  let engine: SupertonicEngine | null = null;
+  try {
+    const dp = await createWasm(SUPERTONIC_CORE_FILES[0]);
+    const textEnc = await createWasm(SUPERTONIC_CORE_FILES[1]);
+    const veBytes = await fetchModelBytes(
+      SUPERTONIC_CORE_FILES[2],
+      cache,
+      onBytes,
+    );
+    let vectorEst: ort.InferenceSession | null = null;
     if (caps.webgpu) {
       try {
-        const session = await ort.InferenceSession.create(veBytes, {
+        vectorEst = await ort.InferenceSession.create(veBytes, {
           executionProviders: ["webgpu"],
         });
-        return { session, backend: "webgpu" };
+        backend = "webgpu";
       } catch {
         // Fall back to WASM if WebGPU session init fails.
       }
     }
-    return {
-      session: await ort.InferenceSession.create(veBytes, wasmOpts),
-      backend: "wasm",
-    };
-  };
+    if (!vectorEst) {
+      vectorEst = await ort.InferenceSession.create(veBytes, wasmOpts);
+    }
+    created.push(vectorEst);
+    const vocoder = await createWasm(SUPERTONIC_CORE_FILES[3]);
+    const config = await fetchJsonModel<SupertonicConfig>(
+      SUPERTONIC_CORE_FILES[4],
+      cache,
+      onBytes,
+    );
+    const indexer = await fetchJsonModel<number[]>(
+      SUPERTONIC_CORE_FILES[5],
+      cache,
+      onBytes,
+    );
+    postTaskStatus(workerScope, "tts", "initializing", ttsLabel);
 
-  const [dp, textEnc, vectorEstResult, vocoder] = await Promise.all([
-    ort.InferenceSession.create(dpBytes, wasmOpts),
-    ort.InferenceSession.create(teBytes, wasmOpts),
-    createVectorEst(),
-    ort.InferenceSession.create(vocBytes, wasmOpts),
-  ]);
-  const { session: vectorEst, backend } = vectorEstResult;
-
-  const engine = createSupertonicEngine<ort.Tensor>({
-    Tensor: ort.Tensor,
-    sessions: { dp, textEnc, vectorEst, vocoder },
-    config,
-    indexer,
-    loadVoiceStyle: (voice) =>
-      fetchJsonModel<SupertonicVoiceStyleJson>(
-        `voice_styles/${voice}.json`,
-        cache,
-      ),
-    steps: backend === "webgpu" ? DEFAULT_GPU_TTS_STEPS : DEFAULT_TTS_STEPS,
-  });
-  await engine.warmup();
+    engine = createSupertonicEngine<ort.Tensor>({
+      Tensor: ort.Tensor,
+      sessions: { dp, textEnc, vectorEst, vocoder },
+      config,
+      indexer,
+      loadVoiceStyle: (voice) =>
+        fetchJsonModel<SupertonicVoiceStyleJson>(
+          `voice_styles/${voice}.json`,
+          cache,
+        ),
+      steps: backend === "webgpu" ? DEFAULT_GPU_TTS_STEPS : DEFAULT_TTS_STEPS,
+    });
+    await engine.warmup();
+  } catch (err) {
+    if (engine) await engine.dispose().catch(() => {});
+    else await releaseCreated();
+    throw err;
+  }
 
   const state: LoadedTtsState = { engine, backend };
   activeState = state;
-  workerScope.postMessage({
-    type: "progress",
-    task: "tts",
-    label: ttsLabel,
-    progress: 100,
-    status: "ready",
-  } satisfies WorkerProgressMessage);
+  postTaskStatus(workerScope, "tts", "ready", ttsLabel);
   return state;
 }
 
@@ -295,11 +294,15 @@ async function handleMessage(req: TtsRequest): Promise<void> {
       }
       case "synthesize": {
         const state = await ensureModel();
+        const speed =
+          typeof req.speed === "number" && Number.isFinite(req.speed)
+            ? Math.min(2, Math.max(0.5, req.speed))
+            : DEFAULT_TTS_SPEED;
         const samples = await state.engine.synthesize({
           input: req.text,
           lang: req.lang,
           voice: req.voice || DEFAULT_SUPERTONIC_VOICE,
-          speed: req.speed ?? DEFAULT_TTS_SPEED,
+          speed,
         });
         if (samples.length === 0) {
           throw new Error("Empty audio output.");
@@ -326,10 +329,6 @@ async function handleMessage(req: TtsRequest): Promise<void> {
       }
     }
   } catch (error) {
-    workerScope.postMessage({
-      id: req.id,
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    } satisfies WorkerRpcResponse);
+    postRpcError(workerScope, req.id, error);
   }
 }

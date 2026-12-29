@@ -49,19 +49,47 @@ const TEXT_REPLACEMENTS: ReadonlyArray<[string, string]> = [
   ["#", " "],
   ["→", " "],
   ["←", " "],
+];
+
+const EN_TEXT_REPLACEMENTS: ReadonlyArray<[string, string]> = [
   ["@", " at "],
   ["e.g.,", "for example, "],
   ["i.e.,", "that is, "],
 ];
 
 const SENTENCE_SPLIT_PATTERN =
-  /(?<!Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.|Sr\.|Jr\.|Ph\.D\.|etc\.|e\.g\.|i\.e\.|vs\.|Inc\.|Ltd\.|Co\.|Corp\.|St\.|Ave\.|Blvd\.)(?<!\b[A-Z]\.)(?<=[.!?])\s+/;
+  /(?<!Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.|Sr\.|Jr\.|Ph\.D\.|etc\.|e\.g\.|i\.e\.|vs\.|Inc\.|Ltd\.|Co\.|Corp\.|St\.|Ave\.|Blvd\.)(?<!\b[A-Z]\.)(?:(?<=[.!?]["'”’)\]]?)|(?<=[。！？…]))\s+/;
+const CLAUSE_SPLIT_PATTERN = /(?<=[,;:])\s+/;
+const MAX_CHUNK_DURATION_SECONDS = 30;
+const CHUNK_EDGE_FADE_SECONDS = 0.005;
+
+function applyEdgeFade(
+  samples: Float32Array,
+  sampleRate: number,
+): Float32Array {
+  const fadeLen = Math.min(
+    Math.round(sampleRate * CHUNK_EDGE_FADE_SECONDS),
+    Math.floor(samples.length / 2),
+  );
+  if (fadeLen <= 0) return samples;
+  for (let i = 0; i < fadeLen; i++) {
+    const g = i / fadeLen;
+    samples[i] *= g;
+    samples[samples.length - 1 - i] *= g;
+  }
+  return samples;
+}
 
 export function preprocessSupertonicText(text: string, lang: Lang): string {
   // NFKD is required so Hangul syllables decompose into the Jamo code points indexed by unicode_indexer.json.
   let out = text.normalize("NFKD").replace(EMOJI_PATTERN, "");
   for (const [from, to] of TEXT_REPLACEMENTS) {
     out = out.replaceAll(from, to);
+  }
+  if (lang === "en") {
+    for (const [from, to] of EN_TEXT_REPLACEMENTS) {
+      out = out.replaceAll(from, to);
+    }
   }
   out = out
     .replace(/[♥☆♡©\\]/g, "")
@@ -74,11 +102,10 @@ export function preprocessSupertonicText(text: string, lang: Lang): string {
     .replace(/ '/g, "'")
     .replace(/"{2,}/g, '"')
     .replace(/'{2,}/g, "'")
-    .replace(/`{2,}/g, "`")
     .replace(/\s+/g, " ")
     .trim();
   if (!out) return "";
-  if (!/[.!?;:,'"')\]{}…。」』】〉》›»]$/.test(out)) {
+  if (!/[.!?;:,'"'){}\u2026。」』】〉》›»]$/.test(out)) {
     out += ".";
   }
   return `<${lang}>${out}</${lang}>`;
@@ -94,24 +121,53 @@ export function chunkSupertonicText(text: string, lang: Lang): string[] {
   const chunks: string[] = [];
 
   const pushLongSegment = (segment: string): void => {
-    const words = segment.split(/\s+/).filter(Boolean);
+    const clauses = segment
+      .split(CLAUSE_SPLIT_PATTERN)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    const pieces =
+      clauses.length > 1 ? clauses : segment.split(/\s+/).filter(Boolean);
     let current = "";
-    for (const word of words) {
-      if (word.length > maxLen) {
+    for (const piece of pieces) {
+      if (piece.length > maxLen) {
         if (current) {
           chunks.push(current);
           current = "";
         }
-        for (let i = 0; i < word.length; i += maxLen) {
-          chunks.push(word.slice(i, i + maxLen));
+        if (clauses.length > 1) {
+          const words = piece.split(/\s+/).filter(Boolean);
+          let sub = "";
+          for (const word of words) {
+            if (word.length > maxLen) {
+              if (sub) {
+                chunks.push(sub);
+                sub = "";
+              }
+              for (let i = 0; i < word.length; i += maxLen) {
+                chunks.push(word.slice(i, i + maxLen));
+              }
+            } else if (!sub) {
+              sub = word;
+            } else if (sub.length + word.length + 1 <= maxLen) {
+              sub = `${sub} ${word}`;
+            } else {
+              chunks.push(sub);
+              sub = word;
+            }
+          }
+          if (sub) chunks.push(sub);
+        } else {
+          for (let i = 0; i < piece.length; i += maxLen) {
+            chunks.push(piece.slice(i, i + maxLen));
+          }
         }
       } else if (!current) {
-        current = word;
-      } else if (current.length + word.length + 1 <= maxLen) {
-        current = `${current} ${word}`;
+        current = piece;
+      } else if (current.length + piece.length + 1 <= maxLen) {
+        current = `${current} ${piece}`;
       } else {
         chunks.push(current);
-        current = word;
+        current = piece;
       }
     }
     if (current) chunks.push(current);
@@ -248,6 +304,23 @@ export function createSupertonicEngine<T extends OrtTensorLike>(deps: {
   ): Promise<Float32Array> {
     const processed = preprocessSupertonicText(chunkText, lang);
     if (!processed) return new Float32Array(0);
+    // Reject punctuation-only/unmapped text before wrapping <lang> tags so Supertonic never synthesizes noise.
+    const openTag = `<${lang}>`;
+    const closeTag = `</${lang}>`;
+    const inner = processed.slice(
+      openTag.length,
+      processed.length - closeTag.length,
+    );
+    let hasIndexedContent = false;
+    for (const ch of inner) {
+      if (!/[\p{L}\p{N}]/u.test(ch)) continue;
+      const cp = ch.codePointAt(0);
+      if (cp !== undefined && cp < indexer.length && indexer[cp] >= 0) {
+        hasIndexedContent = true;
+        break;
+      }
+    }
+    if (!hasIndexedContent) return new Float32Array(0);
 
     const ids: number[] = [];
     for (const ch of processed) {
@@ -292,7 +365,13 @@ export function createSupertonicEngine<T extends OrtTensorLike>(deps: {
       const rawDur = Number(durationTensor.data[0] ?? 0.5);
       disposeOrtTensor(durationTensor);
       durationTensor = undefined;
-      const dur = Math.max(0.15, rawDur / speed);
+      const clampedSpeed = Number.isFinite(speed)
+        ? Math.min(2, Math.max(0.5, speed))
+        : DEFAULT_TTS_SPEED;
+      const dur = Math.min(
+        MAX_CHUNK_DURATION_SECONDS,
+        Math.max(0.15, rawDur / clampedSpeed),
+      );
 
       const wavLen = Math.floor(dur * sampleRate);
       const latentLen = Math.max(
@@ -369,7 +448,7 @@ export function createSupertonicEngine<T extends OrtTensorLike>(deps: {
         parts.push(new Float32Array(silenceLen));
         totalSamples += silenceLen;
       }
-      parts.push(wav);
+      parts.push(applyEdgeFade(wav, sampleRate));
       totalSamples += wav.length;
     }
     if (parts.length === 0) return new Float32Array(0);

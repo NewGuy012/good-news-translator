@@ -19,12 +19,14 @@ import {
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
 import {
-  type SupertonicEngine,
-  chunkSupertonicText,
   createSupertonicHandler,
-  preprocessSupertonicText,
   validateSpeechRequest,
 } from "../scripts/supertonic-tts.ts";
+import {
+  type SupertonicEngine,
+  chunkSupertonicText,
+  preprocessSupertonicText,
+} from "../src/shared/supertonic.ts";
 import { createProgressCallback } from "../src/client/workers/worker-utils.ts";
 import {
   BIBLE_BOOKS_GLOSSARY,

@@ -172,14 +172,19 @@ export function conditionSpeechAudio(
   }
   let firstActive = -1;
   let lastActive = -1;
+  let hasNonFinite = false;
   for (let i = 0; i < samples.length; i++) {
     const v = samples[i];
-    if (Number.isFinite(v) && Math.abs(v) >= SILENCE_THRESHOLD) {
+    if (!Number.isFinite(v)) {
+      hasNonFinite = true;
+    } else if (Math.abs(v) >= SILENCE_THRESHOLD) {
       if (firstActive === -1) firstActive = i;
       lastActive = i;
     }
   }
-  if (firstActive === -1) return samples;
+  if (firstActive === -1) {
+    return hasNonFinite ? new Float32Array(samples.length) : samples;
+  }
 
   const pad = Math.round(sampleRate * TRIM_PAD_SECONDS);
   const start = Math.max(0, firstActive - pad);
@@ -225,14 +230,11 @@ export function conditionSpeechAudio(
     Math.round(sampleRate * EDGE_FADE_SECONDS),
     Math.floor(len / 2),
   );
-  if (start > 0 && fadeLen > 0) {
+  if (fadeLen > 0) {
     for (let i = 0; i < fadeLen; i++) {
-      out[i] *= i / fadeLen;
-    }
-  }
-  if (end < samples.length && fadeLen > 0) {
-    for (let i = 0; i < fadeLen; i++) {
-      out[len - 1 - i] *= i / fadeLen;
+      const g = i / fadeLen;
+      out[i] *= g;
+      out[len - 1 - i] *= g;
     }
   }
   return out;
@@ -288,8 +290,12 @@ const AAC_SAMPLE_RATES = [
 ] as const;
 
 const AAC_FRAME_SAMPLES = 1_024;
-const BROWSER_AAC_BITRATES = [64_000, 32_000] as const;
+const BROWSER_AAC_BITRATES = [64_000, 32_000, 24_000] as const;
 const BROWSER_AAC_CANDIDATE_RATES = [44_100, 48_000, 24_000] as const;
+const aacConfigCache = new WeakMap<
+  object,
+  Map<string, WebCodecsAudioEncoderConfig | null>
+>();
 const IDENTITY_MATRIX = [
   0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000,
 ] as const;
@@ -433,7 +439,7 @@ export function muxAacToMp4(params: {
   mp4aView.setUint16(6, 1, false); // data_reference_index
   mp4aView.setUint16(16, 1, false); // mono
   mp4aView.setUint16(18, 16, false); // sample size
-  mp4aView.setUint32(24, (sampleRate << 16) >>> 0, false);
+  mp4aView.setUint32(24, (Math.min(sampleRate, 65_535) << 16) >>> 0, false);
   const stsdHead = new Uint8Array(8);
   new DataView(stsdHead.buffer).setUint32(4, 1, false);
   const stsd = mp4Box("stsd", stsdHead, mp4Box("mp4a", mp4aHead, esds));
@@ -566,32 +572,45 @@ async function encodeAacWebCodecs(
   if (!AudioEncoderCtor || !AudioDataCtor || samples.length === 0) {
     return null;
   }
-  // Prefer native sample rate (Supertonic 3 outputs 44.1 kHz; macOS WebCodecs rejects 24 kHz AAC).
-  const candidateRates = Array.from(
-    new Set([sampleRate, ...BROWSER_AAC_CANDIDATE_RATES]),
-  );
-  let targetRate: number | null = null;
-  let config: WebCodecsAudioEncoderConfig | null = null;
-  for (const rate of candidateRates) {
-    if (!AAC_SAMPLE_RATES.includes(rate as (typeof AAC_SAMPLE_RATES)[number])) {
-      continue;
-    }
-    const candidate: WebCodecsAudioEncoderConfig = {
-      codec: "mp4a.40.2",
-      sampleRate: rate,
-      numberOfChannels: 1,
-      bitrate,
-      aac: { format: "aac" },
-    };
-    const support = await AudioEncoderCtor.isConfigSupported(candidate).catch(
-      () => null,
-    );
-    if (support?.supported) {
-      targetRate = rate;
-      config = candidate;
-      break;
-    }
+  const cacheKey = `${sampleRate}:${bitrate}`;
+  let ctorCache = aacConfigCache.get(AudioEncoderCtor);
+  if (!ctorCache) {
+    ctorCache = new Map();
+    aacConfigCache.set(AudioEncoderCtor, ctorCache);
   }
+  let config: WebCodecsAudioEncoderConfig | null;
+  if (ctorCache.has(cacheKey)) {
+    config = ctorCache.get(cacheKey) ?? null;
+  } else {
+    config = null;
+    // Prefer native sample rate (Supertonic 3 outputs 44.1 kHz; macOS WebCodecs rejects 24 kHz AAC).
+    const candidateRates = Array.from(
+      new Set([sampleRate, ...BROWSER_AAC_CANDIDATE_RATES]),
+    );
+    for (const rate of candidateRates) {
+      if (
+        !AAC_SAMPLE_RATES.includes(rate as (typeof AAC_SAMPLE_RATES)[number])
+      ) {
+        continue;
+      }
+      const candidate: WebCodecsAudioEncoderConfig = {
+        codec: "mp4a.40.2",
+        sampleRate: rate,
+        numberOfChannels: 1,
+        bitrate,
+        aac: { format: "aac" },
+      };
+      const support = await AudioEncoderCtor.isConfigSupported(candidate).catch(
+        () => null,
+      );
+      if (support?.supported) {
+        config = candidate;
+        break;
+      }
+    }
+    ctorCache.set(cacheKey, config);
+  }
+  const targetRate = config?.sampleRate ?? null;
   if (!config || targetRate === null) return null;
 
   const pcm = resampleAudio(samples, sampleRate, targetRate);
@@ -651,7 +670,7 @@ export async function encodeAudioClipBrowser(
 ): Promise<{ bytes: Uint8Array<ArrayBuffer>; codec: AudioCodec }> {
   for (const bitrate of BROWSER_AAC_BITRATES) {
     const m4a = await encodeAacWebCodecs(samples, sampleRate, bitrate);
-    if (!m4a) break;
+    if (!m4a) continue;
     if (m4a.byteLength > 0 && m4a.byteLength <= maxBytes) {
       return { bytes: m4a, codec: "mp4" };
     }

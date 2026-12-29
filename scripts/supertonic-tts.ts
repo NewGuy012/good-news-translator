@@ -31,12 +31,8 @@ import {
   type SupertonicEngine,
   type SupertonicSpeechRequest,
   type SupertonicVoiceStyleJson,
-  chunkSupertonicText,
   createSupertonicEngine,
-  preprocessSupertonicText,
 } from "../src/shared/supertonic.ts";
-
-export { chunkSupertonicText, preprocessSupertonicText, type SupertonicEngine };
 
 const DEFAULT_MODEL_DIR = join(
   homedir(),
@@ -140,69 +136,79 @@ async function loadSupertonicEngine(
     interOpNumThreads: 1,
   };
 
-  const createVectorEst = async (): Promise<{
-    session: import("onnxruntime-node").InferenceSession;
-    backend: TtsBackend;
-  }> => {
-    if (device === "cpu") {
-      return {
-        session: await ort.InferenceSession.create(
-          join(onnxDir, "vector_estimator.onnx"),
-          cpuOpts,
-        ),
-        backend: "cpu",
-      };
-    }
-    try {
-      const session = await ort.InferenceSession.create(
-        join(onnxDir, "vector_estimator.onnx"),
-        { executionProviders: ["webgpu", "cpu"] },
-      );
-      return { session, backend: "gpu" };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(
-        `[TTS] WebGPU unavailable for vector_estimator (${msg}); falling back to CPU.`,
-      );
-      return {
-        session: await ort.InferenceSession.create(
-          join(onnxDir, "vector_estimator.onnx"),
-          cpuOpts,
-        ),
-        backend: "cpu",
-      };
-    }
+  const created: import("onnxruntime-node").InferenceSession[] = [];
+  const releaseCreated = async () => {
+    await Promise.allSettled(created.map((s) => s.release()));
+    created.length = 0;
   };
-
-  const [dp, textEnc, vectorEstResult, vocoder] = await Promise.all([
-    ort.InferenceSession.create(
+  let backend: TtsBackend = "cpu";
+  let engine: SupertonicEngine | null = null;
+  try {
+    const dp = await ort.InferenceSession.create(
       join(onnxDir, "duration_predictor.onnx"),
       cpuOpts,
-    ),
-    ort.InferenceSession.create(join(onnxDir, "text_encoder.onnx"), cpuOpts),
-    createVectorEst(),
-    ort.InferenceSession.create(join(onnxDir, "vocoder.onnx"), cpuOpts),
-  ]);
-  const { session: vectorEst, backend } = vectorEstResult;
+    );
+    created.push(dp);
+    const textEnc = await ort.InferenceSession.create(
+      join(onnxDir, "text_encoder.onnx"),
+      cpuOpts,
+    );
+    created.push(textEnc);
+    let vectorEst: import("onnxruntime-node").InferenceSession | null = null;
+    if (device !== "cpu") {
+      try {
+        // Probe strict ["webgpu"] first so CPU fallback is never misreported as "gpu" (8 steps).
+        vectorEst = await ort.InferenceSession.create(
+          join(onnxDir, "vector_estimator.onnx"),
+          { executionProviders: ["webgpu"] },
+        );
+        backend = "gpu";
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(
+          `[TTS] WebGPU unavailable for vector_estimator (${msg}); falling back to CPU.`,
+        );
+      }
+    }
+    if (!vectorEst) {
+      vectorEst = await ort.InferenceSession.create(
+        join(onnxDir, "vector_estimator.onnx"),
+        cpuOpts,
+      );
+    }
+    created.push(vectorEst);
+    const vocoder = await ort.InferenceSession.create(
+      join(onnxDir, "vocoder.onnx"),
+      cpuOpts,
+    );
+    created.push(vocoder);
 
-  const steps =
-    stepsOverride ??
-    (backend === "gpu" ? DEFAULT_GPU_TTS_STEPS : DEFAULT_TTS_STEPS);
-  const engine = createSupertonicEngine<import("onnxruntime-node").Tensor>({
-    Tensor: ort.Tensor,
-    sessions: { dp, textEnc, vectorEst, vocoder },
-    config,
-    indexer,
-    loadVoiceStyle: (voice) =>
-      Promise.resolve(
-        JSON.parse(
-          readFileSync(join(modelDir, "voice_styles", `${voice}.json`), "utf8"),
-        ) as SupertonicVoiceStyleJson,
-      ),
-    steps,
-  });
-  if (!skipWarmup) await engine.warmup();
-  return { engine, backend, steps };
+    const steps =
+      stepsOverride ??
+      (backend === "gpu" ? DEFAULT_GPU_TTS_STEPS : DEFAULT_TTS_STEPS);
+    engine = createSupertonicEngine<import("onnxruntime-node").Tensor>({
+      Tensor: ort.Tensor,
+      sessions: { dp, textEnc, vectorEst, vocoder },
+      config,
+      indexer,
+      loadVoiceStyle: (voice) =>
+        Promise.resolve(
+          JSON.parse(
+            readFileSync(
+              join(modelDir, "voice_styles", `${voice}.json`),
+              "utf8",
+            ),
+          ) as SupertonicVoiceStyleJson,
+        ),
+      steps,
+    });
+    if (!skipWarmup) await engine.warmup();
+    return { engine, backend, steps };
+  } catch (err) {
+    if (engine) await engine.dispose().catch(() => {});
+    else await releaseCreated();
+    throw err;
+  }
 }
 
 function parseTtsDevice(raw: string | undefined): TtsDeviceMode {
@@ -307,6 +313,14 @@ export function createSupertonicHandler(
       }
       if (pendingJobs === 0) options?.onBusyChange?.(true);
       pendingJobs += 1;
+      let decremented = false;
+      const decrementPending = () => {
+        if (decremented) return;
+        decremented = true;
+        pendingJobs -= 1;
+        if (pendingJobs === 0) options?.onBusyChange?.(false);
+      };
+      req.signal.addEventListener("abort", decrementPending, { once: true });
       // Serialize ONNX inference (and lazy wake) only so WAV encoding runs outside the lock.
       const prevTurn = synthQueue;
       let releaseTurn!: () => void;
@@ -365,8 +379,8 @@ export function createSupertonicHandler(
           },
         });
       })().finally(() => {
-        pendingJobs -= 1;
-        if (pendingJobs === 0) options?.onBusyChange?.(false);
+        req.signal.removeEventListener("abort", decrementPending);
+        decrementPending();
       });
       try {
         return await job;
@@ -423,6 +437,8 @@ async function main(): Promise<void> {
   let sleeping = false;
   let stopping = false;
   let busy = false;
+  let activeSynth: Promise<void> = Promise.resolve();
+  let resolveBusyIdle: (() => void) | null = null;
   let idleTimer: Timer | null = null;
   let wakePromise: Promise<SupertonicEngine | null> | null = null;
   let disposePromise: Promise<void> | null = null;
@@ -504,7 +520,12 @@ async function main(): Promise<void> {
         busy = nextBusy;
         if (nextBusy) {
           clearIdleTimer();
+          activeSynth = new Promise<void>((resolve) => {
+            resolveBusyIdle = resolve;
+          });
         } else {
+          resolveBusyIdle?.();
+          resolveBusyIdle = null;
           scheduleIdleSleep();
         }
       },
@@ -518,11 +539,14 @@ async function main(): Promise<void> {
     void server.stop(true);
     const prev = engine;
     engine = null;
-    const cleanup = prev ? prev.dispose() : disposePromise;
-    if (!cleanup) {
+    if (!prev && !disposePromise && !busy) {
       process.exit(0);
       return;
     }
+    const cleanup = (async () => {
+      await Promise.race([activeSynth, Bun.sleep(1_000)]);
+      await (prev ? prev.dispose() : disposePromise);
+    })();
     void Promise.race([cleanup, Bun.sleep(1_500)]).finally(() => {
       process.exit(0);
     });

@@ -29,7 +29,6 @@ import {
   type Lang,
   MAX_PASSCODE_LENGTH,
   MAX_SEGMENTS,
-  MAX_TEXT_LENGTH,
   PRESET_ROOMS,
   ROOM_TTL_MS,
   type RoomStatus,
@@ -93,6 +92,7 @@ import {
   formatLocalTime,
   useCopyFeedback,
 } from "./TranscriptFeed.tsx";
+import { HostComposer } from "./host/HostComposer.tsx";
 
 interface HostViewProps {
   initialRoomId: string;
@@ -373,8 +373,7 @@ export function HostView({
 
   const [direction, setDirection] = useState<Direction>(DEFAULT_DIRECTION);
   const [fontScale, setFontScale] = useState<number>(loadHostFontScale);
-  const [textInput, setTextInput] = useState("");
-  const [sendingText, setSendingText] = useState(false);
+  const [ttsWarning, setTtsWarning] = useState<string | null>(null);
 
   const [browserReady, setBrowserReady] = useState<{
     stt: boolean;
@@ -471,6 +470,14 @@ export function HostView({
   const glossaryInputRef = useRef<HTMLTextAreaElement | null>(null);
   const glossaryFileInputRef = useRef<HTMLInputElement | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
+  const hostShellRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+  const prevLocalUrlsRef = useRef<{
+    stt: string;
+    translate: string;
+    tts: string;
+  } | null>(null);
+  const ttsFailureStreakRef = useRef(0);
   const sidebarDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -731,7 +738,10 @@ export function HostView({
             baseUrl: aiSettingsRef.current.localTtsUrl,
             gen: ttsQueueGenRef.current,
           });
-          if (queue.length > 4) queue.splice(0, queue.length - 4);
+          if (queue.length > 4) {
+            queue.splice(0, queue.length - 4);
+            setTtsWarning("Booth Voice fell behind and skipped an older line.");
+          }
           if (!ttsDrainingRef.current) {
             ttsDrainingRef.current = true;
             void (async () => {
@@ -741,7 +751,8 @@ export function HostView({
                   if (
                     !job ||
                     job.gen !== ttsQueueGenRef.current ||
-                    !boothAudioActiveRef.current
+                    !boothAudioActiveRef.current ||
+                    listenerCountRef.current <= 0
                   ) {
                     continue;
                   }
@@ -774,10 +785,21 @@ export function HostView({
                       codec: clip.codec,
                       bytes: clip.bytes,
                     });
-                    roomClientRef.current?.sendBinary(frame);
-                  } catch {
+                    const delivered =
+                      roomClientRef.current?.sendBinary(frame) ?? false;
+                    if (!delivered) {
+                      setTtsWarning("Booth Voice clip could not be sent.");
+                    } else if (ttsFailureStreakRef.current > 0) {
+                      ttsFailureStreakRef.current = 0;
+                      setTtsWarning(null);
+                    }
+                  } catch (err) {
                     if (controller.signal.aborted) continue;
-                    // Drop failed clip without falling back to phone female voices or pausing captions.
+                    // Drop failed clip without falling back to phone device voices or pausing captions.
+                    ttsFailureStreakRef.current += 1;
+                    const reason =
+                      err instanceof Error ? err.message : String(err);
+                    setTtsWarning(`Booth Voice clip skipped: ${reason}`);
                     if (job.mode === "local") {
                       probeLocalSilentRef.current();
                     }
@@ -1025,6 +1047,7 @@ export function HostView({
   useEffect(() => {
     if (!localActiveOrPending) {
       wasLocalActiveRef.current = false;
+      prevLocalUrlsRef.current = null;
       // Clear stale probes on exit so a later Browser -> Local switch always verifies live endpoints.
       localProbeRef.current = {};
       setLocalProbe((prev) =>
@@ -1032,14 +1055,25 @@ export function HostView({
       );
       return;
     }
-    if (!wasLocalActiveRef.current) {
+    const nextUrls = {
+      stt: aiSettings.localSttUrl,
+      translate: aiSettings.localTranslateUrl,
+      tts: aiSettings.localTtsUrl,
+    };
+    const prevUrls = prevLocalUrlsRef.current;
+    prevLocalUrlsRef.current = nextUrls;
+    if (!wasLocalActiveRef.current || !prevUrls) {
       wasLocalActiveRef.current = true;
       void probeLocalEndpoints();
       return;
     }
-    // Clear stale ready probes when editing URLs so staged cutover waits for the new target.
-    localProbeRef.current = {};
-    setLocalProbe({});
+    // Invalidate only the edited endpoint so editing localTtsUrl never stalls live STT/LLM captions.
+    const nextProbe = { ...localProbeRef.current };
+    if (prevUrls.stt !== nextUrls.stt) delete nextProbe.stt;
+    if (prevUrls.translate !== nextUrls.translate) delete nextProbe.translate;
+    if (prevUrls.tts !== nextUrls.tts) delete nextProbe.tts;
+    localProbeRef.current = nextProbe;
+    setLocalProbe(nextProbe);
     const timer = window.setTimeout(() => {
       void probeLocalEndpoints();
     }, 300);
@@ -1433,6 +1467,10 @@ export function HostView({
         pipelineRef.current?.clearPendingWork();
         clearListeningInterim();
         setInterim(null);
+        // Set error so shouldPreloadBrowser pauses instead of crash-respawning in a tight loop.
+        setPreloadError(
+          `${stage === "stt" ? "STT" : "Translation"} worker crashed. Click Retry to reload.`,
+        );
       }
     };
     const handleTtsProgress = (event: WorkerProgressMessage) => {
@@ -1468,6 +1506,7 @@ export function HostView({
       browserTtsGenRef.current += 1;
       browserTtsLoadingRef.current = false;
       setBrowserTtsStatus(null);
+      setBrowserTtsError("Booth Voice worker crashed. Click Retry to reload.");
       if (!browserReadyRef.current.tts) return;
       const next = { ...browserReadyRef.current, tts: false };
       browserReadyRef.current = next;
@@ -1496,7 +1535,9 @@ export function HostView({
   }, [clearListeningInterim, clearTtsQueue, reportModelPhase]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       preloadGenRef.current += 1;
       browserTtsGenRef.current += 1;
       preloadingRef.current = false;
@@ -1576,13 +1617,16 @@ export function HostView({
       setLocalFailure(null);
       setLocalNotice(null);
       setPreloadError(null);
+      setTtsWarning(null);
+      ttsFailureStreakRef.current = 0;
+      clearTtsQueue();
       setAiSettings(nextSettings);
 
       if (nextMode === "local" && releaseBrowser !== "none") {
         releaseBrowserWorkers(releaseBrowser);
       }
     },
-    [releaseBrowserWorkers],
+    [clearTtsQueue, releaseBrowserWorkers],
   );
   commitModeRef.current = commitMode;
 
@@ -1636,39 +1680,42 @@ export function HostView({
     [cancelPendingMode, commitMode, showingStudio, webgpuAvailable],
   );
 
-  const loadBrowserTts = useCallback(async (): Promise<void> => {
-    const settings = aiSettingsRef.current;
-    if (
-      settings.mode !== "browser" ||
-      !settings.localTtsEnabled ||
-      browserReadyRef.current.tts ||
-      browserTtsLoadingRef.current
-    ) {
-      return;
-    }
-    const gen = ++browserTtsGenRef.current;
-    browserTtsLoadingRef.current = true;
-    setBrowserTtsError(null);
-    setBrowserTtsStatus({
-      label: stringsRef.current.loadingCachedModel("Supertonic 3"),
-      percent: null,
-    });
-    try {
-      await ttsClient.load();
-      if (gen !== browserTtsGenRef.current) return;
-      const next = { ...browserReadyRef.current, tts: true };
-      browserReadyRef.current = next;
-      setBrowserReady(next);
-    } catch (err) {
-      if (gen !== browserTtsGenRef.current) return;
-      setBrowserTtsError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (gen === browserTtsGenRef.current) {
-        browserTtsLoadingRef.current = false;
-        setBrowserTtsStatus(null);
+  const loadBrowserTts = useCallback(
+    async (options?: { force?: boolean }): Promise<void> => {
+      const settings = aiSettingsRef.current;
+      if (
+        settings.mode !== "browser" ||
+        (!options?.force && !settings.localTtsEnabled) ||
+        browserReadyRef.current.tts ||
+        browserTtsLoadingRef.current
+      ) {
+        return;
       }
-    }
-  }, []);
+      const gen = ++browserTtsGenRef.current;
+      browserTtsLoadingRef.current = true;
+      setBrowserTtsError(null);
+      setBrowserTtsStatus({
+        label: stringsRef.current.loadingCachedModel("Supertonic 3"),
+        percent: null,
+      });
+      try {
+        await ttsClient.load();
+        if (gen !== browserTtsGenRef.current) return;
+        const next = { ...browserReadyRef.current, tts: true };
+        browserReadyRef.current = next;
+        setBrowserReady(next);
+      } catch (err) {
+        if (gen !== browserTtsGenRef.current) return;
+        setBrowserTtsError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (gen === browserTtsGenRef.current) {
+          browserTtsLoadingRef.current = false;
+          setBrowserTtsStatus(null);
+        }
+      }
+    },
+    [],
+  );
 
   const preloadModels = useCallback(async (): Promise<void> => {
     const settings = aiSettingsRef.current;
@@ -1761,6 +1808,12 @@ export function HostView({
     void loadBrowserTts();
   }, [shouldLoadBrowserTts, loadBrowserTts]);
 
+  // Preload Silero VAD in Local mode too so neural speech detection is ready from the first sentence.
+  useEffect(() => {
+    if (!showingStudio || aiSettings.mode !== "local") return;
+    void preloadVad();
+  }, [showingStudio, aiSettings.mode]);
+
   const shouldPreloadBrowser =
     ((showingStudio && aiSettings.mode === "browser") ||
       pendingMode === "browser") &&
@@ -1840,11 +1893,12 @@ export function HostView({
   }
 
   async function handlePreviewTtsVoice(): Promise<void> {
-    if (previewingTts) {
+    if (previewAbortRef.current) {
       stopTtsPreview();
       return;
     }
-    const mode = aiSettingsRef.current.mode;
+    const mode = displayedAiMode;
+    const previewLang = dirTgt;
     const controller = new AbortController();
     previewAbortRef.current = controller;
     setPreviewingTts(true);
@@ -1852,13 +1906,13 @@ export function HostView({
       const clip =
         mode === "browser"
           ? await ttsClient.synthesize(
-              VOICE_SAMPLE_TEXT.en,
-              "en",
+              VOICE_SAMPLE_TEXT[previewLang],
+              previewLang,
               aiSettings.localTtsVoice,
             )
           : await synthesizeLocalSpeech({
-              text: VOICE_SAMPLE_TEXT.en,
-              lang: "en",
+              text: VOICE_SAMPLE_TEXT[previewLang],
+              lang: previewLang,
               voice: aiSettings.localTtsVoice,
               baseUrl: aiSettings.localTtsUrl,
               signal: controller.signal,
@@ -1867,7 +1921,7 @@ export function HostView({
       const audio = previewAudioRef.current ?? new Audio();
       previewAudioRef.current = audio;
       const url = URL.createObjectURL(
-        new Blob([Uint8Array.from(clip.bytes)], {
+        new Blob([clip.bytes.slice()], {
           type: audioCodecToMime(clip.codec),
         }),
       );
@@ -1926,6 +1980,9 @@ export function HostView({
     if (aiSettingsRef.current.mode === "browser" && preloadError) {
       setPreloadError(null);
       void preloadModels();
+    } else if (aiSettingsRef.current.mode === "local") {
+      // Proactively probe/wake local endpoints when starting the mic after worship idle.
+      void probeLocalEndpoints({ silent: true });
     }
 
     let capture: VadAudioCapture | null = null;
@@ -1941,9 +1998,19 @@ export function HostView({
           aiSettingsRef.current.mode === "local"
             ? LOCAL_VAD_OPTIONS
             : undefined,
-        onLevel: (level) => {
+        onLevel: (level, clipped) => {
           if (meterFillRef.current) {
             meterFillRef.current.style.width = `${Math.round(level * 100)}%`;
+            meterFillRef.current.dataset.clipped = clipped ? "true" : "false";
+          }
+        },
+        onIssue: (issue) => {
+          if (gen !== micGenRef.current) return;
+          if (issue === "mic-disconnected") {
+            setError(stringsRef.current.hostErrorNoMic);
+            stopMic(false);
+          } else if (issue === "mic-fallback") {
+            setSelectedDeviceId("");
           }
         },
         onInterim: (audio) => {
@@ -2005,36 +2072,25 @@ export function HostView({
     }
   }
 
-  async function handleSendText(event: React.FormEvent): Promise<void> {
-    event.preventDefault();
-    const text = textInput.trim();
-    if (
-      !text ||
-      sendingText ||
-      !pipelineRef.current ||
-      !translateReadyRef.current
-    ) {
-      return;
-    }
-    setSendingText(true);
-    setError(null);
-    try {
-      const sessionGen = sessionGenRef.current;
-      const sent = await pipelineRef.current.sendManualText(
-        text,
-        directionRef.current,
-        () => sessionGen === sessionGenRef.current,
-      );
-      if (sent) {
-        setTextInput("");
+  const handleSendManualText = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (!pipelineRef.current || !translateReadyRef.current) return false;
+      setError(null);
+      try {
+        const sessionGen = sessionGenRef.current;
+        return await pipelineRef.current.sendManualText(
+          text,
+          directionRef.current,
+          () => sessionGen === sessionGenRef.current,
+        );
+      } catch (err: unknown) {
+        setInterim(null);
+        setError(err instanceof Error ? err.message : String(err));
+        return false;
       }
-    } catch (err: unknown) {
-      setInterim(null);
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSendingText(false);
-    }
-  }
+    },
+    [],
+  );
 
   function enterSession(roomId: string, tokenHash: string): void {
     pendingStartRef.current = true;
@@ -2135,6 +2191,7 @@ export function HostView({
         void refreshRoomStatuses([normalized]);
         return;
       }
+      if (!mountedRef.current) return;
       const { roomId: claimedRoomId, tokenHash } = data;
       saveStoredToken(claimedRoomId, tokenHash);
       enterSession(claimedRoomId, tokenHash);
@@ -2283,6 +2340,8 @@ export function HostView({
   function handleEndService(): void {
     if (!window.confirm(strings.confirmEndService)) return;
     pendingStartRef.current = false;
+    stopTtsPreview();
+    setTtsWarning(null);
     resetSessionWork();
     setInterim(null);
     onShowSetupChange(true);
@@ -2411,52 +2470,53 @@ export function HostView({
       </div>
     );
 
-  const audioFields = (
-    <>
-      <section className="sheet-group">
-        <h3>{strings.direction}</h3>
-        {directionControl}
-      </section>
+  const audioFields =
+    activeNav === "audio" ? (
+      <>
+        <section className="sheet-group">
+          <h3>{strings.direction}</h3>
+          {directionControl}
+        </section>
 
-      <section className="sheet-group">
-        <h3>{strings.audioInputSection}</h3>
-        <label className="sr-only" htmlFor="mic-select">
-          {strings.micLabel}
-        </label>
-        <select
-          id="mic-select"
-          value={selectedDeviceId}
-          disabled={micActive}
-          onChange={(event) => setSelectedDeviceId(event.target.value)}
-        >
-          <option value="">{strings.defaultMic}</option>
-          {devices.map((device) => (
-            <option key={device.deviceId} value={device.deviceId}>
-              {device.label}
-            </option>
-          ))}
-        </select>
-
-        <label className="switch-row" htmlFor="raw-audio-toggle">
-          <span>{strings.rawAudioLabel}</span>
-          <input
-            id="raw-audio-toggle"
-            type="checkbox"
-            role="switch"
-            aria-describedby="raw-audio-hint"
-            checked={aiSettings.rawAudio}
+        <section className="sheet-group">
+          <h3>{strings.audioInputSection}</h3>
+          <label className="sr-only" htmlFor="mic-select">
+            {strings.micLabel}
+          </label>
+          <select
+            id="mic-select"
+            value={selectedDeviceId}
             disabled={micActive}
-            onChange={(event) =>
-              updateAiSettings({ rawAudio: event.target.checked })
-            }
-          />
-        </label>
-        <p id="raw-audio-hint" className="hint-text">
-          {strings.rawAudioHint}
-        </p>
-      </section>
-    </>
-  );
+            onChange={(event) => setSelectedDeviceId(event.target.value)}
+          >
+            <option value="">{strings.defaultMic}</option>
+            {devices.map((device) => (
+              <option key={device.deviceId} value={device.deviceId}>
+                {device.label}
+              </option>
+            ))}
+          </select>
+
+          <label className="switch-row" htmlFor="raw-audio-toggle">
+            <span>{strings.rawAudioLabel}</span>
+            <input
+              id="raw-audio-toggle"
+              type="checkbox"
+              role="switch"
+              aria-describedby="raw-audio-hint"
+              checked={aiSettings.rawAudio}
+              disabled={micActive}
+              onChange={(event) =>
+                updateAiSettings({ rawAudio: event.target.checked })
+              }
+            />
+          </label>
+          <p id="raw-audio-hint" className="hint-text">
+            {strings.rawAudioHint}
+          </p>
+        </section>
+      </>
+    ) : null;
 
   const formatModelStatus = (status: {
     label: string;
@@ -2527,374 +2587,397 @@ export function HostView({
     },
   ];
 
-  const aiFields = (
-    <>
-      <section className="sheet-group">
-        {displayedAiMode === "browser" &&
-        (preloadStatus || browserAllReady || browserBackendLabel) ? (
-          <div className="preload-row">
-            {preloadStatus ? (
-              <span className="pill-meta" role="status">
-                {preloadStatusText}
-              </span>
-            ) : browserAllReady ? (
-              <span className="pill-meta">✓ {strings.modelsReady}</span>
-            ) : null}
-            {browserBackendLabel ? (
-              <span className="pill-meta">
-                {strings.translatorEngine}: {browserBackendLabel}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-        <div
-          className="segmented mode-switch"
-          role="group"
-          aria-label={strings.aiModeLabel}
-        >
-          {(
-            [
-              ["browser", strings.aiModeBrowser],
-              ["local", strings.aiModeLocal],
-            ] as Array<[AiMode, string]>
-          ).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              className={
-                displayedAiMode === mode ? "seg-btn seg-active" : "seg-btn"
-              }
-              aria-pressed={displayedAiMode === mode}
-              onClick={() => requestModeSwitch(mode)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {displayedAiMode === "browser" ? (
-          <div className="mode-panel">
-            <div className="field-inline">
-              <span className="field-label">{strings.browserPresetLabel}</span>
-              <span className="pill-meta">{strings.presetDefault}</span>
-            </div>
-            <p className="hint-text">{strings.presetDefaultHint}</p>
-            {webgpuAvailable === false ? (
-              <p className="error-text" role="alert">
-                {strings.webGpuRequiredHint}
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <div className="mode-panel">
-            <div className="local-status-list">
-              {localEndpoints.map((ep) => (
-                <div key={ep.target} className="local-status-row">
-                  <span className="local-status-label">
-                    <span
-                      className={
-                        ep.probe?.ok
-                          ? "status-dot status-dot-live"
-                          : "status-dot status-dot-idle"
-                      }
-                      aria-hidden="true"
-                    />
-                    {ep.shortLabel}
-                  </span>
-                  <span className="local-status-value">
-                    {formatLocalStatus(ep.probe)}
-                  </span>
-                </div>
-              ))}
-            </div>
-            {location.protocol === "https:" &&
-            (localProbe.stt?.status === "unreachable" ||
-              localProbe.translate?.status === "unreachable" ||
-              (aiSettings.localTtsEnabled &&
-                localProbe.tts?.status === "unreachable")) ? (
-              <p className="hint-text">{strings.localNetworkBlockedHint}</p>
-            ) : null}
-            <div className="field-row">
-              <div className="field-inline">
-                <span className="field-label">{strings.localStartHeading}</span>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={strings.refreshRooms}
-                  title={strings.refreshRooms}
-                  disabled={probingLocal}
-                  onClick={() => void probeLocalEndpoints()}
-                >
-                  <RefreshIcon />
-                </button>
-              </div>
-              <label className="sr-only" htmlFor="local-preset">
-                {strings.localPresetLabel}
-              </label>
-              <select
-                id="local-preset"
-                value={aiSettings.localPreset}
-                onChange={(event) =>
-                  updateAiSettings({
-                    localPreset: event.target.value as LocalAiPresetOption,
-                  })
-                }
-              >
-                {LOCAL_AI_PRESET_OPTIONS.map((preset) => (
-                  <option key={preset} value={preset}>
-                    {strings.localPresetLabels[preset]}
-                  </option>
-                ))}
-              </select>
-              <div className="local-cmd-box">
-                <code className="local-cmd-code">{localStartCommand}</code>
-                <button
-                  type="button"
-                  className="btn-chip"
-                  onClick={() =>
-                    void triggerCopyLocalCmd(() =>
-                      copyTextToClipboard(localStartCommand),
-                    )
-                  }
-                >
-                  {copiedLocalCmd ? strings.copied : strings.copyTranscript}
-                </button>
-              </div>
-              <p className="hint-text">
-                {strings.localStartHint(aiSettings.localPreset)}
-              </p>
-              {aiSettings.localPreset === "auto" ? (
-                <div className="licenses-table-wrap">
-                  <table className="local-tiers-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">{strings.localAutoTierColumns.ram}</th>
-                        <th scope="col">
-                          {strings.localAutoTierColumns.preset}
-                        </th>
-                        <th scope="col">{strings.localAutoTierColumns.stt}</th>
-                        <th scope="col">{strings.localAutoTierColumns.llm}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {LOCAL_AUTO_TIERS.map((tier) => (
-                        <tr key={tier.preset}>
-                          <td>{tier.ram}</td>
-                          <td>{strings.localAutoTierPresets[tier.preset]}</td>
-                          <td>{tier.stt}</td>
-                          <td>{tier.llm}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+  const aiFields =
+    activeNav === "ai" ? (
+      <>
+        <section className="sheet-group">
+          {displayedAiMode === "browser" &&
+          (preloadStatus || browserAllReady || browserBackendLabel) ? (
+            <div className="preload-row">
+              {preloadStatus ? (
+                <span className="pill-meta" role="status">
+                  {preloadStatusText}
+                </span>
+              ) : browserAllReady ? (
+                <span className="pill-meta">✓ {strings.modelsReady}</span>
+              ) : null}
+              {browserBackendLabel ? (
+                <span className="pill-meta">
+                  {strings.translatorEngine}: {browserBackendLabel}
+                </span>
               ) : null}
             </div>
-          </div>
-        )}
-        <div className="field-row">
-          <div className="dock-panel-row">
-            <label htmlFor="local-tts-voice">{strings.boothVoiceLabel}</label>
-            <button
-              type="button"
-              className={
-                previewingTts ? "btn-chip preset-chip-active" : "btn-chip"
-              }
-              disabled={
-                !aiSettings.localTtsEnabled ||
-                !(displayedAiMode === "local"
-                  ? Boolean(localProbe.tts?.ok)
-                  : browserReady.tts)
-              }
-              aria-pressed={previewingTts}
-              onClick={() => void handlePreviewTtsVoice()}
-            >
-              {previewingTts
-                ? strings.ttsVoiceStopPreview
-                : strings.ttsVoicePreview}
-            </button>
-          </div>
+          ) : null}
           <div
-            className="segmented segmented-2"
+            className="segmented mode-switch"
             role="group"
-            aria-label={strings.boothVoiceLabel}
+            aria-label={strings.aiModeLabel}
           >
-            <button
-              type="button"
-              className={
-                aiSettings.localTtsEnabled ? "seg-btn seg-active" : "seg-btn"
-              }
-              aria-pressed={aiSettings.localTtsEnabled}
-              onClick={() => {
-                const enabling = !aiSettings.localTtsEnabled;
-                updateAiSettings({ localTtsEnabled: true });
-                if (enabling && localActiveOrPending) {
-                  void probeLocalEndpoints({
-                    silent: true,
-                    forceTts: true,
-                  });
-                } else if (
-                  enabling &&
-                  aiSettingsRef.current.mode === "browser" &&
-                  browserReadyRef.current.stt &&
-                  browserReadyRef.current.translate
-                ) {
-                  setBrowserTtsError(null);
-                  void loadBrowserTts();
+            {(
+              [
+                ["browser", strings.aiModeBrowser],
+                ["local", strings.aiModeLocal],
+              ] as Array<[AiMode, string]>
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                className={
+                  displayedAiMode === mode ? "seg-btn seg-active" : "seg-btn"
                 }
-              }}
-            >
-              {strings.boothVoiceOn}
-            </button>
-            <button
-              type="button"
-              className={
-                !aiSettings.localTtsEnabled ? "seg-btn seg-active" : "seg-btn"
-              }
-              aria-pressed={!aiSettings.localTtsEnabled}
-              onClick={() => {
-                stopTtsPreview();
-                clearTtsQueue();
-                if (aiSettingsRef.current.mode === "browser") {
-                  releaseBrowserTts("now");
-                }
-                updateAiSettings({ localTtsEnabled: false });
-              }}
-            >
-              {strings.boothVoiceOff}
-            </button>
+                aria-pressed={displayedAiMode === mode}
+                onClick={() => requestModeSwitch(mode)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          <select
-            id="local-tts-voice"
-            value={aiSettings.localTtsVoice}
-            disabled={!aiSettings.localTtsEnabled}
-            onChange={(event) => {
-              stopTtsPreview();
-              updateAiSettings({
-                localTtsVoice: event.target.value as SupertonicVoiceId,
-              });
-            }}
-          >
-            {SUPERTONIC_VOICES.map((voiceId) => (
-              <option key={voiceId} value={voiceId}>
-                {strings.supertonicVoiceLabels[voiceId]}
-              </option>
-            ))}
-          </select>
-          <p className="hint-text">{strings.boothVoiceHint}</p>
-        </div>
-        <details className="local-advanced">
-          <summary>
-            <ChevronIcon />
-            <span>{strings.aiModelsInfoHeading}</span>
-          </summary>
-          <ul
-            className="model-credits-list"
-            aria-label={strings.licensesModelsHeading}
-          >
-            {MODEL_CREDITS.map((item) => (
-              <li key={item.name} className="model-credit-item">
-                <div className="model-credit-head">
-                  <a href={item.href} target="_blank" rel="noopener noreferrer">
-                    {item.name}
-                  </a>
-                  <span className="model-credit-license">{item.license}</span>
-                </div>
-                <div className="model-credit-meta">{item.creator}</div>
-                <div className="model-credit-meta">
-                  {strings.modelRole[item.hardwareKey]}
-                </div>
-                <div className="model-credit-meta">
-                  {strings.modelHardware[item.hardwareKey]}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </details>
-        {displayedAiMode === "local" ? (
-          <details className="local-advanced">
-            <summary>
-              <ChevronIcon />
-              <span>{strings.localAdvancedToggle}</span>
-            </summary>
-            <div className="local-advanced-fields">
-              {localEndpoints.map((ep) => (
-                <Fragment key={ep.target}>
-                  <div className="field-row">
-                    <label htmlFor={ep.urlId}>{ep.urlLabel}</label>
-                    <div className="input-with-btn">
-                      <input
-                        id={ep.urlId}
-                        type="text"
-                        inputMode="url"
-                        value={ep.urlValue}
-                        onChange={(event) => ep.onUrlChange(event.target.value)}
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                      />
-                      <button
-                        type="button"
-                        className="btn-chip"
-                        onClick={() => void handleTestLocal(ep.target)}
-                      >
-                        {strings.testConnection}
-                      </button>
-                    </div>
-                  </div>
-                  {ep.modelId && ep.onModelChange ? (
-                    <div className="field-row">
-                      <label htmlFor={ep.modelId}>{ep.modelLabel}</label>
-                      <input
-                        id={ep.modelId}
-                        type="text"
-                        value={ep.modelValue}
-                        placeholder={ep.modelPlaceholder}
-                        onChange={(event) =>
-                          ep.onModelChange(event.target.value)
-                        }
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                      />
-                    </div>
-                  ) : null}
-                </Fragment>
-              ))}
-              {localTestStatus ? (
-                <p
-                  className={localTestStatus.ok ? "hint-text" : "error-text"}
-                  role={localTestStatus.ok ? "status" : "alert"}
-                >
-                  {localTestStatus.target === "stt"
-                    ? "STT: "
-                    : localTestStatus.target === "tts"
-                      ? "TTS: "
-                      : "LLM: "}
-                  {localTestStatus.message}
+
+          {displayedAiMode === "browser" ? (
+            <div className="mode-panel">
+              <div className="field-inline">
+                <span className="field-label">
+                  {strings.browserPresetLabel}
+                </span>
+                <span className="pill-meta">{strings.presetDefault}</span>
+              </div>
+              <p className="hint-text">{strings.presetDefaultHint}</p>
+              {webgpuAvailable === false ? (
+                <p className="error-text" role="alert">
+                  {strings.webGpuRequiredHint}
                 </p>
               ) : null}
             </div>
+          ) : (
+            <div className="mode-panel">
+              <div className="local-status-list">
+                {localEndpoints.map((ep) => (
+                  <div key={ep.target} className="local-status-row">
+                    <span className="local-status-label">
+                      <span
+                        className={
+                          ep.probe?.ok
+                            ? "status-dot status-dot-live"
+                            : "status-dot status-dot-idle"
+                        }
+                        aria-hidden="true"
+                      />
+                      {ep.shortLabel}
+                    </span>
+                    <span className="local-status-value">
+                      {ep.target === "tts" && !aiSettings.localTtsEnabled
+                        ? strings.boothVoiceOff
+                        : formatLocalStatus(ep.probe)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {location.protocol === "https:" &&
+              (localProbe.stt?.status === "unreachable" ||
+                localProbe.translate?.status === "unreachable" ||
+                (aiSettings.localTtsEnabled &&
+                  localProbe.tts?.status === "unreachable")) ? (
+                <p className="hint-text">{strings.localNetworkBlockedHint}</p>
+              ) : null}
+              <div className="field-row">
+                <div className="field-inline">
+                  <span className="field-label">
+                    {strings.localStartHeading}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={strings.refreshRooms}
+                    title={strings.refreshRooms}
+                    disabled={probingLocal}
+                    onClick={() => void probeLocalEndpoints()}
+                  >
+                    <RefreshIcon />
+                  </button>
+                </div>
+                <label className="sr-only" htmlFor="local-preset">
+                  {strings.localPresetLabel}
+                </label>
+                <select
+                  id="local-preset"
+                  value={aiSettings.localPreset}
+                  onChange={(event) =>
+                    updateAiSettings({
+                      localPreset: event.target.value as LocalAiPresetOption,
+                    })
+                  }
+                >
+                  {LOCAL_AI_PRESET_OPTIONS.map((preset) => (
+                    <option key={preset} value={preset}>
+                      {strings.localPresetLabels[preset]}
+                    </option>
+                  ))}
+                </select>
+                <div className="local-cmd-box">
+                  <code className="local-cmd-code">{localStartCommand}</code>
+                  <button
+                    type="button"
+                    className="btn-chip"
+                    onClick={() =>
+                      void triggerCopyLocalCmd(() =>
+                        copyTextToClipboard(localStartCommand),
+                      )
+                    }
+                  >
+                    {copiedLocalCmd ? strings.copied : strings.copyTranscript}
+                  </button>
+                </div>
+                <p className="hint-text">
+                  {strings.localStartHint(aiSettings.localPreset)}
+                </p>
+                {aiSettings.localPreset === "auto" ? (
+                  <div className="licenses-table-wrap">
+                    <table className="local-tiers-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">
+                            {strings.localAutoTierColumns.ram}
+                          </th>
+                          <th scope="col">
+                            {strings.localAutoTierColumns.preset}
+                          </th>
+                          <th scope="col">
+                            {strings.localAutoTierColumns.stt}
+                          </th>
+                          <th scope="col">
+                            {strings.localAutoTierColumns.llm}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {LOCAL_AUTO_TIERS.map((tier) => (
+                          <tr key={tier.preset}>
+                            <td>{tier.ram}</td>
+                            <td>{strings.localAutoTierPresets[tier.preset]}</td>
+                            <td>{tier.stt}</td>
+                            <td>{tier.llm}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
+          <div className="field-row">
+            <div className="dock-panel-row">
+              <label htmlFor="local-tts-voice">{strings.boothVoiceLabel}</label>
+              <button
+                type="button"
+                className={
+                  previewingTts ? "btn-chip preset-chip-active" : "btn-chip"
+                }
+                disabled={
+                  !aiSettings.localTtsEnabled ||
+                  !(displayedAiMode === "local"
+                    ? Boolean(localProbe.tts?.ok)
+                    : browserReady.tts)
+                }
+                aria-pressed={previewingTts}
+                onClick={() => void handlePreviewTtsVoice()}
+              >
+                {previewingTts
+                  ? strings.ttsVoiceStopPreview
+                  : strings.ttsVoicePreview}
+              </button>
+            </div>
+            <div
+              className="segmented segmented-2"
+              role="group"
+              aria-label={strings.boothVoiceLabel}
+            >
+              <button
+                type="button"
+                className={
+                  aiSettings.localTtsEnabled ? "seg-btn seg-active" : "seg-btn"
+                }
+                aria-pressed={aiSettings.localTtsEnabled}
+                onClick={() => {
+                  const enabling = !aiSettings.localTtsEnabled;
+                  updateAiSettings({ localTtsEnabled: true });
+                  if (enabling && localActiveOrPending) {
+                    void probeLocalEndpoints({
+                      silent: true,
+                      forceTts: true,
+                    });
+                  } else if (
+                    enabling &&
+                    aiSettingsRef.current.mode === "browser" &&
+                    browserReadyRef.current.stt &&
+                    browserReadyRef.current.translate
+                  ) {
+                    setBrowserTtsError(null);
+                    void loadBrowserTts({ force: true });
+                  }
+                }}
+              >
+                {strings.boothVoiceOn}
+              </button>
+              <button
+                type="button"
+                className={
+                  !aiSettings.localTtsEnabled ? "seg-btn seg-active" : "seg-btn"
+                }
+                aria-pressed={!aiSettings.localTtsEnabled}
+                onClick={() => {
+                  stopTtsPreview();
+                  clearTtsQueue();
+                  if (aiSettingsRef.current.mode === "browser") {
+                    releaseBrowserTts("now");
+                  }
+                  updateAiSettings({ localTtsEnabled: false });
+                }}
+              >
+                {strings.boothVoiceOff}
+              </button>
+            </div>
+            <select
+              id="local-tts-voice"
+              value={aiSettings.localTtsVoice}
+              disabled={!aiSettings.localTtsEnabled}
+              onChange={(event) => {
+                stopTtsPreview();
+                updateAiSettings({
+                  localTtsVoice: event.target.value as SupertonicVoiceId,
+                });
+              }}
+            >
+              {SUPERTONIC_VOICES.map((voiceId) => (
+                <option key={voiceId} value={voiceId}>
+                  {strings.supertonicVoiceLabels[voiceId]}
+                </option>
+              ))}
+            </select>
+            <p className="hint-text">{strings.boothVoiceHint}</p>
+          </div>
+          <details className="local-advanced">
+            <summary>
+              <ChevronIcon />
+              <span>{strings.aiModelsInfoHeading}</span>
+            </summary>
+            <ul
+              className="model-credits-list"
+              aria-label={strings.licensesModelsHeading}
+            >
+              {MODEL_CREDITS.map((item) => (
+                <li key={item.name} className="model-credit-item">
+                  <div className="model-credit-head">
+                    <a
+                      href={item.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {item.name}
+                    </a>
+                    <span className="model-credit-license">{item.license}</span>
+                  </div>
+                  <div className="model-credit-meta">{item.creator}</div>
+                  <div className="model-credit-meta">
+                    {strings.modelRole[item.hardwareKey]}
+                  </div>
+                  <div className="model-credit-meta">
+                    {strings.modelHardware[item.hardwareKey]}
+                  </div>
+                </li>
+              ))}
+            </ul>
           </details>
-        ) : null}
-      </section>
-    </>
-  );
+          {displayedAiMode === "local" ? (
+            <details className="local-advanced">
+              <summary>
+                <ChevronIcon />
+                <span>{strings.localAdvancedToggle}</span>
+              </summary>
+              <div className="local-advanced-fields">
+                {localEndpoints.map((ep) => (
+                  <Fragment key={ep.target}>
+                    <div className="field-row">
+                      <label htmlFor={ep.urlId}>{ep.urlLabel}</label>
+                      <div className="input-with-btn">
+                        <input
+                          id={ep.urlId}
+                          type="text"
+                          inputMode="url"
+                          value={ep.urlValue}
+                          onChange={(event) =>
+                            ep.onUrlChange(event.target.value)
+                          }
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                        />
+                        <button
+                          type="button"
+                          className="btn-chip"
+                          onClick={() => void handleTestLocal(ep.target)}
+                        >
+                          {strings.testConnection}
+                        </button>
+                      </div>
+                    </div>
+                    {ep.modelId && ep.onModelChange ? (
+                      <div className="field-row">
+                        <label htmlFor={ep.modelId}>{ep.modelLabel}</label>
+                        <input
+                          id={ep.modelId}
+                          type="text"
+                          value={ep.modelValue}
+                          placeholder={ep.modelPlaceholder}
+                          onChange={(event) =>
+                            ep.onModelChange(event.target.value)
+                          }
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                        />
+                      </div>
+                    ) : null}
+                  </Fragment>
+                ))}
+                {localTestStatus ? (
+                  <p
+                    className={localTestStatus.ok ? "hint-text" : "error-text"}
+                    role={localTestStatus.ok ? "status" : "alert"}
+                  >
+                    {localTestStatus.target === "stt"
+                      ? "STT: "
+                      : localTestStatus.target === "tts"
+                        ? "TTS: "
+                        : "LLM: "}
+                    {localTestStatus.message}
+                  </p>
+                ) : null}
+              </div>
+            </details>
+          ) : null}
+        </section>
+      </>
+    ) : null;
 
   const builtInTermCount = useMemo(
     () =>
-      listGlossaryDisplayEntries("", dirSrc, dirTgt).filter(
-        (entry) => entry.category !== "books",
-      ).length,
-    [dirSrc, dirTgt],
+      activeNav === "glossary"
+        ? listGlossaryDisplayEntries("", dirSrc, dirTgt).filter(
+            (entry) => entry.category !== "books",
+          ).length
+        : 0,
+    [activeNav, dirSrc, dirTgt],
   );
   const glossaryEntries = useMemo(
     () =>
-      listGlossaryDisplayEntries(
-        aiSettings.glossary,
-        dirSrc,
-        dirTgt,
-        aiSettings.weeklyGlossary,
-      ),
-    [aiSettings.glossary, aiSettings.weeklyGlossary, dirSrc, dirTgt],
+      activeNav === "glossary"
+        ? listGlossaryDisplayEntries(
+            aiSettings.glossary,
+            dirSrc,
+            dirTgt,
+            aiSettings.weeklyGlossary,
+          )
+        : [],
+    [activeNav, aiSettings.glossary, aiSettings.weeklyGlossary, dirSrc, dirTgt],
   );
   const filteredGlossaryEntries = useMemo(() => {
     const query = glossarySearch.trim().toLowerCase();
@@ -2969,256 +3052,266 @@ export function HostView({
     );
   }
 
-  const glossaryFields = (
-    <>
-      <section className="sheet-group">
-        <div className="field-inline">
-          <h3>{strings.thisServiceHeading}</h3>
-          <button
-            type="button"
-            className="btn-chip glossary-mode-btn"
-            disabled={!hasWeeklyContext}
-            onClick={handleClearWeekly}
-          >
-            {strings.clearWeekly}
-          </button>
-        </div>
-        <div className="field-row">
-          <label htmlFor="sermon-topic">{strings.sermonTopicLabel}</label>
-          <input
-            id="sermon-topic"
-            type="text"
-            maxLength={MAX_TOPIC_LENGTH}
-            value={aiSettings.sermonTopic}
-            placeholder={strings.sermonTopicPlaceholder}
-            onChange={(event) =>
-              updateAiSettings({ sermonTopic: event.target.value })
-            }
-          />
-        </div>
-        <div className="field-row">
+  const glossaryFields =
+    activeNav === "glossary" ? (
+      <>
+        <section className="sheet-group">
           <div className="field-inline">
-            <label htmlFor="sermon-notes">{strings.sermonNotesLabel}</label>
-            {aiSettings.sermonNotes ? (
-              <span className="hint-text">
-                {aiSettings.sermonNotes.length}/{MAX_SERMON_NOTES_LENGTH}
-              </span>
-            ) : null}
+            <h3>{strings.thisServiceHeading}</h3>
+            <button
+              type="button"
+              className="btn-chip glossary-mode-btn"
+              disabled={!hasWeeklyContext}
+              onClick={handleClearWeekly}
+            >
+              {strings.clearWeekly}
+            </button>
           </div>
-          <textarea
-            id="sermon-notes"
-            rows={3}
-            maxLength={MAX_SERMON_NOTES_LENGTH}
-            value={aiSettings.sermonNotes}
-            placeholder={strings.sermonNotesPlaceholder}
-            onChange={(event) =>
-              updateAiSettings({ sermonNotes: event.target.value })
-            }
-          />
-        </div>
-        <div className="field-row">
-          <label htmlFor="weekly-glossary">{strings.weeklyGlossaryLabel}</label>
-          <textarea
-            id="weekly-glossary"
-            rows={3}
-            maxLength={MAX_GLOSSARY_LENGTH}
-            value={aiSettings.weeklyGlossary}
-            placeholder={strings.weeklyGlossaryPlaceholder}
-            onChange={(event) =>
-              updateAiSettings({ weeklyGlossary: event.target.value })
-            }
-          />
-        </div>
-      </section>
-
-      <section className="sheet-group">
-        <div className="field-inline">
-          <h3>{strings.churchGlossaryHeading}</h3>
-          <div className="glossary-actions">
+          <div className="field-row">
+            <label htmlFor="sermon-topic">{strings.sermonTopicLabel}</label>
             <input
-              ref={glossaryFileInputRef}
-              type="file"
-              accept=".txt,text/plain"
-              className="sr-only"
-              tabIndex={-1}
-              aria-hidden="true"
-              onChange={(event) => void handleImportGlossary(event)}
+              id="sermon-topic"
+              type="text"
+              maxLength={MAX_TOPIC_LENGTH}
+              value={aiSettings.sermonTopic}
+              placeholder={strings.sermonTopicPlaceholder}
+              onChange={(event) =>
+                updateAiSettings({ sermonTopic: event.target.value })
+              }
             />
-            <button
-              type="button"
-              className="btn-chip glossary-mode-btn"
-              onClick={() => glossaryFileInputRef.current?.click()}
-            >
-              {strings.glossaryImport}
-            </button>
-            <button
-              type="button"
-              className="btn-chip glossary-mode-btn"
-              onClick={handleExportGlossary}
-            >
-              {strings.glossaryExport}
-            </button>
-            <button
-              type="button"
-              className="btn-chip glossary-mode-btn"
-              onClick={() => {
-                const next = !editingGlossary;
-                setEditingGlossary(next);
-                setGlossaryImportError(null);
-                setGlossaryImportNote(null);
-                if (next) {
-                  window.setTimeout(() => glossaryInputRef.current?.focus(), 0);
-                }
-              }}
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                {editingGlossary ? (
-                  <>
-                    <rect x="3" y="4" width="18" height="16" rx="2" />
-                    <path d="M3 10h18M12 10v10" />
-                  </>
-                ) : (
-                  <path d="M12 5v14M5 12h14" />
-                )}
-              </svg>
-              {editingGlossary
-                ? strings.glossaryViewTable
-                : strings.glossaryAddText}
-            </button>
           </div>
-        </div>
-        {glossaryImportError ? (
-          <p className="error-text" role="alert">
-            {glossaryImportError}
-          </p>
-        ) : glossaryImportNote ? (
-          <p className="hint-text" role="status">
-            {glossaryImportNote}
-          </p>
-        ) : null}
-        <div className="field-row">
-          {editingGlossary ? (
-            <>
-              <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
-              <textarea
-                ref={glossaryInputRef}
-                id="sermon-glossary"
-                rows={6}
-                maxLength={MAX_GLOSSARY_LENGTH}
-                value={aiSettings.glossary}
-                placeholder={strings.glossaryPlaceholder}
-                onChange={(event) => {
+          <div className="field-row">
+            <div className="field-inline">
+              <label htmlFor="sermon-notes">{strings.sermonNotesLabel}</label>
+              {aiSettings.sermonNotes ? (
+                <span className="hint-text">
+                  {aiSettings.sermonNotes.length}/{MAX_SERMON_NOTES_LENGTH}
+                </span>
+              ) : null}
+            </div>
+            <textarea
+              id="sermon-notes"
+              rows={3}
+              maxLength={MAX_SERMON_NOTES_LENGTH}
+              value={aiSettings.sermonNotes}
+              placeholder={strings.sermonNotesPlaceholder}
+              onChange={(event) =>
+                updateAiSettings({ sermonNotes: event.target.value })
+              }
+            />
+          </div>
+          <div className="field-row">
+            <label htmlFor="weekly-glossary">
+              {strings.weeklyGlossaryLabel}
+            </label>
+            <textarea
+              id="weekly-glossary"
+              rows={3}
+              maxLength={MAX_GLOSSARY_LENGTH}
+              value={aiSettings.weeklyGlossary}
+              placeholder={strings.weeklyGlossaryPlaceholder}
+              onChange={(event) =>
+                updateAiSettings({ weeklyGlossary: event.target.value })
+              }
+            />
+          </div>
+        </section>
+
+        <section className="sheet-group">
+          <div className="field-inline">
+            <h3>{strings.churchGlossaryHeading}</h3>
+            <div className="glossary-actions">
+              <input
+                ref={glossaryFileInputRef}
+                type="file"
+                accept=".txt,text/plain"
+                className="sr-only"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={(event) => void handleImportGlossary(event)}
+              />
+              <button
+                type="button"
+                className="btn-chip glossary-mode-btn"
+                onClick={() => glossaryFileInputRef.current?.click()}
+              >
+                {strings.glossaryImport}
+              </button>
+              <button
+                type="button"
+                className="btn-chip glossary-mode-btn"
+                onClick={handleExportGlossary}
+              >
+                {strings.glossaryExport}
+              </button>
+              <button
+                type="button"
+                className="btn-chip glossary-mode-btn"
+                onClick={() => {
+                  const next = !editingGlossary;
+                  setEditingGlossary(next);
                   setGlossaryImportError(null);
                   setGlossaryImportNote(null);
-                  updateAiSettings({ glossary: event.target.value });
-                }}
-              />
-            </>
-          ) : (
-            <>
-              <div className="glossary-toolbar">
-                <input
-                  type="text"
-                  inputMode="search"
-                  enterKeyHint="search"
-                  value={glossarySearch}
-                  aria-label={strings.glossarySearchPlaceholder}
-                  placeholder={strings.glossarySearchPlaceholder}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  onChange={(event) => setGlossarySearch(event.target.value)}
-                />
-                <select
-                  aria-label={strings.glossaryCategoryLabel}
-                  value={glossaryCategory}
-                  onChange={(event) =>
-                    setGlossaryCategory(event.target.value as GlossaryFilter)
+                  if (next) {
+                    window.setTimeout(
+                      () => glossaryInputRef.current?.focus(),
+                      0,
+                    );
                   }
-                >
-                  <option value="all">{strings.glossaryCategoryAll}</option>
-                  <option value="custom">
-                    {strings.glossaryCategoryCustom}
-                  </option>
-                  <option value="theology">
-                    {strings.glossaryCategoryTheology}
-                  </option>
-                  <option value="worship">
-                    {strings.glossaryCategoryWorship}
-                  </option>
-                  <option value="people">
-                    {strings.glossaryCategoryPeople}
-                  </option>
-                  <option value="books">{strings.glossaryCategoryBooks}</option>
-                </select>
-              </div>
-              <div
-                className="glossary-table-wrap"
-                tabIndex={0}
-                role="region"
-                aria-label={strings.churchGlossaryHeading}
+                }}
               >
-                {filteredGlossaryEntries.length === 0 ? (
-                  <p className="hint-text glossary-empty">
-                    {strings.glossaryNoMatches}
-                  </p>
-                ) : (
-                  <table className="glossary-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">{strings.glossaryColTerm}</th>
-                        <th scope="col">{strings.glossaryColTranslation}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredGlossaryEntries.map((entry) => (
-                        <tr
-                          key={entry.source.toLowerCase()}
-                          className={
-                            entry.isCustom ? undefined : "glossary-row-builtin"
-                          }
-                        >
-                          <td>
-                            <span>{entry.source}</span>
-                            {entry.category === "weekly" ? (
-                              <span className="glossary-badge">
-                                {strings.glossaryBadgeWeekly}
-                              </span>
-                            ) : entry.category === "church" ? (
-                              <span className="glossary-badge glossary-badge-church">
-                                {strings.glossaryBadgeChurch}
-                              </span>
-                            ) : null}
-                          </td>
-                          <td>{entry.target || "—"}</td>
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  {editingGlossary ? (
+                    <>
+                      <rect x="3" y="4" width="18" height="16" rx="2" />
+                      <path d="M3 10h18M12 10v10" />
+                    </>
+                  ) : (
+                    <path d="M12 5v14M5 12h14" />
+                  )}
+                </svg>
+                {editingGlossary
+                  ? strings.glossaryViewTable
+                  : strings.glossaryAddText}
+              </button>
+            </div>
+          </div>
+          {glossaryImportError ? (
+            <p className="error-text" role="alert">
+              {glossaryImportError}
+            </p>
+          ) : glossaryImportNote ? (
+            <p className="hint-text" role="status">
+              {glossaryImportNote}
+            </p>
+          ) : null}
+          <div className="field-row">
+            {editingGlossary ? (
+              <>
+                <label htmlFor="sermon-glossary">{strings.glossaryLabel}</label>
+                <textarea
+                  ref={glossaryInputRef}
+                  id="sermon-glossary"
+                  rows={6}
+                  maxLength={MAX_GLOSSARY_LENGTH}
+                  value={aiSettings.glossary}
+                  placeholder={strings.glossaryPlaceholder}
+                  onChange={(event) => {
+                    setGlossaryImportError(null);
+                    setGlossaryImportNote(null);
+                    updateAiSettings({ glossary: event.target.value });
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                <div className="glossary-toolbar">
+                  <input
+                    type="text"
+                    inputMode="search"
+                    enterKeyHint="search"
+                    value={glossarySearch}
+                    aria-label={strings.glossarySearchPlaceholder}
+                    placeholder={strings.glossarySearchPlaceholder}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    onChange={(event) => setGlossarySearch(event.target.value)}
+                  />
+                  <select
+                    aria-label={strings.glossaryCategoryLabel}
+                    value={glossaryCategory}
+                    onChange={(event) =>
+                      setGlossaryCategory(event.target.value as GlossaryFilter)
+                    }
+                  >
+                    <option value="all">{strings.glossaryCategoryAll}</option>
+                    <option value="custom">
+                      {strings.glossaryCategoryCustom}
+                    </option>
+                    <option value="theology">
+                      {strings.glossaryCategoryTheology}
+                    </option>
+                    <option value="worship">
+                      {strings.glossaryCategoryWorship}
+                    </option>
+                    <option value="people">
+                      {strings.glossaryCategoryPeople}
+                    </option>
+                    <option value="books">
+                      {strings.glossaryCategoryBooks}
+                    </option>
+                  </select>
+                </div>
+                <div
+                  className="glossary-table-wrap"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={strings.churchGlossaryHeading}
+                >
+                  {filteredGlossaryEntries.length === 0 ? (
+                    <p className="hint-text glossary-empty">
+                      {strings.glossaryNoMatches}
+                    </p>
+                  ) : (
+                    <table className="glossary-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">{strings.glossaryColTerm}</th>
+                          <th scope="col">{strings.glossaryColTranslation}</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-        <p className="hint-text">
-          {strings.glossaryStarterHint(
-            builtInTermCount,
-            BIBLE_BOOKS_GLOSSARY.length,
-          )}
-        </p>
-      </section>
-    </>
-  );
+                      </thead>
+                      <tbody>
+                        {filteredGlossaryEntries.map((entry) => (
+                          <tr
+                            key={entry.source.toLowerCase()}
+                            className={
+                              entry.isCustom
+                                ? undefined
+                                : "glossary-row-builtin"
+                            }
+                          >
+                            <td>
+                              <span>{entry.source}</span>
+                              {entry.category === "weekly" ? (
+                                <span className="glossary-badge">
+                                  {strings.glossaryBadgeWeekly}
+                                </span>
+                              ) : entry.category === "church" ? (
+                                <span className="glossary-badge glossary-badge-church">
+                                  {strings.glossaryBadgeChurch}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td>{entry.target || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+          <p className="hint-text">
+            {strings.glossaryStarterHint(
+              builtInTermCount,
+              BIBLE_BOOKS_GLOSSARY.length,
+            )}
+          </p>
+        </section>
+      </>
+    ) : null;
 
   const hostedRooms = Object.values(roomStatuses)
     .filter((room) => room.hosted)
@@ -3533,7 +3626,7 @@ export function HostView({
     if (!drag.moved && Math.abs(event.clientX - drag.startX) < 2) return;
     drag.moved = true;
     drag.latestWidth = next;
-    setSidebarWidth(next);
+    hostShellRef.current?.style.setProperty("--sidebar-width", `${next}px`);
   }
 
   function handleSidebarResizeEnd(
@@ -3544,6 +3637,7 @@ export function HostView({
     sidebarDragRef.current = null;
     setResizingSidebar(false);
     if (drag.moved) {
+      setSidebarWidth(drag.latestWidth);
       saveHostSidebarWidth(drag.latestWidth);
     }
   }
@@ -4214,6 +4308,20 @@ export function HostView({
           {strings.webGpuRequiredHint}
         </div>
       ) : null}
+      {ttsWarning ? (
+        <div className="banner-warn banner-with-actions no-print" role="status">
+          <span>{ttsWarning}</span>
+          <div className="banner-actions">
+            <button
+              type="button"
+              className="btn-chip"
+              onClick={() => setTtsWarning(null)}
+            >
+              {strings.dismiss}
+            </button>
+          </div>
+        </div>
+      ) : null}
       {error ? (
         <div className="banner-error no-print" role="alert">
           {error}
@@ -4259,7 +4367,7 @@ export function HostView({
 
   return (
     <>
-      <div className={layoutClass} style={layoutStyle}>
+      <div ref={hostShellRef} className={layoutClass} style={layoutStyle}>
         {navRail}
         {sidePanel}
 
@@ -4387,34 +4495,11 @@ export function HostView({
 
             {studioReadinessBanner}
 
-            <form
-              className="composer-bar no-print"
-              onSubmit={(e) => void handleSendText(e)}
-            >
-              <label htmlFor="host-manual-text" className="sr-only">
-                {strings.hostComposerTitle}
-              </label>
-              <input
-                id="host-manual-text"
-                type="text"
-                value={textInput}
-                onChange={(event) => setTextInput(event.target.value)}
-                placeholder={
-                  translateReady
-                    ? strings.textInputPlaceholder
-                    : strings.textInputWaitingPlaceholder
-                }
-                maxLength={MAX_TEXT_LENGTH}
-                enterKeyHint="send"
-              />
-              <button
-                type="submit"
-                className="btn-primary"
-                disabled={!textInput.trim() || sendingText || !translateReady}
-              >
-                {strings.sendText}
-              </button>
-            </form>
+            <HostComposer
+              translateReady={translateReady}
+              strings={strings}
+              onSend={handleSendManualText}
+            />
           </main>
         ) : (
           <main id="main-content" className="host-main host-main-scroll">
