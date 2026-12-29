@@ -76,7 +76,7 @@ Optional for sanctuaries without reliable internet; normal churches should keep 
 ## Shipped — P1 & P2
 
 - **P1 — Browser & Local STT (`Cohere 2.0 Nano` / `Cohere 2.0`):** Standardized on Cohere Transcribe 2.0 and removed Whisper (single `llama.cpp` engine locally). Browser WebGPU STT got **3.25× faster** (`211 ms` mean), shrank disk cache `−1.1 GB` (`3.28 GB` total), and cut 3-worker steady `phys_footprint` `−31%` (`11.3 GB`). Full numbers in [Benchmarks](./benchmark.md).
-  - _Small follow-ups:_ Bump `@huggingface/transformers` from `4.4.0-next.2` → `^4.4.0` on GA, run a manual Safari WebGPU smoke test before deploy, and optionally add a compact Korean spoken-verse-number normalizer (`다섯 장 십육 절` → `5장 16절`) in `applyConservativeSttCorrections` for multi-verse refs (`ko-23`).
+  - _Follow-ups:_ `@huggingface/transformers` `4.4.0` GA bump and Korean spoken-verse-number normalizer (`다섯 장 십육 절` → `5장 16절`) are **Done**; manual Safari WebGPU smoke test remains before deploy.
 - **P2 — Prompt, Glossary & KV-Cache Tuning:** Added dynamic Korean surname+title matching (36 × 17) and leaner static rules in [ai.ts](../src/shared/ai.ts) (`−21–24%` prompt tokens), plus static `system`-prompt KV-cache reuse in [translate.worker.ts](../src/client/workers/translate.worker.ts). `Gemma 4 26B-A4B` hit **`288/288 (100%)`** Local; `Qwen3-4B` reached `96.5%` Local / `95.8%` WebGPU (`100%` EN→KO, `church-title` `0% → 100%`), cutting WebGPU TTFT `−53%` (`641 → 299 ms`) and mean latency `−31%` (`1,106 → 765 ms`). Kept `Qwen3-4B-Instruct-2507-ONNX` and VAD `silenceHangMs = 700 ms`.
 
 ---

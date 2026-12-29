@@ -26,7 +26,7 @@
 
 1. Open **[Good News Translator](https://good-news-translator.juyoung-m-yoo.workers.dev/)** or scan your church's QR code.
 2. Pick **Sunday Service** or **Main Sanctuary** (or enter a **Room ID** manually and click **Join**).
-3. Captions appear live with audio enabled by default. Plug in headphones (if your browser pauses autoplay, tap **Resume** or **Resume Audio**).
+3. Live captions appear right away with audio starting paused at `1.10×`. Plug in headphones and tap **Start Audio** when ready.
 
 ### Broadcast (AV Booth)
 
@@ -43,7 +43,7 @@
 Run translation directly on the booth computer for faster captions and higher accuracy:
 
 1. **Install once:** [Bun](https://bun.sh) and [llama.cpp](https://github.com/ggml-org/llama.cpp) (`brew install llama.cpp`).
-2. **Start it** from this project folder (first run downloads models once; it sleeps when quiet and exits automatically after 45 min idle):
+2. **Start it** from this project folder (first run downloads models once; it sleeps after 45 min quiet and exits automatically after 90 min idle):
 
    ```bash
    bun run local-ai
