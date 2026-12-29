@@ -669,13 +669,43 @@ describe("sermon transcript cleanup and prompting", () => {
     expect(msg[0].content).not.toContain("김=Kim");
     expect(msg[1].content).toContain("정목사님 = Pastor Jeong");
     expect(msg[1].content).not.toContain("정목사님 = Pastor Jung");
-    expect(msg[1].content).toContain("이 권사님 = Deaconess Lee");
-    expect(msg[1].content).not.toContain("이권사님 = Deaconess Lee");
-    expect(msg[1].content).not.toContain("\n권사님 = Deaconess");
+    // Ambiguous 1-syllable determiner surname "이" requires unspaced form so "이 권사님" ("this deaconess") does not collide.
+    expect(msg[1].content).not.toContain("이 권사님 = Deaconess Lee");
+    expect(msg[1].content).toContain("이권사님 = Deaconess Lee");
+    expect(msg[1].content).toContain("\n권사님 = Deaconess");
     expect(msg[1].content).toContain("조장로님 = Elder Cho");
     expect(msg[1].content).toContain("박 사모님 = Mrs. Park (Pastor's wife)");
     expect(msg[1].content).toContain("최 성도님 = Choi (church member)");
     expect(msg[1].content).toContain("선하심 = goodness");
+
+    // Verify KO short Bible-book false positives, EN person-vs-book precision, KO verse refs, and nominalization guard.
+    const koFalsePositives = buildSermonTranslationMessages({
+      text: "살아가는 의미가 무엇인지 필요나 부족함이 없는 이 목사님과 함께 아가 2장을 봅니다.",
+      srcLang: "ko",
+      tgtLang: "en",
+    });
+    expect(koFalsePositives[1].content).not.toContain("미가 = Micah");
+    expect(koFalsePositives[1].content).not.toContain("요나 = Jonah");
+    expect(koFalsePositives[1].content).not.toContain("이 목사님 = Pastor Lee");
+    expect(koFalsePositives[1].content).toContain("아가 = Song of Songs");
+
+    const enPersonVsBook = buildSermonTranslationMessages({
+      text: "John the Baptist preached, and John stood near Matthew while reading the Gospel of John.",
+      srcLang: "en",
+      tgtLang: "ko",
+    });
+    expect(enPersonVsBook[1].content).toContain("John the Baptist = 세례 요한");
+    expect(enPersonVsBook[1].content).toContain("John = 요한복음");
+    expect(enPersonVsBook[1].content).not.toContain("Matthew = 마태복음");
+    expect(
+      applyConservativeSttCorrections(
+        "다섯 장 십육 절에서 십팔 절 말씀과 그분이 예수임을 믿습니다.",
+        "ko",
+      ),
+    ).toBe("5장 16절에서 18절 말씀과 그분이 예수임을 믿습니다.");
+    expect(isIncompleteClause("여호와", "ko")).toBe(false);
+    expect(isIncompleteClause("베드로", "ko")).toBe(false);
+    expect(isIncompleteClause('He asked, "who?"', "en")).toBe(false);
 
     // 1-syllable surname must not match mid-word; bare titles still fall through.
     const boundary = buildSermonTranslationMessages({
@@ -1104,10 +1134,25 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     const interimSpy = spyOn(sttClient, "transcribeInterim").mockResolvedValue({
       text: "겸손한",
     });
+    const parsePrompt = (
+      messages: ReadonlyArray<{ role: string; content: string }>,
+    ) => {
+      const user = messages[1]?.content ?? "";
+      const m = /Translate to (English|Korean):\n([\s\S]*)$/.exec(user);
+      const tgt = m?.[1] === "Korean" ? "ko" : "en";
+      const src = tgt === "ko" ? "en" : "ko";
+      return {
+        text: m?.[2] ?? "",
+        src,
+        tgt,
+        hasContext: user.includes("Context (do not re-translate):"),
+      };
+    };
     const translatedInputs: Array<{ text: string; src: string; tgt: string }> =
       [];
     const translateSpy = spyOn(translateClient, "translate").mockImplementation(
-      (text, src, tgt) => {
+      (messages) => {
+        const { text, src, tgt } = parsePrompt(messages);
         translatedInputs.push({ text, src, tgt });
         return Promise.resolve({ text: `${tgt.toUpperCase()}:${text}` });
       },
@@ -1203,7 +1248,13 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       Promise.resolve({ text: transcripts[callIdx++] ?? "" }),
     );
     const translateSpy = spyOn(translateClient, "translate").mockImplementation(
-      (text) => Promise.resolve({ text: `EN:${text}` }),
+      (messages) => {
+        const text =
+          /Translate to (?:English|Korean):\n([\s\S]*)$/.exec(
+            messages[1]?.content ?? "",
+          )?.[1] ?? "";
+        return Promise.resolve({ text: `EN:${text}` });
+      },
     );
     const published: string[] = [];
     let idleCount = 0;
@@ -1385,10 +1436,15 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
     let translateCall = 0;
     const seenTranslateInputs: Array<{ text: string; ctxLen: number }> = [];
     const translateSpy = spyOn(translateClient, "translate").mockImplementation(
-      (text, _src, _tgt, opts) => {
+      (messages) => {
         translateCall += 1;
-        seenTranslateInputs.push({ text, ctxLen: opts?.context?.length ?? 0 });
-        if (translateCall === 1) return Promise.resolve({ text: "" });
+        const user = messages[1]?.content ?? "";
+        const m = /Translate to (?:English|Korean):\n([\s\S]*)$/.exec(user);
+        const ctxLen = user.includes("Context (do not re-translate):") ? 1 : 0;
+        seenTranslateInputs.push({ text: m?.[1] ?? "", ctxLen });
+        if (translateCall === 1) {
+          return Promise.resolve({ text: "Grace and peace" });
+        }
         return Promise.reject(new Error("model busy"));
       },
     );
@@ -1606,8 +1662,13 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       releaseFirst = resolve;
     });
     const seen: string[] = [];
+    const extractText = (messages: ReadonlyArray<{ content: string }>) =>
+      /Translate to (?:English|Korean):\n([\s\S]*)$/.exec(
+        messages[1]?.content ?? "",
+      )?.[1] ?? "";
     const translateSpy = spyOn(translateClient, "translate").mockImplementation(
-      async (text) => {
+      async (messages) => {
+        const text = extractText(messages);
         seen.push(text);
         if (seen.length === 1) await firstGate;
         return { text: `EN:${text}` };
@@ -1634,7 +1695,8 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       let releaseBlock!: () => void;
       const blockGate = new Promise<void>((r) => (releaseBlock = r));
       seen.length = 0;
-      translateSpy.mockImplementation(async (text) => {
+      translateSpy.mockImplementation(async (messages) => {
+        const text = extractText(messages);
         seen.push(text);
         if (text === "active") await blockGate;
         return { text: `EN:${text}` };

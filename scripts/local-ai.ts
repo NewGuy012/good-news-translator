@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { totalmem } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { formatIdleDuration, parseEnvFlag } from "./local-utils.ts";
 
 export const LLM_PRESETS = {
   "gemma4-26b-a4b": {
@@ -60,16 +61,12 @@ export const LOCAL_AI_PRESETS = {
 export type LocalAiPreset = keyof typeof LOCAL_AI_PRESETS;
 
 const GIB = 1024 ** 3;
-const DEFAULT_IDLE_SLEEP_SECONDS = 900;
-const DEFAULT_IDLE_EXIT_SECONDS = 2_700;
+const DEFAULT_IDLE_SLEEP_SECONDS = 2_700;
+const DEFAULT_IDLE_EXIT_SECONDS = 5_400;
 const WIRED_HEADROOM_WARN_GB = 4.0;
 const WIRED_HEADROOM_CRITICAL_GB = 2.0;
 export const TTS_GPU_WIRED_GB = 0.45;
 const VALID_TTS_DEVICES = new Set(["auto", "gpu", "cpu"]);
-
-function formatIdleDuration(seconds: number): string {
-  return seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`;
-}
 
 export interface LocalAiCliOptions {
   preset?: LocalAiPreset;
@@ -94,8 +91,8 @@ export function formatLocalAiHelp(): string {
     "      --offline          Use cached models only (no downloads)",
     "      --no-tts           Skip Booth Voice (Supertonic 3 TTS)",
     "      --tts-cpu          Run Booth Voice on CPU instead of GPU",
-    "      --idle-sleep <m>   Release GPU/TTS memory after idle minutes (default: 15, 0 = off)",
-    "      --idle-exit <m>    Shut down completely after idle minutes (default: 45, 0 = off)",
+    "      --idle-sleep <m>   Release GPU/TTS memory after idle minutes (default: 45, 0 = off)",
+    "      --idle-exit <m>    Shut down completely after idle minutes (default: 90, 0 = off)",
     "  -v, --verbose          Show full server logs",
     "  -h, --help             Show this help message",
     "",
@@ -352,36 +349,36 @@ const STRIP_RES_HEADERS = [
   "vary",
 ];
 
-export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
-  const kvType = opts.kvType ?? "q8_0";
+function buildBaseLlamaArgs(opts: {
+  modelPath?: string;
+  hfRepo?: string;
+  port: number;
+  ctxSize: string;
+  cacheRam: string;
+  kvType: KvType;
+  sleepIdleSeconds?: number;
+  offline?: boolean;
+}): string[] {
   return [
     ...(opts.modelPath ? ["-m", opts.modelPath] : ["-hf", opts.hfRepo ?? ""]),
     "--host",
     "127.0.0.1",
     "--port",
     String(opts.port),
-    "--no-mmproj",
     "--no-webui",
     ...(opts.offline ? ["--offline"] : []),
-    "--jinja",
-    ...(opts.disableThinking
-      ? ["--chat-template-kwargs", '{"enable_thinking":false}']
-      : []),
-    ...(opts.swaFull ? ["--swa-full"] : []),
     "-c",
     opts.ctxSize,
     "-np",
     "1",
     "-fa",
     "on",
-    "--cache-reuse",
-    String(opts.cacheReuse ?? 256),
-    "--cache-ram",
-    "256",
     "--cache-type-k",
-    kvType,
+    opts.kvType,
     "--cache-type-v",
-    kvType,
+    opts.kvType,
+    "--cache-ram",
+    opts.cacheRam,
     "-ngl",
     "all",
     ...(opts.sleepIdleSeconds && opts.sleepIdleSeconds > 0
@@ -392,37 +389,30 @@ export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
   ];
 }
 
-export function buildSttServerArgs(opts: SttServerArgsOptions): string[] {
-  // Greedy decoding (--temp 0) avoids sampling noise; q8_0 KV + --cache-ram 0 trim RSS with identical accuracy.
+export function buildLlamaServerArgs(opts: LlamaServerArgsOptions): string[] {
   return [
-    ...(opts.modelPath ? ["-m", opts.modelPath] : ["-hf", opts.hfRepo ?? ""]),
-    "--host",
-    "127.0.0.1",
-    "--port",
-    String(opts.port),
-    "--no-webui",
-    ...(opts.offline ? ["--offline"] : []),
-    "-c",
-    opts.ctxSize,
-    "-np",
-    "1",
-    "-fa",
-    "on",
-    "--cache-type-k",
-    "q8_0",
-    "--cache-type-v",
-    "q8_0",
-    "--cache-ram",
-    "0",
-    "-ngl",
-    "all",
-    ...(opts.sleepIdleSeconds && opts.sleepIdleSeconds > 0
-      ? ["--sleep-idle-seconds", String(opts.sleepIdleSeconds)]
+    ...buildBaseLlamaArgs({
+      ...opts,
+      cacheRam: "256",
+      kvType: opts.kvType ?? "q8_0",
+    }),
+    "--no-mmproj",
+    "--jinja",
+    ...(opts.disableThinking
+      ? ["--chat-template-kwargs", '{"enable_thinking":false}']
       : []),
+    ...(opts.swaFull ? ["--swa-full"] : []),
+    "--cache-reuse",
+    String(opts.cacheReuse ?? 256),
+  ];
+}
+
+export function buildSttServerArgs(opts: SttServerArgsOptions): string[] {
+  // Greedy decoding (--temp 0) avoids sampling noise; q8_0 KV + --cache-ram 0 trim RSS.
+  return [
+    ...buildBaseLlamaArgs({ ...opts, cacheRam: "0", kvType: "q8_0" }),
     "--temp",
     "0",
-    "--cors-origins",
-    "localhost",
   ];
 }
 
@@ -526,8 +516,18 @@ export function findBinary(name: string): string | null {
   return null;
 }
 
-const parseEnvFlag = (raw: string | undefined): boolean =>
-  /^(?:1|true)$/i.test(raw?.trim() ?? "");
+function isLoopbackHostHeader(rawHost: string | null): boolean {
+  if (!rawHost) return true;
+  const host = rawHost.trim().toLowerCase();
+  return (
+    host === "localhost" ||
+    host.startsWith("localhost:") ||
+    host === "127.0.0.1" ||
+    host.startsWith("127.0.0.1:") ||
+    host === "[::1]" ||
+    host.startsWith("[::1]:")
+  );
+}
 
 function parseBoundedInt(
   raw: string,
@@ -585,21 +585,26 @@ function buildCorsHeaders(origin: string | null, proxyTag?: string): Headers {
 // Proxy loopback requests so public HTTPS origins satisfy Chrome's Private/Local Network Access preflight.
 export function startCorsProxy(
   listenPort: number,
-  upstreamPort: number,
+  upstreamPort: number | (() => number),
   allowedOrigins: Set<string>,
   getUnavailableMessage: () => string,
   options?: {
     tag?: "LLM" | "STT" | "TTS";
+    getPhase?: () => ServerPhase;
     onRequest?: () => () => void;
   },
 ) {
-  const upstreamBase = `http://127.0.0.1:${upstreamPort}`;
+  const resolveUpstreamPort =
+    typeof upstreamPort === "function" ? upstreamPort : () => upstreamPort;
   const proxyTag = options?.tag ?? "1";
   return Bun.serve({
     hostname: "127.0.0.1",
     port: listenPort,
     idleTimeout: 60,
     async fetch(req) {
+      if (!isLoopbackHostHeader(req.headers.get("host"))) {
+        return new Response("Forbidden host", { status: 403 });
+      }
       const origin = req.headers.get("origin");
       if (
         (origin && !allowedOrigins.has(origin)) ||
@@ -623,13 +628,17 @@ export function startCorsProxy(
       }
 
       const url = new URL(req.url);
+      // Only inference POSTs reset the idle monitor so /health and /v1/models polling never defeat auto-exit.
       const finishRequest =
-        url.pathname === "/health" ? undefined : options?.onRequest?.();
+        req.method === "POST" && url.pathname !== "/health"
+          ? options?.onRequest?.()
+          : undefined;
+      let handedOffStream = false;
       const forwardHeaders = new Headers(req.headers);
       for (const name of STRIP_REQ_HEADERS) forwardHeaders.delete(name);
       try {
         const upstream = await fetch(
-          `${upstreamBase}${url.pathname}${url.search}`,
+          `http://127.0.0.1:${resolveUpstreamPort()}${url.pathname}${url.search}`,
           {
             method: req.method,
             headers: forwardHeaders,
@@ -643,20 +652,52 @@ export function startCorsProxy(
         const resHeaders = new Headers(upstream.headers);
         for (const name of STRIP_RES_HEADERS) resHeaders.delete(name);
         corsHeaders.forEach((value, key) => resHeaders.set(key, value));
-        return new Response(upstream.body, {
+        let body = upstream.body;
+        if (finishRequest && body) {
+          handedOffStream = true;
+          const reader =
+            body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+          body = new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              try {
+                const { done, value } = await reader.read();
+                if (done) {
+                  finishRequest();
+                  controller.close();
+                  return;
+                }
+                controller.enqueue(value);
+              } catch (err) {
+                finishRequest();
+                controller.error(err);
+              }
+            },
+            async cancel(reason) {
+              finishRequest();
+              await reader.cancel(reason).catch(() => {});
+            },
+          });
+        }
+        return new Response(body, {
           status: upstream.status,
           statusText: upstream.statusText,
           headers: resHeaders,
         });
       } catch {
         if (req.signal.aborted) return new Response(null, { status: 499 });
+        const phase = options?.getPhase?.();
+        const isLoading =
+          phase === undefined ||
+          phase === "downloading" ||
+          phase === "loading" ||
+          phase === "restarting";
         corsHeaders.set("content-type", "application/json");
         return new Response(
           JSON.stringify({ error: { message: getUnavailableMessage() } }),
-          { status: 503, headers: corsHeaders },
+          { status: isLoading ? 503 : 502, headers: corsHeaders },
         );
       } finally {
-        finishRequest?.();
+        if (!handedOffStream) finishRequest?.();
       }
     },
   });
@@ -1107,9 +1148,9 @@ async function main(): Promise<void> {
     } else {
       wiredSummary = `  Wired headroom: ${(limitGb - currentGb).toFixed(1)} GB free now / ${limitGb.toFixed(1)} GB limit\n`;
     }
-  } else if (hasKnownWeights && estimatedAiGb > (totalBytes / 1e9) * 0.7) {
+  } else if (hasKnownWeights && estimatedAiGb > (totalBytes / GIB) * 0.7) {
     console.warn(
-      `Warning: estimated AI memory (~${estimatedAiGb.toFixed(1)} GB) exceeds 70% of detected RAM (${Math.round(totalBytes / GIB)} GB).${lighterAdvice}`,
+      `Warning: estimated AI memory (~${estimatedAiGb.toFixed(1)} GiB) exceeds 70% of detected RAM (${Math.round(totalBytes / GIB)} GiB).${lighterAdvice}`,
     );
   }
 
@@ -1179,6 +1220,7 @@ async function main(): Promise<void> {
           () => getUnavailableMessageForPhase(phases[tag]),
           {
             tag,
+            getPhase: () => phases[tag],
             onRequest: () => idleMonitor.beginRequest(),
           },
         ),
@@ -1205,13 +1247,16 @@ async function main(): Promise<void> {
     }
   }
 
+  const explicitLlmPreset = Boolean(process.env.LLM_PRESET?.trim());
+  const customLlmOverride =
+    !explicitLlmPreset && Boolean(llmModelPath || process.env.LLM_REPO?.trim());
   const llamaArgs = buildLlamaServerArgs({
     modelPath: llmModelPath || undefined,
     hfRepo: llmRepo,
     port: internalLlmPort,
     ctxSize: llmCtxSize,
-    disableThinking: selectedLlm.disableThinking,
-    swaFull: selectedLlm.swaFull,
+    disableThinking: customLlmOverride ? false : selectedLlm.disableThinking,
+    swaFull: customLlmOverride ? false : selectedLlm.swaFull,
     kvType: llmKvType,
     sleepIdleSeconds,
     offline,
@@ -1313,7 +1358,13 @@ async function main(): Promise<void> {
             phases.TTS = p;
           },
           isStopping: () => stopping,
-          onFatal,
+          // Keep live STT and LLM captions running if optional Booth Voice TTS fails.
+          onFatal: (reason) => {
+            phases.TTS = "stopped";
+            console.warn(
+              `[TTS] Disabled after error (captions remain live): ${reason}`,
+            );
+          },
         })
       : null;
 

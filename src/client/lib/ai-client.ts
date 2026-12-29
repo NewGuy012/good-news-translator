@@ -1,4 +1,4 @@
-import type { TranslationContextItem } from "../../shared/ai.ts";
+import type { ChatMessage } from "../../shared/ai.ts";
 import type {
   AudioCodec,
   Direction,
@@ -331,37 +331,28 @@ export const translateClient = {
   onProgress: (listener: (event: WorkerProgressMessage) => void) =>
     translateRpc.onProgress(listener),
   onCrash: (listener: () => void) => translateRpc.onCrash(listener),
-  load: () => translateRpc.call<{ ready: boolean }>({ type: "load" }),
+  load: (warmupMessages?: ChatMessage[]) =>
+    translateRpc.call<{ ready: boolean }>({
+      type: "load",
+      ...(warmupMessages ? { warmupMessages } : {}),
+    }),
   translate: (
-    text: string,
-    srcLang: Lang,
-    tgtLang: Lang,
+    messages: ChatMessage[],
+    maxNewTokens: number,
     options?: {
-      context?: readonly TranslationContextItem[];
-      glossary?: string;
-      weeklyGlossary?: string;
-      topic?: string;
-      notes?: string;
       onDelta?: (partialText: string) => void;
     },
   ) =>
     translateRpc.call<{ text: string }>(
       {
         type: "translate",
-        text,
-        srcLang,
-        tgtLang,
-        ...(options?.context ? { context: [...options.context] } : {}),
-        ...(options?.glossary ? { glossary: options.glossary } : {}),
-        ...(options?.weeklyGlossary
-          ? { weeklyGlossary: options.weeklyGlossary }
-          : {}),
-        ...(options?.topic ? { topic: options.topic } : {}),
-        ...(options?.notes ? { notes: options.notes } : {}),
+        messages,
+        maxNewTokens,
       },
       "high",
       [],
       options?.onDelta,
+      { timeoutMs: 45_000 },
     ),
   terminateWhenIdle: () => translateRpc.terminateWhenIdle(),
   terminateNow: (reason?: string) => translateRpc.terminateNow(reason),

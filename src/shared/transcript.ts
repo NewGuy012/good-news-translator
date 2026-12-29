@@ -205,6 +205,14 @@ const KO_COMPLETE_EXCEPTIONS = new Set([
   "수고",
   "장면",
   "내면",
+  "여호와",
+  "베드로",
+  "나사로",
+  "아볼로",
+  "장로",
+  "위로",
+  "통로",
+  "하와",
 ]);
 const EN_INCOMPLETE_TAIL = new Set([
   "and",
@@ -245,7 +253,7 @@ export function isIncompleteClause(text: string, lang: Lang): boolean {
   if (/[,…—-]$|\.\.\.$/.test(raw)) return true;
 
   if (lang === "en") {
-    if (/[.?!]$/.test(raw)) return false;
+    if (/[.?!]["'”’)\]]*$/.test(raw)) return false;
     const last = normalizeToken(raw.split(/\s+/).at(-1) ?? "");
     return EN_INCOMPLETE_TAIL.has(last);
   }
@@ -290,6 +298,8 @@ const EN_ABBREVIATIONS = new Set([
   "ie",
   "e.g",
   "i.e",
+  "a.m",
+  "p.m",
   "cf",
   "no",
   "vol",
@@ -306,10 +316,10 @@ function isNonBoundaryPeriod(
 ): boolean {
   if (punct.length >= 2 && /^\.+$/.test(punct)) return true;
   if (punct !== ".") return false;
-  // Skip standalone numbered list markers like "1. " when more text follows.
+  // Skip standalone numbered list markers like "1. " at start/newline/colon or right after sentence punct (not "Psalm 23. ").
   if (dotIdx + 1 < raw.length) {
-    const beforeSlice = raw.slice(Math.max(0, dotIdx - 4), dotIdx);
-    if (/(?:^|\s)\d{1,2}$/.test(beforeSlice)) return true;
+    const beforeSlice = raw.slice(Math.max(0, dotIdx - 6), dotIdx);
+    if (/(?:^|[\n:.!?])\s*\d{1,2}$/.test(beforeSlice)) return true;
   }
   if (lang !== "en") return false;
   const wordStart = Math.max(
@@ -449,6 +459,7 @@ export function stripCommittedPrefix(
   fullText: string,
   committed: string,
   committedSentenceCount = 0,
+  lang?: Lang,
 ): string {
   const full = fullText.trim();
   const prefix = committed.trim();
@@ -471,7 +482,11 @@ export function stripCommittedPrefix(
   }
 
   // 1b. Exact compact Hangul prefix match (tolerates STT spacing/punctuation revisions).
-  const isKo = HANGUL_PATTERN.test(prefix) && HANGUL_PATTERN.test(full);
+  const isKo =
+    lang === "ko" ||
+    (lang === undefined &&
+      HANGUL_PATTERN.test(prefix) &&
+      HANGUL_PATTERN.test(full));
   const prefixCompactInfo = isKo ? toCompactWithEndMap(prefix) : null;
   const fullCompactInfo = isKo ? toCompactWithEndMap(full) : null;
   if (
@@ -593,27 +608,46 @@ function normalizeToken(token: string): string {
   return token.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 }
 
-function hasRepetitionLoop(text: string): boolean {
-  const tokens = text.split(/\s+/).map(normalizeToken).filter(Boolean);
-  if (tokens.length < 4) return false;
-
-  // Single-token or 2..4-token phrase repeated 4+ times consecutively.
-  for (let size = 1; size <= 4; size++) {
-    if (tokens.length < size * 4) continue;
-    for (let start = 0; start <= tokens.length - size * 4; start++) {
-      let matched = true;
-      for (let rep = 1; rep < 4 && matched; rep++) {
-        for (let k = 0; k < size; k++) {
-          if (tokens[start + k] !== tokens[start + rep * size + k]) {
-            matched = false;
-            break;
+function collapseOrDropRepetitions(text: string): string {
+  const rawTokens = text.split(/\s+/).filter(Boolean);
+  const norms = rawTokens.map(normalizeToken);
+  if (norms.length >= 4) {
+    for (let size = 1; size <= 4; size++) {
+      if (norms.length < size * 4) continue;
+      for (let start = 0; start <= norms.length - size * 4; start++) {
+        let reps = 1;
+        while (start + (reps + 1) * size <= norms.length) {
+          let match = true;
+          for (let k = 0; k < size; k++) {
+            if (
+              !norms[start + k] ||
+              norms[start + k] !== norms[start + reps * size + k]
+            ) {
+              match = false;
+              break;
+            }
           }
+          if (!match) break;
+          reps += 1;
+        }
+        if (reps >= 4) {
+          const repeatedCount = reps * size;
+          // Drop when repetition dominates the utterance; otherwise collapse the stutter to 1 copy.
+          if (repeatedCount * 2 >= norms.length) return "";
+          const collapsed = [
+            ...rawTokens.slice(0, start + size),
+            ...rawTokens.slice(start + repeatedCount),
+          ].join(" ");
+          return collapseOrDropRepetitions(collapsed);
         }
       }
-      if (matched) return true;
     }
   }
-  return false;
+  // Catch unspaced Korean phrase loops (e.g. "감사합니다감사합니다감사합니다감사합니다").
+  if (/(.)\1{5,}|([가-힣]{2,12})\2{3,}/.test(text.replace(/\s+/g, ""))) {
+    return "";
+  }
+  return text;
 }
 
 export function cleanTranscriptText(text: string, lang: Lang): string {
@@ -649,10 +683,7 @@ export function cleanTranscriptText(text: string, lang: Lang): string {
     }
   }
 
-  if (hasRepetitionLoop(stripped)) {
-    return "";
-  }
-  return stripped;
+  return collapseOrDropRepetitions(stripped);
 }
 
 export function trimBoundaryOverlap(
@@ -682,24 +713,17 @@ export function trimBoundaryOverlap(
     }
   }
   if (HANGUL_PATTERN.test(prevSource) && HANGUL_PATTERN.test(nextSource)) {
-    const prevCompact = prevSource
-      .replace(/[\s,.!?;:'"“”‘’]+$/u, "")
-      .replace(/\s+/g, "")
-      .toLowerCase();
+    const prevCompact = toCompactWithEndMap(prevSource).compact;
     const nextTrimmed = nextSource.trim();
-    let nextCompact = "";
-    const nextOrigEndIdx: number[] = [];
-    for (let i = 0; i < nextTrimmed.length; i++) {
-      const ch = nextTrimmed[i];
-      if (!/\s/.test(ch)) {
-        nextCompact += ch.toLowerCase();
-        nextOrigEndIdx.push(i + 1);
-      }
-    }
+    const { compact: nextCompact, endIdx: nextOrigEndIdx } =
+      toCompactWithEndMap(nextTrimmed);
     const maxChars = Math.min(18, prevCompact.length, nextCompact.length - 1);
     for (let len = maxChars; len >= 4; len--) {
       if (prevCompact.endsWith(nextCompact.slice(0, len))) {
-        const sliced = nextTrimmed.slice(nextOrigEndIdx[len - 1]).trim();
+        const sliced = trimAfterCompactSlice(
+          nextTrimmed,
+          nextOrigEndIdx[len - 1],
+        );
         if (sliced) return sliced;
       }
     }
@@ -730,8 +754,8 @@ const KO_EUNAE_NAME_CUE =
 const KO_UNAMBIGUOUS_CHURCH_FIXES: ReadonlyArray<
   readonly [canonical: string, pattern: RegExp]
 > = [
-  ["성령님", /성령임/g],
-  ["예수님", /예수임/g],
+  ["성령님", /성령임(?![을이은의도])/g],
+  ["예수님", /예수임(?![을이은의도])/g],
   ["여호와", /여호아/g],
   ["할렐루야", /할레루야|하늘로야/g],
   ["데살로니가전서", /대살로니가\s*전서/g],
@@ -775,6 +799,111 @@ const EN_TOPIC_GATED_NAME_VARIANTS: ReadonlyArray<
   ["Zacchaeus", /\bzacheus\b|\bzaccheus\b/gi],
   ["Nebuchadnezzar", /\bnebuchadnezar\b|\bnebukadnezzar\b|\bnebuchadnezer\b/gi],
 ];
+
+const KO_SPOKEN_DIGITS: Readonly<Record<string, number>> = {
+  일: 1,
+  이: 2,
+  삼: 3,
+  사: 4,
+  오: 5,
+  육: 6,
+  칠: 7,
+  팔: 8,
+  구: 9,
+  한: 1,
+  하나: 1,
+  두: 2,
+  둘: 2,
+  세: 3,
+  셋: 3,
+  네: 4,
+  넷: 4,
+  다섯: 5,
+  여섯: 6,
+  일곱: 7,
+  여덟: 8,
+  아홉: 9,
+};
+
+function parseKoVerseNumber(raw: string): number | null {
+  const cleaned = raw.replace(/\s+/g, "");
+  if (!cleaned) return null;
+  if (/^\d+$/.test(cleaned)) return Number(cleaned);
+  let total = 0;
+  let rest = cleaned;
+  const tensWordMatch = /^(스물|서른|마흔|쉰|예순|일흔|여든|아흔)(.*)$/.exec(
+    rest,
+  );
+  if (tensWordMatch) {
+    const map: Record<string, number> = {
+      스물: 20,
+      서른: 30,
+      마흔: 40,
+      쉰: 50,
+      예순: 60,
+      일흔: 70,
+      여든: 80,
+      아흔: 90,
+    };
+    total += map[tensWordMatch[1]];
+    rest = tensWordMatch[2];
+    if (!rest) return total;
+    const unit = KO_SPOKEN_DIGITS[rest];
+    return unit ? total + unit : null;
+  }
+  const hundredMatch = /^([일이삼사오육칠팔구])?백(.*)$/.exec(rest);
+  if (hundredMatch) {
+    total +=
+      (hundredMatch[1] ? (KO_SPOKEN_DIGITS[hundredMatch[1]] ?? 0) : 1) * 100;
+    rest = hundredMatch[2];
+  }
+  const tenMatch = /^([일이삼사오육칠팔구])?십(.*)$/.exec(rest);
+  if (tenMatch) {
+    total += (tenMatch[1] ? (KO_SPOKEN_DIGITS[tenMatch[1]] ?? 0) : 1) * 10;
+    rest = tenMatch[2];
+  }
+  if (rest) {
+    const unit = KO_SPOKEN_DIGITS[rest];
+    if (!unit) return null;
+    total += unit;
+  }
+  return total > 0 && total <= 200 ? total : null;
+}
+
+const KO_SPOKEN_NUM_TOKEN =
+  "(?:[일이삼사오육칠팔구]?백\\s*)?(?:[일이삼사오육칠팔구]?십\\s*)?(?:다섯|여섯|일곱|여덟|아홉|하나|스물|서른|마흔|예순|일흔|여든|아흔|일|이|삼|사|오|육|칠|팔|구|한|두|둘|세|셋|네|넷|쉰)?";
+const KO_VERSE_REF_PATTERN = new RegExp(
+  `(${KO_SPOKEN_NUM_TOKEN})\\s*장\\s*(${KO_SPOKEN_NUM_TOKEN})\\s*절(\\s*(?:에서|부터|~|-)\\s*(${KO_SPOKEN_NUM_TOKEN})\\s*절)?`,
+  "g",
+);
+
+// Convert spoken Korean chapter/verse refs ("다섯 장 십육 절에서 십팔 절" -> "5장 16절에서 18절").
+function normalizeKoSpokenVerseRefs(text: string): string {
+  if (!text.includes("장") || !text.includes("절")) return text;
+  return text.replace(
+    KO_VERSE_REF_PATTERN,
+    (
+      full,
+      chRaw: string,
+      vRaw: string,
+      rangeRaw?: string,
+      vEndRaw?: string,
+    ) => {
+      const ch = parseKoVerseNumber(chRaw);
+      const v = parseKoVerseNumber(vRaw);
+      if (ch === null || v === null) return full;
+      let out = `${ch}장 ${v}절`;
+      if (rangeRaw && vEndRaw) {
+        const vEnd = parseKoVerseNumber(vEndRaw);
+        if (vEnd !== null) {
+          const sep = rangeRaw.slice(0, rangeRaw.indexOf(vEndRaw));
+          out += `${sep}${vEnd}절`;
+        }
+      }
+      return out;
+    },
+  );
+}
 
 export function applyConservativeSttCorrections(
   text: string,
@@ -850,7 +979,7 @@ export function applyConservativeSttCorrections(
         out = out.replace(pattern, canonical);
       }
     }
-    return out;
+    return normalizeKoSpokenVerseRefs(out);
   }
 
   if (lang === "en") {

@@ -17,7 +17,6 @@ import {
   MAX_GLOSSARY_LENGTH,
   MAX_SERMON_NOTES_LENGTH,
   MAX_TOPIC_LENGTH,
-  cleanTranscriptText,
   formatGlossaryFile,
   listGlossaryDisplayEntries,
   parseImportedGlossaryText,
@@ -1956,8 +1955,7 @@ export function HostView({
             activeDir,
             () => gen === micGenRef.current && micPipelineReadyRef.current,
             (text) => {
-              const cleaned = text ? cleanTranscriptText(text, srcLang) : "";
-              if (!cleaned) {
+              if (!text) {
                 pendingListeningRef.current = null;
                 if (!isTranslatingRef.current) clearListeningInterim(true);
                 return;
@@ -1966,12 +1964,12 @@ export function HostView({
                 pendingListeningRef.current = {
                   srcLang,
                   tgtLang,
-                  sourceText: cleaned,
+                  sourceText: text,
                 };
                 return;
               }
               pendingListeningRef.current = null;
-              emitListeningInterim(srcLang, tgtLang, cleaned);
+              emitListeningInterim(srcLang, tgtLang, text);
             },
             () => sessionGen === sessionGenRef.current,
           );

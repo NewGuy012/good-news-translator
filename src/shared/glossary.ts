@@ -553,6 +553,20 @@ const AMBIGUOUS_EN_BIBLE_BOOKS = new Set([
   "lamentations",
 ]);
 
+const AMBIGUOUS_EN_PERSON_BOOKS = new Set([
+  "john",
+  "matthew",
+  "luke",
+  "james",
+  "jude",
+  "titus",
+  "philemon",
+]);
+
+const KO_SHORT_BOOK_BOUNDARY = new Set(["아가", "미가", "요나"]);
+const KO_BOOK_CONTEXT_CUE = /(?:장|절|서)/;
+const KO_PREFIX_BOUNDARY_RE = /[\s,.;:!?'"“”‘’()[\]—–-]/;
+
 function pairToEntry(
   pair: GlossaryPair,
   swap: boolean,
@@ -655,21 +669,50 @@ function findEnglishTermSpan(
   return best;
 }
 
-function matchesTerm(haystackLower: string, term: string, lang: Lang): boolean {
-  const needle = term.toLowerCase();
-  if (!needle) return false;
+function matchesTerm(
+  haystackLower: string,
+  termLower: string,
+  lang: Lang,
+  haystackCompact?: string,
+  termCompact?: string,
+): boolean {
+  if (!termLower) return false;
   if (lang === "ko") {
-    if (haystackLower.includes(needle)) return true;
+    if (haystackLower.includes(termLower)) return true;
     // Match Korean phrases/3+ char compounds even when STT drops or inserts spaces.
-    if (shouldAllowFlexibleKoSpacing(needle)) {
-      return haystackLower
-        .replace(/\s+/g, "")
-        .includes(needle.replace(/\s+/g, ""));
+    if (shouldAllowFlexibleKoSpacing(termLower)) {
+      const hCompact = haystackCompact ?? haystackLower.replace(/\s+/g, "");
+      const tCompact = termCompact ?? termLower.replace(/\s+/g, "");
+      return hCompact.includes(tCompact);
     }
     return false;
   }
-  if (lang !== "en") return haystackLower.includes(needle);
-  return findEnglishTermSpan(haystackLower, needle) !== null;
+  if (lang !== "en") return haystackLower.includes(termLower);
+  return findEnglishTermSpan(haystackLower, termLower) !== null;
+}
+
+function matchesKoBibleBook(haystackLower: string, book: string): boolean {
+  if (!KO_SHORT_BOOK_BOUNDARY.has(book)) {
+    return matchesTerm(haystackLower, book, "ko");
+  }
+  let cursor = 0;
+  while (cursor <= haystackLower.length - book.length) {
+    const idx = haystackLower.indexOf(book, cursor);
+    if (idx === -1) return false;
+    const before = idx === 0 ? "" : haystackLower[idx - 1];
+    const beforeOk =
+      !before || before === "\u0000" || KO_PREFIX_BOUNDARY_RE.test(before);
+    if (beforeOk) {
+      if (book !== "아가") return true;
+      const window = haystackLower.slice(
+        Math.max(0, idx - 6),
+        Math.min(haystackLower.length, idx + book.length + 8),
+      );
+      if (KO_BOOK_CONTEXT_CUE.test(window)) return true;
+    }
+    cursor = idx + 1;
+  }
+  return false;
 }
 
 const EN_BOOK_BEFORE_CUE =
@@ -682,7 +725,8 @@ function isLikelyEnBibleBookSpan(
   end: number,
   bookLower: string,
 ): boolean {
-  if (!AMBIGUOUS_EN_BIBLE_BOOKS.has(bookLower)) return true;
+  const isPersonBook = AMBIGUOUS_EN_PERSON_BOOKS.has(bookLower);
+  if (!isPersonBook && !AMBIGUOUS_EN_BIBLE_BOOKS.has(bookLower)) return true;
   const before = originalText.slice(Math.max(0, start - 24), start);
   if (EN_BOOK_BEFORE_CUE.test(before)) return true;
   const after = originalText.slice(
@@ -690,6 +734,8 @@ function isLikelyEnBibleBookSpan(
     Math.min(originalText.length, end + 24),
   );
   if (EN_BOOK_AFTER_CUE.test(after)) return true;
+  // Person-named books require an explicit book/chapter/verse cue to avoid clobbering people ("John stood").
+  if (isPersonBook) return false;
   const firstChar = originalText[start] ?? "";
   if (!/[A-Z]/.test(firstChar)) return false;
   // Reject bare sentence-initial homonyms like "Mark my words" unless cued above.
@@ -703,7 +749,10 @@ function findValidEnBibleBookSpan(
 ): [start: number, end: number] | null {
   const lower = originalText.toLowerCase();
   const needle = bookSource.toLowerCase();
-  if (!AMBIGUOUS_EN_BIBLE_BOOKS.has(needle)) {
+  if (
+    !AMBIGUOUS_EN_BIBLE_BOOKS.has(needle) &&
+    !AMBIGUOUS_EN_PERSON_BOOKS.has(needle)
+  ) {
     return findEnglishTermSpan(lower, needle);
   }
   if (lower.length !== originalText.length) {
@@ -721,18 +770,50 @@ function findValidEnBibleBookSpan(
   return null;
 }
 
-function matchBibleBooks(
-  text: string,
+interface IndexedGlossaryEntry {
+  entry: GlossaryEntry;
+  key: string;
+  compact: string;
+}
+
+function indexEntries(list: GlossaryEntry[]): IndexedGlossaryEntry[] {
+  return [...list]
+    .sort((a, b) => b.source.length - a.source.length)
+    .map((entry) => {
+      const key = entry.source.toLowerCase();
+      return { entry, key, compact: key.replace(/\s+/g, "") };
+    });
+}
+
+function buildStaticCoreEntries(srcLang: Lang, tgtLang: Lang): GlossaryEntry[] {
+  const bySource = new Map<string, GlossaryEntry>();
+  const swapCore = srcLang === "en" && tgtLang === "ko";
+  for (const group of CATEGORIZED_CORE_GLOSSARY) {
+    for (const pair of group.pairs) {
+      const entry = pairToEntry(pair, swapCore, group.category);
+      const key = entry.source.toLowerCase();
+      if (swapCore && bySource.has(key)) continue;
+      bySource.set(key, entry);
+    }
+  }
+  if (srcLang === "ko" && tgtLang === "en") {
+    for (const { category, pair } of KO_TO_EN_ONLY_GLOSSARY) {
+      const entry = pairToEntry(pair, false, category);
+      const key = entry.source.toLowerCase();
+      if (!bySource.has(key)) bySource.set(key, entry);
+    }
+  }
+  return Array.from(bySource.values());
+}
+
+function buildStaticBookEntries(
   srcLang: Lang,
   tgtLang: Lang,
-): GlossaryEntry[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  const lower = trimmed.toLowerCase();
+): IndexedGlossaryEntry[] {
   const swap = srcLang === "en" && tgtLang === "ko";
-  const matched: GlossaryEntry[] = [];
   const seen = new Set<string>();
-  const candidates: GlossaryEntry[] = [
+  const list: GlossaryEntry[] = [];
+  const raw = [
     ...BIBLE_BOOKS_GLOSSARY.map((pair) => pairToEntry(pair, swap, "books")),
     ...(srcLang === "ko" && tgtLang === "en"
       ? KO_BIBLE_BOOK_ALIASES.map((pair) => pairToEntry(pair, false, "books"))
@@ -740,19 +821,60 @@ function matchBibleBooks(
         ? EN_BIBLE_BOOK_ALIASES.map((pair) => pairToEntry(pair, false, "books"))
         : []),
   ];
-  for (const entry of candidates) {
+  for (const entry of raw) {
     const key = entry.source.toLowerCase();
     if (seen.has(key)) continue;
-    const hit =
-      srcLang === "en"
-        ? findValidEnBibleBookSpan(trimmed, entry.source) !== null
-        : matchesTerm(lower, entry.source, srcLang);
-    if (hit) {
-      seen.add(key);
-      matched.push(entry);
-    }
+    seen.add(key);
+    list.push(entry);
   }
-  return matched;
+  return indexEntries(list);
+}
+
+const STATIC_CORE_CACHE = new Map<string, GlossaryEntry[]>();
+const STATIC_CORE_INDEXED_CACHE = new Map<string, IndexedGlossaryEntry[]>();
+const STATIC_CORE_MULTIWORD_CACHE = new Map<string, IndexedGlossaryEntry[]>();
+const STATIC_BOOKS_INDEXED_CACHE = new Map<string, IndexedGlossaryEntry[]>();
+
+function getStaticCore(srcLang: Lang, tgtLang: Lang): GlossaryEntry[] {
+  const id = `${srcLang}-${tgtLang}`;
+  let cached = STATIC_CORE_CACHE.get(id);
+  if (!cached) {
+    cached = buildStaticCoreEntries(srcLang, tgtLang);
+    STATIC_CORE_CACHE.set(id, cached);
+  }
+  return cached;
+}
+
+function getStaticCoreIndexed(
+  srcLang: Lang,
+  tgtLang: Lang,
+): {
+  multiWord: IndexedGlossaryEntry[];
+  all: IndexedGlossaryEntry[];
+} {
+  const id = `${srcLang}-${tgtLang}`;
+  let all = STATIC_CORE_INDEXED_CACHE.get(id);
+  let multiWord = STATIC_CORE_MULTIWORD_CACHE.get(id);
+  if (!all || !multiWord) {
+    all = indexEntries(getStaticCore(srcLang, tgtLang));
+    multiWord = all.filter((item) => /\s/.test(item.key));
+    STATIC_CORE_INDEXED_CACHE.set(id, all);
+    STATIC_CORE_MULTIWORD_CACHE.set(id, multiWord);
+  }
+  return { multiWord, all };
+}
+
+function getStaticBooksIndexed(
+  srcLang: Lang,
+  tgtLang: Lang,
+): IndexedGlossaryEntry[] {
+  const id = `${srcLang}-${tgtLang}`;
+  let cached = STATIC_BOOKS_INDEXED_CACHE.get(id);
+  if (!cached) {
+    cached = buildStaticBookEntries(srcLang, tgtLang);
+    STATIC_BOOKS_INDEXED_CACHE.set(id, cached);
+  }
+  return cached;
 }
 
 export function formatGlossaryFile(customGlossary: string): string {
@@ -830,24 +952,9 @@ export function parseGlossaryEntries(
   weeklyGlossary?: string,
 ): GlossaryEntry[] {
   const bySource = new Map<string, GlossaryEntry>();
-  const swapCore = srcLang === "en" && tgtLang === "ko";
-  for (const group of CATEGORIZED_CORE_GLOSSARY) {
-    for (const pair of group.pairs) {
-      const entry = pairToEntry(pair, swapCore, group.category);
-      const key = entry.source.toLowerCase();
-      // Preserve primary pastoral rendering on reverse swaps (e.g. "God the Father" -> "하나님 아버지", not "성부").
-      if (swapCore && bySource.has(key)) continue;
-      bySource.set(key, entry);
-    }
+  for (const entry of getStaticCore(srcLang, tgtLang)) {
+    bySource.set(entry.source.toLowerCase(), entry);
   }
-  if (srcLang === "ko" && tgtLang === "en") {
-    for (const { category, pair } of KO_TO_EN_ONLY_GLOSSARY) {
-      const entry = pairToEntry(pair, false, category);
-      const key = entry.source.toLowerCase();
-      if (!bySource.has(key)) bySource.set(key, entry);
-    }
-  }
-
   for (const [text, category] of [
     [customGlossary, "church"],
     [weeklyGlossary, "weekly"],
@@ -900,11 +1007,7 @@ export function listGlossaryDisplayEntries(
 }
 
 export function formatGlossaryLines(entries: readonly GlossaryEntry[]): string {
-  return entries
-    .map((entry) =>
-      entry.target ? `${entry.source} = ${entry.target}` : entry.source,
-    )
-    .join("\n");
+  return entries.map((entry) => `${entry.source} = ${entry.target}`).join("\n");
 }
 
 const MAX_COMPACT_TERMS = 16;
@@ -948,9 +1051,23 @@ const KO_SURNAME_ROMANIZATION: Readonly<Record<string, string>> = {
   민: "Min",
 };
 
+// Ambiguous 1-syllable surnames that collide with everyday Korean determiners/prefixes when spaced.
+const KO_UNSPACED_ONLY_SURNAMES = new Set([
+  "이",
+  "한",
+  "전",
+  "고",
+  "주",
+  "신",
+  "구",
+]);
+
 const KO_SURNAME_TITLE_KEYS = new Set([
   "담임목사님",
+  "원로목사님",
   "부목사님",
+  "협동목사님",
+  "교육목사님",
   "목사님",
   "사모님",
   "선교사님",
@@ -973,7 +1090,12 @@ const KO_SURNAME_TITLE_MAP = new Map<string, string>(
 );
 
 const KO_SURNAME_TITLE_PATTERN = new RegExp(
-  `(^|[\\u0000\\s,.;:!?'"“”‘’()[\\]—–-])([${Object.keys(KO_SURNAME_ROMANIZATION).join("")}])(\\s*)(${[...KO_SURNAME_TITLE_MAP.keys()].sort((a, b) => b.length - a.length).join("|")})`,
+  `(^|[\\u0000\\s,.;:!?'"“”‘’()[\\]—–-])([${Object.keys(KO_SURNAME_ROMANIZATION).join("")}])(\\s*)(${[
+    ...KO_SURNAME_TITLE_MAP.keys(),
+  ]
+    .sort((a, b) => b.length - a.length)
+    .map((title) => Array.from(title, escapeRegex).join("\\s*"))
+    .join("|")})`,
   "g",
 );
 
@@ -991,10 +1113,19 @@ function matchKoreanSurnameTitles(
   const seenCompact = new Set<string>();
   return remaining.replace(
     KO_SURNAME_TITLE_PATTERN,
-    (full, prefix: string, surname: string, space: string, title: string) => {
+    (
+      full,
+      prefix: string,
+      surname: string,
+      space: string,
+      rawTitle: string,
+    ) => {
       if (selected.length >= MAX_COMPACT_TERMS) return full;
+      // Avoid matching "이 목사님" ("this pastor") or "한 성도님" ("a member") as surnames.
+      if (space && KO_UNSPACED_ONLY_SURNAMES.has(surname)) return full;
       const surnameEn = KO_SURNAME_ROMANIZATION[surname];
       if (!surnameEn) return full;
+      const title = rawTitle.replace(/\s+/g, "");
       const source = `${surname}${space ? " " : ""}${title}`;
       const compactKey = `${surname}${title}`;
       if (!seenCompact.has(compactKey) && !seen.has(source)) {
@@ -1053,55 +1184,80 @@ export function selectMatchedGlossaryTerms(params: {
   const currentTrimmed = params.sourceText.trim();
   const currentLower = currentTrimmed.toLowerCase();
   if (!currentLower) return [];
-  const entries = parseGlossaryEntries(
-    params.glossary,
-    params.srcLang,
-    params.tgtLang,
-    params.weeklyGlossary,
-  ).filter((entry) => entry.target.length > 0);
-  const customKeys = new Set(
-    entries
-      .filter((entry) => entry.isCustom)
-      .map((entry) => entry.source.toLowerCase()),
-  );
-  const currentBooks = matchBibleBooks(
-    currentTrimmed,
-    params.srcLang,
-    params.tgtLang,
-  ).filter((entry) => !customKeys.has(entry.source.toLowerCase()));
 
-  const byLongest = (list: GlossaryEntry[]) =>
-    [...list].sort((a, b) => b.source.length - a.source.length);
+  const customByKey = new Map<string, GlossaryEntry>();
+  for (const [text, category] of [
+    [params.glossary, "church"],
+    [params.weeklyGlossary, "weekly"],
+  ] as const) {
+    for (const { source, target } of parseCustomGlossary(text)) {
+      if (!target) continue;
+      customByKey.set(source.toLowerCase(), {
+        source,
+        target,
+        isCustom: true,
+        category,
+      });
+    }
+  }
+  const weeklyEntries: GlossaryEntry[] = [];
+  const churchEntries: GlossaryEntry[] = [];
+  for (const entry of customByKey.values()) {
+    if (entry.category === "weekly") weeklyEntries.push(entry);
+    else churchEntries.push(entry);
+  }
 
-  // Precedence: weekly > church > surname+title > Bible books > built-in (longest first).
+  // Precedence: weekly > church > surname+title > EN multi-word phrases > Bible books > built-in.
   const selected: GlossaryEntry[] = [];
   const seen = new Set<string>();
   let remaining = currentLower;
+  let remainingCompact =
+    params.srcLang === "ko" ? remaining.replace(/\s+/g, "") : "";
   let remainingOrig = currentTrimmed;
-  const runEntries = (list: GlossaryEntry[]) => {
-    for (const entry of list) {
+
+  const runEntries = (list: readonly IndexedGlossaryEntry[]) => {
+    for (const { entry, key, compact } of list) {
       if (selected.length >= MAX_COMPACT_TERMS) return;
-      const key = entry.source.toLowerCase();
-      if (seen.has(key)) continue;
+      if (seen.has(key) || (customByKey.has(key) && !entry.isCustom)) continue;
       const hit =
         params.srcLang === "en" && entry.category === "books"
           ? findValidEnBibleBookSpan(remainingOrig, entry.source) !== null
-          : matchesTerm(remaining, entry.source, params.srcLang);
+          : params.srcLang === "ko" && entry.category === "books"
+            ? matchesKoBibleBook(remaining, key)
+            : matchesTerm(
+                remaining,
+                key,
+                params.srcLang,
+                remainingCompact,
+                compact,
+              );
       if (!hit) continue;
       seen.add(key);
       selected.push(entry);
       remaining = consumeTerm(remaining, key, params.srcLang);
-      if (params.srcLang === "en") {
+      if (params.srcLang === "ko") {
+        remainingCompact = remaining.replace(/\s+/g, "");
+      } else if (params.srcLang === "en") {
         remainingOrig = consumeTerm(remainingOrig, key, params.srcLang, true);
       }
     }
   };
-  runEntries(byLongest(entries.filter((entry) => entry.category === "weekly")));
-  runEntries(byLongest(entries.filter((entry) => entry.category === "church")));
+
+  runEntries(indexEntries(weeklyEntries));
+  runEntries(indexEntries(churchEntries));
   if (params.srcLang === "ko" && params.tgtLang === "en") {
-    remaining = matchKoreanSurnameTitles(remaining, seen, selected);
+    const nextRemaining = matchKoreanSurnameTitles(remaining, seen, selected);
+    if (nextRemaining !== remaining) {
+      remaining = nextRemaining;
+      remainingCompact = remaining.replace(/\s+/g, "");
+    }
   }
-  runEntries(byLongest(currentBooks));
-  runEntries(byLongest(entries.filter((entry) => !entry.isCustom)));
+  const core = getStaticCoreIndexed(params.srcLang, params.tgtLang);
+  if (params.srcLang === "en") {
+    // Match multi-word phrases like "John the Baptist" ahead of single-word Bible books.
+    runEntries(core.multiWord);
+  }
+  runEntries(getStaticBooksIndexed(params.srcLang, params.tgtLang));
+  runEntries(core.all);
   return selected;
 }

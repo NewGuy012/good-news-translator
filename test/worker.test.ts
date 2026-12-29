@@ -1180,6 +1180,19 @@ describe("local-ai launcher and CORS proxy", () => {
         secFetchMode: null,
         keepAlive: null,
       });
+      expect(trackedRequests).toBe(0);
+      expect(finishedRequests).toBe(0);
+
+      const postAllowed = await fetch(`${base}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          Origin: "https://app.example",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      });
+      expect(postAllowed.status).toBe(200);
+      await postAllowed.text();
       expect(trackedRequests).toBe(1);
       expect(finishedRequests).toBe(1);
 

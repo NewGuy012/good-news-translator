@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { availableParallelism, homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { formatIdleDuration, parseEnvFlag } from "./local-utils.ts";
 import {
   MAX_LOCAL_WAV_BYTES,
   encodeWavMono,
@@ -44,11 +45,7 @@ const DEFAULT_MODEL_DIR = join(
   "supertonic-3",
 );
 const MAX_PENDING_JOBS = 4;
-const DEFAULT_IDLE_SLEEP_SECONDS = 900;
-
-function formatIdleDuration(seconds: number): string {
-  return seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`;
-}
+const DEFAULT_IDLE_SLEEP_SECONDS = 2_700;
 
 type TtsDeviceMode = "auto" | "gpu" | "cpu";
 export type TtsBackend = "gpu" | "cpu";
@@ -207,9 +204,6 @@ async function loadSupertonicEngine(
   if (!skipWarmup) await engine.warmup();
   return { engine, backend, steps };
 }
-
-const parseEnvFlag = (raw: string | undefined): boolean =>
-  /^(?:1|true)$/i.test(raw?.trim() ?? "");
 
 function parseTtsDevice(raw: string | undefined): TtsDeviceMode {
   const normalized = raw?.trim().toLowerCase() || "auto";

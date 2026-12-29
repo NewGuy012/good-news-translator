@@ -11,46 +11,46 @@ import {
   env,
 } from "@huggingface/transformers";
 import {
-  type TranslationContextItem,
-  buildSermonTranslationMessages,
-  computeMaxTranslationTokens,
+  type ChatMessage,
+  createStreamCleaner,
   stripThinkingTags,
 } from "../../shared/ai.ts";
-import type { Lang } from "../../shared/protocol.ts";
 import {
   BROWSER_MODELS,
-  type WorkerProgressMessage,
   type WorkerRpcResponse,
   detectWebGpuCapabilities,
   disposeTensor,
   isHfModelCached,
   makeProgressReporter,
+  postRpcError,
+  postTaskStatus,
 } from "./worker-utils.ts";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
+const MAX_PREFIX_CACHE_SLOTS = 2;
+
 export type TranslateRequest =
-  | { id: number; type: "load" }
+  | { id: number; type: "load"; warmupMessages?: ChatMessage[] }
   | {
       id: number;
       type: "translate";
-      text: string;
-      srcLang: Lang;
-      tgtLang: Lang;
-      context?: TranslationContextItem[];
-      glossary?: string;
-      weeklyGlossary?: string;
-      topic?: string;
-      notes?: string;
+      messages: ChatMessage[];
+      maxNewTokens: number;
     };
+
+interface PrefixCacheEntry {
+  key: string;
+  entries: Record<string, Tensor>;
+  len: number;
+}
 
 interface TranslatorState {
   model: PreTrainedModel;
   tokenizer: PreTrainedTokenizer;
-  prefixKey: string;
-  prefixEntries: Record<string, Tensor> | null;
-  prefixLen: number;
+  // Keep 2 LRU slots so bilingual KO<->EN switches avoid ~350 ms re-prefills.
+  prefixCache: PrefixCacheEntry[];
 }
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
@@ -68,35 +68,62 @@ async function disposeGpuTensors(tensors: Iterable<unknown>): Promise<void> {
   await Promise.all(pending);
 }
 
-async function disposePrefix(state: TranslatorState): Promise<void> {
-  if (state.prefixEntries) {
-    await disposeGpuTensors(Object.values(state.prefixEntries));
-  }
-  state.prefixEntries = null;
-  state.prefixKey = "";
-  state.prefixLen = 0;
+function getCachedPrefix(
+  state: TranslatorState,
+  key: string,
+): PrefixCacheEntry | null {
+  const idx = state.prefixCache.findIndex((item) => item.key === key);
+  if (idx === -1) return null;
+  const [entry] = state.prefixCache.splice(idx, 1);
+  state.prefixCache.push(entry);
+  return entry;
 }
 
-// Keep static system KV tensors immutable across turns; only per-turn growth is disposed.
+async function storeCachedPrefix(
+  state: TranslatorState,
+  entry: PrefixCacheEntry,
+): Promise<void> {
+  const existingIdx = state.prefixCache.findIndex(
+    (item) => item.key === entry.key,
+  );
+  if (existingIdx !== -1) {
+    const [old] = state.prefixCache.splice(existingIdx, 1);
+    await disposeGpuTensors(Object.values(old.entries));
+  }
+  while (state.prefixCache.length >= MAX_PREFIX_CACHE_SLOTS) {
+    const evicted = state.prefixCache.shift();
+    if (evicted) {
+      await disposeGpuTensors(Object.values(evicted.entries));
+    }
+  }
+  state.prefixCache.push(entry);
+}
+
+// Keep static system KV tensors immutable across turns; hide update() so Object.assign skips it in ONNX feeds.
 function makeNonDestructiveCache(baseEntries: Record<string, Tensor>) {
   const baseSet = new Set(Object.values(baseEntries));
   const cache = new DynamicCache();
   Object.assign(cache, baseEntries);
-  cache.update = (newEntries: Record<string, Tensor>) => {
-    for (const key in newEntries) {
-      const prev = cache[key];
-      const next = newEntries[key];
-      if (
-        prev &&
-        prev !== next &&
-        !baseSet.has(prev) &&
-        prev.location === "gpu-buffer"
-      ) {
-        disposeTensor(prev);
+  Object.defineProperty(cache, "update", {
+    enumerable: false,
+    configurable: true,
+    writable: true,
+    value: (newEntries: Record<string, Tensor>) => {
+      for (const key in newEntries) {
+        const prev = cache[key];
+        const next = newEntries[key];
+        if (
+          prev &&
+          prev !== next &&
+          !baseSet.has(prev) &&
+          prev.location === "gpu-buffer"
+        ) {
+          disposeTensor(prev);
+        }
+        cache[key] = next;
       }
-      cache[key] = next;
-    }
-  };
+    },
+  });
   return {
     cache,
     disposeNonBase: () =>
@@ -107,8 +134,7 @@ function makeNonDestructiveCache(baseEntries: Record<string, Tensor>) {
 async function prefillPrefix(
   state: TranslatorState,
   prefixText: string,
-): Promise<boolean> {
-  await disposePrefix(state);
+): Promise<PrefixCacheEntry | null> {
   const enc = state.tokenizer(prefixText, {
     add_special_tokens: false,
     return_tensor: true,
@@ -117,11 +143,21 @@ async function prefillPrefix(
   let logits: Tensor | undefined;
   const extracted: Record<string, Tensor> = {};
   try {
-    const out = (await state.model({
-      input_ids: enc.input_ids,
-      attention_mask: enc.attention_mask,
-      use_cache: true,
-    })) as Record<string, unknown>;
+    let out: Record<string, unknown>;
+    try {
+      out = (await state.model({
+        input_ids: enc.input_ids,
+        attention_mask: enc.attention_mask,
+        use_cache: true,
+        num_logits_to_keep: 1,
+      })) as Record<string, unknown>;
+    } catch {
+      out = (await state.model({
+        input_ids: enc.input_ids,
+        attention_mask: enc.attention_mask,
+        use_cache: true,
+      })) as Record<string, unknown>;
+    }
     logits = out.logits instanceof Tensor ? out.logits : undefined;
     const pkv = out.past_key_values;
     if (pkv && typeof pkv === "object") {
@@ -136,11 +172,14 @@ async function prefillPrefix(
         }
       }
     }
-    if (Object.keys(extracted).length === 0) return false;
-    state.prefixKey = prefixText;
-    state.prefixEntries = extracted;
-    state.prefixLen = seqLen;
-    return true;
+    if (Object.keys(extracted).length === 0) return null;
+    const entry: PrefixCacheEntry = {
+      key: prefixText,
+      entries: extracted,
+      len: seqLen,
+    };
+    await storeCachedPrefix(state, entry);
+    return entry;
   } catch (err) {
     await disposeGpuTensors(Object.values(extracted));
     throw err;
@@ -176,33 +215,32 @@ function decodeNewTokens(
 
 async function generateTranslation(
   state: TranslatorState,
-  messages: ReturnType<typeof buildSermonTranslationMessages>,
+  messages: ChatMessage[],
   maxNewTokens: number,
   onDelta?: (partialText: string) => void,
 ): Promise<string> {
-  const full = state.tokenizer.apply_chat_template(messages, {
+  const templateOpts = {
     tokenize: false,
+    enable_thinking: false,
+  } as Parameters<PreTrainedTokenizer["apply_chat_template"]>[1];
+  const full = state.tokenizer.apply_chat_template(messages, {
+    ...templateOpts,
     add_generation_prompt: true,
   });
   const prefix = state.tokenizer.apply_chat_template([messages[0]], {
-    tokenize: false,
+    ...templateOpts,
     add_generation_prompt: false,
   });
 
   let streamer: TextStreamer | undefined;
   if (onDelta) {
-    let streamed = "";
-    let lastVisible = "";
+    const cleaner = createStreamCleaner();
     streamer = new TextStreamer(state.tokenizer, {
       skip_prompt: true,
       skip_special_tokens: true,
       callback_function: (piece: string) => {
-        streamed += piece;
-        const visible = stripThinkingTags(streamed);
-        if (visible && visible !== lastVisible) {
-          lastVisible = visible;
-          onDelta(visible);
-        }
+        const visible = cleaner.push(piece);
+        if (visible) onDelta(visible);
       },
     });
   }
@@ -215,10 +253,9 @@ async function generateTranslation(
     full.length > prefix.length
   ) {
     const suffix = full.slice(prefix.length);
-    const hasPrefix =
-      (state.prefixKey === prefix && state.prefixEntries !== null) ||
-      (await prefillPrefix(state, prefix));
-    if (hasPrefix && state.prefixEntries) {
+    const cachedPrefix =
+      getCachedPrefix(state, prefix) ?? (await prefillPrefix(state, prefix));
+    if (cachedPrefix) {
       const enc = state.tokenizer(suffix, {
         add_special_tokens: false,
         return_tensor: true,
@@ -226,11 +263,11 @@ async function generateTranslation(
       const suffixLen = enc.input_ids.dims[1] ?? 0;
       const attnMask = new Tensor(
         "int64",
-        new BigInt64Array(state.prefixLen + suffixLen).fill(1n),
-        [1, state.prefixLen + suffixLen],
+        new BigInt64Array(cachedPrefix.len + suffixLen).fill(1n),
+        [1, cachedPrefix.len + suffixLen],
       );
       const { cache, disposeNonBase } = makeNonDestructiveCache(
-        state.prefixEntries,
+        cachedPrefix.entries,
       );
       let output: Tensor | null = null;
       try {
@@ -255,6 +292,7 @@ async function generateTranslation(
 
   // Fallback for templates where system cannot be split cleanly as a prefix.
   const enc = state.tokenizer.apply_chat_template(messages, {
+    ...templateOpts,
     tokenize: true,
     add_generation_prompt: true,
     return_dict: true,
@@ -277,7 +315,9 @@ async function generateTranslation(
   }
 }
 
-async function loadModel(): Promise<TranslatorState> {
+async function loadModel(
+  warmupMessages?: ChatMessage[],
+): Promise<TranslatorState> {
   const caps = await detectWebGpuCapabilities();
   if (!caps.webgpu) {
     throw new Error(
@@ -300,45 +340,32 @@ async function loadModel(): Promise<TranslatorState> {
       progress_callback,
     }),
   ]);
-  workerScope.postMessage({
-    type: "progress",
-    task: "translator",
-    label: translatorLabel,
-    progress: 100,
-    status: "initializing",
-  } satisfies WorkerProgressMessage);
+  postTaskStatus(workerScope, "translator", "initializing", translatorLabel);
   const state: TranslatorState = {
     model,
     tokenizer,
-    prefixKey: "",
-    prefixEntries: null,
-    prefixLen: 0,
+    prefixCache: [],
   };
-  // Warm up shaders and pre-populate the default KO->EN system KV prefix.
-  await generateTranslation(
-    state,
-    buildSermonTranslationMessages({
-      text: "Hi",
-      srcLang: "ko",
-      tgtLang: "en",
-    }),
-    1,
-  ).catch(() => {});
+  const warmup: ChatMessage[] = warmupMessages?.length
+    ? warmupMessages
+    : [
+        {
+          role: "system",
+          content: "You are a live church sermon interpreter.",
+        },
+        { role: "user", content: "Translate to English:\nHi" },
+      ];
+  // Warm up shaders and pre-populate the first KV prefix; surface errors instead of masking failures.
+  await generateTranslation(state, warmup, 1);
   activeState = state;
-  workerScope.postMessage({
-    type: "progress",
-    task: "translator",
-    label: translatorLabel,
-    progress: 100,
-    status: "ready",
-  } satisfies WorkerProgressMessage);
+  postTaskStatus(workerScope, "translator", "ready", translatorLabel);
   return state;
 }
 
-function ensureModel(): Promise<TranslatorState> {
+function ensureModel(warmupMessages?: ChatMessage[]): Promise<TranslatorState> {
   if (activeState) return Promise.resolve(activeState);
   if (loadPromise) return loadPromise;
-  const next = loadModel().finally(() => {
+  const next = loadModel(warmupMessages).finally(() => {
     if (loadPromise === next) loadPromise = null;
   });
   loadPromise = next;
@@ -356,30 +383,20 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
   try {
     switch (req.type) {
       case "load":
-        await ensureModel();
+        await ensureModel(req.warmupMessages);
         workerScope.postMessage({
           id: req.id,
           ok: true,
           data: { ready: true },
-        });
+        } satisfies WorkerRpcResponse);
         return;
 
       case "translate": {
         const state = await ensureModel();
-        const messages = buildSermonTranslationMessages({
-          text: req.text,
-          srcLang: req.srcLang,
-          tgtLang: req.tgtLang,
-          context: req.context,
-          glossary: req.glossary,
-          weeklyGlossary: req.weeklyGlossary,
-          topic: req.topic,
-          notes: req.notes,
-        });
         const text = await generateTranslation(
           state,
-          messages,
-          computeMaxTranslationTokens(req.text, req.tgtLang),
+          req.messages,
+          req.maxNewTokens,
           (partial) => {
             workerScope.postMessage({
               type: "delta",
@@ -392,15 +409,11 @@ async function handleMessage(req: TranslateRequest): Promise<void> {
           id: req.id,
           ok: true,
           data: { text },
-        });
+        } satisfies WorkerRpcResponse);
         return;
       }
     }
   } catch (error) {
-    workerScope.postMessage({
-      id: req.id,
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    } satisfies WorkerRpcResponse);
+    postRpcError(workerScope, req.id, error);
   }
 }

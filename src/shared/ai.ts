@@ -7,6 +7,8 @@ import {
 } from "./glossary.ts";
 import { type Lang, SUPPORTED_LANGUAGES } from "./protocol.ts";
 
+import { splitCompletedSentences } from "./transcript.ts";
+
 export {
   BIBLE_BOOKS_GLOSSARY,
   MAX_GLOSSARY_LENGTH,
@@ -36,6 +38,8 @@ export {
 export { rankNativeVoices, voiceMatchesLang } from "./voices.ts";
 
 export const MAX_CONTEXT_SEGMENTS = 1;
+const MAX_CONTEXT_ITEM_CHARS = 240;
+export const MAX_MANUAL_CHUNK_CHARS = 450;
 
 export interface TranslationContextItem {
   sourceText: string;
@@ -88,7 +92,10 @@ function formatRecentContext(
   return (context ?? [])
     .filter((item) => item.sourceText.trim() && item.translatedText.trim())
     .slice(-MAX_CONTEXT_SEGMENTS)
-    .map((item) => `${item.sourceText.trim()} => ${item.translatedText.trim()}`)
+    .map(
+      (item) =>
+        `${item.sourceText.trim().slice(0, MAX_CONTEXT_ITEM_CHARS)} => ${item.translatedText.trim().slice(0, MAX_CONTEXT_ITEM_CHARS)}`,
+    )
     .join("\n");
 }
 
@@ -170,7 +177,11 @@ const UNCLOSED_GEMMA_CHANNEL_PATTERN = /<\|channel>thought[\s\S]*$/i;
 const LEADING_META_LABEL_PATTERN =
   /^(?:translation|english|korean|output|translated text)\s*:\s+/i;
 const SPECIAL_STOP_TOKEN_PATTERN =
-  /<\|(?:eot_id|im_end|endofturn|end_of_text)\|>|<end_of_turn>|<\/s>/gi;
+  /<\|(?:eot_id|im_end|endofturn|end_of_text)\|>|<end_of_turn>|<turn\|>|<\/s>/gi;
+const PARTIAL_TAG_PREFIX_PATTERN =
+  /<(?:t(?:h(?:i(?:n(?:k)?)?)?)?|\|(?:c(?:h(?:a(?:n(?:n(?:e(?:l)?)?)?)?)?)?)?)?$/i;
+const PARTIAL_LABEL_PREFIX_PATTERN =
+  /^(?:translation|english|korean|output|translated text)\s*:?$/i;
 
 export function stripThinkingTags(text: string): string {
   let cleaned = text
@@ -197,4 +208,73 @@ export function stripThinkingTags(text: string): string {
     }
   }
   return cleaned;
+}
+
+export function createStreamCleaner(): {
+  push: (piece: string) => string | null;
+  finish: () => string;
+} {
+  let accumulated = "";
+  let lastVisible = "";
+  return {
+    push(piece: string): string | null {
+      accumulated += piece;
+      const stripped = stripThinkingTags(accumulated);
+      if (
+        !stripped ||
+        PARTIAL_TAG_PREFIX_PATTERN.test(stripped) ||
+        PARTIAL_LABEL_PREFIX_PATTERN.test(stripped) ||
+        (stripped.startsWith('"') && !stripped.slice(1).includes('"')) ||
+        (stripped.startsWith("“") && !stripped.slice(1).includes("”"))
+      ) {
+        return null;
+      }
+      if (stripped === lastVisible) return null;
+      lastVisible = stripped;
+      return stripped;
+    },
+    finish(): string {
+      return stripThinkingTags(accumulated);
+    },
+  };
+}
+
+// Split long pasted passages at sentence boundaries so neither token caps nor -c 2048 truncate them.
+export function splitManualPassage(
+  text: string,
+  lang: Lang,
+  maxChars = MAX_MANUAL_CHUNK_CHARS,
+): string[] {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length <= maxChars) return trimmed ? [trimmed] : [];
+  const { completed, remainder } = splitCompletedSentences(trimmed, lang);
+  const parts = [...completed, ...(remainder ? [remainder] : [])];
+  const chunks: string[] = [];
+  let current = "";
+  for (const part of parts) {
+    if (part.length > maxChars) {
+      if (current) {
+        chunks.push(current);
+        current = "";
+      }
+      let rest = part;
+      while (rest.length > maxChars) {
+        const cut = rest.lastIndexOf(" ", maxChars);
+        const idx = cut > maxChars * 0.4 ? cut : maxChars;
+        chunks.push(rest.slice(0, idx).trim());
+        rest = rest.slice(idx).trim();
+      }
+      if (rest) current = rest;
+      continue;
+    }
+    const candidate = current ? `${current} ${part}` : part;
+    if (candidate.length <= maxChars) {
+      current = candidate;
+    } else {
+      if (current) chunks.push(current);
+      current = part;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
 }
