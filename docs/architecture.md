@@ -131,7 +131,7 @@ Emitted clips must be `>= 0.45 s` with `>= 6` voiced frames and `>= 20%` voiced 
 
 ### Local Server Helper (`bun run local-ai`)
 
-Starts local STT (`:8081`, `llama-server` with `q8_0` KV + `--cache-ram 0`), LLM (`:8080`, `llama-server` with `q8_0` KV, `--cache-reuse 256`, `--cache-ram 256`, `-c 2048`, `-fa on`, `--no-webui`, `-ngl all`, plus `--swa-full` for Gemma 4), and **Supertonic 3 TTS** (`:8082`, `scripts/supertonic-tts.ts` + shared `src/shared/supertonic.ts`, auto hybrid WebGPU for `vector_estimator` when wired headroom stays ≥2.0 GB else 4-thread CPU, overlapped `afconvert` AAC; opt out via `--no-tts` / `LOCAL_TTS=0`) in parallel behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`). Bare `bun run local-ai` auto-selects `light` (`<20 GiB`), `balanced` (`20–31 GiB`), or `best` (`≥32 GiB`), accepts concise CLI flags (`bun run local-ai [light|balanced|best]`, `--offline`, `--no-tts`, `--tts-cpu`, `--idle-sleep <m>`, `--idle-exit <m>`, `-v`, `-h`), uses two-tier idle shutdown (15 min sleep releases both `llama-server` Metal memory and Supertonic 3 ONNX sessions with transparent wake; 45 min total idle exits cleanly), and checks macOS `vm.global_user_wire_limit` vs `vm_stat` wired usage at startup (including `+0.45 GB` when GPU TTS is active) to warn before starving `coreaudiod`:
+Starts local STT (`:8081`, `llama-server` with `q8_0` KV + `--cache-ram 0`), LLM (`:8080`, `llama-server` with `q8_0` KV, `--cache-reuse 256`, `--cache-ram 256`, `-c 2048`, `-fa on`, `--no-webui`, `-ngl all`, plus `--swa-full` for Gemma 4), and **Supertonic 3 TTS** (`:8082`, `scripts/supertonic-tts.ts` + shared `src/shared/supertonic.ts`, auto hybrid WebGPU for `vector_estimator` when wired headroom stays ≥2.0 GB else 4-thread CPU, conditioned in-memory `44.1 kHz` WAV encoded in the Host browser via WebCodecs `64→32 kbps` AAC; opt out via `--no-tts` / `LOCAL_TTS=0`) in parallel behind a loopback CORS + Private Network Access proxy (`CORS_ORIGINS`). Bare `bun run local-ai` auto-selects `light` (`<20 GiB`), `balanced` (`20–31 GiB`), or `best` (`≥32 GiB`), accepts concise CLI flags (`bun run local-ai [light|balanced|best]`, `--offline`, `--no-tts`, `--tts-cpu`, `--idle-sleep <m>`, `--idle-exit <m>`, `-v`, `-h`), uses two-tier idle shutdown (15 min sleep releases both `llama-server` Metal memory and Supertonic 3 ONNX sessions with transparent wake; 45 min total idle exits cleanly), and checks macOS `vm.global_user_wire_limit` vs `vm_stat` wired usage at startup (including `+0.45 GB` when GPU TTS is active) to warn before starving `coreaudiod`:
 
 ```mermaid
 flowchart LR
@@ -143,7 +143,7 @@ flowchart LR
     ProxyTts["CORS + PNA Proxy (:8082, Max-Age 600s)"]
     SttSrv["STT Server (llama-server, q8_0 KV, --cache-ram 0)"]
     LlmSrv["LLM Server (llama-server, -c 2048, q8_0 KV, --cache-ram 256)"]
-    TtsSrv["TTS Server (Supertonic 3 auto hybrid WebGPU/CPU + overlapped afconvert)"]
+    TtsSrv["TTS Server (Supertonic 3 auto hybrid WebGPU/CPU, conditioned 44.1 kHz WAV)"]
     ProxyStt -- "ephemeral port" --> SttSrv
     ProxyLlm -- "ephemeral port" --> LlmSrv
     ProxyTts -- "ephemeral port" --> TtsSrv
@@ -158,22 +158,22 @@ Proxies validate `Origin` against `CORS_ORIGINS`, cache `OPTIONS` preflights (`A
 
 CLI flags (`bun run local-ai --help`) override the equivalent environment variables below:
 
-| Env Var                                    | Values / Presets                                                                          | Default                                                     |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `LOCAL_AI_PRESET`                          | `light` (`<20 GiB`), `balanced` (`20–31 GiB`), `best` (`≥32 GiB`) (or positional arg)     | auto-selected by `totalmem()`                               |
-| `LOCAL_TTS`                                | `1` / `true` or `0` / `false` (`--no-tts`) — auto-start Supertonic 3 TTS server           | `1` (enabled)                                               |
-| `TTS_DEVICE`                               | `auto`, `gpu`, or `cpu` (`--tts-cpu`) — hybrid WebGPU (`vector_estimator`) vs 4-core CPU  | `auto` (GPU when ≥2.0 GB wired headroom)                    |
-| `TTS_PORT` / `TTS_MODEL_DIR` / `TTS_STEPS` | TTS proxy port, cache directory, and flow-matching steps (`1–20`)                         | `8082` / `~/.cache/good-news-translator/supertonic-3` / `5` |
-| `LOCAL_AI_IDLE_SLEEP_SECONDS`              | Idle seconds before LLM/STT & TTS release GPU/ONNX memory (`--idle-sleep <m>`, `0` = off) | `900` (15 min)                                              |
-| `LOCAL_AI_IDLE_EXIT_SECONDS`               | Idle seconds before shutting down all servers (`--idle-exit <m>`, `0` = off)              | `2700` (45 min)                                             |
-| `STT_PRESET`                               | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`                                     | from `LOCAL_AI_PRESET`                                      |
-| `LLM_PRESET`                               | `gemma4-26b-a4b` (`UD-IQ4_XS`), `gemma4-26b-a4b-q2` (`UD-Q2_K_XL`), `qwen3-4b` (`Q4_K_M`) | from `LOCAL_AI_PRESET`                                      |
-| `OFFLINE`                                  | `1` / `true` (`--offline`) — cached models only, passes `--offline` to `llama-server`     | off                                                         |
-| `LLM_MODEL` / `STT_MODEL`                  | Local `.gguf` file path passed via `-m`                                                   | unset (`-hf` preset)                                        |
-| `LLM_REPO` / `STT_REPO`                    | Override Hugging Face `-hf` repo/quant (e.g. `unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0`)      | preset repo                                                 |
-| `LLM_CTX_SIZE` / `LLM_KV_TYPE`             | Context tokens (`512–131072`) / KV cache type (`f16`, `q8_0`, `q4_0`)                     | `2048` / `q8_0`                                             |
-| `LLM_PORT` / `STT_PORT` / `CORS_ORIGINS`   | Proxy bind ports and comma-separated allowed browser origins                              | `8080` / `8081` / app + localhost                           |
-| `LOCAL_AI_VERBOSE`                         | `1` / `true` (`-v`, `--verbose`) — stream full `[LLM]` / `[STT]` / `[TTS]` child logs     | off (clean summary)                                         |
+| Env Var                                    | Values / Presets                                                                          | Default                                                                   |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `LOCAL_AI_PRESET`                          | `light` (`<20 GiB`), `balanced` (`20–31 GiB`), `best` (`≥32 GiB`) (or positional arg)     | auto-selected by `totalmem()`                                             |
+| `LOCAL_TTS`                                | `1` / `true` or `0` / `false` (`--no-tts`) — auto-start Supertonic 3 TTS server           | `1` (enabled)                                                             |
+| `TTS_DEVICE`                               | `auto`, `gpu`, or `cpu` (`--tts-cpu`) — hybrid WebGPU (`vector_estimator`) vs 4-core CPU  | `auto` (GPU when ≥2.0 GB wired headroom)                                  |
+| `TTS_PORT` / `TTS_MODEL_DIR` / `TTS_STEPS` | TTS proxy port, cache directory, and flow-matching steps (`1–20`)                         | `8082` / `~/.cache/good-news-translator/supertonic-3` / `8` GPU · `5` CPU |
+| `LOCAL_AI_IDLE_SLEEP_SECONDS`              | Idle seconds before LLM/STT & TTS release GPU/ONNX memory (`--idle-sleep <m>`, `0` = off) | `900` (15 min)                                                            |
+| `LOCAL_AI_IDLE_EXIT_SECONDS`               | Idle seconds before shutting down all servers (`--idle-exit <m>`, `0` = off)              | `2700` (45 min)                                                           |
+| `STT_PRESET`                               | `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`                                     | from `LOCAL_AI_PRESET`                                                    |
+| `LLM_PRESET`                               | `gemma4-26b-a4b` (`UD-IQ4_XS`), `gemma4-26b-a4b-q2` (`UD-Q2_K_XL`), `qwen3-4b` (`Q4_K_M`) | from `LOCAL_AI_PRESET`                                                    |
+| `OFFLINE`                                  | `1` / `true` (`--offline`) — cached models only, passes `--offline` to `llama-server`     | off                                                                       |
+| `LLM_MODEL` / `STT_MODEL`                  | Local `.gguf` file path passed via `-m`                                                   | unset (`-hf` preset)                                                      |
+| `LLM_REPO` / `STT_REPO`                    | Override Hugging Face `-hf` repo/quant (e.g. `unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0`)      | preset repo                                                               |
+| `LLM_CTX_SIZE` / `LLM_KV_TYPE`             | Context tokens (`512–131072`) / KV cache type (`f16`, `q8_0`, `q4_0`)                     | `2048` / `q8_0`                                                           |
+| `LLM_PORT` / `STT_PORT` / `CORS_ORIGINS`   | Proxy bind ports and comma-separated allowed browser origins                              | `8080` / `8081` / app + localhost                                         |
+| `LOCAL_AI_VERBOSE`                         | `1` / `true` (`-v`, `--verbose`) — stream full `[LLM]` / `[STT]` / `[TTS]` child logs     | off (clean summary)                                                       |
 
 Compare off-the-shelf models, prompts, and inference settings with `bun run eval-stt` and `bun run eval-translation`.
 

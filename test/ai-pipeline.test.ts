@@ -15,13 +15,13 @@ import {
   type LocalFailureEvent,
   loadHostAiSettings,
   saveHostAiSettings,
+  synthesizeLocalSpeech,
   testLocalEndpoint,
 } from "../src/client/lib/host-ai.ts";
 import {
   type SupertonicEngine,
   chunkSupertonicText,
   createSupertonicHandler,
-  downsampleLinear,
   preprocessSupertonicText,
   validateSpeechRequest,
 } from "../scripts/supertonic-tts.ts";
@@ -2374,7 +2374,7 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
 });
 
 describe("supertonic-tts helpers", () => {
-  test("normalizes text with NFKD and language tags, chunks long inputs, validates requests, and downsamples", () => {
+  test("normalizes text with NFKD and language tags, chunks long inputs, and validates requests", () => {
     const ko = preprocessSupertonicText("은혜와 평강", "ko");
     expect(ko.startsWith("<ko>")).toBe(true);
     expect(ko.endsWith(".</ko>")).toBe(true);
@@ -2418,14 +2418,6 @@ describe("supertonic-tts helpers", () => {
     expect(
       validateSpeechRequest({ input: "hi", speed: Number.NaN }),
     ).toBeNull();
-
-    const down = downsampleLinear(
-      new Float32Array(44_100).fill(0.5),
-      44_100,
-      16_000,
-    );
-    expect(down.length).toBe(16_000);
-    expect(down[0]).toBeCloseTo(0.5, 5);
   });
 
   test("handles loading 503, chunked UTF-8 413 body cap, queue 429 cap, and aborted request skip", async () => {
@@ -2435,12 +2427,6 @@ describe("supertonic-tts helpers", () => {
     let synthCalls = 0;
     const handler = createSupertonicHandler(() => engine, {
       maxPending: 2,
-      encodeClip: () =>
-        Promise.resolve({
-          bytes: new Uint8Array([1, 2, 3, 4]),
-          codec: "wav",
-          contentType: "audio/wav",
-        }),
     });
 
     const speechReq = (body: string, signal?: AbortSignal) =>
@@ -2511,52 +2497,80 @@ describe("supertonic-tts helpers", () => {
     expect(synthCalls).toBe(1);
   });
 
-  test("overlaps job #2 synthesis with job #1 encodeClip and builds valid MP4 boxes", async () => {
-    let releaseEncode1!: () => void;
-    let synth2Started = false;
-    let calls = 0;
-    const handler = createSupertonicHandler(
-      () => ({
-        sampleRate: 24_000,
-        synthesize: () => {
-          calls += 1;
-          if (calls === 2) synth2Started = true;
-          return Promise.resolve(new Float32Array([0.1]));
-        },
-      }),
-      {
-        maxPending: 2,
-        encodeClip: async () => {
-          if (calls === 1) {
-            await new Promise<void>((resolve) => {
-              releaseEncode1 = resolve;
-            });
-          }
-          return {
-            bytes: new Uint8Array([1, 2, 3, 4]),
-            codec: "mp4",
-            contentType: "audio/mp4",
-          };
-        },
-      },
-    );
-    const req = (text: string) =>
+  test("returns valid loopback WAV, encodes via synthesizeLocalSpeech, passes through MP4, and builds valid MP4 boxes", async () => {
+    const handler = createSupertonicHandler(() => ({
+      sampleRate: 44_100,
+      synthesize: () => Promise.resolve(new Float32Array(4_410).fill(0.1)),
+    }));
+    const wavRes = await handler(
       new Request("http://127.0.0.1:8082/v1/audio/speech", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ input: text }),
-      });
+        body: JSON.stringify({ input: "First sentence" }),
+      }),
+    );
+    expect(wavRes.status).toBe(200);
+    expect(wavRes.headers.get("content-type")).toBe("audio/wav");
+    const wavBuf = await wavRes.arrayBuffer();
+    const parsed = decodeWavMonoWithRate(wavBuf);
+    expect(parsed?.sampleRate).toBe(44_100);
+    expect(parsed?.samples).toHaveLength(4_410);
 
-    const p1 = handler(req("First sentence"));
-    await Promise.resolve();
-    await Promise.resolve();
-    const p2 = handler(req("Second sentence"));
-    await new Promise((r) => setTimeout(r, 10));
-    expect(synth2Started).toBe(true);
-    releaseEncode1();
-    const [r1, r2] = await Promise.all([p1, p2]);
-    expect(r1.status).toBe(200);
-    expect(r2.status).toBe(200);
+    const prevFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (() =>
+        Promise.resolve(
+          new Response(wavBuf, {
+            status: 200,
+            headers: { "content-type": "audio/wav" },
+          }),
+        )) as unknown as typeof fetch;
+      const encoded = await synthesizeLocalSpeech({
+        text: "Grace",
+        lang: "en",
+        voice: "M2",
+        baseUrl: "http://127.0.0.1:8082/v1",
+      });
+      expect(encoded.codec).toBe("wav");
+      expect(decodeWavMonoWithRate(encoded.bytes.buffer)?.sampleRate).toBe(
+        16_000,
+      );
+
+      const rawMp4 = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]);
+      globalThis.fetch = (() =>
+        Promise.resolve(
+          new Response(rawMp4, {
+            status: 200,
+            headers: { "content-type": "audio/mp4" },
+          }),
+        )) as unknown as typeof fetch;
+      const passthrough = await synthesizeLocalSpeech({
+        text: "Grace",
+        lang: "en",
+        voice: "M2",
+        baseUrl: "http://127.0.0.1:8082/v1",
+      });
+      expect(passthrough.codec).toBe("mp4");
+      expect(passthrough.bytes).toEqual(rawMp4);
+
+      globalThis.fetch = (() =>
+        Promise.resolve(
+          new Response(new Uint8Array([1, 2, 3, 4]), {
+            status: 200,
+            headers: { "content-type": "audio/wav" },
+          }),
+        )) as unknown as typeof fetch;
+      await expect(
+        synthesizeLocalSpeech({
+          text: "Grace",
+          lang: "en",
+          voice: "M2",
+          baseUrl: "http://127.0.0.1:8082/v1",
+        }),
+      ).rejects.toThrow("Invalid local WAV audio.");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
 
     const frame = new Uint8Array([0x21, 0x10, 0x05, 0x00, 0xa0]);
     const mp4 = muxAacToMp4({ frames: [frame], sampleRate: 24_000 });
@@ -2703,12 +2717,6 @@ describe("supertonic-tts helpers", () => {
         };
         return loadedEngine;
       },
-      encodeClip: () =>
-        Promise.resolve({
-          bytes: new Uint8Array([1, 2, 3]),
-          codec: "wav",
-          contentType: "audio/wav",
-        }),
     });
 
     const health = await handler(new Request("http://127.0.0.1:8082/health"));

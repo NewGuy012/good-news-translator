@@ -1,5 +1,7 @@
 import type { AudioCodec } from "./protocol.ts";
 
+export const MAX_LOCAL_WAV_BYTES = 16 * 1024 * 1024;
+
 export function encodeWavMono(
   samples: Float32Array,
   sampleRate = 16_000,
@@ -276,25 +278,6 @@ export function resampleAudio(
         : samples[
             Math.min(samples.length - 1, Math.max(0, Math.round(center)))
           ];
-  }
-  return out;
-}
-
-export function downsampleLinear(
-  samples: Float32Array,
-  fromRate: number,
-  toRate: number,
-): Float32Array {
-  if (fromRate === toRate || samples.length === 0) return samples;
-  const ratio = fromRate / toRate;
-  const outLen = Math.max(1, Math.floor(samples.length / ratio));
-  const out = new Float32Array(outLen);
-  for (let i = 0; i < outLen; i++) {
-    const srcIdx = i * ratio;
-    const left = Math.floor(srcIdx);
-    const right = Math.min(samples.length - 1, left + 1);
-    const frac = srcIdx - left;
-    out[i] = samples[left] * (1 - frac) + samples[right] * frac;
   }
   return out;
 }

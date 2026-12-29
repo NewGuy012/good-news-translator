@@ -12,7 +12,12 @@ import {
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../../shared/ai.ts";
-import { encodeWavMono } from "../../shared/audio-codec.ts";
+import {
+  MAX_LOCAL_WAV_BYTES,
+  decodeWavMonoWithRate,
+  encodeAudioClipBrowser,
+  encodeWavMono,
+} from "../../shared/audio-codec.ts";
 import {
   type AudioCodec,
   DEFAULT_SUPERTONIC_VOICE,
@@ -488,7 +493,7 @@ export async function synthesizeLocalSpeech(params: {
   voice: SupertonicVoiceId;
   baseUrl: string;
   signal?: AbortSignal;
-}): Promise<{ bytes: Uint8Array; codec: AudioCodec }> {
+}): Promise<{ bytes: Uint8Array<ArrayBuffer>; codec: AudioCodec }> {
   const baseUrl = validateLocalBaseUrl(params.baseUrl);
   if (!baseUrl) {
     throw new LocalRequestError(
@@ -511,13 +516,37 @@ export async function synthesizeLocalSpeech(params: {
     signal,
   });
   if (!res.ok) await throwHttpLocalError(res);
-  const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
-  const codec: AudioCodec = contentType.includes("audio/mp4") ? "mp4" : "wav";
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  if (bytes.byteLength < 1 || bytes.byteLength > MAX_AUDIO_FRAME_BYTES) {
+  const declaredLen = Number(res.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_LOCAL_WAV_BYTES) {
     throw new LocalRequestError("http", "Audio clip size out of bounds.");
   }
-  return { bytes, codec };
+  const rawBuffer = await res.arrayBuffer();
+  if (rawBuffer.byteLength < 1 || rawBuffer.byteLength > MAX_LOCAL_WAV_BYTES) {
+    throw new LocalRequestError("http", "Audio clip size out of bounds.");
+  }
+  const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+  if (contentType.includes("audio/mp4")) {
+    if (rawBuffer.byteLength > MAX_AUDIO_FRAME_BYTES) {
+      throw new LocalRequestError("http", "Audio clip size out of bounds.");
+    }
+    return { bytes: new Uint8Array(rawBuffer), codec: "mp4" };
+  }
+  const decoded = decodeWavMonoWithRate(rawBuffer);
+  if (!decoded) {
+    throw new LocalRequestError("http", "Invalid local WAV audio.");
+  }
+  const clip = await encodeAudioClipBrowser(
+    decoded.samples,
+    decoded.sampleRate,
+    MAX_AUDIO_FRAME_BYTES,
+  );
+  if (
+    clip.bytes.byteLength < 1 ||
+    clip.bytes.byteLength > MAX_AUDIO_FRAME_BYTES
+  ) {
+    throw new LocalRequestError("http", "Audio clip size out of bounds.");
+  }
+  return clip;
 }
 
 interface PipelineSegmentResult {

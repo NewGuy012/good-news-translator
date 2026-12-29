@@ -10,6 +10,7 @@ import {
   type SupertonicVoiceId,
 } from "../../shared/protocol.ts";
 import {
+  DEFAULT_GPU_TTS_STEPS,
   DEFAULT_TTS_SPEED,
   DEFAULT_TTS_STEPS,
   SUPERTONIC_CORE_FILES,
@@ -212,28 +213,33 @@ async function loadModel(): Promise<LoadedTtsState> {
   const wasmOpts: ort.InferenceSession.SessionOptions = {
     executionProviders: ["wasm"],
   };
-  let backend: TtsBackend = "wasm";
-  const createVectorEst = async () => {
+  const createVectorEst = async (): Promise<{
+    session: ort.InferenceSession;
+    backend: TtsBackend;
+  }> => {
     if (caps.webgpu) {
       try {
         const session = await ort.InferenceSession.create(veBytes, {
           executionProviders: ["webgpu"],
         });
-        backend = "webgpu";
-        return session;
+        return { session, backend: "webgpu" };
       } catch {
         // Fall back to WASM if WebGPU session init fails.
       }
     }
-    return ort.InferenceSession.create(veBytes, wasmOpts);
+    return {
+      session: await ort.InferenceSession.create(veBytes, wasmOpts),
+      backend: "wasm",
+    };
   };
 
-  const [dp, textEnc, vectorEst, vocoder] = await Promise.all([
+  const [dp, textEnc, vectorEstResult, vocoder] = await Promise.all([
     ort.InferenceSession.create(dpBytes, wasmOpts),
     ort.InferenceSession.create(teBytes, wasmOpts),
     createVectorEst(),
     ort.InferenceSession.create(vocBytes, wasmOpts),
   ]);
+  const { session: vectorEst, backend } = vectorEstResult;
 
   const engine = createSupertonicEngine<ort.Tensor>({
     Tensor: ort.Tensor,
@@ -245,7 +251,7 @@ async function loadModel(): Promise<LoadedTtsState> {
         `voice_styles/${voice}.json`,
         cache,
       ),
-    steps: DEFAULT_TTS_STEPS,
+    steps: backend === "webgpu" ? DEFAULT_GPU_TTS_STEPS : DEFAULT_TTS_STEPS,
   });
   await engine.warmup();
 

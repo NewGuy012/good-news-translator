@@ -1,18 +1,18 @@
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
 } from "node:fs";
-import { availableParallelism, homedir, tmpdir } from "node:os";
+import { availableParallelism, homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { downsampleLinear, encodeWavMono } from "../src/shared/audio-codec.ts";
 import {
-  type AudioCodec,
+  MAX_LOCAL_WAV_BYTES,
+  encodeWavMono,
+} from "../src/shared/audio-codec.ts";
+import {
   DEFAULT_SUPERTONIC_VOICE,
-  MAX_AUDIO_FRAME_BYTES,
   MAX_FRAME_BYTES,
   MAX_TEXT_LENGTH,
   SUPERTONIC_VOICES,
@@ -21,6 +21,7 @@ import {
   readBoundedBody,
 } from "../src/shared/protocol.ts";
 import {
+  DEFAULT_GPU_TTS_STEPS,
   DEFAULT_TTS_SPEED,
   DEFAULT_TTS_STEPS,
   SUPERTONIC_HF_BASE,
@@ -34,12 +35,7 @@ import {
   preprocessSupertonicText,
 } from "../src/shared/supertonic.ts";
 
-export {
-  chunkSupertonicText,
-  downsampleLinear,
-  preprocessSupertonicText,
-  type SupertonicEngine,
-};
+export { chunkSupertonicText, preprocessSupertonicText, type SupertonicEngine };
 
 const DEFAULT_MODEL_DIR = join(
   homedir(),
@@ -47,7 +43,6 @@ const DEFAULT_MODEL_DIR = join(
   "good-news-translator",
   "supertonic-3",
 );
-const ENCODE_TIMEOUT_MS = 10_000;
 const MAX_PENDING_JOBS = 4;
 const DEFAULT_IDLE_SLEEP_SECONDS = 900;
 
@@ -125,118 +120,12 @@ async function ensureModelFiles(
   console.log("Loading model…");
 }
 
-interface EncodedSpeechClip {
-  bytes: Uint8Array<ArrayBuffer>;
-  codec: AudioCodec;
-  contentType: string;
-}
-
-async function runEncoderToMp4(
-  cmd: string[],
-  outPath: string,
-  stdin: "ignore" | Uint8Array,
-): Promise<Uint8Array<ArrayBuffer> | null> {
-  const proc = Bun.spawn(cmd, { stdin, stdout: "ignore", stderr: "ignore" });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    proc.kill("SIGKILL");
-  }, ENCODE_TIMEOUT_MS);
-  try {
-    const exitCode = await proc.exited;
-    if (timedOut || exitCode !== 0 || !existsSync(outPath)) return null;
-    const m4a = new Uint8Array(await Bun.file(outPath).arrayBuffer());
-    return m4a.byteLength > 0 && m4a.byteLength <= MAX_AUDIO_FRAME_BYTES
-      ? m4a
-      : null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function encodeSpeechClip(
-  samples: Float32Array,
-  sampleRate: number,
-): Promise<EncodedSpeechClip> {
-  const wav = encodeWavMono(samples, sampleRate);
-  const useAfconvert =
-    process.platform === "darwin" && existsSync("/usr/bin/afconvert");
-  const ffmpegBin = useAfconvert ? null : Bun.which("ffmpeg");
-  if (useAfconvert || ffmpegBin) {
-    const dir = mkdtempSync(join(tmpdir(), "gnt-tts-"));
-    try {
-      const outPath = join(dir, "out.m4a");
-      let m4a: Uint8Array<ArrayBuffer> | null;
-      if (useAfconvert) {
-        const inPath = join(dir, "in.wav");
-        await Bun.write(inPath, new Uint8Array(wav));
-        m4a = await runEncoderToMp4(
-          [
-            "/usr/bin/afconvert",
-            "-f",
-            "m4af",
-            "-d",
-            "aac@24000",
-            "-b",
-            "32000",
-            inPath,
-            outPath,
-          ],
-          outPath,
-          "ignore",
-        );
-      } else {
-        m4a = await runEncoderToMp4(
-          [
-            ffmpegBin!,
-            "-loglevel",
-            "error",
-            "-y",
-            "-i",
-            "pipe:0",
-            "-ac",
-            "1",
-            "-ar",
-            "24000",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "32k",
-            "-movflags",
-            "+frag_keyframe+empty_moov+default_base_moof",
-            "-f",
-            "mp4",
-            outPath,
-          ],
-          outPath,
-          new Uint8Array(wav),
-        );
-      }
-      if (m4a) {
-        return { bytes: m4a, codec: "mp4", contentType: "audio/mp4" };
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-
-  const wav16k = encodeWavMono(
-    downsampleLinear(samples, sampleRate, 16_000),
-    16_000,
-  );
-  return {
-    bytes: new Uint8Array(wav16k),
-    codec: "wav",
-    contentType: "audio/wav",
-  };
-}
-
 async function loadSupertonicEngine(
   modelDir: string,
-  steps: number,
+  stepsOverride: number | null,
   device: TtsDeviceMode,
   skipWarmup = false,
-): Promise<{ engine: SupertonicEngine; backend: TtsBackend }> {
+): Promise<{ engine: SupertonicEngine; backend: TtsBackend; steps: number }> {
   const ort: OrtModule = await import("onnxruntime-node");
   const onnxDir = join(modelDir, "onnx");
   const config = JSON.parse(
@@ -254,34 +143,41 @@ async function loadSupertonicEngine(
     interOpNumThreads: 1,
   };
 
-  let backend: TtsBackend = "cpu";
-  const createVectorEst = async () => {
+  const createVectorEst = async (): Promise<{
+    session: import("onnxruntime-node").InferenceSession;
+    backend: TtsBackend;
+  }> => {
     if (device === "cpu") {
-      return ort.InferenceSession.create(
-        join(onnxDir, "vector_estimator.onnx"),
-        cpuOpts,
-      );
+      return {
+        session: await ort.InferenceSession.create(
+          join(onnxDir, "vector_estimator.onnx"),
+          cpuOpts,
+        ),
+        backend: "cpu",
+      };
     }
     try {
       const session = await ort.InferenceSession.create(
         join(onnxDir, "vector_estimator.onnx"),
         { executionProviders: ["webgpu", "cpu"] },
       );
-      backend = "gpu";
-      return session;
+      return { session, backend: "gpu" };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(
         `[TTS] WebGPU unavailable for vector_estimator (${msg}); falling back to CPU.`,
       );
-      return ort.InferenceSession.create(
-        join(onnxDir, "vector_estimator.onnx"),
-        cpuOpts,
-      );
+      return {
+        session: await ort.InferenceSession.create(
+          join(onnxDir, "vector_estimator.onnx"),
+          cpuOpts,
+        ),
+        backend: "cpu",
+      };
     }
   };
 
-  const [dp, textEnc, vectorEst, vocoder] = await Promise.all([
+  const [dp, textEnc, vectorEstResult, vocoder] = await Promise.all([
     ort.InferenceSession.create(
       join(onnxDir, "duration_predictor.onnx"),
       cpuOpts,
@@ -290,7 +186,11 @@ async function loadSupertonicEngine(
     createVectorEst(),
     ort.InferenceSession.create(join(onnxDir, "vocoder.onnx"), cpuOpts),
   ]);
+  const { session: vectorEst, backend } = vectorEstResult;
 
+  const steps =
+    stepsOverride ??
+    (backend === "gpu" ? DEFAULT_GPU_TTS_STEPS : DEFAULT_TTS_STEPS);
   const engine = createSupertonicEngine<import("onnxruntime-node").Tensor>({
     Tensor: ort.Tensor,
     sessions: { dp, textEnc, vectorEst, vocoder },
@@ -305,7 +205,7 @@ async function loadSupertonicEngine(
     steps,
   });
   if (!skipWarmup) await engine.warmup();
-  return { engine, backend };
+  return { engine, backend, steps };
 }
 
 const parseEnvFlag = (raw: string | undefined): boolean =>
@@ -331,14 +231,9 @@ export function createSupertonicHandler(
       "sampleRate" | "synthesize"
     > | null>;
     onBusyChange?: (busy: boolean) => void;
-    encodeClip?: (
-      samples: Float32Array,
-      sampleRate: number,
-    ) => Promise<EncodedSpeechClip>;
   },
 ): (req: Request) => Promise<Response> {
   const maxPending = options?.maxPending ?? MAX_PENDING_JOBS;
-  const encodeClip = options?.encodeClip ?? encodeSpeechClip;
   const checkReady = () => options?.isReady?.() ?? getEngine() !== null;
   let synthQueue: Promise<void> = Promise.resolve();
   let pendingJobs = 0;
@@ -418,7 +313,7 @@ export function createSupertonicHandler(
       }
       if (pendingJobs === 0) options?.onBusyChange?.(true);
       pendingJobs += 1;
-      // Serialize ONNX inference (and lazy wake) only so audio encoding overlaps with the next sentence.
+      // Serialize ONNX inference (and lazy wake) only so WAV encoding runs outside the lock.
       const prevTurn = synthQueue;
       let releaseTurn!: () => void;
       synthQueue = new Promise<void>((resolve) => {
@@ -459,8 +354,8 @@ export function createSupertonicHandler(
             { status: 422 },
           );
         }
-        const clip = await encodeClip(samples, activeEngine.sampleRate);
-        if (clip.bytes.byteLength > MAX_AUDIO_FRAME_BYTES) {
+        const wav = encodeWavMono(samples, activeEngine.sampleRate);
+        if (wav.byteLength > MAX_LOCAL_WAV_BYTES) {
           return Response.json(
             {
               error: { message: "Synthesized clip exceeds frame limit." },
@@ -468,10 +363,10 @@ export function createSupertonicHandler(
             { status: 413 },
           );
         }
-        return new Response(clip.bytes, {
+        return new Response(wav, {
           status: 200,
           headers: {
-            "content-type": clip.contentType,
+            "content-type": "audio/wav",
             "cache-control": "no-store",
           },
         });
@@ -498,10 +393,14 @@ async function main(): Promise<void> {
     console.error(`Invalid TTS_PORT "${process.env.TTS_PORT}".`);
     process.exit(1);
   }
-  const steps = Number(
-    process.env.TTS_STEPS?.trim() || String(DEFAULT_TTS_STEPS),
-  );
-  if (!Number.isInteger(steps) || steps < 1 || steps > 20) {
+  const rawSteps = process.env.TTS_STEPS?.trim();
+  const stepsOverride = rawSteps ? Number(rawSteps) : null;
+  if (
+    stepsOverride !== null &&
+    (!Number.isInteger(stepsOverride) ||
+      stepsOverride < 1 ||
+      stepsOverride > 20)
+  ) {
     console.error(
       `Invalid TTS_STEPS "${process.env.TTS_STEPS}". Expected 1–20.`,
     );
@@ -576,7 +475,12 @@ async function main(): Promise<void> {
       if (stopping) return null;
       if (engine) return engine;
       console.log("[TTS] Waking model…");
-      const loaded = await loadSupertonicEngine(modelDir, steps, device, true);
+      const loaded = await loadSupertonicEngine(
+        modelDir,
+        stepsOverride,
+        device,
+        true,
+      );
       if (stopping) {
         await loaded.engine.dispose();
         return null;
@@ -585,7 +489,7 @@ async function main(): Promise<void> {
       engine = loaded.engine;
       sleeping = false;
       const label = backend === "gpu" ? "hybrid WebGPU" : "CPU";
-      console.log(`[TTS] Awake (${label}).`);
+      console.log(`[TTS] Awake (${label}, steps=${loaded.steps}).`);
       return engine;
     })().finally(() => {
       if (wakePromise === wp) wakePromise = null;
@@ -634,7 +538,7 @@ async function main(): Promise<void> {
 
   try {
     await ensureModelFiles(modelDir, offline);
-    const loaded = await loadSupertonicEngine(modelDir, steps, device);
+    const loaded = await loadSupertonicEngine(modelDir, stepsOverride, device);
     if (stopping) {
       await loaded.engine.dispose();
       return;
@@ -644,7 +548,7 @@ async function main(): Promise<void> {
     scheduleIdleSleep();
     const label = backend === "gpu" ? "hybrid WebGPU" : "CPU";
     console.log(
-      `Supertonic 3 ready on http://127.0.0.1:${port} (${label}, steps=${steps})`,
+      `Supertonic 3 ready on http://127.0.0.1:${port} (${label}, steps=${loaded.steps})`,
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
