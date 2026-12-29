@@ -36,7 +36,6 @@ interface SocketAttachment {
 }
 
 const AUTH_PROTOCOL_PREFIX = "auth.";
-const SCHEMA_VERSION = 1;
 const ALARM_THROTTLE_MS = 5 * 60 * 1_000;
 const PRESENCE_COALESCE_MS = 500;
 const MAX_SNAPSHOT_BYTES = 768 * 1024;
@@ -157,52 +156,43 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
 
   private ensureSchema(): void {
     if (this.schemaReady) return;
-    const version =
-      this.ctx.storage.sql
-        .exec<{ user_version: number }>("PRAGMA user_version")
-        .toArray()[0]?.user_version ?? 0;
-    if (version < SCHEMA_VERSION) {
-      this.ctx.storage.sql.exec(`
-				CREATE TABLE IF NOT EXISTS meta (
-					id INTEGER PRIMARY KEY CHECK (id = 1),
-					room_id TEXT NOT NULL,
-					host_token_hash TEXT,
-					live INTEGER NOT NULL DEFAULT 0,
-					booth_audio INTEGER NOT NULL DEFAULT 0,
-					booth_voice TEXT,
-					next_seq INTEGER NOT NULL DEFAULT 1,
-					created_at INTEGER NOT NULL DEFAULT 0,
-					last_activity_at INTEGER NOT NULL DEFAULT 0
-				);
-				CREATE TABLE IF NOT EXISTS segments (
-					seq INTEGER PRIMARY KEY,
-					id TEXT UNIQUE NOT NULL,
-					src_lang TEXT NOT NULL,
-					tgt_lang TEXT NOT NULL,
-					source_text TEXT NOT NULL,
-					translated_text TEXT NOT NULL,
-					ts INTEGER NOT NULL
-				);
-			`);
-      const metaCols = this.ctx.storage.sql
-        .exec<{ name: string }>("PRAGMA table_info(meta)")
-        .toArray();
-      if (!metaCols.some((col) => col.name === "created_at")) {
-        this.ctx.storage.sql.exec(
-          "ALTER TABLE meta ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
-        );
-      }
-      if (!metaCols.some((col) => col.name === "booth_audio")) {
-        this.ctx.storage.sql.exec(
-          "ALTER TABLE meta ADD COLUMN booth_audio INTEGER NOT NULL DEFAULT 0",
-        );
-      }
-      if (!metaCols.some((col) => col.name === "booth_voice")) {
-        this.ctx.storage.sql.exec(
-          "ALTER TABLE meta ADD COLUMN booth_voice TEXT",
-        );
-      }
-      this.ctx.storage.sql.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    this.ctx.storage.sql.exec(`
+			CREATE TABLE IF NOT EXISTS meta (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				room_id TEXT NOT NULL,
+				host_token_hash TEXT,
+				live INTEGER NOT NULL DEFAULT 0,
+				booth_audio INTEGER NOT NULL DEFAULT 0,
+				booth_voice TEXT,
+				next_seq INTEGER NOT NULL DEFAULT 1,
+				created_at INTEGER NOT NULL DEFAULT 0,
+				last_activity_at INTEGER NOT NULL DEFAULT 0
+			);
+			CREATE TABLE IF NOT EXISTS segments (
+				seq INTEGER PRIMARY KEY,
+				id TEXT UNIQUE NOT NULL,
+				src_lang TEXT NOT NULL,
+				tgt_lang TEXT NOT NULL,
+				source_text TEXT NOT NULL,
+				translated_text TEXT NOT NULL,
+				ts INTEGER NOT NULL
+			);
+		`);
+    const metaCols = this.ctx.storage.sql
+      .exec<{ name: string }>("PRAGMA table_info(meta)")
+      .toArray();
+    if (!metaCols.some((col) => col.name === "created_at")) {
+      this.ctx.storage.sql.exec(
+        "ALTER TABLE meta ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
+      );
+    }
+    if (!metaCols.some((col) => col.name === "booth_audio")) {
+      this.ctx.storage.sql.exec(
+        "ALTER TABLE meta ADD COLUMN booth_audio INTEGER NOT NULL DEFAULT 0",
+      );
+    }
+    if (!metaCols.some((col) => col.name === "booth_voice")) {
+      this.ctx.storage.sql.exec("ALTER TABLE meta ADD COLUMN booth_voice TEXT");
     }
     this.schemaReady = true;
   }

@@ -92,6 +92,9 @@ function createRoomHarness() {
     storage: {
       sql: {
         exec: (query: string, ...params: unknown[]) => {
+          if (/\bPRAGMA\s+user_version\b/i.test(query)) {
+            throw new Error("not authorized: SQLITE_AUTH");
+          }
           if (params.length === 0 && query.includes(";")) {
             db.run(query);
             return { toArray: () => [] };
@@ -108,9 +111,7 @@ function createRoomHarness() {
       },
       deleteAll: () => {
         kv.clear();
-        db.run(
-          "DROP TABLE IF EXISTS segments; DROP TABLE IF EXISTS meta; PRAGMA user_version = 0;",
-        );
+        db.run("DROP TABLE IF EXISTS segments; DROP TABLE IF EXISTS meta;");
         alarmAt = null;
         return Promise.resolve();
       },
