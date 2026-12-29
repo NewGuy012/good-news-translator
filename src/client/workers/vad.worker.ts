@@ -10,6 +10,7 @@ import {
   type ChunkEvent,
   VadChunker,
   type VadChunkerOptions,
+  VadFrameQueue,
 } from "../../shared/vad.ts";
 import {
   BROWSER_MODELS,
@@ -62,8 +63,17 @@ let context = new Float32Array(CONTEXT_SAMPLES);
 const reusableWindow = new Float32Array(CONTEXT_SAMPLES + FRAME_SAMPLES);
 const chunker = new VadChunker();
 let pcmPort: MessagePort | null = null;
-let pcmQueue: Promise<void> = Promise.resolve();
 let streamEpoch = 0;
+const frameQueue = new VadFrameQueue({
+  onBusySkip: () => {
+    resetModelState();
+  },
+  onFrame: async ({ samples, rms }, busy, isCurrent) => {
+    const prob = busy ? null : await scoreFrame(samples, isCurrent);
+    if (!isCurrent()) return;
+    emitChunkEvents(chunker.push(samples, rms, prob));
+  },
+});
 
 function resetModelState(): void {
   disposeTensor(state);
@@ -73,6 +83,7 @@ function resetModelState(): void {
 
 function detachPcm(): void {
   streamEpoch += 1;
+  frameQueue.reset();
   if (pcmPort) {
     pcmPort.onmessage = null;
     pcmPort.close();
@@ -129,7 +140,10 @@ function ensureModel(): Promise<SileroModel> {
   return next;
 }
 
-async function scoreFrame(frame: Float32Array): Promise<number | null> {
+async function scoreFrame(
+  frame: Float32Array,
+  isCurrent: () => boolean,
+): Promise<number | null> {
   const vad = model;
   if (!vad) return null;
   const windowSamples =
@@ -147,6 +161,11 @@ async function scoreFrame(frame: Float32Array): Promise<number | null> {
       state?: Tensor;
     };
     const nextState = outputs.stateN ?? outputs.state;
+    if (!isCurrent()) {
+      if (nextState && nextState !== state) disposeTensor(nextState);
+      disposeTensor(outputs.output);
+      return null;
+    }
     if (nextState && nextState !== state) {
       disposeTensor(state);
       state = nextState;
@@ -175,6 +194,7 @@ workerScope.addEventListener("message", (event: MessageEvent<VadRequest>) => {
 
 async function handleMessage(req: VadRequest): Promise<void> {
   if (req.type === "reset") {
+    frameQueue.reset();
     resetModelState();
     chunker.reset();
     return;
@@ -201,22 +221,14 @@ async function handleMessage(req: VadRequest): Promise<void> {
       ev: MessageEvent<{ type: string; samples: Float32Array; rms: number }>,
     ) => {
       if (ev.data?.type !== "pcm" || epoch !== streamEpoch) return;
-      const { samples, rms } = ev.data;
-      pcmQueue = pcmQueue
-        .then(async () => {
-          if (epoch !== streamEpoch) return;
-          const prob = await scoreFrame(samples);
-          if (epoch !== streamEpoch) return;
-          emitChunkEvents(chunker.push(samples, rms, prob));
-        })
-        .catch(() => {});
+      frameQueue.push({ samples: ev.data.samples, rms: ev.data.rms });
     };
     return;
   }
   if (req.type === "flush") {
     const epoch = streamEpoch;
     try {
-      await pcmQueue;
+      await frameQueue.drain();
       if (epoch === streamEpoch) {
         emitChunkEvents(chunker.flush(), true);
         resetModelState();

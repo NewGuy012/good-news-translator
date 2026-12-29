@@ -1,7 +1,10 @@
 /// <reference lib="webworker" />
 
 import * as ort from "onnxruntime-web/webgpu";
-import { encodeAudioClipBrowser } from "../../shared/audio-codec.ts";
+import {
+  concatBytes,
+  encodeAudioClipBrowser,
+} from "../../shared/audio-codec.ts";
 import {
   type AudioCodec,
   DEFAULT_SUPERTONIC_VOICE,
@@ -127,24 +130,17 @@ async function fetchModelBytes(
 
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
-  let total = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       chunks.push(value);
-      total += value.byteLength;
       onBytes?.(value.byteLength);
     }
   } finally {
     reader.releaseLock();
   }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const merged = concatBytes(chunks);
   if (cache) {
     await cache
       .put(

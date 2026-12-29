@@ -34,6 +34,7 @@ interface QueuedJob<Req> {
   onDelta?: (text: string) => void;
   dropValue?: unknown;
   timeoutMs?: number;
+  crashOnTimeout?: boolean;
 }
 
 export class WorkerRpcClient<
@@ -217,10 +218,14 @@ export class WorkerRpcClient<
     if (job.timeoutMs && job.timeoutMs > 0) {
       pendingCall.timer = setTimeout(() => {
         if (!this.pending.has(job.id)) return;
+        const message = `${this.label} worker timed out after ${job.timeoutMs}ms.`;
+        // Terminate wedged workers so subsequent jobs do not queue behind a hung GPU call.
+        if (job.crashOnTimeout && this.worker) {
+          this.crashWorker(this.worker, message);
+          return;
+        }
         this.pending.delete(job.id);
-        job.reject(
-          new Error(`${this.label} worker timed out after ${job.timeoutMs}ms.`),
-        );
+        job.reject(new Error(message));
         if (this.activeId === job.id) {
           this.activeId = null;
           this.pump();
@@ -245,7 +250,11 @@ export class WorkerRpcClient<
     priority: "high" | "low" = "high",
     transfer: Transferable[] = [],
     onDelta?: (text: string) => void,
-    options?: { dropValue?: T; timeoutMs?: number },
+    options?: {
+      dropValue?: T;
+      timeoutMs?: number;
+      crashOnTimeout?: boolean;
+    },
   ): Promise<T> {
     this.terminatePending = false;
     const id = this.nextId++;
@@ -261,6 +270,7 @@ export class WorkerRpcClient<
           ? { dropValue: options.dropValue }
           : {}),
         ...(options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+        ...(options?.crashOnTimeout ? { crashOnTimeout: true } : {}),
       };
       if (priority === "high") {
         // Drop any stale queued interim preview whenever a final/load job arrives.
@@ -309,8 +319,8 @@ function sendTranscribe(
     [payload.buffer],
     undefined,
     priority === "low"
-      ? { dropValue: { text: "" }, timeoutMs: 30_000 }
-      : { timeoutMs: 30_000 },
+      ? { dropValue: { text: "" }, timeoutMs: 30_000, crashOnTimeout: true }
+      : { timeoutMs: 30_000, crashOnTimeout: true },
   );
 }
 
@@ -352,7 +362,7 @@ export const translateClient = {
       "high",
       [],
       options?.onDelta,
-      { timeoutMs: 45_000 },
+      { timeoutMs: 45_000, crashOnTimeout: true },
     ),
   terminateWhenIdle: () => translateRpc.terminateWhenIdle(),
   terminateNow: (reason?: string) => translateRpc.terminateNow(reason),
@@ -367,12 +377,18 @@ export const ttsClient = {
       type: "load",
     }),
   synthesize: (text: string, lang: Lang, voice: SupertonicVoiceId) =>
-    ttsRpc.call<{ bytes: Uint8Array; codec: AudioCodec }>({
-      type: "synthesize",
-      text,
-      lang,
-      voice,
-    }),
+    ttsRpc.call<{ bytes: Uint8Array; codec: AudioCodec }>(
+      {
+        type: "synthesize",
+        text,
+        lang,
+        voice,
+      },
+      "high",
+      [],
+      undefined,
+      { timeoutMs: 30_000, crashOnTimeout: true },
+    ),
   terminateWhenIdle: () => ttsRpc.terminateWhenIdle(),
   terminateNow: (reason?: string) => ttsRpc.terminateNow(reason),
 };
