@@ -49,6 +49,13 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
   }
   mkdirSync(DIST_ASSETS, { recursive: true });
 
+  const headersPath = join(PUBLIC_DIR, "_headers");
+  // Fold _headers into immutable worker URLs so CSP/header edits bust browser HTTP cache.
+  const headersSuffix =
+    !dev && existsSync(headersPath)
+      ? `-${new Bun.CryptoHasher("sha256").update(readFileSync(headersPath)).digest("hex").slice(0, 8)}`
+      : "";
+
   const [aiWorkersBuild, workletBuild, workerBuild] = await Promise.all([
     Bun.build({
       entrypoints: [
@@ -62,7 +69,7 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
       format: "esm",
       splitting: true,
       naming: {
-        entry: dev ? "[name].[ext]" : "[name]-[hash].[ext]",
+        entry: dev ? "[name].[ext]" : `[name]-[hash]${headersSuffix}.[ext]`,
         chunk: dev ? "chunk.[name].[hash].[ext]" : "chunk-[hash].[ext]",
       },
       minify: !dev,
@@ -73,7 +80,9 @@ export async function buildAll(options?: { dev?: boolean }): Promise<void> {
       outdir: DIST_ASSETS,
       target: "browser",
       format: "esm",
-      naming: dev ? "pcm-worklet.[ext]" : "pcm-worklet-[hash].[ext]",
+      naming: dev
+        ? "pcm-worklet.[ext]"
+        : `pcm-worklet-[hash]${headersSuffix}.[ext]`,
       minify: !dev,
     }),
     Bun.build({
