@@ -4,9 +4,7 @@
 
 # Good News Translator
 
-**Live Korean-to-English sermon translation with voice playback on every phone — right in the browser.**
-
-All AI runs locally on the booth computer — no API keys, accounts, or fees.
+**Live Korean-to-English sermon translation with voice playback on every phone, right in the browser. All AI runs locally on the booth computer — no API keys, accounts, or fees.**
 
 **[Open the Live App →](https://good-news-translator.juyoung-m-yoo.workers.dev/)**
 
@@ -36,8 +34,6 @@ All AI runs locally on the booth computer — no API keys, accounts, or fees.
 2. Choose a room, enter a **Broadcast passcode**, and click **Start Broadcast**.
 3. Click the **Share QR** icon button to copy the room link or print the QR code.
 4. Set **Audio**, **AI**, and optional **Glossary** / sermon topic on the left rail, then click **Start Mic**.
-
-> In Browser mode, models download once on **Start Broadcast** and stay cached locally.
 
 > [!NOTE]
 > **Browser (WebGPU) vs. Local Server:** **Browser** needs zero setup — just open the page and go. **Local Server** takes a one-time install on the booth computer for faster captions and higher-quality models.
