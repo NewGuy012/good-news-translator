@@ -42,6 +42,9 @@
 
 > In Browser mode, models download once on **Start Broadcast** and stay cached locally.
 
+> [!NOTE]
+> **Browser (WebGPU) vs. Local Server:** **Browser** needs zero setup — just open the page and go. **Local Server** takes a one-time install on the booth computer for faster captions and higher-quality models.
+
 ### Local Server (Optional — Faster & Higher Quality)
 
 Run translation directly on the booth computer for faster captions and higher accuracy:
@@ -55,8 +58,6 @@ Run translation directly on the booth computer for faster captions and higher ac
 
 3. **Connect:** Open **Broadcast → AI** and choose **Local Server** — it connects automatically once ready. If your browser blocks the connection, allow **Apps on device** in site settings and reload.
 
-> Run `bun run local-ai --help` for options (`light`, `balanced`, `best`, `--offline`, `--no-tts`, idle timers) — see [Architecture](./docs/architecture.md#local-server-helper-bun-run-local-ai) for full details.
-
 ### Recommended Booth Hardware
 
 | Setup                 | Models                           | Memory   | Hardware                     |
@@ -65,8 +66,6 @@ Run translation directly on the booth computer for faster captions and higher ac
 | **Local — Light**     | `Cohere 2.0 Nano` + `Qwen3-4B`   | ~4.1 GB  | 8–16 GB (`light`)            |
 | **Local — Balanced**  | `Cohere 2.0` + `Gemma 4 26B Q2`  | ~14.2 GB | 24 GB Mac (`balanced`, auto) |
 | **Local — Best**      | `Cohere 2.0` + `Gemma 4 26B IQ4` | ~17.2 GB | 32 GB+ Mac (`best`)          |
-
-> All modes include optional **Supertonic 3** Booth Voice; phones run no AI. Benchmarks in [benchmark.md](./docs/benchmark.md) ran on an **Apple M5 Pro (24 GB)**.
 
 ## Docs
 
