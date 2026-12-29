@@ -17,9 +17,17 @@ export type WorkerDeltaMessage = {
   text: string;
 };
 
+export type WorkerChunkMessage = {
+  type: "chunk";
+  eventType: "interim" | "utterance";
+  audio: Float32Array;
+  flushed?: boolean;
+};
+
 export type WorkerRpcResponse =
   | WorkerProgressMessage
   | WorkerDeltaMessage
+  | WorkerChunkMessage
   | { id: number; ok: true; data: unknown }
   | { id: number; ok: false; error: string };
 
@@ -150,4 +158,32 @@ export function makeProgressReporter(
     },
     cached ? { cached: true } : undefined,
   );
+}
+
+export function postTaskStatus(
+  scope: DedicatedWorkerGlobalScope,
+  task: WorkerProgressMessage["task"],
+  status: string,
+  label?: string,
+  progress = 100,
+): void {
+  scope.postMessage({
+    type: "progress",
+    task,
+    progress,
+    status,
+    ...(label ? { label } : {}),
+  } satisfies WorkerProgressMessage);
+}
+
+export function postRpcError(
+  scope: DedicatedWorkerGlobalScope,
+  id: number,
+  error: unknown,
+): void {
+  scope.postMessage({
+    id,
+    ok: false,
+    error: error instanceof Error ? error.message : String(error),
+  } satisfies WorkerRpcResponse);
 }

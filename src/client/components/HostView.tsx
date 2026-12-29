@@ -606,15 +606,21 @@ export function HostView({
       micGenRef.current += 1;
       pendingListeningRef.current = null;
       restoreListeningForIdRef.current = null;
-      vadRef.current?.stop({ flush });
+      const capture = vadRef.current;
       vadRef.current = null;
       if (flush) {
         const sessionGen = sessionGenRef.current;
-        pipelineRef.current?.enqueueFlush(() => {
+        const scheduleFlush = () => {
           if (sessionGen !== sessionGenRef.current) return;
-          if (!isTranslatingRef.current) clearListeningInterim(true);
-        });
+          pipelineRef.current?.enqueueFlush(() => {
+            if (sessionGen !== sessionGenRef.current) return;
+            if (!isTranslatingRef.current) clearListeningInterim(true);
+          });
+        };
+        if (capture) capture.stop({ flush: true, onFlushed: scheduleFlush });
+        else scheduleFlush();
       } else {
+        capture?.stop({ flush: false });
         resetInterimRefs();
       }
       setMicActive(false);

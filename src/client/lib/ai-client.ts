@@ -9,6 +9,7 @@ import type { SttRequest } from "../workers/stt.worker.ts";
 import type { TranslateRequest } from "../workers/translate.worker.ts";
 import type { TtsRequest } from "../workers/tts.worker.ts";
 import type {
+  WorkerChunkMessage,
   WorkerProgressMessage,
   WorkerRpcResponse,
 } from "../workers/worker-utils.ts";
@@ -21,6 +22,7 @@ interface PendingCall {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
   onDelta?: (text: string) => void;
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 interface QueuedJob<Req> {
@@ -30,6 +32,8 @@ interface QueuedJob<Req> {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
   onDelta?: (text: string) => void;
+  dropValue?: unknown;
+  timeoutMs?: number;
 }
 
 export class WorkerRpcClient<
@@ -44,6 +48,7 @@ export class WorkerRpcClient<
   private activeId: number | null = null;
   private terminatePending = false;
   private listeners = new Set<(event: WorkerProgressMessage) => void>();
+  private chunkListeners = new Set<(event: WorkerChunkMessage) => void>();
   private crashListeners = new Set<() => void>();
   private readonly createWorker: () => Worker;
   private readonly label: string;
@@ -60,17 +65,35 @@ export class WorkerRpcClient<
     return () => this.listeners.delete(listener);
   }
 
+  onChunk(listener: (event: WorkerChunkMessage) => void): () => void {
+    this.chunkListeners.add(listener);
+    return () => this.chunkListeners.delete(listener);
+  }
+
   onCrash(listener: () => void): () => void {
     this.crashListeners.add(listener);
     return () => this.crashListeners.delete(listener);
   }
 
-  notify(payload: unknown): void {
+  notify(payload: unknown, transfer: Transferable[] = []): void {
     if (!this.worker) return;
     try {
-      this.worker.postMessage(payload);
+      this.worker.postMessage(payload, transfer);
     } catch {
       // Ignore postMessage errors on a terminating worker.
+    }
+  }
+
+  ensureStarted(): void {
+    this.getWorker();
+  }
+
+  private settleDroppedLow(job: QueuedJob<Req> | null): void {
+    if (!job) return;
+    if ("dropValue" in job) {
+      job.resolve(job.dropValue);
+    } else {
+      job.reject(new Error(`${this.label} low-priority job superseded.`));
     }
   }
 
@@ -84,21 +107,18 @@ export class WorkerRpcClient<
     this.activeId = null;
     this.terminatePending = false;
     for (const entry of pendingEntries) {
+      if (entry.timer !== undefined) clearTimeout(entry.timer);
       entry.reject(new Error(message));
     }
     for (const job of queuedJobs) {
       job.reject(new Error(message));
     }
-    if (droppedLow) {
-      droppedLow.resolve({ text: "" });
-    }
+    this.settleDroppedLow(droppedLow);
   }
 
   terminateWhenIdle(): void {
-    if (this.lowJob) {
-      this.lowJob.resolve({ text: "" });
-      this.lowJob = null;
-    }
+    this.settleDroppedLow(this.lowJob);
+    this.lowJob = null;
     if (!this.worker) return;
     if (this.activeId === null && this.highQueue.length === 0) {
       this.terminatePending = false;
@@ -127,12 +147,17 @@ export class WorkerRpcClient<
         this.pending.get(msg.id)?.onDelta?.(msg.text);
         return;
       }
+      if ("type" in msg && msg.type === "chunk") {
+        for (const listener of this.chunkListeners) listener(msg);
+        return;
+      }
       if (!("id" in msg)) {
         for (const listener of this.listeners) listener(msg);
         return;
       }
       const entry = this.pending.get(msg.id);
       if (entry) {
+        if (entry.timer !== undefined) clearTimeout(entry.timer);
         this.pending.delete(msg.id);
         if (msg.ok) {
           entry.resolve(msg.data);
@@ -184,15 +209,30 @@ export class WorkerRpcClient<
     if (job === this.lowJob) this.lowJob = null;
 
     this.activeId = job.id;
-    this.pending.set(job.id, {
+    const pendingCall: PendingCall = {
       resolve: job.resolve,
       reject: job.reject,
       onDelta: job.onDelta,
-    });
+    };
+    if (job.timeoutMs && job.timeoutMs > 0) {
+      pendingCall.timer = setTimeout(() => {
+        if (!this.pending.has(job.id)) return;
+        this.pending.delete(job.id);
+        job.reject(
+          new Error(`${this.label} worker timed out after ${job.timeoutMs}ms.`),
+        );
+        if (this.activeId === job.id) {
+          this.activeId = null;
+          this.pump();
+        }
+      }, job.timeoutMs);
+    }
+    this.pending.set(job.id, pendingCall);
     try {
       const worker = this.getWorker();
       worker.postMessage({ ...job.payload, id: job.id }, job.transfer);
     } catch (error) {
+      if (pendingCall.timer !== undefined) clearTimeout(pendingCall.timer);
       this.pending.delete(job.id);
       this.activeId = null;
       job.reject(error instanceof Error ? error : new Error(String(error)));
@@ -205,6 +245,7 @@ export class WorkerRpcClient<
     priority: "high" | "low" = "high",
     transfer: Transferable[] = [],
     onDelta?: (text: string) => void,
+    options?: { dropValue?: T; timeoutMs?: number },
   ): Promise<T> {
     this.terminatePending = false;
     const id = this.nextId++;
@@ -216,18 +257,18 @@ export class WorkerRpcClient<
         resolve: resolve as (value: unknown) => void,
         reject,
         onDelta,
+        ...(options && "dropValue" in options
+          ? { dropValue: options.dropValue }
+          : {}),
+        ...(options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
       };
       if (priority === "high") {
         // Drop any stale queued interim preview whenever a final/load job arrives.
-        if (this.lowJob) {
-          this.lowJob.resolve({ text: "" });
-          this.lowJob = null;
-        }
+        this.settleDroppedLow(this.lowJob);
+        this.lowJob = null;
         this.highQueue.push(job);
       } else {
-        if (this.lowJob) {
-          this.lowJob.resolve({ text: "" });
-        }
+        this.settleDroppedLow(this.lowJob);
         this.lowJob = job;
       }
       this.pump();
@@ -253,15 +294,23 @@ function sendTranscribe(
   audio: Float32Array,
   direction: Direction,
 ) {
-  const copy = audio.slice();
+  const ownBuffer =
+    audio.byteOffset === 0 &&
+    audio.byteLength === audio.buffer.byteLength &&
+    audio.buffer instanceof ArrayBuffer;
+  const payload = ownBuffer ? audio : audio.slice();
   return sttRpc.call<{ text: string }>(
     {
       type: "transcribe",
-      audio: copy,
+      audio: payload,
       direction,
     },
     priority,
-    [copy.buffer],
+    [payload.buffer],
+    undefined,
+    priority === "low"
+      ? { dropValue: { text: "" }, timeoutMs: 30_000 }
+      : { timeoutMs: 30_000 },
   );
 }
 

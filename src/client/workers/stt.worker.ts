@@ -8,11 +8,12 @@ import {
 import { type Direction, resolveDirection } from "../../shared/protocol.ts";
 import {
   BROWSER_MODELS,
-  type WorkerProgressMessage,
   type WorkerRpcResponse,
   detectWebGpuCapabilities,
   isHfModelCached,
   makeProgressReporter,
+  postRpcError,
+  postTaskStatus,
 } from "./worker-utils.ts";
 
 env.allowLocalModels = false;
@@ -41,37 +42,33 @@ async function loadModel(): Promise<AutomaticSpeechRecognitionPipeline> {
   }
   const { sttModel, sttLabel } = BROWSER_MODELS;
   const cached = await isHfModelCached(sttModel);
-  const pipe = await pipeline("automatic-speech-recognition", sttModel, {
-    device: "webgpu",
-    dtype: caps.shaderF16 ? "q4f16" : "q4",
-    progress_callback: makeProgressReporter(
-      workerScope,
-      "stt",
-      sttLabel,
-      cached,
-    ),
-  });
-  workerScope.postMessage({
-    type: "progress",
-    task: "stt",
-    label: sttLabel,
-    progress: 100,
-    status: "initializing",
-  } satisfies WorkerProgressMessage);
-  // Warm up shaders during preload so the first live utterance doesn't stall.
+  const loadWithDtype = (dtype: "q4f16" | "q4") =>
+    pipeline("automatic-speech-recognition", sttModel, {
+      device: "webgpu",
+      dtype,
+      progress_callback: makeProgressReporter(
+        workerScope,
+        "stt",
+        sttLabel,
+        cached,
+      ),
+    });
+  let pipe: AutomaticSpeechRecognitionPipeline;
+  try {
+    pipe = await loadWithDtype(caps.shaderF16 ? "q4f16" : "q4");
+  } catch (err) {
+    if (!caps.shaderF16) throw err;
+    pipe = await loadWithDtype("q4");
+  }
+  postTaskStatus(workerScope, "stt", "initializing", sttLabel);
+  // Warm up shaders during preload; surface errors instead of masking broken WebGPU kernels.
   await pipe(new Float32Array(8_000), {
     language: "ko",
     transcript_mode: "clean",
     max_new_tokens: 4,
-  }).catch(() => {});
+  });
   sttPipe = pipe;
-  workerScope.postMessage({
-    type: "progress",
-    task: "stt",
-    label: sttLabel,
-    progress: 100,
-    status: "ready",
-  } satisfies WorkerProgressMessage);
+  postTaskStatus(workerScope, "stt", "ready", sttLabel);
   return pipe;
 }
 
@@ -129,23 +126,25 @@ async function handleMessage(req: SttRequest): Promise<void> {
       case "transcribe": {
         const asr = await ensureModel();
         const { srcLang } = resolveDirection(req.direction);
+        const durationSec = req.audio.length / 16_000;
+        const maxNewTokens = Math.min(
+          256,
+          Math.max(48, Math.ceil(durationSec * 18)),
+        );
         const output = await asr(req.audio, {
           language: srcLang,
           transcript_mode: "clean",
+          max_new_tokens: maxNewTokens,
         });
         workerScope.postMessage({
           id: req.id,
           ok: true,
           data: { text: extractAsrText(output) },
-        });
+        } satisfies WorkerRpcResponse);
         return;
       }
     }
   } catch (error) {
-    workerScope.postMessage({
-      id: req.id,
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    } satisfies WorkerRpcResponse);
+    postRpcError(workerScope, req.id, error);
   }
 }

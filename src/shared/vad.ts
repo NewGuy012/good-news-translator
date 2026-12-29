@@ -2,6 +2,8 @@ const AUDIO_SAMPLE_RATE = 16_000;
 const VAD_FRAME_SAMPLES = 512;
 const VAD_FRAME_MS = (VAD_FRAME_SAMPLES / AUDIO_SAMPLE_RATE) * 1_000; // 32 ms
 const VAD_RMS_THRESHOLD = 0.012;
+const INITIAL_NOISE_FLOOR_RMS = 0.002;
+const ONSET_CONFIRM_FRAMES = 2; // 64 ms consecutive voiced frames ignore mic thumps
 const SPEECH_START_PROB = 0.5;
 const SPEECH_CONT_PROB = 0.35;
 const PRE_ROLL_FRAMES = 12; // ~384 ms
@@ -36,6 +38,7 @@ export type ChunkEvent =
 interface BufferedFrame {
   samples: Float32Array;
   rms: number;
+  speechProb: number | null;
   voiced: boolean;
 }
 
@@ -69,6 +72,11 @@ export class VadChunker {
   private speaking = false;
   private silenceFrames = 0;
   private framesSinceInterim = 0;
+  private onsetStreak = 0;
+  private voicedInUtterance = 0;
+  private carryoverOverlapFrames = 0;
+  private hasNewVoicedAfterOverlap = false;
+  private noiseFloorRms = INITIAL_NOISE_FLOOR_RMS;
   private enableInterim = true;
   private speechStartProb = SPEECH_START_PROB;
   private speechContProb = SPEECH_CONT_PROB;
@@ -134,6 +142,11 @@ export class VadChunker {
     this.speaking = false;
     this.silenceFrames = 0;
     this.framesSinceInterim = 0;
+    this.onsetStreak = 0;
+    this.voicedInUtterance = 0;
+    this.carryoverOverlapFrames = 0;
+    this.hasNewVoicedAfterOverlap = false;
+    this.noiseFloorRms = INITIAL_NOISE_FLOOR_RMS;
   }
 
   private trimIfValid(frames: readonly BufferedFrame[]): Float32Array | null {
@@ -151,16 +164,20 @@ export class VadChunker {
     const activeSpan = lastVoiced - firstVoiced + 1;
     if (voicedCount / activeSpan < this.minVoicedRatio) return null;
 
+    // Trim excess leading silence beyond preRoll (e.g. after a hard split).
+    const startIdx = Math.max(0, firstVoiced - this.preRollFrames);
     const endIdx = Math.min(
       frames.length,
       lastVoiced + 1 + this.trailingSilenceFrames,
     );
     let trimmedSamples = 0;
-    for (let i = 0; i < endIdx; i++) {
+    for (let i = startIdx; i < endIdx; i++) {
       trimmedSamples += frames[i].samples.length;
     }
     if (trimmedSamples < MIN_UTTERANCE_SAMPLES) return null;
-    return concatFrames(frames.slice(0, endIdx).map((frame) => frame.samples));
+    return concatFrames(
+      frames.slice(startIdx, endIdx).map((frame) => frame.samples),
+    );
   }
 
   private emitIfValid(
@@ -201,22 +218,38 @@ export class VadChunker {
     speechProb: number | null,
   ): ChunkEvent[] {
     const events: ChunkEvent[] = [];
+    const rmsThreshold = Math.max(
+      VAD_RMS_THRESHOLD,
+      Math.min(0.03, this.noiseFloorRms * 3.5),
+    );
     const voiced =
       speechProb !== null
         ? speechProb >=
           (this.speaking ? this.speechContProb : this.speechStartProb)
-        : rms >= VAD_RMS_THRESHOLD;
-    const entry: BufferedFrame = { samples, rms, voiced };
+        : rms >= rmsThreshold;
+    const entry: BufferedFrame = { samples, rms, speechProb, voiced };
 
     if (!this.speaking) {
+      if (speechProb === null && !voiced) {
+        const nextFloor = this.noiseFloorRms * 0.98 + rms * 0.02;
+        this.noiseFloorRms = Math.min(0.015, Math.max(0.0005, nextFloor));
+      }
+      this.preRoll.push(entry);
       if (voiced) {
-        this.speaking = true;
-        this.silenceFrames = 0;
-        this.framesSinceInterim = 0;
-        this.utterance = [...this.preRoll, entry];
-        this.preRoll = [];
+        this.onsetStreak += 1;
+        if (this.onsetStreak >= ONSET_CONFIRM_FRAMES) {
+          this.speaking = true;
+          this.silenceFrames = 0;
+          this.framesSinceInterim = 0;
+          this.voicedInUtterance = this.onsetStreak;
+          this.carryoverOverlapFrames = 0;
+          this.hasNewVoicedAfterOverlap = false;
+          this.onsetStreak = 0;
+          this.utterance = this.preRoll;
+          this.preRoll = [];
+        }
       } else {
-        this.preRoll.push(entry);
+        this.onsetStreak = 0;
         if (this.preRoll.length > this.preRollFrames) this.preRoll.shift();
       }
       return events;
@@ -226,6 +259,13 @@ export class VadChunker {
     this.framesSinceInterim += 1;
     if (voiced) {
       this.silenceFrames = 0;
+      this.voicedInUtterance += 1;
+      if (
+        this.carryoverOverlapFrames > 0 &&
+        this.utterance.length > this.carryoverOverlapFrames
+      ) {
+        this.hasNewVoicedAfterOverlap = true;
+      }
     } else {
       this.silenceFrames += 1;
     }
@@ -237,12 +277,19 @@ export class VadChunker {
 
     if (hangExpired || softSplit) {
       const toEmit = this.utterance;
+      const suppressGhost =
+        this.carryoverOverlapFrames > 0 && !this.hasNewVoicedAfterOverlap;
       this.utterance = [];
       this.preRoll = this.trailingUnvoicedPreRoll(toEmit);
       this.speaking = false;
       this.silenceFrames = 0;
       this.framesSinceInterim = 0;
-      this.emitIfValid(toEmit, events);
+      this.voicedInUtterance = 0;
+      this.carryoverOverlapFrames = 0;
+      this.hasNewVoicedAfterOverlap = false;
+      if (!suppressGhost) {
+        this.emitIfValid(toEmit, events);
+      }
       return events;
     }
 
@@ -252,16 +299,32 @@ export class VadChunker {
         this.utterance.length - SEARCH_TAIL_FRAMES,
       );
       let splitIdx = this.utterance.length - 1;
+      let lowestProb = Number.POSITIVE_INFINITY;
       let lowestRms = Number.POSITIVE_INFINITY;
       for (let i = searchStart; i < this.utterance.length; i++) {
-        if (this.utterance[i].rms < lowestRms) {
-          lowestRms = this.utterance[i].rms;
+        const frame = this.utterance[i];
+        const prob = frame.speechProb ?? (frame.voiced ? 1 : 0);
+        if (
+          prob < lowestProb - 1e-4 ||
+          (Math.abs(prob - lowestProb) <= 1e-4 && frame.rms < lowestRms)
+        ) {
+          lowestProb = prob;
+          lowestRms = frame.rms;
           splitIdx = i;
         }
       }
       const head = this.utterance.slice(0, splitIdx + 1);
       const overlapStart = Math.max(0, splitIdx + 1 - this.overlapFrames);
+      const overlapShared = splitIdx + 1 - overlapStart;
       this.utterance = this.utterance.slice(overlapStart);
+      this.carryoverOverlapFrames = overlapShared;
+      this.hasNewVoicedAfterOverlap = this.utterance
+        .slice(overlapShared)
+        .some((frame) => frame.voiced);
+      this.voicedInUtterance = this.utterance.reduce(
+        (acc, frame) => acc + (frame.voiced ? 1 : 0),
+        0,
+      );
       this.silenceFrames = 0;
       this.framesSinceInterim = 0;
       this.emitIfValid(head, events);
@@ -270,6 +333,8 @@ export class VadChunker {
 
     if (
       this.enableInterim &&
+      this.silenceFrames === 0 &&
+      this.voicedInUtterance >= this.minVoicedFrames &&
       this.framesSinceInterim >= this.interimIntervalFrames
     ) {
       this.framesSinceInterim = 0;

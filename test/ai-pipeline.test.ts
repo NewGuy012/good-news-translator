@@ -932,6 +932,24 @@ describe("VadChunker sermon timing", () => {
     expect(interims).toBe(1);
     const tail = live.flush().find((e) => e.type === "utterance");
     expect(tail?.audio.length).toBe(46 * FRAME_SAMPLES);
+
+    // Suppresses ghost duplicate utterance when speaker stops right after a hard split.
+    const ghostGuard = new VadChunker({
+      enableInterim: false,
+      hardMaxMs: 2_000,
+      overlapMs: 500,
+    });
+    const splitEvents = [];
+    for (let i = 0; i < 63; i++) {
+      const rms = i === 62 ? 0.1 : 0.2;
+      splitEvents.push(...ghostGuard.push(makeFrame(rms), rms, 0.9));
+    }
+    expect(splitEvents.filter((e) => e.type === "utterance")).toHaveLength(1);
+    const trailing = [];
+    for (let i = 0; i < 25; i++) {
+      trailing.push(...ghostGuard.push(makeFrame(0.001), 0.001, 0.05));
+    }
+    expect(trailing.filter((e) => e.type === "utterance")).toHaveLength(0);
   });
 });
 
@@ -2009,8 +2027,20 @@ describe("WorkerRpcClient termination", () => {
     }, "Test");
 
     const first = client.call<{ text: string }>({ type: "work" }, "high");
-    const low1 = client.call<{ text: string }>({ type: "interim" }, "low");
-    const low2 = client.call<{ text: string }>({ type: "interim" }, "low");
+    const low1 = client.call<{ text: string }>(
+      { type: "interim" },
+      "low",
+      [],
+      undefined,
+      { dropValue: { text: "" } },
+    );
+    const low2 = client.call<{ text: string }>(
+      { type: "interim" },
+      "low",
+      [],
+      undefined,
+      { dropValue: { text: "" } },
+    );
     expect(await low1).toEqual({ text: "" }); // superseded by low2
     const high2 = client.call<{ text: string }>({ type: "work" }, "high");
     expect(await low2).toEqual({ text: "" }); // preempted by high2
@@ -2072,7 +2102,13 @@ describe("WorkerRpcClient termination", () => {
 
     const inflight = client.call<{ text: string }>({ type: "work" }, "high");
     const queuedHigh = client.call<{ text: string }>({ type: "work" }, "high");
-    const queuedLow = client.call<{ text: string }>({ type: "interim" }, "low");
+    const queuedLow = client.call<{ text: string }>(
+      { type: "interim" },
+      "low",
+      [],
+      undefined,
+      { dropValue: { text: "" } },
+    );
     workers[0].triggerError("WebGPU device lost");
     expect(workers[0].terminated).toBe(1);
     expect(crashes).toBe(1);
@@ -2145,12 +2181,22 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
       expect(posted).toHaveLength(1);
       expect(posted[0].samples).toHaveLength(512);
       expect(posted[0].rms).toBeCloseTo(0.25, 2);
+
+      // Stereo USB soundboard path: pulpit mic on Channel 2 (Channel 1 silent) still captures.
+      posted.length = 0;
+      (globalThis as Record<string, unknown>).sampleRate = 16_000;
+      const stereo = new Ctor!();
+      const silent = new Float32Array(128);
+      const ch2 = new Float32Array(128).fill(0.6);
+      for (let i = 0; i < 4; i++) stereo.process([[silent, ch2]]);
+      expect(posted).toHaveLength(1);
+      expect(posted[0].rms).toBeCloseTo(0.3, 5);
     } finally {
       Object.assign(globalThis, prev);
     }
   });
 
-  test("releases tracks/AudioContext on mid-start stop or addModule failure and enforces VAD backpressure reset", async () => {
+  test("releases tracks/AudioContext on mid-start stop or addModule failure and wires MessageChannel to VAD worker", async () => {
     const prev = {
       navigator: globalThis.navigator,
       AudioContext: globalThis.AudioContext,
@@ -2165,19 +2211,18 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
     let failAddModule = false;
     let tracksStopped = 0;
     let contextsClosed = 0;
-    let lastWorkletPort: { onmessage: ((ev: MessageEvent) => void) | null } = {
-      onmessage: null,
-    };
-    const vadPosted: Array<{ id?: number; type: string }> = [];
+    let lastWorkletPosted: Array<{ type: string; port?: MessagePort }> = [];
+    const vadPosted: Array<{ id?: number; type: string; port?: MessagePort }> =
+      [];
     const vadMock: { onMessage: ((e: MessageEvent) => void) | null } = {
       onMessage: null,
     };
-    let autoRespondVad = true;
 
     const makeStream = () =>
       ({
         getTracks: () => [
           {
+            onended: null,
             stop: () => {
               tracksStopped += 1;
             },
@@ -2192,7 +2237,7 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
         addEventListener(type: string, fn: (e: MessageEvent) => void) {
           if (type === "message") vadMock.onMessage = fn;
         }
-        postMessage(msg: { id?: number; type: string }) {
+        postMessage(msg: { id?: number; type: string; port?: MessagePort }) {
           vadPosted.push(msg);
           if (msg.type === "load" && msg.id !== undefined) {
             queueMicrotask(() =>
@@ -2200,14 +2245,10 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
                 data: { id: msg.id, ok: true, data: { ready: true } },
               } as MessageEvent),
             );
-          } else if (
-            msg.type === "score" &&
-            msg.id !== undefined &&
-            autoRespondVad
-          ) {
+          } else if (msg.type === "flush" && msg.id !== undefined) {
             queueMicrotask(() =>
               vadMock.onMessage?.({
-                data: { id: msg.id, ok: true, data: { probability: 0.9 } },
+                data: { id: msg.id, ok: true, data: { flushed: true } },
               } as MessageEvent),
             );
           }
@@ -2225,6 +2266,8 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
       AudioContext: class {
         state = "running";
         sampleRate = 16_000;
+        destination = {};
+        onstatechange = null;
         audioWorklet = {
           addModule: () =>
             failAddModule
@@ -2236,7 +2279,15 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
           type: "",
           frequency: { value: 0 },
           Q: { value: 0 },
+          channelCount: 0,
+          channelCountMode: "",
+          channelInterpretation: "",
           connect: () => {},
+        });
+        createGain = () => ({
+          gain: { value: 1 },
+          connect: () => {},
+          disconnect: () => {},
         });
         resume = () => Promise.resolve();
         close = () => {
@@ -2245,17 +2296,20 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
         };
       },
       AudioWorkletNode: class {
-        port = { onmessage: null as ((ev: MessageEvent) => void) | null };
-        constructor() {
-          lastWorkletPort = this.port;
-        }
+        port = {
+          onmessage: null as ((ev: MessageEvent) => void) | null,
+          postMessage: (msg: { type: string; port?: MessagePort }) => {
+            lastWorkletPosted.push(msg);
+          },
+        };
+        connect() {}
         disconnect() {}
       },
     });
 
     try {
       const cap = new VadAudioCapture();
-      // 1. stop() while getUserMedia is pending stops returned tracks cleanly.
+      // 1. stop() while getUserMedia is pending stops returned tracks cleanly without downloading VAD.
       const p1 = cap.start({
         onLevel: () => {},
         onInterim: () => {},
@@ -2266,8 +2320,9 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
       await p1;
       expect(tracksStopped).toBe(1);
       expect(contextsClosed).toBe(0);
+      expect(vadPosted).toHaveLength(0);
 
-      // 2. addModule failure closes AudioContext and stops tracks without leaking onUtterance.
+      // 2. addModule failure closes AudioContext and stops tracks without attaching VAD.
       failAddModule = true;
       const p2 = cap.start({
         onLevel: () => {},
@@ -2279,42 +2334,29 @@ describe("VadAudioCapture & PcmDownsampleProcessor", () => {
       expect(tracksStopped).toBe(2);
       expect(contextsClosed).toBe(1);
 
-      // 3. VAD backpressure (>16 queued frames) triggers one-shot reset + RMS fallback.
+      // 3. Direct MessageChannel attached between worklet and VAD worker; chunks route cleanly.
       failAddModule = false;
+      lastWorkletPosted = [];
+      vadPosted.length = 0;
+      const received: Float32Array[] = [];
       const p3 = cap.start({
         onLevel: () => {},
         onInterim: () => {},
-        onUtterance: () => {},
+        onUtterance: (audio) => received.push(audio),
       });
       resolveGum(makeStream());
       await p3;
       await flushMicrotasks();
-      vadPosted.length = 0;
-      autoRespondVad = false;
-      for (let i = 0; i < 18; i++) {
-        lastWorkletPort.onmessage?.({
-          data: { type: "pcm", samples: makeFrame(0.05), rms: 0.05 },
-        } as MessageEvent);
-      }
-      await flushMicrotasks();
-      // Drain the 16 stalled neural VAD scores one by one; frames 17 & 18 fall back to RMS with a single reset.
-      let lastAnsweredId = -1;
-      for (let step = 0; step < 20; step++) {
-        const pendingScore = vadPosted.findLast((m) => m.type === "score");
-        if (
-          pendingScore?.id !== undefined &&
-          pendingScore.id !== lastAnsweredId
-        ) {
-          lastAnsweredId = pendingScore.id;
-          vadMock.onMessage?.({
-            data: { id: pendingScore.id, ok: true, data: { probability: 0.9 } },
-          } as MessageEvent);
-        }
-        await flushMicrotasks();
-      }
-      expect(vadPosted.filter((m) => m.type === "score")).toHaveLength(16);
-      expect(vadPosted.filter((m) => m.type === "reset")).toHaveLength(1);
+      expect(lastWorkletPosted[0]?.type).toBe("attach-vad");
+      expect(vadPosted.some((m) => m.type === "attach-pcm")).toBe(true);
+      expect(vadPosted.some((m) => m.type === "load")).toBe(true);
+      const chunk = makeFrame(0.2);
+      vadMock.onMessage?.({
+        data: { type: "chunk", eventType: "utterance", audio: chunk },
+      } as MessageEvent);
+      expect(received).toHaveLength(1);
       cap.stop();
+      expect(vadPosted.some((m) => m.type === "detach-pcm")).toBe(true);
     } finally {
       terminateVad();
       Object.assign(globalThis, prev);

@@ -7,24 +7,44 @@ import {
   env,
 } from "@huggingface/transformers";
 import {
+  type ChunkEvent,
+  VadChunker,
+  type VadChunkerOptions,
+} from "../../shared/vad.ts";
+import {
   BROWSER_MODELS,
+  type WorkerChunkMessage,
   type WorkerRpcResponse,
   disposeTensor,
   isHfModelCached,
   makeProgressReporter,
+  postRpcError,
+  postTaskStatus,
 } from "./worker-utils.ts";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
+// Tiny [1, 576] LSTM is faster on 1 WASM thread than 4-thread pthread barriers under COOP/COEP.
+if (env.backends?.onnx?.wasm) {
+  env.backends.onnx.wasm.numThreads = 1;
+}
 
 const SAMPLE_RATE = 16_000;
 const CONTEXT_SAMPLES = 64;
+const FRAME_SAMPLES = 512;
 const STATE_SIZE = 2 * 1 * 128;
 
 export type VadRequest =
   | { id: number; type: "load" }
   | { type: "reset" }
-  | { id: number; type: "score"; samples: Float32Array };
+  | { type: "detach-pcm" }
+  | {
+      type: "attach-pcm";
+      port: MessagePort;
+      options?: VadChunkerOptions;
+    }
+  | { type: "configure"; options?: VadChunkerOptions }
+  | { id: number; type: "flush" };
 
 type SileroModel = Awaited<ReturnType<typeof PreTrainedModel.from_pretrained>>;
 
@@ -39,11 +59,44 @@ let model: SileroModel | null = null;
 let loadPromise: Promise<SileroModel> | null = null;
 let state = new Tensor("float32", new Float32Array(STATE_SIZE), [2, 1, 128]);
 let context = new Float32Array(CONTEXT_SAMPLES);
+const reusableWindow = new Float32Array(CONTEXT_SAMPLES + FRAME_SAMPLES);
+const chunker = new VadChunker();
+let pcmPort: MessagePort | null = null;
+let pcmQueue: Promise<void> = Promise.resolve();
+let streamEpoch = 0;
 
-function resetState(): void {
+function resetModelState(): void {
   disposeTensor(state);
   state = new Tensor("float32", new Float32Array(STATE_SIZE), [2, 1, 128]);
   context = new Float32Array(CONTEXT_SAMPLES);
+}
+
+function detachPcm(): void {
+  streamEpoch += 1;
+  if (pcmPort) {
+    pcmPort.onmessage = null;
+    pcmPort.close();
+    pcmPort = null;
+  }
+}
+
+function emitChunkEvents(events: ChunkEvent[], flushed = false): void {
+  for (const ev of events) {
+    const audio = ev.audio;
+    const transfer =
+      audio.byteOffset === 0 && audio.byteLength === audio.buffer.byteLength
+        ? [audio.buffer]
+        : [];
+    workerScope.postMessage(
+      {
+        type: "chunk",
+        eventType: ev.type,
+        audio,
+        ...(flushed ? { flushed: true } : {}),
+      } satisfies WorkerChunkMessage,
+      transfer,
+    );
+  }
 }
 
 function ensureModel(): Promise<SileroModel> {
@@ -51,7 +104,7 @@ function ensureModel(): Promise<SileroModel> {
   if (loadPromise) return loadPromise;
   const next = isHfModelCached(BROWSER_MODELS.vadModel)
     .then((cached) =>
-      // onnx-community/silero-vad lacks config.json; supply PretrainedConfig to avoid 404 fallback to RMS VAD.
+      // onnx-community/silero-vad lacks config.json; supply PretrainedConfig to avoid 404 fallback.
       PreTrainedModel.from_pretrained(BROWSER_MODELS.vadModel, {
         config: new PretrainedConfig({ model_type: "custom" }),
         dtype: "fp32",
@@ -66,6 +119,7 @@ function ensureModel(): Promise<SileroModel> {
     )
     .then((loaded) => {
       model = loaded;
+      postTaskStatus(workerScope, "vad", "ready", "Silero VAD");
       return loaded;
     })
     .finally(() => {
@@ -75,73 +129,116 @@ function ensureModel(): Promise<SileroModel> {
   return next;
 }
 
-let messageQueue: Promise<void> = Promise.resolve();
+async function scoreFrame(frame: Float32Array): Promise<number | null> {
+  const vad = model;
+  if (!vad) return null;
+  const windowSamples =
+    frame.length === FRAME_SAMPLES
+      ? reusableWindow
+      : new Float32Array(CONTEXT_SAMPLES + frame.length);
+  windowSamples.set(context, 0);
+  windowSamples.set(frame, CONTEXT_SAMPLES);
 
-workerScope.addEventListener("message", (event: MessageEvent<VadRequest>) => {
-  messageQueue = messageQueue
-    .then(() => handleMessage(event.data))
-    .catch(() => {});
-});
-
-async function handleMessage(req: VadRequest): Promise<void> {
-  if (req.type === "reset") {
-    resetState();
-    return;
-  }
+  const input = new Tensor("float32", windowSamples, [1, windowSamples.length]);
   try {
-    const vad = await ensureModel();
-    if (req.type === "load") {
-      workerScope.postMessage({
-        id: req.id,
-        ok: true,
-        data: { ready: true },
-      } satisfies WorkerRpcResponse);
-      return;
+    const outputs = (await vad({ input, state, sr: srTensor })) as {
+      output: Tensor;
+      stateN?: Tensor;
+      state?: Tensor;
+    };
+    const nextState = outputs.stateN ?? outputs.state;
+    if (nextState && nextState !== state) {
+      disposeTensor(state);
+      state = nextState;
     }
-
-    // Silero VAD v5 expects 64 rolling left-context samples prepended to each 512-sample frame.
-    const frame = req.samples;
-    const windowSamples = new Float32Array(CONTEXT_SAMPLES + frame.length);
-    windowSamples.set(context, 0);
-    windowSamples.set(frame, CONTEXT_SAMPLES);
+    const probability = Number(outputs.output.data[0] ?? 0);
+    disposeTensor(outputs.output);
+    // Advance rolling context only after inference succeeds so state stays aligned on errors.
     if (frame.length >= CONTEXT_SAMPLES) {
       context.set(frame.subarray(frame.length - CONTEXT_SAMPLES));
     } else {
       context.copyWithin(0, frame.length);
       context.set(frame, CONTEXT_SAMPLES - frame.length);
     }
+    return Number.isFinite(probability) ? probability : null;
+  } catch {
+    resetModelState();
+    return null;
+  } finally {
+    disposeTensor(input);
+  }
+}
 
-    const input = new Tensor("float32", windowSamples, [
-      1,
-      windowSamples.length,
-    ]);
-    let probability = 0;
+workerScope.addEventListener("message", (event: MessageEvent<VadRequest>) => {
+  void handleMessage(event.data);
+});
+
+async function handleMessage(req: VadRequest): Promise<void> {
+  if (req.type === "reset") {
+    resetModelState();
+    chunker.reset();
+    return;
+  }
+  if (req.type === "detach-pcm") {
+    detachPcm();
+    resetModelState();
+    chunker.reset();
+    return;
+  }
+  if (req.type === "configure") {
+    chunker.updateOptions(req.options);
+    return;
+  }
+  if (req.type === "attach-pcm") {
+    detachPcm();
+    resetModelState();
+    chunker.reset();
+    chunker.updateOptions(req.options);
+    const epoch = streamEpoch;
+    const port = req.port;
+    pcmPort = port;
+    port.onmessage = (
+      ev: MessageEvent<{ type: string; samples: Float32Array; rms: number }>,
+    ) => {
+      if (ev.data?.type !== "pcm" || epoch !== streamEpoch) return;
+      const { samples, rms } = ev.data;
+      pcmQueue = pcmQueue
+        .then(async () => {
+          if (epoch !== streamEpoch) return;
+          const prob = await scoreFrame(samples);
+          if (epoch !== streamEpoch) return;
+          emitChunkEvents(chunker.push(samples, rms, prob));
+        })
+        .catch(() => {});
+    };
+    return;
+  }
+  if (req.type === "flush") {
+    const epoch = streamEpoch;
     try {
-      const outputs = (await vad({ input, state, sr: srTensor })) as {
-        output: Tensor;
-        stateN?: Tensor;
-        state?: Tensor;
-      };
-      const nextState = outputs.stateN ?? outputs.state;
-      if (nextState && nextState !== state) {
-        disposeTensor(state);
-        state = nextState;
+      await pcmQueue;
+      if (epoch === streamEpoch) {
+        emitChunkEvents(chunker.flush(), true);
+        resetModelState();
       }
-      probability = Number(outputs.output.data[0] ?? 0);
-      disposeTensor(outputs.output);
-    } finally {
-      disposeTensor(input);
+      workerScope.postMessage({
+        id: req.id,
+        ok: true,
+        data: { flushed: true },
+      } satisfies WorkerRpcResponse);
+    } catch (error) {
+      postRpcError(workerScope, req.id, error);
     }
+    return;
+  }
+  try {
+    await ensureModel();
     workerScope.postMessage({
       id: req.id,
       ok: true,
-      data: { probability },
+      data: { ready: true },
     } satisfies WorkerRpcResponse);
   } catch (error) {
-    workerScope.postMessage({
-      id: req.id,
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    } satisfies WorkerRpcResponse);
+    postRpcError(workerScope, req.id, error);
   }
 }
