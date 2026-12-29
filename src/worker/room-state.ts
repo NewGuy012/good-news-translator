@@ -133,3 +133,36 @@ export function appendSegment(
     segment,
   };
 }
+
+export function pruneWindowTimestamps(
+  timestamps: number[],
+  now: number,
+  windowMs: number,
+): void {
+  const cutoff = now - windowMs;
+  while (timestamps.length > 0 && timestamps[0] <= cutoff) {
+    timestamps.shift();
+  }
+}
+
+export function createRateLimitResponse(
+  timestamps: number[],
+  now: number,
+  windowMs: number,
+  message: string,
+  extraHeaders?: Record<string, string>,
+): Response {
+  pruneWindowTimestamps(timestamps, now, windowMs);
+  const oldest = timestamps[0] ?? now;
+  const retryAfter = Math.max(1, Math.ceil((oldest + windowMs - now) / 1_000));
+  return Response.json(
+    { error: message },
+    {
+      status: 429,
+      headers: {
+        ...extraHeaders,
+        "retry-after": String(retryAfter),
+      },
+    },
+  );
+}

@@ -8,6 +8,10 @@ import {
   timingSafeEqual,
 } from "../shared/protocol.ts";
 import { TranslationRoom, type WorkerEnv } from "./room.ts";
+import {
+  createRateLimitResponse,
+  pruneWindowTimestamps,
+} from "./room-state.ts";
 
 export { TranslationRoom };
 
@@ -15,29 +19,6 @@ const MAX_CLAIM_BODY_BYTES = 4_096;
 const PASSCODE_FAILURE_WINDOW_MS = 60_000;
 const MAX_PASSCODE_FAILURES_PER_WINDOW = 10;
 const passcodeFailureTimestamps: number[] = [];
-
-function prunePasscodeFailures(now: number): void {
-  const cutoff = now - PASSCODE_FAILURE_WINDOW_MS;
-  while (
-    passcodeFailureTimestamps.length > 0 &&
-    passcodeFailureTimestamps[0] <= cutoff
-  ) {
-    passcodeFailureTimestamps.shift();
-  }
-}
-
-function passcodeRateLimitResponse(now: number): Response {
-  prunePasscodeFailures(now);
-  const oldest = passcodeFailureTimestamps[0] ?? now;
-  const retryAfter = Math.max(
-    1,
-    Math.ceil((oldest + PASSCODE_FAILURE_WINDOW_MS - now) / 1_000),
-  );
-  return Response.json(
-    { error: "Too many failed passcode attempts. Try again shortly." },
-    { status: 429, headers: { "retry-after": String(retryAfter) } },
-  );
-}
 
 function withApiHeaders(response: Response): Response {
   const headers = new Headers(response.headers);
@@ -86,9 +67,18 @@ async function handleCreateRoom(
   const hostPasscode = env.HOST_PASSCODE?.trim();
   if (hostPasscode) {
     const now = Date.now();
-    prunePasscodeFailures(now);
+    pruneWindowTimestamps(
+      passcodeFailureTimestamps,
+      now,
+      PASSCODE_FAILURE_WINDOW_MS,
+    );
     if (passcodeFailureTimestamps.length >= MAX_PASSCODE_FAILURES_PER_WINDOW) {
-      return passcodeRateLimitResponse(now);
+      return createRateLimitResponse(
+        passcodeFailureTimestamps,
+        now,
+        PASSCODE_FAILURE_WINDOW_MS,
+        "Too many failed passcode attempts. Try again shortly.",
+      );
     }
     if (!timingSafeEqual(rawPasscode, hostPasscode)) {
       passcodeFailureTimestamps.push(now);

@@ -19,8 +19,10 @@ import {
   type RoomMeta,
   appendSegment,
   claimRoom,
+  createRateLimitResponse,
   createRoomMeta,
   isRoomExpired,
+  pruneWindowTimestamps,
   verifyHostToken,
 } from "./room-state.ts";
 
@@ -472,45 +474,34 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     this.authFailuresLoaded = true;
   }
 
-  private pruneAuthFailures(now: number): void {
-    const cutoff = now - AUTH_FAILURE_WINDOW_MS;
-    while (
-      this.authFailureTimestamps.length > 0 &&
-      this.authFailureTimestamps[0] <= cutoff
-    ) {
-      this.authFailureTimestamps.shift();
-    }
-  }
-
   private async isAuthRateLimited(now: number): Promise<boolean> {
     await this.loadAuthFailures();
-    this.pruneAuthFailures(now);
+    pruneWindowTimestamps(
+      this.authFailureTimestamps,
+      now,
+      AUTH_FAILURE_WINDOW_MS,
+    );
     return this.authFailureTimestamps.length >= MAX_AUTH_FAILURES_PER_WINDOW;
   }
 
   private async recordAuthFailure(now: number): Promise<void> {
     await this.loadAuthFailures();
-    this.pruneAuthFailures(now);
+    pruneWindowTimestamps(
+      this.authFailureTimestamps,
+      now,
+      AUTH_FAILURE_WINDOW_MS,
+    );
     this.authFailureTimestamps.push(now);
     await this.ctx.storage.put(AUTH_FAILURE_KEY, this.authFailureTimestamps);
   }
 
   private authRateLimitResponse(now: number): Response {
-    this.pruneAuthFailures(now);
-    const oldest = this.authFailureTimestamps[0] ?? now;
-    const retryAfter = Math.max(
-      1,
-      Math.ceil((oldest + AUTH_FAILURE_WINDOW_MS - now) / 1_000),
-    );
-    return Response.json(
-      { error: "Too many failed authentication attempts. Try again shortly." },
-      {
-        status: 429,
-        headers: {
-          "cache-control": "no-store",
-          "retry-after": String(retryAfter),
-        },
-      },
+    return createRateLimitResponse(
+      this.authFailureTimestamps,
+      now,
+      AUTH_FAILURE_WINDOW_MS,
+      "Too many failed authentication attempts. Try again shortly.",
+      { "cache-control": "no-store" },
     );
   }
 
@@ -538,7 +529,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     segments: CachedSegment[],
     delta = false,
   ): { json: string; includedIds: Set<string> } {
-    const headerFields = {
+    const baseHeader = {
       type: "snapshot" as const,
       roomId: meta.roomId,
       live: meta.live,
@@ -547,9 +538,9 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         ? { boothVoice: meta.boothVoice }
         : {}),
       epoch: meta.createdAt,
-      ...(delta ? { delta: true } : {}),
       listenerCount,
     };
+    const headerFields = delta ? { ...baseHeader, delta: true } : baseHeader;
     const emptyJson = JSON.stringify({ ...headerFields, segments: [] });
     let totalBytes = textEncoder.encode(emptyJson).byteLength;
     let startIdx = segments.length;
@@ -560,20 +551,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       startIdx = i;
     }
     const slice = startIdx === 0 ? segments : segments.slice(startIdx);
-    const effectiveHeader =
-      delta && startIdx > 0
-        ? {
-            type: "snapshot" as const,
-            roomId: meta.roomId,
-            live: meta.live,
-            boothAudio: meta.boothAudio,
-            ...(meta.boothAudio && meta.boothVoice
-              ? { boothVoice: meta.boothVoice }
-              : {}),
-            epoch: meta.createdAt,
-            listenerCount,
-          }
-        : headerFields;
+    const effectiveHeader = delta && startIdx > 0 ? baseHeader : headerFields;
     const prefix = JSON.stringify(effectiveHeader).slice(0, -1);
     const json = `${prefix},"segments":[${slice.map((s) => s.json).join(",")}]}`;
     const includedIds = new Set<string>();
