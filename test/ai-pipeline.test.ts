@@ -896,6 +896,7 @@ function makeSettings(overrides: Partial<HostAiSettings> = {}): HostAiSettings {
     sermonNotes: "",
     weeklyGlossary: "",
     glossary: "",
+    localPreset: "auto",
     localSttUrl: "http://localhost:8081/v1",
     localSttModel: "cohere-transcribe-2.0",
     localTranslateUrl: "http://localhost:8080/v1",
@@ -1117,11 +1118,13 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       length: 0,
     };
     try {
+      expect(loadHostAiSettings().localPreset).toBe("auto");
       expect(loadHostAiSettings().localTtsVoice).toBe("M2");
       store.set(
         "gnt-host-ai-settings-v3",
         JSON.stringify({
           mode: "local",
+          localPreset: "invalid-preset",
           localSttModel: "whisper-large-v3",
           localLlmPreset: "translategemma-4b",
           localTtsVoice: "M3",
@@ -1131,6 +1134,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
       );
       const loaded = loadHostAiSettings();
       expect(loaded.mode).toBe("local");
+      expect(loaded.localPreset).toBe("auto");
       expect(loaded.localSttModel).toBe("cohere-transcribe-2.0");
       expect(loaded.sermonTopic).toBe("Romans 10");
       expect(loaded.sermonNotes).toBe("");
@@ -1143,6 +1147,7 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
 
       saveHostAiSettings({
         ...loaded,
+        localPreset: "best",
         localTtsEnabled: false,
         localTtsVoice: "M3",
       });
@@ -1151,10 +1156,12 @@ describe("HostSpeechPipeline concurrent 3-stage flow", () => {
         unknown
       >;
       expect(saved.mode).toBe("local");
+      expect(saved.localPreset).toBe("best");
       expect("localLlmPreset" in saved).toBe(false);
       expect("localTtsVoice" in saved).toBe(false);
       expect(saved.localTtsEnabled).toBe(false);
       const reloaded = loadHostAiSettings();
+      expect(reloaded.localPreset).toBe("best");
       expect(reloaded.localTtsEnabled).toBe(false);
       expect(reloaded.localTtsVoice).toBe("M2");
     } finally {

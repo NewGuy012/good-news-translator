@@ -1917,8 +1917,10 @@ input[type="range"] {
 }
 
 @media (min-width: 600px) {
-  .licenses-table th,
-  .licenses-table td {
+  .licenses-table th:first-child,
+  .licenses-table td:first-child,
+  .licenses-table th:last-child,
+  .licenses-table td:last-child {
     white-space: nowrap;
   }
 }
@@ -2680,15 +2682,6 @@ input[type="range"] {
   flex-direction: column;
   gap: 12px;
   margin-top: 12px;
-}
-
-.sheet-group.sheet-disclosure-group {
-  padding-top: 10px;
-}
-
-.local-advanced.sheet-disclosure {
-  border-top: none;
-  padding-top: 0;
 }
 
 .model-credits-list {

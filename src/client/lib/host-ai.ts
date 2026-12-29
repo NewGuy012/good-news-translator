@@ -31,6 +31,13 @@ import { sttClient, translateClient } from "./ai-client.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
 export type AiMode = "browser" | "local";
+export const LOCAL_AI_PRESET_OPTIONS = [
+  "auto",
+  "light",
+  "balanced",
+  "best",
+] as const;
+export type LocalAiPresetOption = (typeof LOCAL_AI_PRESET_OPTIONS)[number];
 
 export interface HostAiSettings {
   mode: AiMode;
@@ -39,6 +46,7 @@ export interface HostAiSettings {
   sermonNotes: string;
   weeklyGlossary: string;
   glossary: string;
+  localPreset: LocalAiPresetOption;
   localSttUrl: string;
   localSttModel: string;
   localTranslateUrl: string;
@@ -86,6 +94,7 @@ const DEFAULT_HOST_AI_SETTINGS: HostAiSettings = {
   sermonNotes: "",
   weeklyGlossary: "",
   glossary: "",
+  localPreset: "auto",
   localSttUrl: "http://localhost:8081/v1",
   localSttModel: "cohere-transcribe-2.0",
   localTranslateUrl: "http://localhost:8080/v1",
@@ -120,6 +129,13 @@ export function loadHostAiSettings(): HostAiSettings {
         MAX_GLOSSARY_LENGTH,
       ),
       glossary: readString(parsed.glossary, "", MAX_GLOSSARY_LENGTH),
+      localPreset:
+        typeof parsed.localPreset === "string" &&
+        (LOCAL_AI_PRESET_OPTIONS as readonly string[]).includes(
+          parsed.localPreset,
+        )
+          ? (parsed.localPreset as LocalAiPresetOption)
+          : DEFAULT_HOST_AI_SETTINGS.localPreset,
       localSttUrl: readString(
         parsed.localSttUrl,
         DEFAULT_HOST_AI_SETTINGS.localSttUrl,

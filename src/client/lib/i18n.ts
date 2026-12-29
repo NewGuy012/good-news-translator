@@ -1,5 +1,5 @@
 import type { PresetRoomId, SupertonicVoiceId } from "../../shared/protocol.ts";
-import type { LocalLoadingPhase } from "./host-ai.ts";
+import type { LocalAiPresetOption, LocalLoadingPhase } from "./host-ai.ts";
 
 import { readStorage, writeStorage } from "./storage.ts";
 
@@ -186,7 +186,9 @@ export interface Strings {
   localTranslateModelPlaceholder: string;
   testConnection: string;
   localStartHeading: string;
-  localStartHint: string;
+  localPresetLabel: string;
+  localPresetLabels: Record<LocalAiPresetOption, string>;
+  localStartHint: (preset: LocalAiPresetOption) => string;
   localStatusChecking: string;
   localStatusReady: string;
   localStatusLoading: string;
@@ -307,9 +309,11 @@ export interface Strings {
   licensesModelsHeading: string;
   licensesLibrariesHeading: string;
   licensesColName: string;
+  licensesColRole: string;
   licensesColCreator: string;
   licensesColHardware: string;
   licensesColLicense: string;
+  modelRole: Record<ModelCreditKey, string>;
   modelHardware: Record<ModelCreditKey, string>;
   footerVerses: readonly string[];
 }
@@ -481,8 +485,21 @@ const EN: Strings = {
   localTranslateModelPlaceholder: "Blank = auto-use loaded llama-server model",
   testConnection: "Test",
   localStartHeading: "Start Local Server",
-  localStartHint:
-    "Run this in the project folder on this computer — it picks the right settings automatically and connects once ready.",
+  localPresetLabel: "Local server preset",
+  localPresetLabels: {
+    auto: "Auto (recommended)",
+    light: "Light — 8–16 GB",
+    balanced: "Balanced — 24 GB Mac",
+    best: "Best — 32 GB+ Mac",
+  },
+  localStartHint: (preset) =>
+    preset === "best"
+      ? "32 GB+ Mac (~17.2 GB wired). Starts Cohere 2.0 STT, Gemma 4 26B UD-IQ4_XS LLM, and Supertonic 3 TTS."
+      : preset === "balanced"
+        ? "24 GB Mac (~14.2 GB wired). Starts Cohere 2.0 STT, Gemma 4 26B UD-Q2_K_XL LLM, and Supertonic 3 TTS."
+        : preset === "light"
+          ? "8–16 GB laptop/desktop (~4.1 GB wired). Starts Cohere 2.0 Nano STT, Qwen3-4B LLM, and Supertonic 3 TTS."
+          : "Run this in the project folder on this computer — it picks the right settings automatically and connects once ready.",
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusLoading: "Loading model…",
@@ -625,9 +642,17 @@ const EN: Strings = {
   licensesModelsHeading: "On-Device AI Models",
   licensesLibrariesHeading: "Open-Source Software",
   licensesColName: "Name",
+  licensesColRole: "Purpose",
   licensesColCreator: "Creator",
   licensesColHardware: "Hardware",
   licensesColLicense: "License",
+  modelRole: {
+    "cohere-2": "Transcribe speech (STT)",
+    "qwen3-4b": "Translate captions (LLM)",
+    "gemma4-26b": "Translate captions (LLM)",
+    "supertonic-3": "Speak translated audio (TTS)",
+    "silero-vad": "Detect speech pauses (VAD)",
+  },
   modelHardware: {
     "cohere-2":
       "Browser Nano: 16 GB+ · Local: Light Nano / Balanced & Best GPU",
@@ -797,8 +822,21 @@ const KO: Strings = {
   localTranslateModelPlaceholder: "비워 두면 llama-server 로드 모델 자동 사용",
   testConnection: "테스트",
   localStartHeading: "로컬 서버 시작",
-  localStartHint:
-    "이 컴퓨터의 프로젝트 폴더에서 실행하면 사양에 맞춰 자동으로 시작되며 준비되면 바로 연결됩니다.",
+  localPresetLabel: "로컬 서버 프리셋",
+  localPresetLabels: {
+    auto: "자동 (권장)",
+    light: "가벼움 — 8–16 GB",
+    balanced: "균형 — 24 GB Mac",
+    best: "최고 — 32 GB+ Mac",
+  },
+  localStartHint: (preset) =>
+    preset === "best"
+      ? "32 GB+ Mac (~17.2 GB 와이어드). Cohere 2.0 STT, Gemma 4 26B UD-IQ4_XS LLM, Supertonic 3 TTS를 시작합니다."
+      : preset === "balanced"
+        ? "24 GB Mac (~14.2 GB 와이어드). Cohere 2.0 STT, Gemma 4 26B UD-Q2_K_XL LLM, Supertonic 3 TTS를 시작합니다."
+        : preset === "light"
+          ? "8–16 GB 노트북/데스크톱 (~4.1 GB 와이어드). Cohere 2.0 Nano STT, Qwen3-4B LLM, Supertonic 3 TTS를 시작합니다."
+          : "이 컴퓨터의 프로젝트 폴더에서 실행하면 사양에 맞춰 자동으로 시작되며 준비되면 바로 연결됩니다.",
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusLoading: "모델 로딩 중…",
@@ -938,9 +976,17 @@ const KO: Strings = {
   licensesModelsHeading: "기기 내 AI 모델",
   licensesLibrariesHeading: "오픈소스 소프트웨어",
   licensesColName: "이름",
+  licensesColRole: "용도",
   licensesColCreator: "제작",
   licensesColHardware: "권장 사양",
   licensesColLicense: "라이선스",
+  modelRole: {
+    "cohere-2": "음성 받아쓰기 (STT)",
+    "qwen3-4b": "자막 번역 (LLM)",
+    "gemma4-26b": "자막 번역 (LLM)",
+    "supertonic-3": "번역 음성 생성 (TTS)",
+    "silero-vad": "음성·침묵 감지 (VAD)",
+  },
   modelHardware: {
     "cohere-2": "브라우저 Nano: 16 GB+ · 로컬: 가벼움 Nano / 균형·최고 GPU",
     "qwen3-4b": "8–16 GB 로컬 (가벼움) · 16 GB+ WebGPU",

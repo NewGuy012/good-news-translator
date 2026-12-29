@@ -59,6 +59,8 @@ import {
   type AiMode,
   type HostAiSettings,
   HostSpeechPipeline,
+  LOCAL_AI_PRESET_OPTIONS,
+  type LocalAiPresetOption,
   type LocalEndpointProbe,
   type LocalFailureEvent,
   loadHostAiSettings,
@@ -2441,6 +2443,11 @@ export function HostView({
       ? BROWSER_MODELS.translatorLabel
       : null;
 
+  const localStartCommand =
+    aiSettings.localPreset === "auto"
+      ? LOCAL_START_COMMAND
+      : `${LOCAL_START_COMMAND} ${aiSettings.localPreset}`;
+
   const localEndpoints = [
     {
       target: "stt" as const,
@@ -2590,86 +2597,42 @@ export function HostView({
                   <RefreshIcon />
                 </button>
               </div>
+              <label className="sr-only" htmlFor="local-preset">
+                {strings.localPresetLabel}
+              </label>
+              <select
+                id="local-preset"
+                value={aiSettings.localPreset}
+                onChange={(event) =>
+                  updateAiSettings({
+                    localPreset: event.target.value as LocalAiPresetOption,
+                  })
+                }
+              >
+                {LOCAL_AI_PRESET_OPTIONS.map((preset) => (
+                  <option key={preset} value={preset}>
+                    {strings.localPresetLabels[preset]}
+                  </option>
+                ))}
+              </select>
               <div className="local-cmd-box">
-                <code className="local-cmd-code">{LOCAL_START_COMMAND}</code>
+                <code className="local-cmd-code">{localStartCommand}</code>
                 <button
                   type="button"
                   className="btn-chip"
                   onClick={() =>
                     void triggerCopyLocalCmd(() =>
-                      copyTextToClipboard(LOCAL_START_COMMAND),
+                      copyTextToClipboard(localStartCommand),
                     )
                   }
                 >
                   {copiedLocalCmd ? strings.copied : strings.copyTranscript}
                 </button>
               </div>
-              <p className="hint-text">{strings.localStartHint}</p>
+              <p className="hint-text">
+                {strings.localStartHint(aiSettings.localPreset)}
+              </p>
             </div>
-            <details className="local-advanced">
-              <summary>
-                <ChevronIcon />
-                <span>{strings.localAdvancedToggle}</span>
-              </summary>
-              <div className="local-advanced-fields">
-                {localEndpoints.map((ep) => (
-                  <Fragment key={ep.target}>
-                    <div className="field-row">
-                      <label htmlFor={ep.urlId}>{ep.urlLabel}</label>
-                      <div className="input-with-btn">
-                        <input
-                          id={ep.urlId}
-                          type="text"
-                          inputMode="url"
-                          value={ep.urlValue}
-                          onChange={(event) =>
-                            ep.onUrlChange(event.target.value)
-                          }
-                          autoCapitalize="none"
-                          autoCorrect="off"
-                        />
-                        <button
-                          type="button"
-                          className="btn-chip"
-                          onClick={() => void handleTestLocal(ep.target)}
-                        >
-                          {strings.testConnection}
-                        </button>
-                      </div>
-                    </div>
-                    {ep.modelId && ep.onModelChange ? (
-                      <div className="field-row">
-                        <label htmlFor={ep.modelId}>{ep.modelLabel}</label>
-                        <input
-                          id={ep.modelId}
-                          type="text"
-                          value={ep.modelValue}
-                          placeholder={ep.modelPlaceholder}
-                          onChange={(event) =>
-                            ep.onModelChange(event.target.value)
-                          }
-                          autoCapitalize="none"
-                          autoCorrect="off"
-                        />
-                      </div>
-                    ) : null}
-                  </Fragment>
-                ))}
-                {localTestStatus ? (
-                  <p
-                    className={localTestStatus.ok ? "hint-text" : "error-text"}
-                    role={localTestStatus.ok ? "status" : "alert"}
-                  >
-                    {localTestStatus.target === "stt"
-                      ? "STT: "
-                      : localTestStatus.target === "tts"
-                        ? "TTS: "
-                        : "LLM: "}
-                    {localTestStatus.message}
-                  </p>
-                ) : null}
-              </div>
-            </details>
           </div>
         )}
         <div className="field-row">
@@ -2763,10 +2726,7 @@ export function HostView({
           </select>
           <p className="hint-text">{strings.boothVoiceHint}</p>
         </div>
-      </section>
-
-      <section className="sheet-group sheet-disclosure-group">
-        <details className="local-advanced sheet-disclosure">
+        <details className="local-advanced">
           <summary>
             <ChevronIcon />
             <span>{strings.aiModelsInfoHeading}</span>
@@ -2784,12 +2744,79 @@ export function HostView({
                   <span className="model-credit-license">{item.license}</span>
                 </div>
                 <div className="model-credit-meta">
-                  {item.creator} · {strings.modelHardware[item.hardwareKey]}
+                  {strings.modelRole[item.hardwareKey]} · {item.creator}
+                </div>
+                <div className="model-credit-meta">
+                  {strings.modelHardware[item.hardwareKey]}
                 </div>
               </li>
             ))}
           </ul>
         </details>
+        {displayedAiMode === "local" ? (
+          <details className="local-advanced">
+            <summary>
+              <ChevronIcon />
+              <span>{strings.localAdvancedToggle}</span>
+            </summary>
+            <div className="local-advanced-fields">
+              {localEndpoints.map((ep) => (
+                <Fragment key={ep.target}>
+                  <div className="field-row">
+                    <label htmlFor={ep.urlId}>{ep.urlLabel}</label>
+                    <div className="input-with-btn">
+                      <input
+                        id={ep.urlId}
+                        type="text"
+                        inputMode="url"
+                        value={ep.urlValue}
+                        onChange={(event) => ep.onUrlChange(event.target.value)}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                      />
+                      <button
+                        type="button"
+                        className="btn-chip"
+                        onClick={() => void handleTestLocal(ep.target)}
+                      >
+                        {strings.testConnection}
+                      </button>
+                    </div>
+                  </div>
+                  {ep.modelId && ep.onModelChange ? (
+                    <div className="field-row">
+                      <label htmlFor={ep.modelId}>{ep.modelLabel}</label>
+                      <input
+                        id={ep.modelId}
+                        type="text"
+                        value={ep.modelValue}
+                        placeholder={ep.modelPlaceholder}
+                        onChange={(event) =>
+                          ep.onModelChange(event.target.value)
+                        }
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                      />
+                    </div>
+                  ) : null}
+                </Fragment>
+              ))}
+              {localTestStatus ? (
+                <p
+                  className={localTestStatus.ok ? "hint-text" : "error-text"}
+                  role={localTestStatus.ok ? "status" : "alert"}
+                >
+                  {localTestStatus.target === "stt"
+                    ? "STT: "
+                    : localTestStatus.target === "tts"
+                      ? "TTS: "
+                      : "LLM: "}
+                  {localTestStatus.message}
+                </p>
+              ) : null}
+            </div>
+          </details>
+        ) : null}
       </section>
     </>
   );

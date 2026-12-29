@@ -573,6 +573,9 @@ export function App() {
                         <thead>
                           <tr>
                             <th scope="col">{strings.licensesColName}</th>
+                            {tab === "models" ? (
+                              <th scope="col">{strings.licensesColRole}</th>
+                            ) : null}
                             <th scope="col">{strings.licensesColCreator}</th>
                             {tab === "models" ? (
                               <th scope="col">{strings.licensesColHardware}</th>
@@ -584,11 +587,13 @@ export function App() {
                           {(tab === "models"
                             ? MODEL_CREDITS.map((item) => ({
                                 ...item,
+                                role: strings.modelRole[item.hardwareKey],
                                 hardware:
                                   strings.modelHardware[item.hardwareKey],
                               }))
                             : LIBRARY_CREDITS.map((item) => ({
                                 ...item,
+                                role: null,
                                 hardware: null,
                               }))
                           ).map((item) => (
@@ -606,6 +611,7 @@ export function App() {
                                   item.name
                                 )}
                               </td>
+                              {item.role !== null ? <td>{item.role}</td> : null}
                               <td>{item.creator}</td>
                               {item.hardware !== null ? (
                                 <td>{item.hardware}</td>
