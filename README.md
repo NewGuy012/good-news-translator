@@ -11,13 +11,13 @@
 </div>
 
 > [!NOTE]
-> Speech recognition, translation, and **Supertonic 3** Booth Voice run **locally on the booth computer** (in both **Browser (WebGPU)** and **Local Server** modes) — no API keys, app installs, or accounts needed.
+> All AI runs **locally on the booth computer** — no API keys, accounts, or fees.
 
 ## Features
 
 - 🌐 **Korean → English first:** Live Korean ↔ English sermons, ready to expand to more languages.
 - 🎙️ **Zero-setup booth AI:** Run locally in **Browser (WebGPU)**, or use an optional **Local Server**.
-- 🗣️ **Consistent voice audio:** Broadcast **Supertonic 3** (English & Korean, `M1`–`M5` / `F1`–`F5`) from either **Browser (WebGPU)** (lazy-loaded with WebCodecs AAC) or **Local Server** (auto hybrid WebGPU/CPU) so every phone hears the same voice; otherwise phones use built-in voices, `0.75×–1.5×` speed, and one-tap replay.
+- 🗣️ **Consistent voice audio:** Broadcast **Supertonic 3** (10 EN/KO voices) to every phone, or fall back to built-in voices with `0.75×–1.5×` speed and replay.
 - 📖 **Made for church:** 66 Bible books, 380+ terms, topic/notes, and `.txt` glossary import/export.
 - 📱 **Easy sharing & transcripts:** Printable QR codes, room links, and one-click transcript copy or download.
 
@@ -59,14 +59,14 @@ Run translation directly on the booth computer for faster captions and higher ac
 
 ### Recommended Booth Hardware
 
-| Setup                          | Models                                                   | Size / RAM     | Recommended Hardware                                                        |
-| ------------------------------ | -------------------------------------------------------- | -------------- | --------------------------------------------------------------------------- |
-| **Browser (WebGPU) — Default** | `Cohere 2.0 Nano` + `Qwen3-4B` (+ lazy `Supertonic 3`)   | ~3.7 GB cache  | 16 GB+ Apple Silicon Mac or WebGPU GPU (Chrome/Edge)                        |
-| **Local Server — Light**       | `Cohere Transcribe 2.0 Nano` + `Qwen3-4B`                | ~4.1 GB wired  | 8–16 GB laptop/desktop (`bun run local-ai light`)                           |
-| **Local Server — Balanced**    | `Cohere Transcribe 2.0` (GPU) + `Gemma 4 26B UD-Q2_K_XL` | ~14.2 GB wired | 24 GB Apple Silicon Mac (`bun run local-ai` auto-selects, ~2.2–2.8 GB free) |
-| **Local Server — Best**        | `Cohere Transcribe 2.0` (GPU) + `Gemma 4 26B UD-IQ4_XS`  | ~17.2 GB wired | 32 GB+ Apple Silicon Mac (`bun run local-ai best`)                          |
+| Setup                 | Models                           | Memory   | Hardware                     |
+| --------------------- | -------------------------------- | -------- | ---------------------------- |
+| **Browser (Default)** | `Cohere 2.0 Nano` + `Qwen3-4B`   | ~3.7 GB  | 16 GB+ WebGPU (Chrome/Edge)  |
+| **Local — Light**     | `Cohere 2.0 Nano` + `Qwen3-4B`   | ~4.1 GB  | 8–16 GB (`light`)            |
+| **Local — Balanced**  | `Cohere 2.0` + `Gemma 4 26B Q2`  | ~14.2 GB | 24 GB Mac (`balanced`, auto) |
+| **Local — Best**      | `Cohere 2.0` + `Gemma 4 26B IQ4` | ~17.2 GB | 32 GB+ Mac (`best`)          |
 
-> Phones run no AI models. Benchmarks in [benchmark.md](./docs/benchmark.md) ran on an **Apple M5 Pro (24 GB)**; non-Mac RAM figures are estimates.
+> All modes include optional **Supertonic 3** Booth Voice; phones run no AI. Benchmarks in [benchmark.md](./docs/benchmark.md) ran on an **Apple M5 Pro (24 GB)**.
 
 ## Docs
 
