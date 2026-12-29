@@ -44,7 +44,7 @@ Only `/api/*` and `/ws/*` invoke the Worker and Durable Object; static assets ar
 
 ## Booth AI Pipeline
 
-Audio is captured at 16 kHz mono (32 ms frames, stereo downmixed to mono) with an 85 Hz high-pass filter. **Silero VAD** and `VadChunker` run directly inside a WASM worker fed by `pcm-worklet.ts` over a dedicated `MessageChannel` (with RMS fallback when busy/loading). Browser mode splits on ~0.7 s pauses (~8 s soft split / ~0.35 s breath, ~16 s hard cap, ~2 s interim previews); **Local Server** uses tighter pacing (~0.55 s pause, ~5.5 s soft split / ~0.25 s breath, ~10 s hard cap, ~1.4 s interim previews) plus mid-speech sentence committing and SSE streaming. STT and translation run in separate Web Workers:
+Audio is captured at 16 kHz mono (32 ms frames, stereo downmixed to mono) with an 85 Hz high-pass filter. **Silero VAD** and `VadChunker` run directly inside a WASM worker fed by `pcm-worklet.ts` over a dedicated `MessageChannel`, backed by `VadFrameQueue` (which sheds backlog ≥ 2 frames to RMS fallback and resets LSTM state once per busy burst). Browser mode splits on ~0.7 s pauses (~8 s soft split / ~0.35 s breath, ~16 s hard cap, ~2 s interim previews); **Local Server** uses tighter pacing (~0.55 s pause, ~5.5 s soft split / ~0.25 s breath, ~10 s hard cap, ~1.4 s interim previews) plus SSE streaming. Both modes run mid-speech sentence committing (gated on an idle translator in Browser WebGPU). STT and translation run in separate Web Workers:
 
 ```mermaid
 flowchart TD
@@ -56,7 +56,7 @@ flowchart TD
   end
 
   subgraph Workers["Dedicated Web Workers"]
-    VadW["vad.worker.ts (Silero VAD v5 WASM + VadChunker)"]
+    VadW["vad.worker.ts (Silero VAD v5 WASM + VadFrameQueue + VadChunker)"]
     SttW["stt.worker.ts (Cohere 2.0 Nano WebGPU)"]
     MtW["translate.worker.ts (Qwen3-4B WebGPU, 2-slot KV reuse + TextStreamer)"]
     TtsW["tts.worker.ts (Supertonic 3 lazy hybrid WebGPU + WebCodecs AAC)"]
@@ -68,9 +68,11 @@ flowchart TD
     Clause["Clause Buffer (<=2 chunks, 160 chars, 1.8 s)"]
     MtQ["Translate SerialQueue (cap 4)"]
     Manual["Manual Text Input (auto-split >450 chars)"]
-    Emit["Publish Caption / Interim"]
+    Emit["Publish Caption / Interim (InterimCaptionController)"]
+    Voice["BoothVoiceDispatcher (SerialQueue cap 4)"]
     SttQ --> Clean --> Clause --> MtQ --> Emit
     Manual --> MtQ
+    Emit -. "parallel if Booth Voice on" .-> Voice
   end
 
   subgraph LocalOpt["Optional Local Server"]
@@ -98,10 +100,10 @@ flowchart TD
 
 _Uses uniform `q4f16` when `shader-f16` is available, else `q4` (~3.3 GB cached; `transcript_mode: "clean"` for STT)._
 
-- **Clause buffering & mid-speech committing:** Holds incomplete fragments (Korean SOV clauses and English trailing conjunctions/prepositions, up to 2 chunks / 160 chars / 1.8 s in Browser; 1.1 s and 80 chars for Korean in Local Server) until the clause finishes, or flushes on stop or direction change. Completed sentences ahead of a trailing fragment flush immediately instead of waiting behind it. In Local Server mode, punctuated interims commit confirmed sentences mid-speech (pairing 2 short sentences or committing 1 substantial sentence once trailing speech confirms the boundary), trimming already-committed text from `"Listening…"`.
+- **Clause buffering & mid-speech committing:** Holds incomplete fragments (Korean SOV clauses and English trailing conjunctions/prepositions, up to 2 chunks / 160 chars / 1.8 s in Browser; 1.1 s and 80 chars for Korean in Local Server) until the clause finishes, or flushes on stop or direction change. Completed sentences ahead of a trailing fragment flush immediately instead of waiting behind it. Both **Local Server** (`translateQueue.length < 2`) and **Browser WebGPU** (when translator is idle) commit confirmed punctuated sentences mid-speech (pairing 2 short sentences or committing 1 substantial sentence once trailing speech confirms the boundary), trimming already-committed text from `"Listening…"`. `InterimCaptionController` and `BoothVoiceDispatcher` (`src/client/lib/booth-controllers.ts`) manage interim transitions and the parallel cap-4 Booth Voice queue.
 - **Live streaming & phone TTS:** Local Server streams `llama-server` SSE deltas (`stream: true`, throttled ~75 ms) into `interim.translatedText` on both Host and Listener screens. `SerialQueue` caps pending work at 4 jobs per stage (drops oldest). Listeners enter **paused** at **`1.10×`** default speed behind a one-tap **Start Audio** button (unmuted gesture unlock + `MediaSession` controls). Phones prefer natural system voices, chunk at ≤160 chars (≤65 chars for CJK/Korean), cap backlog at 4 lines, and accelerate smoothly (`+0.10×` at 1 queued line, `+0.20×` at 2+, max `1.6×`, reset once drained).
 - **Glossary & prompting:** Includes all 66 Bible books (with spoken aliases), 387 KO→EN / 355 EN→KO church and theological terms, and dynamic Korean surname+title matching (36 surnames × 17 titles, requiring unspaced form for ambiguous 1-syllable surnames and book/verse cues for ambiguous EN person/book names), layered with **This Service** notes/overrides and a saved **Church Glossary** (`.txt` import/export; precedence: `weekly > church > surname+title > books > built-in`).
-- **STT & MT inference:** Cohere Transcribe 2.0 runs unprompted (`transcript_mode: "clean"` in Browser WebGPU); final STT utterances pass conservative church-term cleanup and Korean spoken verse-number normalization (`applyConservativeSttCorrections`; interim previews run `cleanTranscriptText` only). Both Browser and Local MT build prompts once and keep rules/topic/notes static in `system` for KV-cache reuse (`translate.worker.ts` preserves a 2-slot LRU directional prefix KV cache on `@huggingface/transformers@4.4.0` GA, cutting WebGPU TTFT by ~53%), passing the last 1 line and up to 16 matched terms in `user` (`64–384` max tokens).
+- **STT & MT inference:** Cohere Transcribe 2.0 runs unprompted (`transcript_mode: "clean"` in Browser WebGPU); final STT utterances pass conservative church-term cleanup and Korean spoken verse-number normalization (`applyConservativeSttCorrections`; interim previews run `cleanTranscriptText` only). Both Browser and Local MT build prompts once and keep rules/topic/notes static in `system` for KV-cache reuse (`translate.worker.ts` pre-warms the real directional system prompt during preload and preserves a 2-slot LRU directional prefix KV cache on `@huggingface/transformers@4.4.0` GA, cutting WebGPU TTFT by ~53%), passing the last 1 line and up to 16 matched terms in `user` (`64–384` max tokens). Wedged WebGPU workers (`stt`, `translate`, `tts`) terminate on timeout (`crashOnTimeout`) for clean retry, and `clearPendingWork()`/`resetContext()` abort in-flight Local Server final requests.
 - **Readiness gating, staged handoff & explicit fallback:** In both modes, starting the mic before models finish loading opens the live level meter while pausing STT/translation until ready (manual text gates only on the translator). Local Server errors never silently download Browser WebGPU weights: `503` loading/downloading and unreachable dropouts auto-pause, clear pending work, and auto-recover via 2 s polling with **Retry** and explicit **Switch to Browser** actions. Switching modes while the active backend is healthy uses make-before-break handoff, and cutting over `Browser → Local` terminates the WebGPU workers once idle to immediately reclaim GPU memory.
 
 > [!IMPORTANT]
