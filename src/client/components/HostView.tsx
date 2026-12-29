@@ -2743,8 +2743,9 @@ export function HostView({
                   </a>
                   <span className="model-credit-license">{item.license}</span>
                 </div>
+                <div className="model-credit-meta">{item.creator}</div>
                 <div className="model-credit-meta">
-                  {strings.modelRole[item.hardwareKey]} · {item.creator}
+                  {strings.modelRole[item.hardwareKey]}
                 </div>
                 <div className="model-credit-meta">
                   {strings.modelHardware[item.hardwareKey]}
