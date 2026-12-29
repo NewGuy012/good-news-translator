@@ -3,7 +3,6 @@ interface LanguageMeta {
   nativeName: string;
   shortLabel: string;
   bcp47: string;
-  hallucinations: readonly string[];
 }
 
 export const SUPPORTED_LANGUAGES = {
@@ -12,34 +11,12 @@ export const SUPPORTED_LANGUAGES = {
     nativeName: "English",
     shortLabel: "EN",
     bcp47: "en-US",
-    hallucinations: [
-      "thank you for watching",
-      "thanks for watching",
-      "please subscribe",
-      "subscribe to my channel",
-      "subtitles by",
-      "transcribed by",
-      "like and subscribe",
-    ],
   },
   ko: {
     name: "Korean",
     nativeName: "한국어",
     shortLabel: "KO",
     bcp47: "ko-KR",
-    hallucinations: [
-      "구독과 좋아요",
-      "시청해 주셔서 감사합니다",
-      "시청해주셔서 감사합니다",
-      "자막 제공",
-      "자막제작",
-      "mbc 뉴스",
-      "kbs 뉴스",
-      "sbs 뉴스",
-      "이 시각 세계였습니다",
-      "영상을 시청해 주셔서",
-      "한글자막",
-    ],
   },
 } as const satisfies Record<string, LanguageMeta>;
 
@@ -57,10 +34,6 @@ export const MAX_FRAME_BYTES = 16_384;
 export const MAX_TEXT_LENGTH = 2_000;
 export const MAX_ID_LENGTH = 64;
 export const MAX_PASSCODE_LENGTH = 128;
-export const MAX_GLOSSARY_LENGTH = 2_000;
-export const MAX_TOPIC_LENGTH = 200;
-export const MAX_SERMON_NOTES_LENGTH = 600;
-export const MAX_CONTEXT_SEGMENTS = 1;
 export const MAX_SEGMENTS = 200;
 export const ROOM_TTL_MS = 2 * 60 * 60 * 1_000;
 export const MAX_VALID_TS_MS = 8_640_000_000_000_000;
@@ -167,6 +140,8 @@ export type ServerMessage =
       live: boolean;
       boothAudio?: boolean;
       boothVoice?: SupertonicVoiceId;
+      epoch?: number;
+      delta?: boolean;
       listenerCount: number;
       segments: TranscriptSegment[];
     }
@@ -190,6 +165,7 @@ export type ServerMessage =
   | { type: "pong" };
 
 const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 const strictTextDecoder = new TextDecoder("utf-8", {
   fatal: true,
   ignoreBOM: false,
@@ -209,11 +185,17 @@ export function normalizeRoomId(raw: string): string | null {
 }
 
 export function generateRoomId(length = 6): string {
-  const bytes = new Uint8Array(length);
-  crypto.getRandomValues(bytes);
+  const alphabetLen = ROOM_CODE_ALPHABET.length;
+  const maxUnbiased = Math.floor(256 / alphabetLen) * alphabetLen;
+  const buf = new Uint8Array(Math.max(8, length * 2));
   let out = "";
-  for (const byte of bytes) {
-    out += ROOM_CODE_ALPHABET[byte % ROOM_CODE_ALPHABET.length];
+  while (out.length < length) {
+    crypto.getRandomValues(buf);
+    for (const byte of buf) {
+      if (byte >= maxUnbiased) continue;
+      out += ROOM_CODE_ALPHABET[byte % alphabetLen];
+      if (out.length === length) break;
+    }
   }
   return out;
 }
@@ -268,7 +250,7 @@ export async function readBoundedBody(
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(merged);
+  return textDecoder.decode(merged);
 }
 
 export async function hashHostToken(
@@ -331,20 +313,26 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: "clear" };
     case "end":
       return { type: "end" };
-    case "booth_audio":
+    case "booth_audio": {
       if (typeof data.enabled !== "boolean") return null;
-      if (data.voice !== undefined && !isSupertonicVoice(data.voice)) {
+      const validVoice = isSupertonicVoice(data.voice) ? data.voice : undefined;
+      if (data.voice !== undefined && !validVoice) {
         return null;
       }
       return {
         type: "booth_audio",
         enabled: data.enabled,
-        ...(data.enabled && isSupertonicVoice(data.voice)
-          ? { voice: data.voice }
-          : {}),
+        ...(data.enabled && validVoice ? { voice: validVoice } : {}),
       };
+    }
     case "interim": {
-      if (!isLang(data.srcLang) || !isLang(data.tgtLang)) return null;
+      if (
+        !isLang(data.srcLang) ||
+        !isLang(data.tgtLang) ||
+        data.srcLang === data.tgtLang
+      ) {
+        return null;
+      }
       const sourceText = readBoundedText(data.sourceText);
       const translatedText = readBoundedText(data.translatedText);
       if (sourceText === null || translatedText === null) return null;
@@ -357,12 +345,19 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       };
     }
     case "publish": {
-      if (!isLang(data.srcLang) || !isLang(data.tgtLang)) return null;
+      if (
+        !isLang(data.srcLang) ||
+        !isLang(data.tgtLang) ||
+        data.srcLang === data.tgtLang
+      ) {
+        return null;
+      }
       const id = readBoundedText(data.id, MAX_ID_LENGTH);
       const sourceText = readBoundedText(data.sourceText);
       const translatedText = readBoundedText(data.translatedText);
       if (
         !id ||
+        textEncoder.encode(id).byteLength > MAX_ID_LENGTH ||
         sourceText === null ||
         translatedText === null ||
         (!sourceText && !translatedText)
@@ -456,48 +451,11 @@ export function decodeAudioFrame(buffer: ArrayBuffer): AudioClipFrame | null {
   } catch {
     return null;
   }
-  if (!segmentId || segmentId.length > MAX_ID_LENGTH) return null;
+  if (!segmentId.trim() || segmentId.length > MAX_ID_LENGTH) return null;
   return {
     segmentId,
     lang,
     codec,
     bytes: view.subarray(payloadOffset),
   };
-}
-
-function formatClock(ts: number): string {
-  if (!Number.isFinite(ts) || Math.abs(ts) > MAX_VALID_TS_MS) {
-    return "--:--:--";
-  }
-  return new Date(ts).toISOString().slice(11, 19);
-}
-
-export function formatTranscript(
-  segments: readonly TranscriptSegment[],
-  format: "txt" | "md",
-  roomId?: string,
-): string {
-  if (format === "md") {
-    const title = roomId
-      ? `# Good News Translator — ${roomId}`
-      : "# Good News Translator";
-    const lines = segments.map((seg) => {
-      const header = `**[${formatClock(seg.ts)}] ${formatDirectionLabel(seg.srcLang, seg.tgtLang)}**`;
-      const quotedSource = seg.sourceText
-        ? `\n> ${seg.sourceText.replace(/\r?\n/g, "\n> ")}`
-        : "";
-      return `${header}\n${seg.translatedText}${quotedSource}`;
-    });
-    return [title, ...lines].join("\n\n").trim() + "\n";
-  }
-  return (
-    segments
-      .map((seg) => {
-        const header = `[${formatClock(seg.ts)}] (${formatDirectionLabel(seg.srcLang, seg.tgtLang)})`;
-        return seg.sourceText
-          ? `${header}\n${seg.translatedText}\n(${seg.sourceText})`
-          : `${header}\n${seg.translatedText}`;
-      })
-      .join("\n\n") + (segments.length > 0 ? "\n" : "")
-  );
 }

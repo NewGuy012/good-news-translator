@@ -23,7 +23,7 @@ import {
   createRoomMeta,
   isRoomExpired,
   verifyHostToken,
-} from "../shared/room-state.ts";
+} from "./room-state.ts";
 
 export interface WorkerEnv extends Env {
   HOST_PASSCODE?: string;
@@ -736,7 +736,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     if (existing) return;
 
     const wasLive = meta.live;
-    const updated = appendSegment(meta, [], msg, now);
+    const updated = appendSegment(meta, msg, now);
     this.writeMeta(updated.meta);
     this.ctx.storage.sql.exec(
       `INSERT INTO segments (seq, id, src_lang, tgt_lang, source_text, translated_text, ts)

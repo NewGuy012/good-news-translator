@@ -1,4 +1,8 @@
 import {
+  MAX_CONTEXT_SEGMENTS,
+  MAX_GLOSSARY_LENGTH,
+  MAX_SERMON_NOTES_LENGTH,
+  MAX_TOPIC_LENGTH,
   type TranslationContextItem,
   applyConservativeSttCorrections,
   buildSermonTranslationMessages,
@@ -24,11 +28,7 @@ import {
   type Direction,
   type Lang,
   MAX_AUDIO_FRAME_BYTES,
-  MAX_CONTEXT_SEGMENTS,
-  MAX_GLOSSARY_LENGTH,
-  MAX_SERMON_NOTES_LENGTH,
   MAX_TEXT_LENGTH,
-  MAX_TOPIC_LENGTH,
   type SupertonicVoiceId,
   resolveDirection,
 } from "../../shared/protocol.ts";

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { formatTranscript } from "../src/client/lib/transcript-export.ts";
 import {
   MAX_AUDIO_FRAME_BYTES,
   MAX_FRAME_BYTES,
@@ -8,7 +9,6 @@ import {
   audioCodecToMime,
   decodeAudioFrame,
   encodeAudioFrame,
-  formatTranscript,
   generateRoomId,
   hashHostToken,
   isHexHash,
@@ -165,6 +165,25 @@ describe("protocol", () => {
       ),
     ).toBeNull();
     expect(
+      parseClientMessage(publishFrame({ srcLang: "ko", tgtLang: "ko" })),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
+        publishFrame({ id: "가".repeat(Math.floor(MAX_ID_LENGTH / 3) + 1) }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: "interim",
+          srcLang: "en",
+          tgtLang: "en",
+          sourceText: "same",
+          translatedText: "",
+        }),
+      ),
+    ).toBeNull();
+    expect(
       parseClientMessage(publishFrame({ srcLang: "__proto__" })),
     ).toBeNull();
     expect(parseClientMessage(publishFrame({ tgtLang: "fr" }))).toBeNull();
@@ -277,6 +296,10 @@ describe("protocol", () => {
     const badIdLen = new Uint8Array(mp4Buf.slice(0));
     badIdLen[7] = 0;
     expect(decodeAudioFrame(badIdLen.buffer)).toBeNull();
+    const blankId = new Uint8Array([
+      0x47, 0x4e, 0x54, 0x41, 1, 1, 0, 2, 0x20, 0x20, 0x01,
+    ]);
+    expect(decodeAudioFrame(blankId.buffer)).toBeNull();
     expect(decodeAudioFrame(new ArrayBuffer(9))).toBeNull();
     const oversized = new Uint8Array(8 + 1 + MAX_AUDIO_FRAME_BYTES + 1);
     oversized.set([0x47, 0x4e, 0x54, 0x41, 1, 1, 0, 1, 0x61], 0);

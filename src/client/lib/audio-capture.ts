@@ -2,7 +2,7 @@ import {
   type ChunkEvent,
   VadChunker,
   type VadChunkerOptions,
-} from "../../shared/ai.ts";
+} from "../../shared/vad.ts";
 import type { VadRequest } from "../workers/vad.worker.ts";
 import { WorkerRpcClient } from "./ai-client.ts";
 

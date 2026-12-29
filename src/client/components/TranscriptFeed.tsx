@@ -10,9 +10,9 @@ import {
   type Lang,
   type TranscriptSegment,
   formatDirectionLabel,
-  formatTranscript,
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
+import { formatTranscript } from "../lib/transcript-export.ts";
 
 export function MicIcon({ size = 16 }: { size?: number }) {
   return (

@@ -6,7 +6,7 @@ import {
   createRoomMeta,
   isRoomExpired,
   verifyHostToken,
-} from "../src/shared/room-state.ts";
+} from "../src/worker/room-state.ts";
 
 describe("room state", () => {
   test("claims idle room, rejects wrong passcode, and allows reclaim after TTL", async () => {
@@ -57,57 +57,40 @@ describe("room state", () => {
     }
   });
 
-  test("appends segments monotonically, deduplicates IDs, and bounds buffer", () => {
+  test("appends segments monotonically with incremented seq", () => {
     let meta = createRoomMeta("sunday", 100);
-    let segments = appendSegment(
+    const first = appendSegment(
       meta,
-      [],
       {
-        id: "dup",
+        id: "s-1",
         srcLang: "en",
         tgtLang: "ko",
         sourceText: "First",
         translatedText: "첫째",
       },
       101,
-      3,
     );
-    meta = segments.meta;
-    expect(segments.segment.seq).toBe(1);
+    meta = first.meta;
+    expect(first.segment.seq).toBe(1);
+    expect(first.segment.ts).toBe(101);
+    expect(meta.live).toBe(true);
+    expect(meta.nextSeq).toBe(2);
 
-    const dup = appendSegment(
-      { ...meta, live: false },
-      segments.segments,
+    const second = appendSegment(
+      meta,
       {
-        id: "dup",
+        id: "s-2",
         srcLang: "en",
         tgtLang: "ko",
-        sourceText: "First",
-        translatedText: "첫째",
+        sourceText: "Second",
+        translatedText: "둘째",
+        ts: 999,
       },
       102,
-      3,
     );
-    expect(dup.duplicate).toBe(true);
-    expect(dup.meta.live).toBe(false);
-    expect(dup.segments).toHaveLength(1);
-
-    for (let i = 2; i <= 5; i++) {
-      segments = appendSegment(
-        meta,
-        segments.segments,
-        {
-          id: `s-${i}`,
-          srcLang: "en",
-          tgtLang: "ko",
-          sourceText: `Line ${i}`,
-          translatedText: `줄 ${i}`,
-        },
-        100 + i,
-        3,
-      );
-      meta = segments.meta;
-    }
-    expect(segments.segments.map((seg) => seg.seq)).toEqual([3, 4, 5]);
+    expect(second.segment.seq).toBe(2);
+    expect(second.segment.ts).toBe(999);
+    expect(second.meta.nextSeq).toBe(3);
+    expect(second.meta.lastActivityAt).toBe(102);
   });
 });

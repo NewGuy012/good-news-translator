@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { voiceMatchesLang } from "../../shared/ai.ts";
+import { voiceMatchesLang } from "../../shared/voices.ts";
 import {
   LANGUAGE_CODES,
   type Lang,

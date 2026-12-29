@@ -1,11 +1,10 @@
 import {
-  MAX_SEGMENTS,
   ROOM_TTL_MS,
   type Lang,
   type SupertonicVoiceId,
   type TranscriptSegment,
   timingSafeEqual,
-} from "./protocol.ts";
+} from "../shared/protocol.ts";
 
 export interface RoomMeta {
   roomId: string;
@@ -93,7 +92,7 @@ export function claimRoom(
       error: "Room is already hosted. Enter its passcode to rejoin.",
     };
   }
-  if (timingSafeEqual(meta.hostTokenHash, tokenHash)) {
+  if (verifyHostToken(meta, tokenHash)) {
     return {
       ok: true,
       reset: false,
@@ -112,25 +111,9 @@ export function claimRoom(
 
 export function appendSegment(
   meta: RoomMeta,
-  segments: readonly TranscriptSegment[],
   input: AppendSegmentInput,
   now: number,
-  maxSegments = MAX_SEGMENTS,
-): {
-  meta: RoomMeta;
-  segments: TranscriptSegment[];
-  segment: TranscriptSegment;
-  duplicate: boolean;
-} {
-  const existing = segments.find((seg) => seg.id === input.id);
-  if (existing) {
-    return {
-      meta: { ...meta, lastActivityAt: now },
-      segments: [...segments],
-      segment: existing,
-      duplicate: true,
-    };
-  }
+): { meta: RoomMeta; segment: TranscriptSegment } {
   const segment: TranscriptSegment = {
     id: input.id,
     seq: meta.nextSeq,
@@ -140,11 +123,6 @@ export function appendSegment(
     translatedText: input.translatedText,
     ts: input.ts ?? now,
   };
-  const nextSegments = [...segments, segment];
-  const trimmed =
-    nextSegments.length > maxSegments
-      ? nextSegments.slice(nextSegments.length - maxSegments)
-      : nextSegments;
   return {
     meta: {
       ...meta,
@@ -152,8 +130,6 @@ export function appendSegment(
       nextSeq: meta.nextSeq + 1,
       lastActivityAt: now,
     },
-    segments: trimmed,
     segment,
-    duplicate: false,
   };
 }

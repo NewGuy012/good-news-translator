@@ -1,4 +1,4 @@
-import { rankNativeVoices, voiceMatchesLang } from "../../shared/ai.ts";
+import { rankNativeVoices, voiceMatchesLang } from "../../shared/voices.ts";
 import {
   LANGUAGE_CODES,
   type Lang,

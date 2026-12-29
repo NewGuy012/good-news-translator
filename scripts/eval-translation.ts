@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  MAX_CONTEXT_SEGMENTS,
   type TranslationContextItem,
   buildSermonTranslationMessages,
   computeMaxTranslationTokens,
@@ -8,7 +9,7 @@ import {
   trimBoundaryOverlap,
   validateLocalBaseUrl,
 } from "../src/shared/ai.ts";
-import { type Lang, MAX_CONTEXT_SEGMENTS } from "../src/shared/protocol.ts";
+import type { Lang } from "../src/shared/protocol.ts";
 import {
   type JudgeSummary,
   type LatencyStats,
