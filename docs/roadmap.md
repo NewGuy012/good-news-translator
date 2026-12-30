@@ -13,6 +13,7 @@ Planned upgrades in priority order — **Korean → English** first, followed by
 | **P3**   | Mac Studio Local Server upgrades (`Max` / `Ultra`) | Local Server    | **Next** — if upgrading booth to Mac Studio (36–512 GB)            |
 | **P4**   | Multi-language support (beyond KO ↔ EN)            | All             | When adding additional church languages                            |
 | **P5**   | Offline / Local-LAN relay mode                     | Local / LAN     | For sanctuaries without reliable internet                          |
+| **Exp.** | Opt-in `Gemma 4 26B-A4B` WebGPU preset             | Browser WebGPU  | **Waiting** — official `onnx-community` export (`32 GB+` desktops) |
 
 ---
 
@@ -72,6 +73,23 @@ Optional for sanctuaries without reliable internet; normal churches should keep 
 
 - **Zero-code run today:** Pre-cache models (`bun run local-ai`), then boot offline with `OFFLINE=1 bun run local-ai` (or `-m` paths via `LLM_MODEL` / `STT_MODEL`). Run `bun run build && bunx wrangler dev --ip 0.0.0.0 --port 8787` on a dedicated Wi-Fi router (client isolation OFF, booth on Ethernet) and print Wi-Fi + `http://<booth-lan-ip>:8787/r/sunday` QR codes (plain HTTP skips Wake Lock / PWA install).
 - **Future code upgrades:** Tiny `Bun.serve` LAN relay (drop Wrangler), bundled `silero-vad`, and configurable QR base URL in [HostView.tsx](../src/client/components/HostView.tsx).
+
+---
+
+## Experiment — Browser WebGPU `Gemma 4 26B-A4B` (`32 GB+` Opt-In)
+
+`@huggingface/transformers@4.4.0` (`onnxruntime-web 1.31.1`) added WebGPU MoE support for `Gemma 4 26B-A4B`. Keep `Qwen3-4B-Instruct-2507` as the default (`~3.68 GB` total cache); only evaluate `26B-A4B` as an **opt-in desktop preset** for **32 GB+ RAM** machines with `shader-f16=true` and `≥20 GB` free disk.
+
+- **Candidate export (trigger):** Official `onnx-community` `q4f16` text-only export only (skip community exports such as `james58899`, `kibitz-coach`, and `justinchuby`'s `~47.5 GB` `onnxruntime-genai` layout). Verify shard integrity and tokenizer/chat template before running gates.
+- **Stop-at-first-fail test gates:**
+  1. **Load & KV-cache smoke:** Check model class (`AutoModelForCausalLM` vs Gemma 4 multimodal), `enable_thinking: false` / `<|channel>thought` stripping, cold download + Cache API persistence (`~15 GB` stack), warm reload, and `0` console errors / `device.lost`. Test plain `generate()` first, then test `makeNonDestructiveCache` prefix KV reuse + `Alpha → Beta → Alpha` invalidation with Gemma 4's hybrid/shared KV cache.
+  2. **Memory & audio headroom (3- & 4-worker stack):** Measure peak and steady `/usr/bin/footprint` (`gpu + tab`) alongside `Silero VAD` + `Cohere 2.0 Nano` (+ `Supertonic 3`). Check whether `onnxruntime-web 1.31.1` still duplicates weights across WASM + WebGPU and verify whether `24 GB` Macs exceed the `19.585 GB` wired cap / trigger `coreaudiod` errors.
+  3. **96-item translation eval (Edge WebGPU probe):** Score the 96-item Dev + Holdout suite using the same prompt builder as [translate.worker.ts](../src/client/workers/translate.worker.ts). Compare against Browser `Qwen3-4B` (`95.8%` Det-Pass, `56.9` HO `chrF++`, `100%` EN→KO, `98.5%` gloss, `765 ms` mean / `1,146 ms` p95 / `299 ms` TTFT) and Local `Gemma 4 26B-A4B` (`100%` pass, `72.9` HO `chrF++`, `503 ms` mean).
+  4. **Contention & 10-min soak:** Run concurrent `2 s` interim `Cohere 2.0 Nano` + MT and a 10-min continuous `VAD → STT → post-correct → MT` loop checking flat `phys_footprint`, JS heap, and `0` `device.lost`.
+- **Pass criteria (to ship as opt-in `32 GB+` preset):**
+  - Det-Pass **≥98%**, EN→KO **100%**, gloss **≥99%**, and HO `chrF++` **≥68** (meaningful jump over `Qwen3-4B`'s `56.9` to justify the `~14.3 GB` download).
+  - Latency **≤800 ms mean / ≤1,200 ms p95** with `0` `device.lost` and comfortable RAM headroom on `32 GB+` (gate/warn `<32 GB` and `shader-f16=false`).
+  - If any gate fails, record the blocker and numbers under [Evaluated & Ruled Out](#evaluated--ruled-out) and keep `Gemma 4 26B-A4B` Local Server–only.
 
 ---
 
