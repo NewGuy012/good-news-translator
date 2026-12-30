@@ -14,6 +14,11 @@ import {
   formatDirectionLabel,
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
+import {
+  MAX_FONT_SCALE,
+  MIN_FONT_SCALE,
+  clampFontScale,
+} from "../lib/storage.ts";
 import { formatTranscript } from "../lib/transcript-export.ts";
 
 export function MicIcon({ size = 16 }: { size?: number }) {
@@ -100,13 +105,8 @@ export interface InterimCaption {
   stage?: "listening" | "translating";
 }
 
-export const MIN_FONT_SCALE = 0.9;
-export const MAX_FONT_SCALE = 2.0;
+export { MAX_FONT_SCALE, MIN_FONT_SCALE, clampFontScale };
 export const FONT_SCALE_STEP = 0.1;
-
-export function clampFontScale(value: number): number {
-  return Math.min(MAX_FONT_SCALE, Math.max(MIN_FONT_SCALE, +value.toFixed(1)));
-}
 
 interface TranscriptFeedProps {
   roomId: string;

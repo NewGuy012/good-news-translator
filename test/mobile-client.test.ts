@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  LEGACY_LISTENER_PREFS_STORAGE_KEY,
+  LISTENER_PREFS_STORAGE_KEY,
+  loadListenerPrefs,
+  saveListenerPrefs,
+} from "../src/client/lib/storage.ts";
+import {
   type ConnectionState,
   RoomClient,
 } from "../src/client/lib/room-client.ts";
@@ -60,6 +66,7 @@ const savedGlobals = {
   WebSocket: globalThis.WebSocket,
   fetch: globalThis.fetch,
   caches: globalThis.caches,
+  localStorage: globalThis.localStorage,
   Audio: (globalThis as { Audio?: unknown }).Audio,
   SpeechSynthesisUtterance: globalThis.SpeechSynthesisUtterance,
   clearTimeout: globalThis.clearTimeout,
@@ -1345,5 +1352,90 @@ describe("Service worker caching & bypass invariants", () => {
       setGlobal("__SW_CACHE_NAME__", prevSelfProps.__SW_CACHE_NAME__);
       setGlobal("__SW_SHELL_ASSETS__", prevSelfProps.__SW_SHELL_ASSETS__);
     }
+  });
+});
+
+describe("Listener preferences migration", () => {
+  test("drops legacy auto-saved 1.0x default speed on v1->v2 migration while preserving custom speeds and explicit v2 edits", () => {
+    const store = new Map<string, string>();
+    setGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    });
+
+    // Fresh device uses 1.1x default with customSpeed=false and writes nothing on load.
+    expect(loadListenerPrefs()).toEqual({
+      prefs: {
+        bilingual: true,
+        fontScale: 1.1,
+        speed: 1.1,
+        customSpeed: false,
+        nativeVoiceUris: {},
+      },
+      migrated: false,
+    });
+    expect(store.size).toBe(0);
+
+    // Returning v1 device with old 1.0x default adopts 1.1x while preserving other settings; save omits speed and clears v1.
+    store.set(
+      LEGACY_LISTENER_PREFS_STORAGE_KEY,
+      JSON.stringify({
+        bilingual: false,
+        fontScale: 1.3,
+        speed: 1,
+        nativeVoiceUris: { en: "voice-en" },
+      }),
+    );
+    const migratedDefault = loadListenerPrefs();
+    expect(migratedDefault).toEqual({
+      prefs: {
+        bilingual: false,
+        fontScale: 1.3,
+        speed: 1.1,
+        customSpeed: false,
+        nativeVoiceUris: { en: "voice-en" },
+      },
+      migrated: true,
+    });
+    saveListenerPrefs(migratedDefault.prefs);
+    expect(store.has(LEGACY_LISTENER_PREFS_STORAGE_KEY)).toBe(false);
+    expect(JSON.parse(store.get(LISTENER_PREFS_STORAGE_KEY) ?? "{}")).toEqual({
+      bilingual: false,
+      fontScale: 1.3,
+      nativeVoiceUris: { en: "voice-en" },
+    });
+
+    // Returning v1 device with a non-1.0 custom speed keeps that speed across migration.
+    store.clear();
+    store.set(
+      LEGACY_LISTENER_PREFS_STORAGE_KEY,
+      JSON.stringify({ bilingual: true, fontScale: 1.1, speed: 1.25 }),
+    );
+    const migratedCustom = loadListenerPrefs();
+    expect(migratedCustom.migrated).toBe(true);
+    expect(migratedCustom.prefs.speed).toBe(1.25);
+    expect(migratedCustom.prefs.customSpeed).toBe(true);
+
+    // Explicit v2 speed=1.0 is persisted and reloaded as 1.0.
+    saveListenerPrefs({
+      ...migratedCustom.prefs,
+      speed: 1,
+      customSpeed: true,
+    });
+    expect(loadListenerPrefs()).toEqual({
+      prefs: {
+        bilingual: true,
+        fontScale: 1.1,
+        speed: 1,
+        customSpeed: true,
+        nativeVoiceUris: {},
+      },
+      migrated: false,
+    });
   });
 });

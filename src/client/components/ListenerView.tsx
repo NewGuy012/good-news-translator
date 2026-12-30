@@ -1,7 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { voiceMatchesLang } from "../../shared/voices.ts";
 import {
-  LANGUAGE_CODES,
   type Lang,
   MAX_SEGMENTS,
   type SupertonicVoiceId,
@@ -13,7 +11,7 @@ import {
 } from "../../shared/protocol.ts";
 import type { Strings } from "../lib/i18n.ts";
 import { type ConnectionState, RoomClient } from "../lib/room-client.ts";
-import { readStorage, writeStorage } from "../lib/storage.ts";
+import { loadListenerPrefs, saveListenerPrefs } from "../lib/storage.ts";
 import {
   type NativeVoiceMap,
   TtsPlayer,
@@ -23,11 +21,7 @@ import {
 import { WakeLockController } from "../lib/wake-lock.ts";
 import { ListenerDock } from "./ListenerDock.tsx";
 import { ShareQrModal } from "./QrCode.tsx";
-import {
-  type InterimCaption,
-  TranscriptFeed,
-  clampFontScale,
-} from "./TranscriptFeed.tsx";
+import { type InterimCaption, TranscriptFeed } from "./TranscriptFeed.tsx";
 
 interface ListenerViewProps {
   roomId: string;
@@ -36,89 +30,8 @@ interface ListenerViewProps {
   headerActions: ReactNode;
 }
 
-interface ListenerPrefs {
-  bilingual: boolean;
-  fontScale: number;
-  speed: number;
-  nativeVoiceUris: NativeVoiceMap;
-}
-
-const PREFS_STORAGE_KEY = "gnt-listener-prefs-v1";
 const MAX_CACHED_CLIPS = 60;
 const MAX_CACHED_CLIP_BYTES = 12 * 1024 * 1024;
-const DEFAULT_PREFS: ListenerPrefs = {
-  bilingual: true,
-  fontScale: 1.1,
-  speed: 1.1,
-  nativeVoiceUris: {},
-};
-
-function inferLegacyVoiceLang(uri: string): Lang {
-  if (typeof window !== "undefined" && "speechSynthesis" in window) {
-    const match = window.speechSynthesis
-      .getVoices()
-      .find((voice) => voice.voiceURI === uri);
-    if (match) {
-      for (const code of LANGUAGE_CODES) {
-        if (voiceMatchesLang(match.lang, code)) return code;
-      }
-    }
-  }
-  return /(?:^|[^a-z])ko(?:[-_][a-z]+)?(?:$|[^a-z])|[가-힣]|yuna|minsu|sora|injoon|hyunsu|bongjin|gookmin|heami|sunhi/i.test(
-    uri,
-  )
-    ? "ko"
-    : "en";
-}
-
-function loadListenerPrefs(): ListenerPrefs {
-  const raw = readStorage(PREFS_STORAGE_KEY);
-  if (!raw) return DEFAULT_PREFS;
-  try {
-    const parsed = JSON.parse(raw) as Partial<ListenerPrefs> & {
-      nativeVoiceUri?: unknown;
-    };
-    const nativeVoiceUris: NativeVoiceMap = {};
-    if (
-      typeof parsed.nativeVoiceUris === "object" &&
-      parsed.nativeVoiceUris !== null &&
-      !Array.isArray(parsed.nativeVoiceUris)
-    ) {
-      const record = parsed.nativeVoiceUris as Record<string, unknown>;
-      for (const code of LANGUAGE_CODES) {
-        const uri = record[code];
-        if (typeof uri === "string" && uri.trim()) {
-          nativeVoiceUris[code] = uri.trim();
-        }
-      }
-    } else if (
-      typeof parsed.nativeVoiceUri === "string" &&
-      parsed.nativeVoiceUri.trim()
-    ) {
-      const legacy = parsed.nativeVoiceUri.trim();
-      nativeVoiceUris[inferLegacyVoiceLang(legacy)] = legacy;
-    }
-    return {
-      bilingual: parsed.bilingual !== false,
-      fontScale:
-        typeof parsed.fontScale === "number" &&
-        Number.isFinite(parsed.fontScale)
-          ? clampFontScale(parsed.fontScale)
-          : DEFAULT_PREFS.fontScale,
-      speed:
-        typeof parsed.speed === "number" && Number.isFinite(parsed.speed)
-          ? Math.min(1.5, Math.max(0.75, parsed.speed))
-          : DEFAULT_PREFS.speed,
-      nativeVoiceUris,
-    };
-  } catch {
-    return DEFAULT_PREFS;
-  }
-}
-
-function saveListenerPrefs(prefs: ListenerPrefs): void {
-  writeStorage(PREFS_STORAGE_KEY, JSON.stringify(prefs));
-}
 
 export function ListenerView({
   roomId,
@@ -132,7 +45,8 @@ export function ListenerView({
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [interim, setInterim] = useState<InterimCaption | null>(null);
 
-  const [initialPrefs] = useState<ListenerPrefs>(loadListenerPrefs);
+  const [initialState] = useState(loadListenerPrefs);
+  const initialPrefs = initialState.prefs;
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [boothAudio, setBoothAudio] = useState(false);
@@ -146,6 +60,7 @@ export function ListenerView({
     initialPrefs.nativeVoiceUris,
   );
   const [speed, setSpeed] = useState(initialPrefs.speed);
+  const [customSpeed, setCustomSpeed] = useState(initialPrefs.customSpeed);
   const [skippedCount, setSkippedCount] = useState(0);
   const [, setClipVersion] = useState(0);
   const [replayingId, setReplayingId] = useState<string | null>(null);
@@ -159,6 +74,8 @@ export function ListenerView({
 
   const ttsRef = useRef<TtsPlayer | null>(null);
   const wakeLockRef = useRef<WakeLockController | null>(null);
+  const boothAudioRef = useRef(false);
+  const prefsDirtyRef = useRef(initialState.migrated);
   const seenIdsRef = useRef(new Set<string>());
   const audioClipsRef = useRef(new Map<string, Blob>());
   const audioClipBytesRef = useRef(0);
@@ -174,8 +91,15 @@ export function ListenerView({
   }
 
   useEffect(() => {
-    saveListenerPrefs({ bilingual, fontScale, speed, nativeVoiceUris });
-  }, [bilingual, fontScale, speed, nativeVoiceUris]);
+    if (!prefsDirtyRef.current) return;
+    saveListenerPrefs({
+      bilingual,
+      fontScale,
+      speed,
+      customSpeed,
+      nativeVoiceUris,
+    });
+  }, [bilingual, fontScale, speed, customSpeed, nativeVoiceUris]);
 
   useEffect(() => {
     const refresh = () => setNativeVoicesByLang(listNativeVoicesByLang());
@@ -243,6 +167,7 @@ export function ListenerView({
     hasSnapshotRef.current = false;
     previewTokenRef.current += 1;
     setLive(false);
+    boothAudioRef.current = false;
     setBoothAudio(false);
     setBoothVoice(null);
     setListenerCount(0);
@@ -303,7 +228,9 @@ export function ListenerView({
             hasSnapshotRef.current = true;
             setInterim(null);
             setLive(msg.live);
-            setBoothAudio(Boolean(msg.boothAudio));
+            const nextBoothAudio = Boolean(msg.boothAudio);
+            boothAudioRef.current = nextBoothAudio;
+            setBoothAudio(nextBoothAudio);
             setBoothVoice(
               msg.boothAudio && isSupertonicVoice(msg.boothVoice)
                 ? msg.boothVoice
@@ -354,7 +281,7 @@ export function ListenerView({
               const lang = msg.segment.translatedText
                 ? msg.segment.tgtLang
                 : msg.segment.srcLang;
-              if (!msg.segment.hasAudio) {
+              if (!msg.segment.hasAudio && !boothAudioRef.current) {
                 ttsRef.current?.enqueueText(
                   msg.segment.translatedText || msg.segment.sourceText,
                   lang,
@@ -380,6 +307,7 @@ export function ListenerView({
           case "status":
             setLive(msg.live);
             if (typeof msg.boothAudio === "boolean") {
+              boothAudioRef.current = msg.boothAudio;
               setBoothAudio(msg.boothAudio);
               setBoothVoice(
                 msg.boothAudio && isSupertonicVoice(msg.boothVoice)
@@ -434,8 +362,25 @@ export function ListenerView({
     ttsRef.current?.stopReplay();
   }
 
+  function handleBilingualChange(next: boolean): void {
+    prefsDirtyRef.current = true;
+    setBilingual(next);
+  }
+
+  function handleFontScaleChange(next: number): void {
+    prefsDirtyRef.current = true;
+    setFontScale(next);
+  }
+
+  function handleSpeedChange(next: number): void {
+    prefsDirtyRef.current = true;
+    setCustomSpeed(true);
+    setSpeed(next);
+  }
+
   function handleVoiceChange(lang: Lang, voiceUri: string): void {
     if (previewingVoice) stopPreviewVoice();
+    prefsDirtyRef.current = true;
     const next: NativeVoiceMap = { ...nativeVoiceUris };
     if (voiceUri) {
       next[lang] = voiceUri;
@@ -619,9 +564,9 @@ export function ListenerView({
         speechSupported={audioSupported}
         onToggleAudio={() => setAudioActive(!audioActive)}
         bilingual={bilingual}
-        onBilingualChange={setBilingual}
+        onBilingualChange={handleBilingualChange}
         fontScale={fontScale}
-        onFontScaleChange={setFontScale}
+        onFontScaleChange={handleFontScaleChange}
         activeSpeechLang={activeSpeechLang}
         nativeVoicesByLang={nativeVoicesByLang}
         nativeVoiceUris={nativeVoiceUris}
@@ -631,7 +576,7 @@ export function ListenerView({
         onPreviewVoice={handlePreviewVoice}
         onStopPreview={stopPreviewVoice}
         speed={speed}
-        onSpeedChange={setSpeed}
+        onSpeedChange={handleSpeedChange}
         skippedCount={skippedCount}
         onShare={() => setShowQr(true)}
       />
