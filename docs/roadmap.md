@@ -1,40 +1,45 @@
 # Roadmap
 
-Planned upgrades in priority order — **Korean → English** first, followed by Mac Studio booth hardware, additional languages, and optional offline LAN mode. All quality work uses **prompt tuning, inference tuning, and off-the-shelf models only** (no fine-tuning — see [Architecture](./architecture.md#booth-ai-pipeline)).
+Planned upgrades in priority order — **Korean → English** first, followed by the committed **Mac Studio M5 Max (64 GB)** booth machine, additional languages, and optional offline LAN mode. All quality work uses **prompt tuning, inference tuning, and off-the-shelf models only** (no fine-tuning — see [Architecture](./architecture.md#booth-ai-pipeline)).
 
 > See also: [README](../README.md) · [Architecture](./architecture.md) · [Benchmarks](./benchmark.md)
 
 ## Overview
 
-| Priority | Upgrade                                            | Mode            | Status / Trigger                                                   |
-| -------- | -------------------------------------------------- | --------------- | ------------------------------------------------------------------ |
-| **P1**   | Faster, smaller Browser STT (`Cohere 2.0 Nano`)    | Browser WebGPU  | **Done** (bump `@huggingface/transformers` on `4.4.0` GA)          |
-| **P2**   | Prompt, glossary & KV-cache tuning (`Qwen3-4B`)    | Browser / Local | **Done** (`288/288` Gemma 4, `95.8%` WebGPU Qwen3-4B, `−53%` TTFT) |
-| **P3**   | Mac Studio Local Server upgrades (`Max` / `Ultra`) | Local Server    | **Next** — if upgrading booth to Mac Studio (36–512 GB)            |
-| **P4**   | Multi-language support (beyond KO ↔ EN)            | All             | When adding additional church languages                            |
-| **P5**   | Offline / Local-LAN relay mode                     | Local / LAN     | For sanctuaries without reliable internet                          |
-| **Exp.** | Opt-in `Gemma 4 26B-A4B` WebGPU preset             | Browser WebGPU  | **Waiting** — official `onnx-community` export (`32 GB+` desktops) |
+| Priority | Upgrade                                         | Mode            | Status / Trigger                                                   |
+| -------- | ----------------------------------------------- | --------------- | ------------------------------------------------------------------ |
+| **P1**   | Faster, smaller Browser STT (`Cohere 2.0 Nano`) | Browser WebGPU  | **Done** (bump `@huggingface/transformers` on `4.4.0` GA)          |
+| **P2**   | Prompt, glossary & KV-cache tuning (`Qwen3-4B`) | Browser / Local | **Done** (`288/288` Gemma 4, `95.8%` WebGPU Qwen3-4B, `−53%` TTFT) |
+| **P3**   | Mac Studio M5 Max (64 GB) Local Server upgrades | Local Server    | **Next** — on arrival (18-core CPU, 40-core GPU, 614 GB/s)         |
+| **P4**   | Multi-language support (beyond KO ↔ EN)         | All             | When adding additional church languages                            |
+| **P5**   | Offline / Local-LAN relay mode                  | Local / LAN     | For sanctuaries without reliable internet                          |
+| **Exp.** | Opt-in `Gemma 4 26B-A4B` WebGPU preset          | Browser WebGPU  | **Waiting** — official `onnx-community` export (`32 GB+` desktops) |
 
 ---
 
-## Priority 3 — Mac Studio Upgrades (`Max` / `Ultra`)
+## Priority 3 — Mac Studio Upgrades (`M5 Max`, 64 GB)
 
-Applies to **Local Server** mode only (Browser mode remains bounded by WebGPU / ONNX limits). Higher unified memory and memory bandwidth improve translation precision, cut latency, and unlock parallel booth features.
+Applies to **Local Server** mode only (Browser mode remains bounded by WebGPU / ONNX limits). Target booth hardware is an **Apple Mac Studio M5 Max** (**18-core CPU, 40-core GPU, 64 GB unified memory, 614 GB/s** — `2×` the M5 Pro's `307 GB/s`) co-hosting **OBS, ProPresenter, recording, browser, and optional LAN relay (P5)**.
 
-### Hardware Tiers & Candidate Models
+To leave safe margin for co-hosted AV apps inside macOS's default wired limit (typically `~48–50+ GB` on 64 GB — verify via `sysctl vm.global_user_wire_limit` on arrival), cap total AI wired memory at **`~32–36 GB`** (`~29–33 GB` LLM budget after `Cohere 2.0 Q8_0` GPU `~2.5 GB` + `Supertonic 3` hybrid WebGPU `~0.45 GB`).
 
-| Machine Tier            | Memory    | Recommended / Candidate Models                                                                                      | Est. MT Latency                              | Primary Win                                              |
-| ----------------------- | --------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------- |
-| **M5 Pro** _(baseline)_ | 24 GB     | `Gemma 4 26B-A4B` (`UD-Q2_K_XL`, `q8_0` KV) + `Cohere 2.0` (`Q8_0`, GPU, `Balanced`)                                | `~0.45 s` (`~1.4 s` E2E)                     | All-GPU, ~2.6 GB wired headroom under 19.6 GB cap        |
-| **Mac Studio Max**      | 32–64 GB  | `Gemma 4 26B-A4B` (`UD-IQ4_XS` `Best` ~16.7 GB wired, `UD-Q6_K_XL` ~23 GB, or `Q8_0` ~27 GB) + GPU `Cohere 2.0`     | `~0.35–0.55 s`                               | Full 4–8 bit precision + comfortable RAM margin          |
-| **Mac Studio Max**      | 64–128 GB | `Gemma 4 26B-A4B` (`Q8_0`) or A/B `Gemma 4 31B` (`UD-Q4_K_XL`), `Qwen3.5-35B-A3B` (`Q8_0`), or `Qwen4-35B-A3B`¹     | `~0.35–0.50 s` (26B) / `~1.1–1.5 s` (31B)    | Larger-model headroom + co-hosted AV booth apps          |
-| **Mac Studio Ultra**    | 96–512 GB | `Gemma 4 26B-A4B` (`Q8_0`) or A/B `Gemma 4 31B` (`Q8_0`/`UD-Q4_K_XL`) & `Qwen3.5-122B-A10B` (`UD-Q4_K_XL`, 128 GB+) | `~0.2–0.3 s` (26B) / `~0.6–1.0 s` (31B/122B) | Near `~1.0 s` E2E or frontier prose + parallel LLM slots |
+### Target Hardware & Candidate Models
 
-¹ `Qwen4-35B-A3B` adds a ~20B n-gram/Engram table (`--ple` / `--lazy-mode`, not yet wired into [local-ai.ts](../scripts/local-ai.ts)); when A/B testing, verify KO↔EN script purity with thinking off (reported Chinese character leakage) alongside Holdout `chrF++` and latency.
+| Machine / Role                             | Memory / BW      | Recommended / Candidate Models                                                                                                                                       | Est. MT Latency (E2E)¹                                  | Notes                                                                         |
+| ------------------------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| **M5 Pro** _(measured baseline)_           | 24 GB / 307 GB/s | `Gemma 4 26B-A4B` (`UD-Q2_K_XL`, `q8_0` KV) + `Cohere 2.0` (`Q8_0`, GPU, `Balanced`)                                                                                 | `0.45 s` (`~1.2 s` w/ 550 ms Local VAD)²                | All-GPU, `~2.6 GB` wired headroom under `19.6 GB` cap (`~14.1 GB` w/ GPU TTS) |
+| **M5 Max** _(booth target, 18c/40c)_       | 64 GB / 614 GB/s | **`Gemma 4 26B-A4B`**: `UD-IQ4_XS` (`Best`, `~17.2 GB` w/ STT+TTS), `UD-Q6_K_XL` (`23.3 GB` file / `~27 GB` est.), or **`Q8_0`** (`26.9 GB` file / `~30–31 GB` est.) | `~0.25–0.40 s` est. (`~0.9–1.1 s` E2E)                  | Primary 4–8 bit candidates; fits `~32–36 GB` co-hosted ceiling comfortably    |
+| **M5 Max** _(A/B larger-model candidates)_ | 64 GB / 614 GB/s | **`Gemma 4 31B`** (`UD-Q4_K_XL` `~17.2 GB` file; opt. `UD-Q6_K_XL` `~27.5 GB`), **`Qwen3.5-35B-A3B`** (`UD-Q4_K_XL` `~22.2 GB` file), or **`Qwen4-35B-A3B`**³        | `~0.6–0.9 s` est. (31B) / `~0.25–0.40 s` est. (35B MoE) | Keep `Cohere 2.0 Q8_0` (already beats `BF16` in [Benchmarks](./benchmark.md)) |
+
+¹ M5 Max latency and non-`UD-IQ4_XS` wired figures are pre-benchmark estimates (actual speedup over M5 Pro will be `<2×` due to fixed dispatch/prefill overhead). E2E uses `LOCAL_VAD_OPTIONS.silenceHangMs = 550 ms` ([vad.ts](../src/shared/vad.ts)).
+² [Benchmarks](./benchmark.md) reports `~1.4 s` using the Browser `700 ms` VAD hang; with Local Server's `550 ms` hang, `Balanced` is `~1.2 s`.
+³ `Qwen4-35B-A3B` adds a `~20B` n-gram/Engram table (`~11.5 GB`, SSD-offloadable via `--ple` / `--lazy-mode`, not yet wired into [local-ai.ts](../scripts/local-ai.ts)); when A/B testing, check wired RAM under the `~32–36 GB` ceiling and verify KO↔EN script purity with thinking off (reported Chinese character leakage) alongside Holdout `chrF++` and latency.
+
+_Excluded from the co-hosted 64 GB budget:_ `Qwen3.5-35B-A3B Q8_0` (`~36.9 GB` raw weights), `Qwen3.5-35B-A3B UD-Q6_K_XL` (`~32.1 GB` raw weights), `Gemma 4 31B Q8_0` (`~32.6 GB` raw weights), and `Qwen3.5-122B-A10B` (`128 GB+`).
 
 ### Zero-Code Upgrades Available Today
 
-[local-ai.ts](../scripts/local-ai.ts) already supports swapping quantizations, models, and `f16` KV cache via environment variables. Because `Gemma 4 26B-A4B` already scores `100%` deterministic pass ([Benchmarks](./benchmark.md)), evaluate larger models on Holdout `chrF++` and blind judge quality before switching defaults:
+[local-ai.ts](../scripts/local-ai.ts) already auto-selects `best` (`Gemma 4 26B-A4B UD-IQ4_XS` + `Cohere 2.0 Q8_0` + `Supertonic 3` GPU) on `≥32 GiB` Macs and supports swapping quantizations, models, and `f16` KV cache via environment variables. Because `Gemma 4 26B-A4B` already scores `100%` deterministic pass (`288/288` in [Benchmarks](./benchmark.md)), evaluate larger models/quants on Holdout `chrF++`, blind judge quality, and latency before changing defaults:
 
 ```bash
 # Run Gemma 4 26B-A4B Q8_0 with f16 KV cache:
@@ -44,15 +49,22 @@ LLM_KV_TYPE=f16 LLM_REPO=unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0 bun run local-ai
 bun run eval-translation --spawn --preset gemma4-26b-a4b --hf unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0 --label gemma4-26b-q8 --suite all --runs 3 --out /tmp/eval-gemma4-26b-q8.json
 ```
 
-### Potential Improvements Unlocked on `Max` / `Ultra`
+### Arrival Benchmark Sequence
 
-- **Native Apple MLX backend (`mlx-lm` / `vllm-mlx`):** Benchmark MLX OpenAI-compatible serving on 64 GB+ `Max`/`Ultra` against `llama-server` for higher memory-bandwidth utilization and prefix caching (drop-in compatible with [host-ai.ts](../src/client/lib/host-ai.ts)).
+1. **System & baseline check:** Record `sysctl vm.global_user_wire_limit` and run `best` (`UD-IQ4_XS` + `Cohere 2.0 Q8_0` + `Supertonic 3` GPU) under simulated OBS + ProPresenter + recording load to establish real M5 Max latency, wired headroom, and thermal stability.
+2. **Zero-code 26B precision sweep:** Benchmark `Gemma 4 26B-A4B` `UD-Q6_K_XL` and `Q8_0` (with `q8_0` vs `f16` KV cache) on the 96-item suite (`--runs 3`) against the `288/288` / `72.9` HO `chrF++` baseline.
+3. **Larger-model A/B matrix:** Test `Gemma 4 31B` (`UD-Q4_K_XL`, then optional `UD-Q6_K_XL` if wired headroom holds), `Qwen3.5-35B-A3B` (`UD-Q4_K_XL`), and `Qwen4-35B-A3B` (once `--ple` / `--lazy-mode` is tested). Keep a winner only if Holdout `chrF++` / blind judge quality clearly improves without breaking the `~32–36 GB` ceiling or live latency budget.
+4. **Runtime & serving experiments:** Test the `M5 Max` backend/flag upgrades below once the winning model is chosen.
+
+### Potential Improvements Unlocked on `M5 Max` (64 GB)
+
+- **Native Apple MLX backend (`mlx-lm` / `vllm-mlx`):** Benchmark MLX OpenAI-compatible serving on the 40-core M5 Max (`614 GB/s`) against `llama-server` for higher memory-bandwidth utilization and prefix caching (drop-in compatible with [host-ai.ts](../src/client/lib/host-ai.ts)).
 - **Larger prompt cache & parallel slots ([local-ai.ts](../scripts/local-ai.ts)):** Lift the 24 GB memory caps (`--cache-ram 256`, `-np 1`) to keep both KO→EN and EN→KO system-prompt KV caches hot across direction switches and serve concurrent requests without queuing.
-- **Lower pause-to-caption (`~1.0 s` target on `Ultra`):** Eliminates concurrent STT/LLM GPU contention and leaves margin to revisit VAD `silenceHangMs` (`700 → 600–650 ms`, already verified `0` spurious chunks in [Benchmarks](./benchmark.md)).
+- **Near `~1.0 s` pause-to-caption:** `LOCAL_VAD_OPTIONS.silenceHangMs` is already **`550 ms`** in [vad.ts](../src/shared/vad.ts) (`700 ms` is Browser WebGPU), so faster M5 Max STT + MT puts `~0.9–1.05 s` E2E in reach without lowering hang time further (only revisit `<550 ms` if real sanctuary tests show margin with `0` spurious splits).
 - **Live translated interim captions (parallel slots):** [protocol.ts](../src/shared/protocol.ts) already carries `translatedText` on `interim` frames and Local Server streams SSE draft translations during live sentences; fast parallel slots reduce contention between live drafts and final commits across multi-language fan-out.
 - **Parallel multi-language fan-out (pairs with P4):** Translate a single sermon into multiple listener languages concurrently (`-np 4+`) off one STT pass instead of queuing languages serially.
 - **Richer cached sermon context:** Faster prefill allows A/B testing larger `MAX_SERMON_NOTES_LENGTH` (e.g., fuller sermon outlines/scripture in the static cached `system` prompt) or `MAX_CONTEXT_SEGMENTS > 1` (gating on `eval-translation` to ensure zero context bleed).
-- **Single-box AV booth:** Spare unified RAM, dedicated media engines, and thermal headroom let one Mac Studio run Local AI alongside OBS/ProPresenter/recording and the optional LAN relay (P5) without stalls.
+- **Single-box AV booth:** Spare unified RAM, dedicated media engines, and thermal headroom let one 64 GB M5 Max run Local AI alongside OBS/ProPresenter/recording and the optional LAN relay (P5) without stalls.
 
 ---
 
