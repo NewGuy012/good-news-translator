@@ -130,6 +130,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
   private audioRingBytes = 0;
   private lastAlarmAt = 0;
   private lastPresenceAt = 0;
+  private lastPresenceCount = 0;
   private presenceTimer: ReturnType<typeof setTimeout> | null = null;
   private goneSockets = new WeakSet<WebSocket>();
   private authFailureTimestamps: number[] = [];
@@ -353,11 +354,15 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     );
   }
 
-  private broadcastPresence(exclude?: WebSocket): void {
-    const listenerCount = this.countListeners(exclude);
+  private broadcastPresence(options?: {
+    excludeRecipient?: WebSocket;
+    excludeFromCount?: WebSocket;
+  }): void {
+    const listenerCount = this.countListeners(options?.excludeFromCount);
     const now = Date.now();
     if (
       listenerCount === 0 ||
+      this.lastPresenceCount === 0 ||
       now - this.lastPresenceAt >= PRESENCE_COALESCE_MS
     ) {
       if (this.presenceTimer !== null) {
@@ -365,7 +370,11 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
         this.presenceTimer = null;
       }
       this.lastPresenceAt = now;
-      this.broadcast({ type: "presence", listenerCount }, exclude);
+      this.lastPresenceCount = listenerCount;
+      this.broadcast(
+        { type: "presence", listenerCount },
+        options?.excludeRecipient,
+      );
       return;
     }
     if (this.presenceTimer !== null) return;
@@ -375,10 +384,12 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     );
     this.presenceTimer = setTimeout(() => {
       this.presenceTimer = null;
+      const count = this.countListeners();
       this.lastPresenceAt = Date.now();
+      this.lastPresenceCount = count;
       this.broadcast({
         type: "presence",
-        listenerCount: this.countListeners(),
+        listenerCount: count,
       });
     }, waitMs);
   }
@@ -418,7 +429,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     const attachment = ws.deserializeAttachment() as SocketAttachment | null;
     if (attachment?.role === "listener") {
       // Workerd removes the closed socket from getWebSockets after this hook.
-      this.broadcastPresence(ws);
+      this.broadcastPresence({ excludeRecipient: ws, excludeFromCount: ws });
       return;
     }
     if (attachment?.role === "host") {
@@ -558,6 +569,8 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
       clearTimeout(this.presenceTimer);
       this.presenceTimer = null;
     }
+    this.lastPresenceAt = 0;
+    this.lastPresenceCount = 0;
     this.clearAudioRing();
     this.segmentCache = [];
     this.metaCache = null;
@@ -796,7 +809,7 @@ export class TranslationRoom extends DurableObject<WorkerEnv> {
     }
 
     if (role === "listener") {
-      this.broadcastPresence(server);
+      this.broadcastPresence({ excludeRecipient: server });
     }
 
     const headers = wantsProtocol(protocolHeader)

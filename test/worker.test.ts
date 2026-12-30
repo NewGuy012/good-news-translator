@@ -1199,6 +1199,68 @@ describe("TranslationRoom Durable Object", () => {
       code: "unauthorized",
     });
   });
+
+  test("broadcasts accurate listenerCount on join, immediate 0 <-> 1 transitions, and workerd close exclusion", async () => {
+    activeHarness = createRoomHarness();
+    const { room, connect, claim } = activeHarness;
+    const token = await hashHostToken("sunday", "pass-a");
+
+    await claim(token);
+    const host = await connect("host", token);
+    if (!host.ws) return;
+
+    const realNow = Date.now;
+    let fakeNow = realNow();
+    Date.now = () => fakeNow;
+    try {
+      // First listener join notifies host with 1 (not 0) without echoing presence to the joining listener.
+      const listener1 = await connect("listener");
+      if (!listener1.ws) return;
+      expect(listener1.ws.sent).toHaveLength(1);
+      expect(JSON.parse(listener1.ws.sent[0] as string)).toMatchObject({
+        type: "snapshot",
+        listenerCount: 1,
+      });
+      expect(JSON.parse(host.ws.sent.at(-1) as string)).toEqual({
+        type: "presence",
+        listenerCount: 1,
+      });
+
+      // Workerd keeps the closing socket in getWebSockets() during webSocketClose; count must still drop to 0.
+      const sentToClosingBefore = listener1.ws.sent.length;
+      listener1.ws.close = () => {
+        throw new Error("already closing");
+      };
+      room.webSocketClose(listener1.ws as unknown as WebSocket, 1000, "bye");
+      expect(JSON.parse(host.ws.sent.at(-1) as string)).toEqual({
+        type: "presence",
+        listenerCount: 0,
+      });
+      expect(listener1.ws.sent).toHaveLength(sentToClosingBefore);
+      listener1.ws.closedWith = { code: 1000, reason: "bye" };
+
+      // Rejoining within the 500 ms coalesce window still flushes 0 -> 1 immediately.
+      fakeNow += 100;
+      const listener2 = await connect("listener");
+      if (!listener2.ws) return;
+      expect(JSON.parse(host.ws.sent.at(-1) as string)).toEqual({
+        type: "presence",
+        listenerCount: 1,
+      });
+
+      // Second concurrent listener past the coalesce window reports 2 (not 1).
+      fakeNow += 600;
+      const listener3 = await connect("listener");
+      if (!listener3.ws) return;
+      expect(listener3.ws.sent).toHaveLength(1);
+      expect(JSON.parse(host.ws.sent.at(-1) as string)).toEqual({
+        type: "presence",
+        listenerCount: 2,
+      });
+    } finally {
+      Date.now = realNow;
+    }
+  });
 });
 
 describe("local-ai launcher and CORS proxy", () => {
