@@ -32,7 +32,6 @@ struct MenuSectionHeader: View {
 struct MenuRowStyle: ButtonStyle {
   let isHovered: Bool
   var isTinted = false
-  var isDestructive = false
 
   func makeBody(configuration: Configuration) -> some View {
     let cornerRadius: CGFloat = isTinted ? 8 : 6
@@ -42,12 +41,6 @@ struct MenuRowStyle: ButtonStyle {
         : isHovered
           ? Color.accentColor.opacity(0.22)
           : Color.accentColor.opacity(0.14)
-    } else if isDestructive {
-      configuration.isPressed
-        ? Color.red.opacity(0.2)
-        : isHovered
-          ? Color.red.opacity(0.12)
-          : Color.clear
     } else {
       configuration.isPressed
         ? Color.primary.opacity(0.14)
@@ -79,7 +72,6 @@ struct MenuRowButton<Content: View>: View {
   let id: String
   @Bindable var hover: MenuHoverState
   var isTinted = false
-  var isDestructive = false
   var isDisabled = false
   let action: () -> Void
   @ViewBuilder let content: () -> Content
@@ -91,8 +83,7 @@ struct MenuRowButton<Content: View>: View {
     .buttonStyle(
       MenuRowStyle(
         isHovered: !isDisabled && hover.hoveredId == id,
-        isTinted: isTinted,
-        isDestructive: isDestructive
+        isTinted: isTinted
       )
     )
     .disabled(isDisabled)
@@ -115,7 +106,6 @@ struct MenuActionRow: View {
   var trailingText: String?
   var trailingSymbol: String?
   var isTinted = false
-  var isDestructive = false
   var isDisabled = false
   let action: () -> Void
 
@@ -124,32 +114,19 @@ struct MenuActionRow: View {
       id: id,
       hover: hover,
       isTinted: isTinted,
-      isDestructive: isDestructive,
       isDisabled: isDisabled,
       action: action
     ) {
       HStack(spacing: 8) {
         if let systemImage {
           Image(systemName: systemImage)
-            .font(.system(size: 12, weight: isTinted || isDestructive ? .semibold : .medium))
-            .foregroundStyle(
-              isTinted
-                ? Color.accentColor
-                : isDestructive
-                  ? Color.red.opacity(0.9)
-                  : Color.secondary
-            )
+            .font(.system(size: 12, weight: isTinted ? .semibold : .medium))
+            .foregroundStyle(isTinted ? Color.accentColor : Color.secondary)
             .frame(width: 16, alignment: .center)
         }
         Text(title)
-          .font(.system(size: 13, weight: isTinted || isDestructive ? .medium : .regular))
-          .foregroundStyle(
-            isTinted
-              ? Color.accentColor
-              : isDestructive
-                ? Color.red.opacity(0.9)
-                : Color.primary
-          )
+          .font(.system(size: 13, weight: isTinted ? .medium : .regular))
+          .foregroundStyle(isTinted ? Color.accentColor : Color.primary)
         Spacer(minLength: 8)
         if let trailingText {
           Text(trailingText)

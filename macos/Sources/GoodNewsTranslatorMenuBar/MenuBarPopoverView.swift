@@ -72,17 +72,16 @@ struct MenuBarPopoverView: View {
 
       MenuHairlineDivider()
 
-      MenuActionRow(
-        id: "quit",
-        hover: ui.hover,
-        title: "Quit Good News Translator",
-        systemImage: "power",
-        trailingText: "⌘Q",
-        isDestructive: true
-      ) {
-        NSApp.terminate(nil)
+      HStack {
+        Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")")
+          .font(.system(size: 10.5))
+          .foregroundStyle(.tertiary)
+        Spacer()
+        quitPillButton
       }
-      .keyboardShortcut("q")
+      .padding(.horizontal, 14)
+      .padding(.top, 2)
+      .padding(.bottom, 2)
     }
     .padding(.vertical, 8)
     .frame(width: 296)
@@ -504,6 +503,41 @@ struct MenuBarPopoverView: View {
     guard let startedAt else { return "\(prefix)…" }
     let elapsed = max(0, now.timeIntervalSince(startedAt))
     return String(format: "%@ %.1fs", prefix, elapsed)
+  }
+
+  private var quitPillButton: some View {
+    let isHovered = ui.hover.hoveredId == "quit"
+    return Button {
+      NSApp.terminate(nil)
+    } label: {
+      HStack(spacing: 4) {
+        Image(systemName: "power")
+          .font(.system(size: 10, weight: .semibold))
+        Text("Quit")
+          .font(.system(size: 11.5, weight: .medium))
+      }
+      .foregroundStyle(Color.red.opacity(0.88))
+      .padding(.horizontal, 9)
+      .padding(.vertical, 3.5)
+      .background(
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .fill(Color.red.opacity(isHovered ? 0.22 : 0.12))
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .strokeBorder(Color.red.opacity(isHovered ? 0.36 : 0.24), lineWidth: 0.75)
+      )
+    }
+    .buttonStyle(.plain)
+    .keyboardShortcut("q")
+    .help("Quit Good News Translator (⌘Q)")
+    .onHover { inside in
+      if inside {
+        ui.hover.hoveredId = "quit"
+      } else if ui.hover.hoveredId == "quit" {
+        ui.hover.hoveredId = nil
+      }
+    }
   }
 
   private func openConsole() {
