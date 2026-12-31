@@ -70,6 +70,7 @@ const VALID_TTS_DEVICES = new Set(["auto", "gpu", "cpu"]);
 
 export interface LocalAiCliOptions {
   preset?: LocalAiPreset;
+  interactive?: boolean;
   offline?: boolean;
   noTts?: boolean;
   ttsCpu?: boolean;
@@ -88,6 +89,7 @@ export function formatLocalAiHelp(): string {
     "",
     "Options:",
     "  -p, --preset <name>    Preset: light (8–16 GB), balanced (24 GB), best (32 GB+)",
+    "  -i, --interactive      Pick a preset interactively in the terminal",
     "      --offline          Use cached models only (no downloads)",
     "      --no-tts           Skip Booth Voice (Supertonic 3 TTS)",
     "      --tts-cpu          Run Booth Voice on CPU instead of GPU",
@@ -133,6 +135,7 @@ export function parseLocalAiCli(
       strict: true,
       options: {
         preset: { type: "string", short: "p" },
+        interactive: { type: "boolean", short: "i" },
         offline: { type: "boolean" },
         "no-tts": { type: "boolean" },
         "tts-cpu": { type: "boolean" },
@@ -194,7 +197,15 @@ export function parseLocalAiCli(
 
   const options: LocalAiCliOptions = {};
   const preset = flagPreset ?? posPreset;
+  if (values.interactive === true && preset) {
+    return {
+      ok: false,
+      error:
+        "Cannot combine --interactive with an explicit preset. Specify only one.",
+    };
+  }
   if (preset) options.preset = preset;
+  if (values.interactive === true) options.interactive = true;
   if (values.offline === true) options.offline = true;
   if (values["no-tts"] === true) options.noTts = true;
   if (values["tts-cpu"] === true) options.ttsCpu = true;
@@ -762,6 +773,175 @@ function paint(
   stream: NodeJS.WriteStream = process.stdout,
 ): string {
   return styleText(format, text, { stream });
+}
+
+const PRESET_RAM_LABELS: Record<LocalAiPreset, string> = {
+  light: "8–16 GB",
+  balanced: "24 GB",
+  best: "32 GB+",
+};
+
+export type PresetPickerAction =
+  | { type: "move"; index: number }
+  | { type: "confirm"; index: number }
+  | { type: "cancel"; exitCode: number };
+
+export function resolvePresetPickerKey(
+  key: string,
+  currentIndex: number,
+  count: number,
+): PresetPickerAction | null {
+  if (count <= 0) return null;
+  if (key === "\x03") return { type: "cancel", exitCode: 130 };
+  if (key === "\x1b" || key === "q" || key === "Q") {
+    return { type: "cancel", exitCode: 0 };
+  }
+  if (key === "\r" || key === "\n" || key === "\r\n") {
+    return { type: "confirm", index: currentIndex };
+  }
+  if (key === "\x1b[A" || key === "\x1bOA" || key === "k" || key === "K") {
+    return { type: "move", index: (currentIndex - 1 + count) % count };
+  }
+  if (key === "\x1b[B" || key === "\x1bOB" || key === "j" || key === "J") {
+    return { type: "move", index: (currentIndex + 1) % count };
+  }
+  if (/^[1-9]$/.test(key)) {
+    const idx = Number(key) - 1;
+    if (idx < count) return { type: "move", index: idx };
+  }
+  return null;
+}
+
+export function formatPresetPicker(
+  selectedIndex: number,
+  recommended: LocalAiPreset,
+  totalBytes: number,
+  stream: NodeJS.WriteStream = process.stdout,
+): string {
+  const presets = Object.keys(LOCAL_AI_PRESETS) as LocalAiPreset[];
+  const detectedGb = Math.round(totalBytes / GIB);
+  const lines = [
+    `${formatSectionHeader("Select preset", { stream })}  ${paint("dim", `${detectedGb} GiB · ↑/↓ · 1–${presets.length} · Enter · Esc`, stream)}`,
+    "",
+  ];
+  for (let i = 0; i < presets.length; i++) {
+    const name = presets[i];
+    const cfg = LOCAL_AI_PRESETS[name];
+    const estGb =
+      LLM_PRESETS[cfg.llmPreset].estimatedWiredGb +
+      STT_PRESETS[cfg.sttPreset].estimatedWiredGb;
+    const active = i === selectedIndex;
+    const marker = active ? paint(["bold", "cyan"], "❯", stream) : " ";
+    const label = active
+      ? paint(["bold", "cyan"], name.padEnd(8), stream)
+      : paint("bold", name.padEnd(8), stream);
+    const ram = PRESET_RAM_LABELS[name].padEnd(7);
+    const rec =
+      name === recommended ? `  ${paint("dim", "(recommended)", stream)}` : "";
+    lines.push(`  ${marker} ${i + 1}. ${label}  ${ram}${rec}`);
+    lines.push(
+      `       ${paint("dim", `${cfg.llmPreset} + ${cfg.sttPreset} (~${estGb.toFixed(1)} GB)`, stream)}`,
+    );
+  }
+  return lines.join("\n");
+}
+
+function promptPresetSelection(
+  recommended: LocalAiPreset,
+  totalBytes: number,
+): Promise<
+  | { cancelled: true; exitCode: number }
+  | { cancelled: false; preset: LocalAiPreset }
+> {
+  const presets = Object.keys(LOCAL_AI_PRESETS) as LocalAiPreset[];
+  let selectedIndex = Math.max(0, presets.indexOf(recommended));
+  let renderedLines = 0;
+  let cleaned = false;
+
+  const restoreTerminal = (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    process.stdout.write("\x1b[?25h");
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
+    process.stdin.pause();
+  };
+
+  const draw = (): void => {
+    const text = formatPresetPicker(
+      selectedIndex,
+      recommended,
+      totalBytes,
+      process.stdout,
+    );
+    const clear = renderedLines > 0 ? `\x1b[${renderedLines}A\r\x1b[J` : "";
+    process.stdout.write(`${clear}${text}\n`);
+    renderedLines = text.split("\n").length;
+  };
+
+  return new Promise((resolve) => {
+    const finish = (
+      result:
+        | { cancelled: true; exitCode: number }
+        | { cancelled: false; preset: LocalAiPreset },
+    ): void => {
+      process.stdin.removeListener("data", onData);
+      process.removeListener("exit", restoreTerminal);
+      if (renderedLines > 0) {
+        process.stdout.write(`\x1b[${renderedLines}A\r\x1b[J`);
+        renderedLines = 0;
+      }
+      restoreTerminal();
+      resolve(result);
+    };
+
+    const onData = (chunk: Buffer | string): void => {
+      const raw = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      const keys: string[] = [];
+      for (let i = 0; i < raw.length; i++) {
+        if (
+          raw[i] === "\x1b" &&
+          (raw[i + 1] === "[" || raw[i + 1] === "O") &&
+          raw[i + 2]
+        ) {
+          keys.push(raw.slice(i, i + 3));
+          i += 2;
+        } else if (raw[i] === "\r" && raw[i + 1] === "\n") {
+          keys.push("\r\n");
+          i += 1;
+        } else {
+          keys.push(raw[i]);
+        }
+      }
+      let moved = false;
+      for (const key of keys) {
+        const action = resolvePresetPickerKey(
+          key,
+          selectedIndex,
+          presets.length,
+        );
+        if (!action) continue;
+        if (action.type === "move") {
+          selectedIndex = action.index;
+          moved = true;
+        } else if (action.type === "confirm") {
+          finish({ cancelled: false, preset: presets[action.index] });
+          return;
+        } else {
+          finish({ cancelled: true, exitCode: action.exitCode });
+          return;
+        }
+      }
+      if (moved) draw();
+    };
+
+    process.stdout.write("\x1b[?25l");
+    process.once("exit", restoreTerminal);
+    process.stdin.setEncoding("utf8");
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.on("data", onData);
+    draw();
+  });
 }
 
 function formatErrorLine(
@@ -1434,19 +1614,42 @@ async function main(): Promise<void> {
   }
 
   const totalBytes = totalmem();
-  const rawProfile =
-    cli.preset || process.env.LOCAL_AI_PRESET?.trim().toLowerCase() || "";
-  if (rawProfile && !Object.hasOwn(LOCAL_AI_PRESETS, rawProfile)) {
-    console.error(
-      formatErrorLine(
-        `Unknown LOCAL_AI_PRESET "${rawProfile}". Valid presets: ${Object.keys(LOCAL_AI_PRESETS).join(", ")}.`,
-      ),
+  let profileAuto: boolean;
+  let profile: LocalAiPreset;
+  if (cli.interactive) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      console.error(
+        formatErrorLine(
+          "--interactive requires a terminal (TTY). Pass a preset instead (light, balanced, best).",
+        ),
+      );
+      process.exit(1);
+    }
+    const picked = await promptPresetSelection(
+      selectDefaultPresetForMemory(totalBytes),
+      totalBytes,
     );
-    process.exit(1);
+    if (picked.cancelled) {
+      console.log(paint("dim", "Cancelled."));
+      process.exit(picked.exitCode);
+    }
+    profile = picked.preset;
+    profileAuto = false;
+  } else {
+    const rawProfile =
+      cli.preset || process.env.LOCAL_AI_PRESET?.trim().toLowerCase() || "";
+    if (rawProfile && !Object.hasOwn(LOCAL_AI_PRESETS, rawProfile)) {
+      console.error(
+        formatErrorLine(
+          `Unknown LOCAL_AI_PRESET "${rawProfile}". Valid presets: ${Object.keys(LOCAL_AI_PRESETS).join(", ")}.`,
+        ),
+      );
+      process.exit(1);
+    }
+    profileAuto = !rawProfile;
+    profile = (rawProfile ||
+      selectDefaultPresetForMemory(totalBytes)) as LocalAiPreset;
   }
-  const profileAuto = !rawProfile;
-  const profile = (rawProfile ||
-    selectDefaultPresetForMemory(totalBytes)) as LocalAiPreset;
   const selectedProfile = LOCAL_AI_PRESETS[profile];
 
   const rawLlmPreset =

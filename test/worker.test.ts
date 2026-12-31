@@ -11,6 +11,7 @@ import {
   detectDownloadLogLine,
   evaluateWiredHeadroom,
   formatCalloutBox,
+  formatPresetPicker,
   formatStartupBanner,
   formatStartupStatusRow,
   getUnavailableMessageForPhase,
@@ -18,6 +19,7 @@ import {
   parseLocalTtsEnabled,
   parseMacVmStat,
   recordRestartAttempt,
+  resolvePresetPickerKey,
   resolveTtsDevice,
   selectDefaultPresetForMemory,
   startCorsProxy,
@@ -1901,5 +1903,60 @@ describe("local-ai launcher and CORS proxy", () => {
     // 23 - 1 - indent(2) = 20 plain chars passed to colorize before ANSI wrapping.
     expect(seenPlain[0].length).toBe(20);
     expect(chunks.join("")).toContain(`  <${seenPlain[0]}>`);
+  });
+
+  test("parses --interactive flag, formats preset picker, and resolves picker keys", () => {
+    expect(parseLocalAiCli(["-i"])).toEqual({
+      ok: true,
+      options: { interactive: true },
+    });
+    expect(parseLocalAiCli(["--interactive", "--no-tts"])).toEqual({
+      ok: true,
+      options: { interactive: true, noTts: true },
+    });
+    expect(parseLocalAiCli(["light", "--interactive"]).ok).toBe(false);
+    expect(parseLocalAiCli(["--preset", "balanced", "-i"]).ok).toBe(false);
+
+    const picker = formatPresetPicker(1, "balanced", 24 * 1024 ** 3);
+    expect(picker).toContain("Select preset");
+    expect(picker).toContain("24 GiB");
+    expect(picker).toContain("❯ 2. balanced  24 GB    (recommended)");
+    expect(picker).toContain("qwen3-4b + cohere-transcribe-2.0-nano (~3.6 GB)");
+    expect(picker).toContain(
+      "gemma4-26b-a4b-q2 + cohere-transcribe-2.0 (~13.7 GB)",
+    );
+    expect(picker).toContain(
+      "gemma4-26b-a4b + cohere-transcribe-2.0 (~16.7 GB)",
+    );
+
+    expect(resolvePresetPickerKey("\x1b[A", 0, 3)).toEqual({
+      type: "move",
+      index: 2,
+    });
+    expect(resolvePresetPickerKey("\x1b[B", 2, 3)).toEqual({
+      type: "move",
+      index: 0,
+    });
+    expect(resolvePresetPickerKey("j", 0, 3)).toEqual({
+      type: "move",
+      index: 1,
+    });
+    expect(resolvePresetPickerKey("3", 0, 3)).toEqual({
+      type: "move",
+      index: 2,
+    });
+    expect(resolvePresetPickerKey("9", 0, 3)).toBeNull();
+    expect(resolvePresetPickerKey("\r", 1, 3)).toEqual({
+      type: "confirm",
+      index: 1,
+    });
+    expect(resolvePresetPickerKey("\x1b", 1, 3)).toEqual({
+      type: "cancel",
+      exitCode: 0,
+    });
+    expect(resolvePresetPickerKey("\x03", 1, 3)).toEqual({
+      type: "cancel",
+      exitCode: 130,
+    });
   });
 });
