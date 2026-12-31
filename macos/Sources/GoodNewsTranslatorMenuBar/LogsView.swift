@@ -19,21 +19,61 @@ struct LogsView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 10) {
-        Picker("Filter", selection: $ui.selectedSource) {
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 2) {
+          if filteredLogs.isEmpty {
+            ContentUnavailableView(
+              "No Log Output",
+              systemImage: "text.alignleft",
+              description: Text("Start the local AI servers to view live output.")
+            )
+            .frame(maxWidth: .infinity, minHeight: 300)
+          } else {
+            ForEach(filteredLogs) { entry in
+              HStack(alignment: .top, spacing: 10) {
+                Text(Self.timeFormatter.string(from: entry.timestamp))
+                  .foregroundStyle(.tertiary)
+                  .frame(width: 58, alignment: .leading)
+                Text(entry.source.rawValue)
+                  .fontWeight(.semibold)
+                  .foregroundStyle(color(for: entry.source))
+                  .frame(width: 48, alignment: .leading)
+                Text(entry.message)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .font(.system(size: 11, design: .monospaced))
+              .textSelection(.enabled)
+              .padding(.horizontal, 14)
+              .padding(.vertical, 1.5)
+              .id(entry.id)
+            }
+          }
+        }
+        .padding(.vertical, 8)
+      }
+      .background(Color(nsColor: .textBackgroundColor))
+      .onChange(of: filteredLogs.last?.id) { _, lastId in
+        if let lastId {
+          proxy.scrollTo(lastId, anchor: .bottom)
+        }
+      }
+    }
+    .frame(minWidth: 600, minHeight: 340)
+    .toolbar {
+      ToolbarItem(placement: .principal) {
+        Picker("Source", selection: $ui.selectedSource) {
           Text("All").tag(Optional<LogSource>.none)
           ForEach(LogSource.allCases) { source in
             Text(source.rawValue).tag(Optional(source))
           }
         }
         .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(maxWidth: 340)
+        .frame(maxWidth: 320)
+      }
 
-        Spacer()
-
-        Button(ui.copied ? "Copied" : "Copy Logs") {
+      ToolbarItemGroup(placement: .primaryAction) {
+        Button {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(
             controller.formattedLogsText(filter: ui.selectedSource),
@@ -44,58 +84,19 @@ struct LogsView: View {
             try? await Task.sleep(for: .seconds(1.5))
             ui.copied = false
           }
+        } label: {
+          Label(ui.copied ? "Copied" : "Copy", systemImage: ui.copied ? "checkmark" : "doc.on.doc")
         }
-        .controlSize(.small)
+        .help("Copy visible logs")
 
-        Button("Clear") {
+        Button {
           controller.clearLogs()
+        } label: {
+          Label("Clear", systemImage: "trash")
         }
-        .controlSize(.small)
-      }
-      .padding(10)
-
-      Divider()
-
-      ScrollViewReader { proxy in
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 2) {
-            if filteredLogs.isEmpty {
-              Text("No logs yet. Start the servers to view live output.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .padding(16)
-            } else {
-              ForEach(filteredLogs) { entry in
-                HStack(alignment: .top, spacing: 8) {
-                  Text(Self.timeFormatter.string(from: entry.timestamp))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 62, alignment: .leading)
-                  Text("[\(entry.source.rawValue)]")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(color(for: entry.source))
-                    .frame(width: 58, alignment: .leading)
-                  Text(entry.message)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .font(.system(size: 11, design: .monospaced))
-                .textSelection(.enabled)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 1)
-                .id(entry.id)
-              }
-            }
-          }
-          .padding(.vertical, 6)
-        }
-        .background(Color(nsColor: .textBackgroundColor))
-        .onChange(of: filteredLogs.last?.id) { _, lastId in
-          if let lastId {
-            proxy.scrollTo(lastId, anchor: .bottom)
-          }
-        }
+        .help("Clear log buffer")
       }
     }
-    .frame(minWidth: 560, minHeight: 320)
   }
 
   private func color(for source: LogSource) -> Color {

@@ -34,7 +34,8 @@ struct GoodNewsTranslatorApp: App {
     MenuBarExtra {
       MenuBarPopoverView(controller: controller, ui: popoverState)
     } label: {
-      Label("Good News Translator", systemImage: menuBarSymbolName)
+      Image(nsImage: StatusBarIcon.image(for: StatusBarIcon.state(for: controller)))
+        .accessibilityLabel("Good News Translator")
     }
     .menuBarExtraStyle(.window)
 
@@ -47,20 +48,7 @@ struct GoodNewsTranslatorApp: App {
     Window("Server Logs", id: "logs") {
       LogsView(controller: controller, ui: logsState)
     }
-    .defaultSize(width: 720, height: 460)
+    .defaultSize(width: 740, height: 480)
     .defaultPosition(.center)
-  }
-
-  private var menuBarSymbolName: String {
-    if controller.lastError != nil && !controller.isRunning {
-      return "exclamationmark.bubble"
-    }
-    if controller.isLoading {
-      return "ellipsis.bubble"
-    }
-    if controller.isReady && !controller.isSleeping {
-      return "captions.bubble.fill"
-    }
-    return "captions.bubble"
   }
 }
