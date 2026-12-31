@@ -20,6 +20,7 @@
   },
   "scripts": {
     "build": "bun run scripts/build.ts",
+    "build:macos": "macos/scripts/package.sh",
     "dev": "bun run scripts/dev.ts",
     "local-ai": "bun run scripts/local-ai.ts",
     "eval-translation": "bun run scripts/eval-translation.ts",
