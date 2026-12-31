@@ -40,7 +40,7 @@
 
 ### Local Server (Optional — Faster & Higher Quality)
 
-Run translation directly on the booth computer for faster captions and higher accuracy:
+Run translation directly on the booth computer for faster captions and higher accuracy (on macOS, you can also use the [macOS Menu Bar App](#macos-menu-bar-app-one-click-local-ai) below instead of Terminal):
 
 1. **Install once:** [Bun](https://bun.sh) and [llama.cpp](https://github.com/ggml-org/llama.cpp) (`brew install llama.cpp`).
 2. **Start it** from this project folder (first run downloads models once; it sleeps after 45 min quiet and exits automatically after 90 min idle):
@@ -51,11 +51,17 @@ Run translation directly on the booth computer for faster captions and higher ac
 
 3. **Connect:** Open **Broadcast → AI** and choose **Local Server** — it connects automatically once ready. If your browser blocks the connection, allow **Apps on device** in site settings and reload.
 
-#### macOS Menu Bar App (Optional — One-Click Launcher)
+### macOS Menu Bar App (One-Click Local AI)
 
-A lightweight native Swift menu bar app (`Good News Translator.app`, macOS 14+, no Bun or repo checkout required at runtime) manages local `llama-server` STT/LLM instances, wired-memory checks, and idle sleep/auto-exit, then opens `/host?ai=local` in your browser (using Browser Supertonic 3 TTS automatically when `:8082` isn't running).
+For Mac AV booths, **Good News Translator.app** is a lightweight native Swift menu bar app (macOS 14+) that starts Local AI in one click — no Terminal, Bun, or repository checkout required at runtime.
 
-1. **Install once:** `brew install llama.cpp` (or reuse an existing `Llama.app` binary).
+![Good News Translator macOS Menu Bar App — One-click launch and inline settings](./docs/macos-menubar.png)
+
+- **One-click launch:** Starts local `llama-server` translation + speech-to-text, then opens `/host?ai=local` in your chosen browser (with automatic Browser Supertonic 3 TTS fallback when `:8082` isn't running).
+- **Memory-aware presets & power controls:** Auto-selects **Light**, **Balanced**, or **Best** with live macOS wired-memory headroom, plus automatic idle sleep and auto-exit.
+- **All in one popover:** Switch presets, inspect live server logs, toggle offline mode or Launch at Login, and override models/ports without leaving the menu bar.
+
+1. **Install once:** `brew install llama.cpp` (or reuse an existing `Llama.app` / `LlamaBarn.app` binary).
 2. **Build & package locally** (Command Line Tools only, no Xcode IDE required):
 
    ```bash
