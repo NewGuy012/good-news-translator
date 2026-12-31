@@ -76,7 +76,9 @@ struct MenuBarPopoverView: View {
         id: "quit",
         hover: ui.hover,
         title: "Quit Good News Translator",
-        trailingText: "⌘Q"
+        systemImage: "power",
+        trailingText: "⌘Q",
+        isDestructive: true
       ) {
         NSApp.terminate(nil)
       }
