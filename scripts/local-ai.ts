@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { totalmem } from "node:os";
 import { join } from "node:path";
-import { parseArgs } from "node:util";
+import { parseArgs, styleText } from "node:util";
 import { formatIdleDuration, parseEnvFlag } from "./local-utils.ts";
 
 export const LLM_PRESETS = {
@@ -537,7 +537,9 @@ function parseBoundedInt(
 ): number {
   const value = Number(raw);
   if (!Number.isInteger(value) || value < min || value > max) {
-    console.error(`Invalid ${label} "${raw}". Expected ${min}–${max}.`);
+    console.error(
+      formatErrorLine(`Invalid ${label} "${raw}". Expected ${min}–${max}.`),
+    );
     process.exit(1);
   }
   return value;
@@ -752,6 +754,262 @@ function getBroadcastUrl(allowedOrigins: Set<string>): string {
 
 export type ServerTag = "LLM" | "STT" | "TTS";
 
+type StyleFormat = Parameters<typeof styleText>[0];
+
+function paint(
+  format: StyleFormat,
+  text: string,
+  stream: NodeJS.WriteStream = process.stdout,
+): string {
+  return styleText(format, text, { stream });
+}
+
+function formatErrorLine(
+  message: string,
+  stream: NodeJS.WriteStream = process.stderr,
+): string {
+  return `${paint(["bold", "red"], "Error:", stream)} ${message}`;
+}
+
+function formatSectionHeader(
+  title: string,
+  options?: { color?: "green" | "cyan"; stream?: NodeJS.WriteStream },
+): string {
+  const stream = options?.stream ?? process.stdout;
+  return paint(
+    options?.color ? ["bold", options.color] : "bold",
+    title,
+    stream,
+  );
+}
+
+function wrapPlainLine(line: string, width: number): string[] {
+  if (width <= 1 || line.length === 0) return [line];
+  if (Bun.stringWidth(line) <= width) return [line];
+
+  const out: string[] = [];
+  let current = "";
+  let currentWidth = 0;
+
+  const pushHardWrapped = (word: string): void => {
+    let chunk = "";
+    let chunkWidth = 0;
+    for (const ch of word) {
+      const chWidth = Bun.stringWidth(ch);
+      if (chunk && chunkWidth + chWidth > width) {
+        out.push(chunk);
+        chunk = ch;
+        chunkWidth = chWidth;
+      } else {
+        chunk += ch;
+        chunkWidth += chWidth;
+      }
+    }
+    current = chunk;
+    currentWidth = chunkWidth;
+  };
+
+  for (const word of line.trim().split(/\s+/)) {
+    const wordWidth = Bun.stringWidth(word);
+    if (!current) {
+      if (wordWidth <= width) {
+        current = word;
+        currentWidth = wordWidth;
+      } else {
+        pushHardWrapped(word);
+      }
+    } else if (currentWidth + 1 + wordWidth <= width) {
+      current += ` ${word}`;
+      currentWidth += 1 + wordWidth;
+    } else {
+      out.push(current);
+      if (wordWidth <= width) {
+        current = word;
+        currentWidth = wordWidth;
+      } else {
+        pushHardWrapped(word);
+      }
+    }
+  }
+  if (current) out.push(current);
+  return out;
+}
+
+export function formatCalloutBox(
+  title: string,
+  lines: readonly string[],
+  options?: {
+    tone?: "warn" | "critical";
+    maxWidth?: number;
+    stream?: NodeJS.WriteStream;
+  },
+): string {
+  const tone = options?.tone ?? "warn";
+  const stream = options?.stream ?? process.stderr;
+  const titleText = ` ${title} `;
+  const minWidth = Math.max(24, Bun.stringWidth(titleText) + 4);
+  const rawMax = options?.maxWidth ?? (stream.columns || 80) - 1;
+  const totalWidth = Math.min(76, Math.max(minWidth, rawMax));
+  const innerWidth = Math.max(1, totalWidth - 4);
+  const topRuleCount = Math.max(1, totalWidth - 3 - Bun.stringWidth(titleText));
+  const borderColor = tone === "critical" ? "red" : "yellow";
+
+  const wrapped = lines.flatMap((line) => wrapPlainLine(line, innerWidth));
+  const body = (wrapped.length > 0 ? wrapped : [""]).map((part) => {
+    const pad = " ".repeat(Math.max(0, innerWidth - Bun.stringWidth(part)));
+    return `${paint(borderColor, "│", stream)} ${part}${pad} ${paint(borderColor, "│", stream)}`;
+  });
+
+  return [
+    `${paint(borderColor, "╭─", stream)}${paint(["bold", borderColor], titleText, stream)}${paint(borderColor, `${"─".repeat(topRuleCount)}╮`, stream)}`,
+    ...body,
+    paint(borderColor, `╰${"─".repeat(totalWidth - 2)}╯`, stream),
+  ].join("\n");
+}
+
+export interface StartupBannerParams {
+  profileLabel: string;
+  idleLabel: string;
+  modeTags: readonly string[];
+  llm: {
+    port: number;
+    preset: string;
+    model: string;
+    ctxSize: string;
+    kvType: string;
+  };
+  stt: {
+    port: number;
+    preset: string;
+    model: string;
+  };
+  tts:
+    | {
+        enabled: true;
+        port: number;
+        deviceLabel: string;
+      }
+    | {
+        enabled: false;
+      };
+  wired: {
+    summary: string;
+    projectedLabel?: string;
+    level?: "ok" | "warn" | "critical";
+  } | null;
+  allowedOrigins: readonly string[];
+  stream?: NodeJS.WriteStream;
+}
+
+export function formatStartupBanner(params: StartupBannerParams): {
+  header: string;
+  details: string;
+} {
+  const stream = params.stream ?? process.stdout;
+  const meta = [params.profileLabel, params.idleLabel, ...params.modeTags].join(
+    " · ",
+  );
+  const header = `${paint("bold", "Local AI", stream)}  ${paint("dim", meta, stream)}`;
+
+  const serviceLines = [
+    formatSectionHeader("Services", { stream }),
+    `  ${paint("bold", "LLM", stream)}  http://localhost:${params.llm.port}/v1  ${paint("dim", `(${params.llm.preset})`, stream)}`,
+    `       ${paint("dim", `${params.llm.model} · ctx ${params.llm.ctxSize} · kv ${params.llm.kvType}`, stream)}`,
+    `  ${paint("bold", "STT", stream)}  http://localhost:${params.stt.port}/v1  ${paint("dim", `(${params.stt.preset})`, stream)}`,
+    `       ${paint("dim", params.stt.model, stream)}`,
+    params.tts.enabled
+      ? `  ${paint("bold", "TTS", stream)}  http://localhost:${params.tts.port}/v1  ${paint("dim", `(${params.tts.deviceLabel})`, stream)}`
+      : `  ${paint("bold", "TTS", stream)}  ${paint("dim", "disabled (--no-tts)", stream)}`,
+    ...(params.tts.enabled
+      ? [`       ${paint("dim", "Supertone/supertonic-3", stream)}`]
+      : []),
+  ];
+
+  const accessLines = [
+    formatSectionHeader(params.wired ? "Memory & Access" : "Access", {
+      stream,
+    }),
+  ];
+  if (params.wired) {
+    const projected = params.wired.projectedLabel
+      ? params.wired.level === "critical"
+        ? paint(["bold", "red"], params.wired.projectedLabel, stream)
+        : params.wired.level === "warn"
+          ? paint(["bold", "yellow"], params.wired.projectedLabel, stream)
+          : params.wired.projectedLabel
+      : "";
+    const wiredText = params.wired.projectedLabel
+      ? `${params.wired.summary} → ${projected})`
+      : params.wired.summary;
+    accessLines.push(
+      `  ${paint("dim", "Wired headroom", stream)}   ${wiredText}`,
+    );
+  }
+  const origins =
+    params.allowedOrigins.length > 0 ? params.allowedOrigins : ["(none)"];
+  accessLines.push(
+    `  ${paint("dim", "Allowed origins", stream)}  ${origins[0]}`,
+    ...origins.slice(1).map((origin) => `${" ".repeat(19)}${origin}`),
+  );
+
+  return {
+    header,
+    details: `${serviceLines.join("\n")}\n\n${accessLines.join("\n")}`,
+  };
+}
+
+function formatReadyBlock(params: {
+  llmPort: number;
+  sttPort: number;
+  ttsPort: number | null;
+  idleSuffix: string;
+  broadcastUrl: string;
+  stream?: NodeJS.WriteStream;
+}): string {
+  const stream = params.stream ?? process.stdout;
+  const ttsSummary = params.ttsPort !== null ? ` · TTS :${params.ttsPort}` : "";
+  return [
+    formatSectionHeader("Ready", { color: "green", stream }),
+    `  ${paint("dim", "Endpoints", stream)}  LLM :${params.llmPort} · STT :${params.sttPort}${ttsSummary}${params.idleSuffix}`,
+    `  ${paint("dim", "Console", stream)}    ${paint(["bold", "cyan"], params.broadcastUrl, stream)}`,
+    "",
+    `  ${paint("dim", 'Tip: If your browser blocks localhost access, allow "Apps on device"', stream)}`,
+    `  ${paint("dim", "     in Site settings and reload.", stream)}`,
+    `  ${paint("dim", "Press Ctrl+C to stop all servers.", stream)}`,
+  ].join("\n");
+}
+
+function colorizeStartupRow(
+  row: StartupStatusRow,
+  line: string,
+  stream: NodeJS.WriteStream = process.stdout,
+): string {
+  if (line.length <= 5) {
+    return paint(row.failed ? ["bold", "red"] : "bold", line, stream);
+  }
+  const tag = line.slice(0, 5);
+  const rest = line.slice(5);
+  if (row.readyMs !== undefined) {
+    const parenIdx = rest.indexOf(" (");
+    const status =
+      parenIdx >= 0
+        ? `${paint("green", rest.slice(0, parenIdx), stream)}${paint("dim", rest.slice(parenIdx), stream)}`
+        : paint("green", rest, stream);
+    return `${paint("bold", tag, stream)}${status}`;
+  }
+  if (row.phase === "stopped") {
+    return row.failed
+      ? `${paint(["bold", "red"], tag, stream)}${paint("red", rest, stream)}`
+      : paint("dim", line, stream);
+  }
+  const statusColor = row.phase === "restarting" ? "yellow" : "cyan";
+  const elapsedMatch = /\s+\d+\.\ds$/.exec(rest);
+  const status = elapsedMatch
+    ? `${paint(statusColor, rest.slice(0, elapsedMatch.index), stream)}${paint("dim", elapsedMatch[0], stream)}`
+    : paint(statusColor, rest, stream);
+  return `${paint("bold", tag, stream)}${status}`;
+}
+
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 export interface StartupStatusRow {
@@ -796,6 +1054,8 @@ export function createStartupProgressRenderer(
     getColumns?: () => number;
     now?: () => number;
     intervalMs?: number;
+    indent?: string;
+    colorize?: (row: StartupStatusRow, line: string) => string;
   },
 ) {
   const write =
@@ -804,6 +1064,8 @@ export function createStartupProgressRenderer(
     options?.getColumns ?? (() => process.stdout.columns || 80);
   const now = options?.now ?? (() => performance.now());
   const intervalMs = options?.intervalMs ?? 100;
+  const indent = options?.indent ?? "";
+  const colorize = options?.colorize;
   const startedAt = now();
   const rows: StartupStatusRow[] = entries.map((entry) => ({
     tag: entry.tag,
@@ -832,14 +1094,16 @@ export function createStartupProgressRenderer(
   };
 
   const draw = (): void => {
-    const maxWidth = Math.max(20, getColumns() - 1);
+    const maxWidth = Math.max(20, getColumns() - 1 - indent.length);
     const elapsedMs = Math.max(0, now() - startedAt);
     let out = renderedLines > 0 ? `\x1b[${renderedLines}A` : "";
     for (const row of rows) {
       if (row.readyMs === undefined && row.phase !== "stopped") {
         row.elapsedMs = elapsedMs;
       }
-      out += `\r\x1b[2K${formatStartupStatusRow(row, tick, maxWidth)}\n`;
+      const plain = formatStartupStatusRow(row, tick, maxWidth);
+      const rendered = colorize ? colorize(row, plain) : plain;
+      out += `\r\x1b[2K${indent}${rendered}\n`;
     }
     write(out);
     renderedLines = rows.length;
@@ -973,7 +1237,9 @@ function startManagedServer(opts: ManagedServerOptions) {
         setPhase("downloading");
         if (!opts.verbose && !opts.isLiveStartup?.() && !loggedDownload) {
           loggedDownload = true;
-          console.log(`[${opts.tag}] Downloading model…`);
+          console.log(
+            `  ${paint("bold", `[${opts.tag}]`)} ${paint("cyan", "Downloading model…")}`,
+          );
         }
       } else if (
         phase === "downloading" &&
@@ -982,7 +1248,9 @@ function startManagedServer(opts: ManagedServerOptions) {
         setPhase("loading");
         if (!opts.verbose && !opts.isLiveStartup?.() && !loggedLoading) {
           loggedLoading = true;
-          console.log(`[${opts.tag}] Loading model…`);
+          console.log(
+            `  ${paint("bold", `[${opts.tag}]`)} ${paint("cyan", "Loading model…")}`,
+          );
         }
       }
     };
@@ -1017,15 +1285,22 @@ function startManagedServer(opts: ManagedServerOptions) {
           if (wasReady) {
             setPhase("ready");
             console.log(
-              `[${opts.tag}] Recovered and ready (${(elapsedMs / 1_000).toFixed(1)}s).`,
+              `\n  ${paint("bold", `[${opts.tag}]`)} ${paint("green", "Recovered and ready")} ${paint("dim", `(${(elapsedMs / 1_000).toFixed(1)}s).`)}`,
             );
           } else {
             const liveAtReady = opts.isLiveStartup?.() ?? false;
             opts.onReady?.(elapsedMs);
             setPhase("ready");
             if (!liveAtReady) {
+              const readyRow: StartupStatusRow = {
+                tag: opts.tag,
+                port: opts.publicPort,
+                phase: "ready",
+                elapsedMs,
+                readyMs: elapsedMs,
+              };
               console.log(
-                `[${opts.tag}] Ready (:${opts.publicPort}, ${(elapsedMs / 1_000).toFixed(1)}s)`,
+                `  ${colorizeStartupRow(readyRow, formatStartupStatusRow(readyRow, 0, 0))}`,
               );
             }
             resolveReady(elapsedMs);
@@ -1075,10 +1350,21 @@ function startManagedServer(opts: ManagedServerOptions) {
     }
 
     const tail = recentLogs.slice(-15).join("\n");
+    const formatTail = (rawTail: string): string =>
+      rawTail
+        .split("\n")
+        .map((line) => `    ${paint("dim", line, process.stderr)}`)
+        .join("\n");
     const log = opts.logAbove ?? ((fn: () => void) => fn());
     if (!everReady) {
       setPhase("stopped");
-      if (tail) log(() => console.error(`[${opts.tag}] Last output:\n${tail}`));
+      if (tail) {
+        log(() =>
+          console.error(
+            `\n  ${paint(["bold", "red"], `[${opts.tag}]`, process.stderr)} Last output:\n${formatTail(tail)}`,
+          ),
+        );
+      }
       const reason = `${opts.label} exited during startup (code ${code}).`;
       opts.onFatal(reason, code || 1);
       return;
@@ -1087,7 +1373,13 @@ function startManagedServer(opts: ManagedServerOptions) {
     const attempt = recordRestartAttempt(restartTimes, Date.now());
     if (!attempt.allow) {
       setPhase("stopped");
-      if (tail) log(() => console.error(`[${opts.tag}] Last output:\n${tail}`));
+      if (tail) {
+        log(() =>
+          console.error(
+            `\n  ${paint(["bold", "red"], `[${opts.tag}]`, process.stderr)} Last output:\n${formatTail(tail)}`,
+          ),
+        );
+      }
       opts.onFatal(
         `${opts.label} crashed repeatedly (last exit code ${code}). Stopping…`,
         code || 1,
@@ -1098,10 +1390,12 @@ function startManagedServer(opts: ManagedServerOptions) {
     setPhase("restarting");
     log(() => {
       console.error(
-        `[${opts.tag}] ${opts.label} exited unexpectedly (code ${code}); restarting in ${attempt.delayMs / 1_000}s…`,
+        `\n  ${paint(["bold", "yellow"], `[${opts.tag}]`, process.stderr)} ${opts.label} exited unexpectedly (code ${code}); restarting in ${attempt.delayMs / 1_000}s…`,
       );
       if (tail && !opts.verbose) {
-        console.error(`[${opts.tag}] Last output:\n${tail}`);
+        console.error(
+          `  ${paint("dim", "Last output:", process.stderr)}\n${formatTail(tail)}`,
+        );
       }
     });
     await Bun.sleep(attempt.delayMs);
@@ -1130,7 +1424,7 @@ function startManagedServer(opts: ManagedServerOptions) {
 async function main(): Promise<void> {
   const cliResult = parseLocalAiCli(Bun.argv.slice(2));
   if (!cliResult.ok) {
-    console.error(cliResult.error);
+    console.error(formatErrorLine(cliResult.error));
     process.exit(1);
   }
   const cli = cliResult.options;
@@ -1144,7 +1438,9 @@ async function main(): Promise<void> {
     cli.preset || process.env.LOCAL_AI_PRESET?.trim().toLowerCase() || "";
   if (rawProfile && !Object.hasOwn(LOCAL_AI_PRESETS, rawProfile)) {
     console.error(
-      `Unknown LOCAL_AI_PRESET "${rawProfile}". Valid presets: ${Object.keys(LOCAL_AI_PRESETS).join(", ")}.`,
+      formatErrorLine(
+        `Unknown LOCAL_AI_PRESET "${rawProfile}". Valid presets: ${Object.keys(LOCAL_AI_PRESETS).join(", ")}.`,
+      ),
     );
     process.exit(1);
   }
@@ -1157,7 +1453,9 @@ async function main(): Promise<void> {
     process.env.LLM_PRESET?.trim().toLowerCase() || selectedProfile.llmPreset;
   if (!Object.hasOwn(LLM_PRESETS, rawLlmPreset)) {
     console.error(
-      `Unknown LLM_PRESET "${rawLlmPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
+      formatErrorLine(
+        `Unknown LLM_PRESET "${rawLlmPreset}". Valid presets: ${Object.keys(LLM_PRESETS).join(", ")}.`,
+      ),
     );
     process.exit(1);
   }
@@ -1168,7 +1466,9 @@ async function main(): Promise<void> {
     process.env.STT_PRESET?.trim().toLowerCase() || selectedProfile.sttPreset;
   if (!Object.hasOwn(STT_PRESETS, rawSttPreset)) {
     console.error(
-      `Unknown STT_PRESET "${rawSttPreset}". Valid presets: ${Object.keys(STT_PRESETS).join(", ")}.`,
+      formatErrorLine(
+        `Unknown STT_PRESET "${rawSttPreset}". Valid presets: ${Object.keys(STT_PRESETS).join(", ")}.`,
+      ),
     );
     process.exit(1);
   }
@@ -1229,7 +1529,7 @@ async function main(): Promise<void> {
     publicTtsPort,
   );
   if (portError) {
-    console.error(portError);
+    console.error(formatErrorLine(portError));
     process.exit(1);
   }
 
@@ -1247,7 +1547,9 @@ async function main(): Promise<void> {
   const rawKvType = process.env.LLM_KV_TYPE?.trim().toLowerCase() || "q8_0";
   if (!VALID_KV_TYPES.has(rawKvType as KvType)) {
     console.error(
-      `Invalid LLM_KV_TYPE "${rawKvType}". Expected f16, q8_0, or q4_0.`,
+      formatErrorLine(
+        `Invalid LLM_KV_TYPE "${rawKvType}". Expected f16, q8_0, or q4_0.`,
+      ),
     );
     process.exit(1);
   }
@@ -1261,7 +1563,7 @@ async function main(): Promise<void> {
     ["STT_MODEL", sttModelPath],
   ] as const) {
     if (path && !existsSync(path)) {
-      console.error(`${label} file not found: ${path}`);
+      console.error(formatErrorLine(`${label} file not found: ${path}`));
       process.exit(1);
     }
   }
@@ -1271,7 +1573,9 @@ async function main(): Promise<void> {
   const llamaBin = findBinary("llama-server");
   if (!llamaBin) {
     console.error(
-      "Missing llama-server. Install with:\n  brew install llama.cpp",
+      formatErrorLine(
+        "Missing llama-server. Install with:\n  brew install llama.cpp",
+      ),
     );
     process.exit(1);
   }
@@ -1282,7 +1586,9 @@ async function main(): Promise<void> {
     : process.env.TTS_DEVICE?.trim().toLowerCase() || "auto";
   if (!VALID_TTS_DEVICES.has(rawTtsDevice)) {
     console.error(
-      `Invalid TTS_DEVICE "${rawTtsDevice}". Expected auto, gpu, or cpu.`,
+      formatErrorLine(
+        `Invalid TTS_DEVICE "${rawTtsDevice}". Expected auto, gpu, or cpu.`,
+      ),
     );
     process.exit(1);
   }
@@ -1305,11 +1611,16 @@ async function main(): Promise<void> {
     (ttsEnabled && resolvedTtsDevice === "gpu" ? TTS_GPU_WIRED_GB : 0);
   const lighterAdvice =
     profile === "best"
-      ? " Try:\n  bun run local-ai balanced"
+      ? "Try: bun run local-ai balanced"
       : profile === "balanced"
-        ? " Try:\n  bun run local-ai light"
-        : " Close other GPU-heavy apps to free wired memory.";
-  let wiredSummary = "";
+        ? "Try: bun run local-ai light"
+        : "Close other GPU-heavy apps to free wired memory.";
+  let wiredInfo: StartupBannerParams["wired"] = null;
+  let memoryWarning: {
+    tone: "warn" | "critical";
+    title: string;
+    lines: string[];
+  } | null = null;
   if (macWired) {
     const limitGb = macWired.wireLimitBytes / 1e9;
     const currentGb = macWired.currentWiredBytes / 1e9;
@@ -1318,20 +1629,36 @@ async function main(): Promise<void> {
         ...macWired,
         estimatedAiGb,
       });
-      wiredSummary = `  Wired headroom: ${check.availableGb.toFixed(1)} GB free now / ${limitGb.toFixed(1)} GB limit (~${estimatedAiGb.toFixed(1)} GB AI → ~${check.projectedFreeGb.toFixed(1)} GB left)\n`;
+      wiredInfo = {
+        summary: `${check.availableGb.toFixed(1)} GB free / ${limitGb.toFixed(1)} GB limit (~${estimatedAiGb.toFixed(1)} GB AI`,
+        projectedLabel: `~${check.projectedFreeGb.toFixed(1)} GB left`,
+        level: check.level,
+      };
       if (check.level !== "ok") {
-        const tag = check.level === "critical" ? "CRITICAL" : "Warning";
-        console.warn(
-          `${tag}: low macOS wired headroom (${currentGb.toFixed(1)} / ${limitGb.toFixed(1)} GB used; ~${estimatedAiGb.toFixed(1)} GB AI leaves ~${check.projectedFreeGb.toFixed(1)} GB — risk of coreaudiod/app stalls).${lighterAdvice}`,
-        );
+        memoryWarning = {
+          tone: check.level === "critical" ? "critical" : "warn",
+          title: check.level === "critical" ? "CRITICAL" : "Warning",
+          lines: [
+            `Low macOS wired headroom (${currentGb.toFixed(1)} / ${limitGb.toFixed(1)} GB used).`,
+            `~${estimatedAiGb.toFixed(1)} GB AI leaves ~${check.projectedFreeGb.toFixed(1)} GB — risk of coreaudiod/app stalls.`,
+            lighterAdvice,
+          ],
+        };
       }
     } else {
-      wiredSummary = `  Wired headroom: ${(limitGb - currentGb).toFixed(1)} GB free now / ${limitGb.toFixed(1)} GB limit\n`;
+      wiredInfo = {
+        summary: `${(limitGb - currentGb).toFixed(1)} GB free / ${limitGb.toFixed(1)} GB limit`,
+      };
     }
   } else if (hasKnownWeights && estimatedAiGb > (totalBytes / GIB) * 0.7) {
-    console.warn(
-      `Warning: estimated AI memory (~${estimatedAiGb.toFixed(1)} GiB) exceeds 70% of detected RAM (${Math.round(totalBytes / GIB)} GiB).${lighterAdvice}`,
-    );
+    memoryWarning = {
+      tone: "warn",
+      title: "Warning",
+      lines: [
+        `Estimated AI memory (~${estimatedAiGb.toFixed(1)} GiB) exceeds 70% of detected RAM (${Math.round(totalBytes / GIB)} GiB).`,
+        lighterAdvice,
+      ],
+    };
   }
 
   const allowedOrigins = new Set(
@@ -1364,7 +1691,9 @@ async function main(): Promise<void> {
   const onFatal = (reason: string, code: number): void => {
     if (stopping) return;
     renderer?.finish();
-    console.error(reason);
+    console.error(
+      `\n${formatCalloutBox("Error", [reason], { tone: "critical", stream: process.stderr })}`,
+    );
     finish(code);
   };
   const idleMonitor = createIdleMonitor({
@@ -1372,7 +1701,7 @@ async function main(): Promise<void> {
     onIdle: () => {
       if (stopping) return;
       console.log(
-        `Idle for ${formatIdleDuration(idleExitSeconds)} — shutting down local AI servers.`,
+        `\n${paint("dim", `Idle for ${formatIdleDuration(idleExitSeconds)} — shutting down local AI servers.`)}`,
       );
       finish(0);
     },
@@ -1414,15 +1743,19 @@ async function main(): Promise<void> {
         const existing = await probeExistingLocalAi(listenPort);
         if (existing) {
           const loadingNote =
-            existing === "loading" ? " (still loading models…)" : "";
+            existing === "loading"
+              ? paint("dim", " (still loading models…)")
+              : "";
           console.log(
-            `Local AI is already running on :${listenPort}${loadingNote}.\n` +
-              `Broadcast console: ${broadcastUrl}`,
+            `${paint("bold", "Local AI")}  already running on :${listenPort}${loadingNote}\n` +
+              `  ${paint("dim", "Console")}  ${paint(["bold", "cyan"], broadcastUrl)}`,
           );
           process.exit(0);
         }
         console.error(
-          `Port ${listenPort} (${tag}) is already in use by another app — stop it or set LLM_PORT / STT_PORT / TTS_PORT.`,
+          formatErrorLine(
+            `Port ${listenPort} (${tag}) is already in use by another app — stop it or set LLM_PORT / STT_PORT / TTS_PORT.`,
+          ),
         );
         process.exit(1);
       }
@@ -1471,26 +1804,49 @@ async function main(): Promise<void> {
     ...(verbose ? ["verbose"] : []),
   ];
   const ttsDeviceLabel = resolvedTtsDevice === "gpu" ? "hybrid WebGPU" : "CPU";
-  const ttsLine =
-    publicTtsPort !== null
-      ? `  TTS: http://localhost:${publicTtsPort}/v1 (Supertone/supertonic-3, ${ttsDeviceLabel})\n`
-      : `  TTS: disabled (--no-tts)\n`;
-  console.log(
-    `Starting local AI [${profile}${profileAuto ? " (auto)" : ""}, ${idleLabel}]${modeTags.length > 0 ? ` (${modeTags.join(", ")})` : ""}:\n` +
-      `  LLM: http://localhost:${publicLlmPort}/v1 (${llmModelPath || llmRepo}, preset: ${llmPreset}, ctx: ${llmCtxSize}, kv: ${llmKvType})\n` +
-      `  STT: http://localhost:${publicSttPort}/v1 (${sttDisplayModel}, preset: ${sttPreset})\n` +
-      ttsLine +
-      wiredSummary +
-      `  Allowed origins: ${Array.from(allowedOrigins).join(", ")}\n` +
-      `Tip: If your browser blocks or prompts for localhost access, allow "Apps on device" (Site settings) and reload.\n` +
-      `Press Ctrl+C to stop all servers.`,
-  );
+  const banner = formatStartupBanner({
+    profileLabel: `${profile}${profileAuto ? " (auto)" : ""}`,
+    idleLabel,
+    modeTags,
+    llm: {
+      port: publicLlmPort,
+      preset: llmPreset,
+      model: llmModelPath || llmRepo,
+      ctxSize: llmCtxSize,
+      kvType: llmKvType,
+    },
+    stt: {
+      port: publicSttPort,
+      preset: sttPreset,
+      model: sttDisplayModel,
+    },
+    tts:
+      publicTtsPort !== null
+        ? { enabled: true, port: publicTtsPort, deviceLabel: ttsDeviceLabel }
+        : { enabled: false },
+    wired: wiredInfo,
+    allowedOrigins: Array.from(allowedOrigins),
+  });
+  console.log(banner.header);
+  if (memoryWarning) {
+    console.warn(
+      `\n${formatCalloutBox(memoryWarning.title, memoryWarning.lines, {
+        tone: memoryWarning.tone,
+        stream: process.stderr,
+      })}`,
+    );
+  }
+  console.log(`\n${banner.details}\n\n${formatSectionHeader("Startup")}`);
 
   const useLiveProgress =
     process.stdout.isTTY === true && !verbose && process.env.TERM !== "dumb";
   if (useLiveProgress) {
     renderer = createStartupProgressRenderer(
       proxyEntries.map(([listenPort, , tag]) => ({ tag, port: listenPort })),
+      {
+        indent: "  ",
+        colorize: (row, line) => colorizeStartupRow(row, line),
+      },
     );
     renderer.start();
   }
@@ -1566,10 +1922,15 @@ async function main(): Promise<void> {
           // Keep live STT and LLM captions running if optional Booth Voice TTS fails.
           onFatal: (reason) => {
             phases.TTS = "stopped";
-            const warn = () =>
-              console.warn(
-                `[TTS] Disabled after error (captions remain live): ${reason}`,
-              );
+            const box = formatCalloutBox(
+              "Warning",
+              ["TTS disabled after error (captions remain live).", reason],
+              { tone: "warn", stream: process.stderr },
+            );
+            const warn = () => {
+              const live = renderer?.isActive() ?? false;
+              console.warn(live ? `${box}\n` : `\n${box}`);
+            };
             if (renderer) renderer.logAbove(warn);
             else warn();
             renderer?.setFailed("TTS");
@@ -1591,10 +1952,14 @@ async function main(): Promise<void> {
     if (stopping) return;
     renderer?.finish();
     idleMonitor.arm();
-    const ttsSummary = publicTtsPort !== null ? ` · TTS :${publicTtsPort}` : "";
     console.log(
-      `Ready — LLM :${publicLlmPort} · STT :${publicSttPort}${ttsSummary}${idleSuffix}\n` +
-        `Broadcast console: ${broadcastUrl}`,
+      `\n${formatReadyBlock({
+        llmPort: publicLlmPort,
+        sttPort: publicSttPort,
+        ttsPort: publicTtsPort,
+        idleSuffix,
+        broadcastUrl,
+      })}`,
     );
   });
 
