@@ -3,9 +3,34 @@ import GntMenuBarCore
 import Observation
 import SwiftUI
 
+enum PopoverPage: String, CaseIterable, Identifiable, Equatable {
+  case main
+  case logs
+  case settings
+
+  var id: String { rawValue }
+
+  var symbolName: String {
+    switch self {
+    case .main: "waveform"
+    case .logs: "text.alignleft"
+    case .settings: "gearshape"
+    }
+  }
+
+  var helpText: String {
+    switch self {
+    case .main: "Overview"
+    case .logs: "Server Logs (⌘L)"
+    case .settings: "Settings (⌘,)"
+    }
+  }
+}
+
 @MainActor
 @Observable
 final class PopoverViewState {
+  var page: PopoverPage = .main
   var hover = MenuHoverState()
   var copiedBrewCommand = false
 }
@@ -13,8 +38,9 @@ final class PopoverViewState {
 struct MenuBarPopoverView: View {
   @Bindable var controller: LlamaServerController
   @Bindable var ui: PopoverViewState
-  let onOpenLogs: () -> Void
-  let onOpenSettings: () -> Void
+  @Bindable var settingsUI: SettingsViewState
+  @Bindable var logsUI: LogsViewState
+  let withFilePicker: (() -> String?) -> String?
 
   private let tiers: [ResolvedPresetName] = [.light, .balanced, .best]
 
@@ -22,69 +48,29 @@ struct MenuBarPopoverView: View {
     VStack(alignment: .leading, spacing: 0) {
       headerRow
 
-      if controller.binaryMatch == nil && controller.externalInstance == nil {
-        missingBinaryCallout
-      }
-      if let external = controller.externalInstance {
-        externalNotice(external)
-      }
-      if let error = controller.lastError, !controller.isRunning {
-        errorNotice(error)
-      }
-      if controller.needsRestartForConfigChange {
-        restartNotice
-      }
-
       MenuHairlineDivider()
 
-      primaryActionRows
-
-      if shouldShowActiveServices {
-        MenuHairlineDivider()
-        activeServicesSection
+      Group {
+        switch ui.page {
+        case .main:
+          mainPage
+        case .settings:
+          SettingsView(
+            controller: controller,
+            ui: settingsUI,
+            withFilePicker: withFilePicker
+          )
+        case .logs:
+          LogsView(
+            controller: controller,
+            ui: logsUI
+          )
+        }
       }
-
-      MenuHairlineDivider()
-
-      presetSection
-
-      MenuHairlineDivider()
-
-      MenuActionRow(
-        id: "logs",
-        hover: ui.hover,
-        title: "View Logs…",
-        trailingText: "⌘L"
-      ) {
-        onOpenLogs()
-      }
-      .keyboardShortcut("l")
-
-      MenuActionRow(
-        id: "settings",
-        hover: ui.hover,
-        title: "Settings…",
-        trailingText: "⌘,"
-      ) {
-        onOpenSettings()
-      }
-      .keyboardShortcut(",")
-
-      MenuHairlineDivider()
-
-      HStack {
-        Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")")
-          .font(.system(size: 10.5))
-          .foregroundStyle(.tertiary)
-        Spacer()
-        quitPillButton
-      }
-      .padding(.horizontal, 14)
-      .padding(.top, 2)
-      .padding(.bottom, 2)
     }
     .padding(.vertical, 8)
-    .frame(width: 296)
+    .frame(width: pageWidth)
+    .animation(.easeInOut(duration: 0.16), value: ui.page)
     .onAppear {
       ui.hover.hoveredId = nil
       controller.refreshEnvironment()
@@ -94,18 +80,38 @@ struct MenuBarPopoverView: View {
     }
   }
 
+  private var pageWidth: CGFloat {
+    switch ui.page {
+    case .main: 340
+    case .settings: 372
+    case .logs: 456
+    }
+  }
+
+  private func navigate(to page: PopoverPage) {
+    ui.hover.hoveredId = nil
+    ui.page = page
+  }
+
   private var headerRow: some View {
-    HStack(alignment: .center, spacing: 10) {
+    HStack(alignment: .center, spacing: 6) {
       VStack(alignment: .leading, spacing: 1) {
         Text("Good News Translator")
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(.primary)
+          .lineLimit(1)
         Text(headerSubtitle)
           .font(.system(size: 11))
           .foregroundStyle(headerSubtitleColor)
           .lineLimit(1)
       }
-      Spacer()
+
+      Spacer(minLength: 8)
+
+      headerTabStrip
+
+      quitHeaderButton
+
       Toggle(
         "Local AI Server",
         isOn: Binding(
@@ -133,7 +139,82 @@ struct MenuBarPopoverView: View {
     }
     .padding(.horizontal, 14)
     .padding(.top, 2)
-    .padding(.bottom, 4)
+    .padding(.bottom, 2)
+  }
+
+  private var headerTabStrip: some View {
+    HStack(spacing: 2) {
+      headerTabButton(.main)
+      headerTabButton(.logs)
+        .keyboardShortcut("l")
+      headerTabButton(.settings)
+        .keyboardShortcut(",")
+    }
+    .padding(2)
+    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+  }
+
+  private func headerTabButton(_ tab: PopoverPage) -> some View {
+    let isActive = ui.page == tab
+    let hoverId = "tab-\(tab.rawValue)"
+    let isHovered = ui.hover.hoveredId == hoverId
+    return Button {
+      navigate(to: tab)
+    } label: {
+      Image(systemName: tab.symbolName)
+        .font(.system(size: 11, weight: isActive ? .semibold : .regular))
+        .foregroundStyle(isActive ? Color.primary : Color.secondary)
+        .frame(width: 24, height: 21)
+        .background(
+          RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(
+              isActive
+                ? Color.primary.opacity(0.14)
+                : isHovered
+                  ? Color.primary.opacity(0.07)
+                  : Color.clear
+            )
+        )
+    }
+    .buttonStyle(.plain)
+    .help(tab.helpText)
+    .accessibilityLabel(tab.helpText)
+    .onHover { inside in
+      if inside {
+        ui.hover.hoveredId = hoverId
+      } else if ui.hover.hoveredId == hoverId {
+        ui.hover.hoveredId = nil
+      }
+    }
+  }
+
+  private var mainPage: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if controller.binaryMatch == nil && controller.externalInstance == nil {
+        missingBinaryCallout
+      }
+      if let external = controller.externalInstance {
+        externalNotice(external)
+      }
+      if let error = controller.lastError, !controller.isRunning {
+        errorNotice(error)
+      }
+      if controller.needsRestartForConfigChange {
+        restartNotice
+      }
+
+      primaryActionRows
+
+      if shouldShowActiveServices {
+        MenuHairlineDivider()
+        activeServicesSection
+      }
+
+      MenuHairlineDivider()
+
+      presetSection
+        .padding(.bottom, 4)
+    }
   }
 
   private var headerSubtitle: String {
@@ -189,7 +270,7 @@ struct MenuBarPopoverView: View {
         .font(.system(size: 11))
 
         Button("Choose Binary…") {
-          if let path = BrowserLauncher.chooseExecutable(title: "Select llama-server") {
+          if let path = withFilePicker({ BrowserLauncher.chooseExecutable(title: "Select llama-server") }) {
             var next = controller.settings
             next.customLlamaBinaryPath = path
             controller.updateSettings(next)
@@ -200,8 +281,7 @@ struct MenuBarPopoverView: View {
       }
     }
     .padding(.horizontal, 14)
-    .padding(.top, 6)
-    .padding(.bottom, 2)
+    .padding(.bottom, 8)
   }
 
   private func externalNotice(_ state: ExternalInstanceState) -> some View {
@@ -212,8 +292,7 @@ struct MenuBarPopoverView: View {
       .font(.system(size: 11))
       .foregroundStyle(.secondary)
       .padding(.horizontal, 14)
-      .padding(.top, 4)
-      .padding(.bottom, 2)
+      .padding(.bottom, 8)
   }
 
   private func errorNotice(_ message: String) -> some View {
@@ -224,14 +303,13 @@ struct MenuBarPopoverView: View {
         .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)
       Button("View Logs…") {
-        onOpenLogs()
+        navigate(to: .logs)
       }
       .buttonStyle(.link)
       .font(.system(size: 11))
     }
     .padding(.horizontal, 14)
-    .padding(.top, 4)
-    .padding(.bottom, 2)
+    .padding(.bottom, 8)
   }
 
   private var restartNotice: some View {
@@ -247,8 +325,7 @@ struct MenuBarPopoverView: View {
       .font(.system(size: 11, weight: .medium))
     }
     .padding(.horizontal, 14)
-    .padding(.top, 4)
-    .padding(.bottom, 2)
+    .padding(.bottom, 8)
   }
 
   private var primaryActionRows: some View {
@@ -364,10 +441,7 @@ struct MenuBarPopoverView: View {
     let hasCustomWeights = !controller.settings.hasKnownWeights
 
     return VStack(alignment: .leading, spacing: 1) {
-      HStack {
-        MenuSectionHeader(title: hasCustomWeights ? "Preset (Custom Override)" : "Preset")
-        Spacer()
-      }
+      MenuSectionHeader(title: hasCustomWeights ? "Preset (Custom Override)" : "Preset")
 
       ForEach(tiers) { tier in
         let preset = presetFor(tier)
@@ -505,32 +579,28 @@ struct MenuBarPopoverView: View {
     return String(format: "%@ %.1fs", prefix, elapsed)
   }
 
-  private var quitPillButton: some View {
+  private var quitHeaderButton: some View {
     let isHovered = ui.hover.hoveredId == "quit"
     return Button {
       NSApp.terminate(nil)
     } label: {
-      HStack(spacing: 4) {
-        Image(systemName: "power")
-          .font(.system(size: 10, weight: .semibold))
-        Text("Quit")
-          .font(.system(size: 11.5, weight: .medium))
-      }
-      .foregroundStyle(Color.red.opacity(0.88))
-      .padding(.horizontal, 9)
-      .padding(.vertical, 3.5)
-      .background(
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-          .fill(Color.red.opacity(isHovered ? 0.22 : 0.12))
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-          .strokeBorder(Color.red.opacity(isHovered ? 0.36 : 0.24), lineWidth: 0.75)
-      )
+      Image(systemName: "power")
+        .font(.system(size: 10.5, weight: .semibold))
+        .foregroundStyle(Color.red.opacity(0.88))
+        .frame(width: 24, height: 24)
+        .background(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color.red.opacity(isHovered ? 0.22 : 0.12))
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .strokeBorder(Color.red.opacity(isHovered ? 0.36 : 0.24), lineWidth: 0.75)
+        )
     }
     .buttonStyle(.plain)
     .keyboardShortcut("q")
     .help("Quit Good News Translator (⌘Q)")
+    .accessibilityLabel("Quit Good News Translator")
     .onHover { inside in
       if inside {
         ui.hover.hoveredId = "quit"

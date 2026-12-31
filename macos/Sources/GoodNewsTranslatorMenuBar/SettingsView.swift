@@ -49,30 +49,34 @@ final class SettingsViewState {
 struct SettingsView: View {
   @Bindable var controller: LlamaServerController
   @Bindable var ui: SettingsViewState
+  let withFilePicker: (() -> String?) -> String?
 
   var body: some View {
-    Group {
-      switch ui.selectedTab {
-      case .general:
-        generalTab
-      case .models:
-        modelsTab
+    VStack(alignment: .leading, spacing: 0) {
+      Picker("Section", selection: $ui.selectedTab) {
+        ForEach(SettingsTab.allCases) { tab in
+          Text(tab.rawValue).tag(tab)
+        }
       }
-    }
-    .frame(width: 472, height: 436)
-    .navigationTitle("Settings")
-    .toolbarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .principal) {
-        Picker("Section", selection: $ui.selectedTab) {
-          ForEach(SettingsTab.allCases) { tab in
-            Text(tab.rawValue).tag(tab)
+      .pickerStyle(.segmented)
+      .labelsHidden()
+      .padding(.horizontal, 14)
+      .padding(.bottom, 8)
+      .padding(.top, 2)
+
+      ScrollView {
+        Group {
+          switch ui.selectedTab {
+          case .general:
+            generalTab
+          case .models:
+            modelsTab
           }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(width: 196)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
       }
+      .frame(maxHeight: 410)
     }
     .onAppear {
       ui.sync(from: controller.settings)
@@ -81,93 +85,91 @@ struct SettingsView: View {
   }
 
   private var generalTab: some View {
-    Form {
-      Section("Startup & Network") {
-        Toggle(
-          "Launch at Login",
-          isOn: Binding(
-            get: { ui.launchAtLogin },
-            set: setLaunchAtLogin
-          )
-        )
-        .toggleStyle(.switch)
-
+    VStack(alignment: .leading, spacing: 14) {
+      sectionBlock("Startup & Network") {
+        settingToggle("Launch at Login", isOn: Binding(get: { ui.launchAtLogin }, set: setLaunchAtLogin))
         if let msg = ui.loginItemMessage {
           Text(msg)
-            .font(.caption)
+            .font(.system(size: 10.5))
             .foregroundStyle(.orange)
         }
-
-        Toggle(
-          "Offline Mode",
-          isOn: autoSaveBinding(\.offlineMode)
-        )
-        .toggleStyle(.switch)
-        .help("Use cached models only and prevent downloads.")
+        settingToggle("Offline Mode", isOn: autoSaveBinding(\.offlineMode))
       }
 
-      Section("Broadcast Console") {
-        VStack(alignment: .leading, spacing: 6) {
-          TextField("Console URL", text: broadcastUrlBinding)
+      sectionBlock("Broadcast Console") {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Console URL")
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+          TextField("https://…/host", text: broadcastUrlBinding)
             .textFieldStyle(.roundedBorder)
+            .labelsHidden()
+            .font(.system(size: 11.5))
           if ui.draft.validatedBroadcastUrl() == nil {
             Text("Enter a valid http:// or https:// URL.")
-              .font(.caption)
+              .font(.system(size: 10.5))
               .foregroundStyle(.red)
           }
           HStack(spacing: 10) {
-            Button("Use Production") {
+            Button("Production") {
               ui.draft.broadcastUrl = AppSettings.defaultBroadcastUrl
               controller.updateSettings(ui.draft)
             }
             .buttonStyle(.link)
-            .font(.caption)
-            Button("Use Local Dev (8787)") {
+            .font(.system(size: 11))
+            Button("Local Dev (8787)") {
               ui.draft.broadcastUrl = "http://localhost:8787/host"
               controller.updateSettings(ui.draft)
             }
             .buttonStyle(.link)
-            .font(.caption)
+            .font(.system(size: 11))
           }
         }
 
-        Picker(
-          "Open In",
-          selection: Binding(
-            get: { ui.draft.browserBundleId ?? "" },
-            set: { value in
-              ui.draft.browserBundleId = value.isEmpty ? nil : value
-              controller.updateSettings(ui.draft)
+        HStack {
+          Text("Open In")
+            .font(.system(size: 12.5))
+          Spacer()
+          Picker(
+            "Open In",
+            selection: Binding(
+              get: { ui.draft.browserBundleId ?? "" },
+              set: { value in
+                ui.draft.browserBundleId = value.isEmpty ? nil : value
+                controller.updateSettings(ui.draft)
+              }
+            )
+          ) {
+            Text("System Default").tag("")
+            ForEach(ui.browsers) { browser in
+              Text(browser.name).tag(browser.id)
             }
-          )
-        ) {
-          Text("System Default").tag("")
-          ForEach(ui.browsers) { browser in
-            Text(browser.name).tag(browser.id)
           }
+          .labelsHidden()
+          .frame(maxWidth: 164)
         }
       }
 
-      Section("Engine") {
-        HStack {
-          VStack(alignment: .leading, spacing: 2) {
+      sectionBlock("Engine") {
+        HStack(alignment: .center, spacing: 8) {
+          VStack(alignment: .leading, spacing: 1) {
             if let match = BinaryLocator.locate(customPath: ui.draft.customLlamaBinaryPath) {
               Text(match.path)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 10.5, design: .monospaced))
                 .lineLimit(1)
                 .truncationMode(.middle)
               Text("Source: \(match.source.displayName)")
-                .font(.caption)
+                .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
             } else {
               Text("llama-server not found")
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(.orange)
             }
           }
           Spacer()
           Button("Choose…") {
-            if let path = BrowserLauncher.chooseExecutable(title: "Select llama-server") {
+            if let path = withFilePicker({ BrowserLauncher.chooseExecutable(title: "Select llama-server") }) {
               ui.draft.customLlamaBinaryPath = path
               controller.updateSettings(ui.draft)
             }
@@ -183,103 +185,168 @@ struct SettingsView: View {
         }
       }
 
-      Section("Power") {
+      sectionBlock("Power") {
         Stepper(
-          "Sleep when idle: \(ui.draft.idleSleepMinutes == 0 ? "Off" : "\(String(ui.draft.idleSleepMinutes)) min")",
           value: autoSaveBinding(\.idleSleepMinutes),
           in: 0...AppSettings.maxIdleMinutes,
           step: 5
-        )
-        Stepper(
-          "Quit servers when idle: \(ui.draft.idleExitMinutes == 0 ? "Off" : "\(String(ui.draft.idleExitMinutes)) min")",
-          value: autoSaveBinding(\.idleExitMinutes),
-          in: 0...AppSettings.maxIdleMinutes,
-          step: 5
-        )
-      }
-    }
-    .formStyle(.grouped)
-  }
-
-  private var modelsTab: some View {
-    Form {
-      Section("Loopback Ports") {
-        HStack {
-          LabeledContent("LLM") {
-            TextField("8080", text: portBinding(isLlm: true))
-              .textFieldStyle(.roundedBorder)
-              .frame(width: 84)
-              .monospacedDigit()
-          }
-          Spacer()
-          LabeledContent("STT") {
-            TextField("8081", text: portBinding(isLlm: false))
-              .textFieldStyle(.roundedBorder)
-              .frame(width: 84)
+        ) {
+          HStack {
+            Text("Sleep when idle")
+              .font(.system(size: 12.5))
+            Spacer()
+            Text(ui.draft.idleSleepMinutes == 0 ? "Off" : "\(String(ui.draft.idleSleepMinutes)) min")
+              .font(.system(size: 11.5))
+              .foregroundStyle(.secondary)
               .monospacedDigit()
           }
         }
+        Stepper(
+          value: autoSaveBinding(\.idleExitMinutes),
+          in: 0...AppSettings.maxIdleMinutes,
+          step: 5
+        ) {
+          HStack {
+            Text("Quit servers when idle")
+              .font(.system(size: 12.5))
+            Spacer()
+            Text(ui.draft.idleExitMinutes == 0 ? "Off" : "\(String(ui.draft.idleExitMinutes)) min")
+              .font(.system(size: 11.5))
+              .foregroundStyle(.secondary)
+              .monospacedDigit()
+          }
+        }
+      }
+    }
+  }
+
+  private var modelsTab: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      sectionBlock("Loopback Ports") {
+        HStack(spacing: 12) {
+          labeledField("LLM Port", placeholder: "8080", text: portBinding(isLlm: true))
+          labeledField("STT Port", placeholder: "8081", text: portBinding(isLlm: false))
+        }
         if !ui.portsValid {
           Text("Enter two distinct ports between 1 and 65535.")
-            .font(.caption)
+            .font(.system(size: 10.5))
             .foregroundStyle(.red)
         }
       }
 
-      Section("Translation Override") {
-        TextField("Hugging Face repo (optional)", text: autoSaveBinding(\.customLlmRepo))
-          .textFieldStyle(.roundedBorder)
-        HStack {
-          TextField("Local .gguf path (optional)", text: autoSaveBinding(\.customLlmModelPath))
-            .textFieldStyle(.roundedBorder)
-          Button("Browse…") {
-            if let path = BrowserLauncher.chooseGgufFile(title: "Select LLM GGUF") {
-              ui.draft.customLlmModelPath = path
-              controller.updateSettings(ui.draft)
+      sectionBlock("Translation Override") {
+        labeledField("Hugging Face repo", placeholder: "Preset default", text: autoSaveBinding(\.customLlmRepo))
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Local .gguf path")
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+          HStack(spacing: 6) {
+            TextField("Optional", text: autoSaveBinding(\.customLlmModelPath))
+              .textFieldStyle(.roundedBorder)
+              .labelsHidden()
+              .font(.system(size: 11))
+            Button("Browse…") {
+              if let path = withFilePicker({ BrowserLauncher.chooseGgufFile(title: "Select LLM GGUF") }) {
+                ui.draft.customLlmModelPath = path
+                controller.updateSettings(ui.draft)
+              }
             }
-          }
-          .controlSize(.small)
-        }
-        HStack {
-          TextField("Context size (default 2048)", text: ctxBinding)
-            .textFieldStyle(.roundedBorder)
-            .monospacedDigit()
-          Picker("KV Cache", selection: autoSaveBinding(\.llmKvType)) {
-            ForEach(KvCacheType.allCases) { kv in
-              Text(kv.rawValue).tag(kv)
-            }
+            .controlSize(.small)
           }
         }
-        HStack {
+        HStack(spacing: 12) {
+          labeledField("Context size", placeholder: "2048", text: ctxBinding)
+          VStack(alignment: .leading, spacing: 3) {
+            Text("KV Cache")
+              .font(.system(size: 11))
+              .foregroundStyle(.secondary)
+            Picker("KV Cache", selection: autoSaveBinding(\.llmKvType)) {
+              ForEach(KvCacheType.allCases) { kv in
+                Text(kv.rawValue).tag(kv)
+              }
+            }
+            .labelsHidden()
+          }
+        }
+        HStack(spacing: 12) {
           triStatePicker("Disable Thinking", keyPath: \.customDisableThinking)
           triStatePicker("SWA Full", keyPath: \.customSwaFull)
         }
       }
 
-      Section("Speech-to-Text Override") {
-        TextField("Hugging Face repo (optional)", text: autoSaveBinding(\.customSttRepo))
-          .textFieldStyle(.roundedBorder)
-        HStack {
-          TextField("Local .gguf path (optional)", text: autoSaveBinding(\.customSttModelPath))
-            .textFieldStyle(.roundedBorder)
-          Button("Browse…") {
-            if let path = BrowserLauncher.chooseGgufFile(title: "Select STT GGUF") {
-              ui.draft.customSttModelPath = path
-              controller.updateSettings(ui.draft)
+      sectionBlock("Speech-to-Text Override") {
+        labeledField("Hugging Face repo", placeholder: "Preset default", text: autoSaveBinding(\.customSttRepo))
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Local .gguf path")
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+          HStack(spacing: 6) {
+            TextField("Optional", text: autoSaveBinding(\.customSttModelPath))
+              .textFieldStyle(.roundedBorder)
+              .labelsHidden()
+              .font(.system(size: 11))
+            Button("Browse…") {
+              if let path = withFilePicker({ BrowserLauncher.chooseGgufFile(title: "Select STT GGUF") }) {
+                ui.draft.customSttModelPath = path
+                controller.updateSettings(ui.draft)
+              }
             }
+            .controlSize(.small)
           }
-          .controlSize(.small)
         }
       }
 
-      Section {
+      Divider().opacity(0.6)
+
+      HStack {
+        Spacer()
         Button("Reset All Settings to Defaults", role: .destructive) {
           controller.resetSettingsToDefaults()
           ui.sync(from: controller.settings)
         }
+        .buttonStyle(.link)
+        .font(.system(size: 11.5))
+        .foregroundStyle(Color.red.opacity(0.88))
+        Spacer()
+      }
+      .padding(.bottom, 2)
+    }
+  }
+
+  private func sectionBlock<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title)
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: 8) {
+        content()
       }
     }
-    .formStyle(.grouped)
+  }
+
+  private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+    HStack {
+      Text(title)
+        .font(.system(size: 12.5))
+      Spacer()
+      Toggle(title, isOn: isOn)
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .labelsHidden()
+    }
+  }
+
+  private func labeledField(_ title: String, placeholder: String, text: Binding<String>) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(title)
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+      TextField(placeholder, text: text)
+        .textFieldStyle(.roundedBorder)
+        .labelsHidden()
+        .font(.system(size: 11.5))
+        .monospacedDigit()
+    }
   }
 
   private func autoSaveBinding<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
@@ -339,25 +406,31 @@ struct SettingsView: View {
   }
 
   private func triStatePicker(_ title: String, keyPath: WritableKeyPath<AppSettings, Bool?>) -> some View {
-    Picker(
-      title,
-      selection: Binding(
-        get: {
-          switch ui.draft[keyPath: keyPath] {
-          case .none: 0
-          case .some(true): 1
-          case .some(false): 2
+    VStack(alignment: .leading, spacing: 3) {
+      Text(title)
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+      Picker(
+        title,
+        selection: Binding(
+          get: {
+            switch ui.draft[keyPath: keyPath] {
+            case .none: 0
+            case .some(true): 1
+            case .some(false): 2
+            }
+          },
+          set: { tag in
+            ui.draft[keyPath: keyPath] = tag == 0 ? nil : tag == 1
+            controller.updateSettings(ui.draft)
           }
-        },
-        set: { tag in
-          ui.draft[keyPath: keyPath] = tag == 0 ? nil : tag == 1
-          controller.updateSettings(ui.draft)
-        }
-      )
-    ) {
-      Text("Auto").tag(0)
-      Text("On").tag(1)
-      Text("Off").tag(2)
+        )
+      ) {
+        Text("Auto").tag(0)
+        Text("On").tag(1)
+        Text("Off").tag(2)
+      }
+      .labelsHidden()
     }
   }
 

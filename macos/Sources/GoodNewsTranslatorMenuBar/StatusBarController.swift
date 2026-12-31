@@ -12,8 +12,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
   private let statusItem: NSStatusItem
   private let popover = NSPopover()
-  private var settingsWindow: NSWindow?
-  private var logsWindow: NSWindow?
   private var lastIconState: StatusBarIcon.VisualState?
   private var eventMonitor: Any?
 
@@ -26,8 +24,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     let rootView = MenuBarPopoverView(
       controller: controller,
       ui: popoverState,
-      onOpenLogs: { [weak self] in self?.openLogsWindow() },
-      onOpenSettings: { [weak self] in self?.openSettingsWindow() }
+      settingsUI: settingsState,
+      logsUI: logsState,
+      withFilePicker: { [weak self] picker in
+        self?.runWithSuspendedDismiss(picker)
+      }
     )
     let hosting = NSHostingController(rootView: rootView)
     hosting.sizingOptions = .preferredContentSize
@@ -63,48 +64,22 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
   func popoverDidClose(_ notification: Notification) {
     popoverState.hover.hoveredId = nil
+    popoverState.page = .main
     stopOutsideClickMonitor()
   }
 
-  func openSettingsWindow() {
-    popover.performClose(nil)
-    if let window = settingsWindow {
-      settingsState.sync(from: controller.settings)
-      window.makeKeyAndOrderFront(nil)
-      NSApp.activate(ignoringOtherApps: true)
-      return
+  /// Keeps the popover open while NSOpenPanel is active instead of closing as transient.
+  private func runWithSuspendedDismiss(_ picker: () -> String?) -> String? {
+    let prevBehavior = popover.behavior
+    popover.behavior = .applicationDefined
+    stopOutsideClickMonitor()
+    defer {
+      popover.behavior = prevBehavior
+      if popover.isShown {
+        startOutsideClickMonitor()
+      }
     }
-    let hosting = NSHostingController(rootView: SettingsView(controller: controller, ui: settingsState))
-    let window = NSWindow(contentViewController: hosting)
-    window.title = "Settings"
-    window.styleMask = [.titled, .closable, .miniaturizable]
-    window.toolbarStyle = .unified
-    window.isReleasedWhenClosed = false
-    window.center()
-    window.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
-    settingsWindow = window
-  }
-
-  func openLogsWindow() {
-    popover.performClose(nil)
-    if let window = logsWindow {
-      window.makeKeyAndOrderFront(nil)
-      NSApp.activate(ignoringOtherApps: true)
-      return
-    }
-    let hosting = NSHostingController(rootView: LogsView(controller: controller, ui: logsState))
-    let window = NSWindow(contentViewController: hosting)
-    window.title = "Server Logs"
-    window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-    window.toolbarStyle = .unified
-    window.setContentSize(NSSize(width: 740, height: 480))
-    window.contentMinSize = NSSize(width: 600, height: 340)
-    window.isReleasedWhenClosed = false
-    window.center()
-    window.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
-    logsWindow = window
+    return picker()
   }
 
   private func observeIconState() {

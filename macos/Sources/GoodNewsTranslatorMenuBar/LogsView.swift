@@ -19,49 +19,8 @@ struct LogsView: View {
   }
 
   var body: some View {
-    ScrollViewReader { proxy in
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 2) {
-          if filteredLogs.isEmpty {
-            ContentUnavailableView(
-              "No Log Output",
-              systemImage: "text.alignleft",
-              description: Text("Start the local AI servers to view live output.")
-            )
-            .frame(maxWidth: .infinity, minHeight: 300)
-          } else {
-            ForEach(filteredLogs) { entry in
-              HStack(alignment: .top, spacing: 10) {
-                Text(Self.timeFormatter.string(from: entry.timestamp))
-                  .foregroundStyle(.tertiary)
-                  .frame(width: 58, alignment: .leading)
-                Text(entry.source.rawValue)
-                  .fontWeight(.semibold)
-                  .foregroundStyle(color(for: entry.source))
-                  .frame(width: 48, alignment: .leading)
-                Text(entry.message)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-              }
-              .font(.system(size: 11, design: .monospaced))
-              .textSelection(.enabled)
-              .padding(.horizontal, 14)
-              .padding(.vertical, 1.5)
-              .id(entry.id)
-            }
-          }
-        }
-        .padding(.vertical, 8)
-      }
-      .background(Color(nsColor: .textBackgroundColor))
-      .onChange(of: filteredLogs.last?.id) { _, lastId in
-        if let lastId {
-          proxy.scrollTo(lastId, anchor: .bottom)
-        }
-      }
-    }
-    .frame(minWidth: 600, minHeight: 340)
-    .toolbar {
-      ToolbarItem(placement: .principal) {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 8) {
         Picker("Source", selection: $ui.selectedSource) {
           Text("All").tag(Optional<LogSource>.none)
           ForEach(LogSource.allCases) { source in
@@ -69,10 +28,8 @@ struct LogsView: View {
           }
         }
         .pickerStyle(.segmented)
-        .frame(maxWidth: 320)
-      }
+        .labelsHidden()
 
-      ToolbarItemGroup(placement: .primaryAction) {
         Button {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(
@@ -85,16 +42,70 @@ struct LogsView: View {
             ui.copied = false
           }
         } label: {
-          Label(ui.copied ? "Copied" : "Copy", systemImage: ui.copied ? "checkmark" : "doc.on.doc")
+          Image(systemName: ui.copied ? "checkmark" : "doc.on.doc")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 24, height: 22)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
+        .buttonStyle(.plain)
         .help("Copy visible logs")
 
         Button {
           controller.clearLogs()
         } label: {
-          Label("Clear", systemImage: "trash")
+          Image(systemName: "trash")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 24, height: 22)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
+        .buttonStyle(.plain)
         .help("Clear log buffer")
+      }
+      .padding(.horizontal, 12)
+      .padding(.top, 2)
+      .padding(.bottom, 8)
+
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 2) {
+            if filteredLogs.isEmpty {
+              ContentUnavailableView(
+                "No Log Output",
+                systemImage: "text.alignleft",
+                description: Text("Start the local AI servers to view live output.")
+              )
+              .frame(maxWidth: .infinity, minHeight: 260)
+            } else {
+              ForEach(filteredLogs) { entry in
+                HStack(alignment: .top, spacing: 8) {
+                  Text(Self.timeFormatter.string(from: entry.timestamp))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 54, alignment: .leading)
+                  Text(entry.source.rawValue)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(color(for: entry.source))
+                    .frame(width: 44, alignment: .leading)
+                  Text(entry.message)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.system(size: 10.5, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 1)
+                .id(entry.id)
+              }
+            }
+          }
+          .padding(.vertical, 4)
+        }
+        .frame(height: 300)
+        .onChange(of: filteredLogs.last?.id) { _, lastId in
+          if let lastId {
+            proxy.scrollTo(lastId, anchor: .bottom)
+          }
+        }
       }
     }
   }
