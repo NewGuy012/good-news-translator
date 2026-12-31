@@ -24,7 +24,28 @@ public enum LoopbackProxyError: LocalizedError, Sendable {
   }
 }
 
+private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    nil
+  }
+}
+
 public enum LoopbackNetwork {
+  /// Ephemeral, non-redirecting session for loopback /health probes so redirects or caches are never followed.
+  public static let localHealthSession: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.urlCache = nil
+    config.httpCookieStorage = nil
+    config.httpShouldSetCookies = false
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    return URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
+  }()
+
   public static func isLoopbackHostHeader(_ rawHost: String?) -> Bool {
     guard let rawHost else { return true }
     let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -82,7 +103,7 @@ public enum LoopbackNetwork {
     var req = URLRequest(url: url)
     req.timeoutInterval = 1.0
     do {
-      let (_, response) = try await URLSession.shared.data(for: req)
+      let (_, response) = try await localHealthSession.data(for: req)
       guard let http = response as? HTTPURLResponse,
             http.value(forHTTPHeaderField: "X-Gnt-Local-Ai") != nil
       else {
@@ -95,9 +116,19 @@ public enum LoopbackNetwork {
   }
 }
 
+private struct ProxyConfig: Sendable {
+  let tag: ServerTag
+  let upstreamPortProvider: @Sendable () -> Int
+  let allowedOrigins: Set<String>
+  let getPhase: @Sendable () -> ServerPhase
+  let onInferenceRequest: @Sendable () -> @Sendable () -> Void
+  let onLog: (@Sendable (String) -> Void)?
+}
+
 public final class LoopbackProxy: @unchecked Sendable {
-  private static let maxHeaderBytes = 64 * 1024
-  private static let maxBodyBytes = 32 * 1024 * 1024
+  fileprivate static let maxHeaderBytes = 64 * 1024
+  fileprivate static let maxBodyBytes = 32 * 1024 * 1024
+  private static let maxConcurrentSessions = 64
   private static let proxyAllowHeaders = "content-type, authorization"
   private static let proxyAllowMethods = "GET, POST, OPTIONS"
   private static let corsMaxAge = "600"
@@ -136,14 +167,8 @@ public final class LoopbackProxy: @unchecked Sendable {
 
   public let tag: ServerTag
   public let requestedPort: Int
-  public private(set) var actualPort: UInt16 = 0
 
-  private let upstreamPortProvider: @Sendable () -> Int
-  private let allowedOrigins: Set<String>
-  private let getPhase: @Sendable () -> ServerPhase
-  private let onInferenceRequest: @Sendable () -> @Sendable () -> Void
-  private let onLog: (@Sendable (String) -> Void)?
-
+  private let config: ProxyConfig
   private let queue: DispatchQueue
   private let lock = NSLock()
   private var listener: NWListener?
@@ -160,11 +185,14 @@ public final class LoopbackProxy: @unchecked Sendable {
   ) {
     self.tag = tag
     self.requestedPort = listenPort
-    self.upstreamPortProvider = upstreamPortProvider
-    self.allowedOrigins = allowedOrigins
-    self.getPhase = getPhase
-    self.onInferenceRequest = onInferenceRequest
-    self.onLog = onLog
+    self.config = ProxyConfig(
+      tag: tag,
+      upstreamPortProvider: upstreamPortProvider,
+      allowedOrigins: allowedOrigins,
+      getPhase: getPhase,
+      onInferenceRequest: onInferenceRequest,
+      onLog: onLog
+    )
     self.queue = DispatchQueue(label: "dev.goodnewstranslator.proxy.\(tag.rawValue.lowercased())")
   }
 
@@ -180,7 +208,7 @@ public final class LoopbackProxy: @unchecked Sendable {
     params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: nwPort)
 
     let listener = try NWListener(using: params)
-    self.storeListener(listener)
+    storeListener(listener)
 
     return try await withCheckedThrowingContinuation { continuation in
       let once = OnceFlag()
@@ -194,7 +222,6 @@ public final class LoopbackProxy: @unchecked Sendable {
         switch state {
         case .ready:
           let boundPort = listener.port?.rawValue ?? UInt16(self.requestedPort)
-          self.storeActualPort(boundPort)
           if once.claim() {
             continuation.resume(returning: boundPort)
           }
@@ -228,25 +255,27 @@ public final class LoopbackProxy: @unchecked Sendable {
   }
 
   public func stop() {
-    lock.lock()
-    let activeListener = listener
-    listener = nil
-    let activeSessions = Array(sessions.values)
-    sessions.removeAll()
-    lock.unlock()
+    let (activeListener, activeSessions) = lock.withLock {
+      let currentListener = listener
+      listener = nil
+      let currentSessions = Array(sessions.values)
+      sessions.removeAll()
+      return (currentListener, currentSessions)
+    }
 
     activeListener?.cancel()
-    for session in activeSessions {
-      session.cancel()
+    if !activeSessions.isEmpty {
+      // Confine session cancellation to the proxy serial queue so ProxySession state has no data races.
+      queue.async {
+        for session in activeSessions {
+          session.cancel()
+        }
+      }
     }
   }
 
   private func storeListener(_ next: NWListener) {
     lock.withLock { listener = next }
-  }
-
-  private func storeActualPort(_ port: UInt16) {
-    lock.withLock { actualPort = port }
   }
 
   private func accept(_ connection: NWConnection) {
@@ -255,26 +284,25 @@ public final class LoopbackProxy: @unchecked Sendable {
       id: id,
       client: connection,
       queue: queue,
-      tag: tag,
-      upstreamPortProvider: upstreamPortProvider,
-      allowedOrigins: allowedOrigins,
-      getPhase: getPhase,
-      onInferenceRequest: onInferenceRequest,
-      onLog: onLog,
+      config: config,
       onFinish: { [weak self] sessionId in
         self?.removeSession(sessionId)
       }
     )
-    lock.lock()
-    sessions[id] = session
-    lock.unlock()
+    let accepted = lock.withLock { () -> Bool in
+      guard sessions.count < Self.maxConcurrentSessions else { return false }
+      sessions[id] = session
+      return true
+    }
+    guard accepted else {
+      connection.cancel()
+      return
+    }
     session.start()
   }
 
   private func removeSession(_ id: UUID) {
-    lock.lock()
-    sessions.removeValue(forKey: id)
-    lock.unlock()
+    lock.withLock { _ = sessions.removeValue(forKey: id) }
   }
 
   fileprivate static func buildCorsHeaders(origin: String?, tag: ServerTag) -> [(String, String)] {
@@ -318,9 +346,6 @@ public final class LoopbackProxy: @unchecked Sendable {
     let lower = name.lowercased()
     return isRequest ? stripRequestHeaders.contains(lower) : stripResponseHeaders.contains(lower)
   }
-
-  fileprivate static func headerLimit() -> Int { maxHeaderBytes }
-  fileprivate static func bodyLimit() -> Int { maxBodyBytes }
 }
 
 private struct ParsedRequestHead {
@@ -332,27 +357,30 @@ private struct ParsedRequestHead {
   func firstHeader(_ lowerName: String) -> String? {
     headers.first { $0.name.lowercased() == lowerName }?.value
   }
+
+  func allHeaders(_ lowerName: String) -> [String] {
+    headers.compactMap { $0.name.lowercased() == lowerName ? $0.value : nil }
+  }
 }
 
 private final class ProxySession: @unchecked Sendable {
   private static let headerDelimiter = Data([0x0d, 0x0a, 0x0d, 0x0a])
   private static let crlf = Data([0x0d, 0x0a])
+  private static let requestReadTimeoutSeconds: TimeInterval = 30
+  private static let ows = CharacterSet(charactersIn: " \t")
 
   private let id: UUID
   private let client: NWConnection
   private let queue: DispatchQueue
-  private let tag: ServerTag
-  private let upstreamPortProvider: @Sendable () -> Int
-  private let allowedOrigins: Set<String>
-  private let getPhase: @Sendable () -> ServerPhase
-  private let onInferenceRequest: @Sendable () -> @Sendable () -> Void
-  private let onLog: (@Sendable (String) -> Void)?
+  private let config: ProxyConfig
   private let onFinish: @Sendable (UUID) -> Void
 
   private var upstream: NWConnection?
+  private var readTimer: DispatchWorkItem?
   private var requestBuffer = Data()
   private var upstreamBuffer = Data()
   private var finished = false
+  private var closing = false
   private var sentUpstreamHeaders = false
   private var finishInference: (@Sendable () -> Void)?
 
@@ -360,36 +388,27 @@ private final class ProxySession: @unchecked Sendable {
     id: UUID,
     client: NWConnection,
     queue: DispatchQueue,
-    tag: ServerTag,
-    upstreamPortProvider: @escaping @Sendable () -> Int,
-    allowedOrigins: Set<String>,
-    getPhase: @escaping @Sendable () -> ServerPhase,
-    onInferenceRequest: @escaping @Sendable () -> @Sendable () -> Void,
-    onLog: (@Sendable (String) -> Void)?,
+    config: ProxyConfig,
     onFinish: @escaping @Sendable (UUID) -> Void
   ) {
     self.id = id
     self.client = client
     self.queue = queue
-    self.tag = tag
-    self.upstreamPortProvider = upstreamPortProvider
-    self.allowedOrigins = allowedOrigins
-    self.getPhase = getPhase
-    self.onInferenceRequest = onInferenceRequest
-    self.onLog = onLog
+    self.config = config
     self.onFinish = onFinish
   }
 
   func start() {
     client.stateUpdateHandler = { [weak self] state in
       guard let self else { return }
-      switch state {
-      case .failed, .cancelled:
-        self.cancel()
-      default:
-        break
-      }
+      if case .failed = state { self.cancel() }
+      if case .cancelled = state { self.cancel() }
     }
+    let timer = DispatchWorkItem { [weak self] in
+      self?.sendText(status: 408, reason: "Request Timeout", message: "Request timeout")
+    }
+    readTimer = timer
+    queue.asyncAfter(deadline: .now() + Self.requestReadTimeoutSeconds, execute: timer)
     client.start(queue: queue)
     readRequestHead()
   }
@@ -397,6 +416,7 @@ private final class ProxySession: @unchecked Sendable {
   func cancel() {
     guard !finished else { return }
     finished = true
+    clearReadTimer()
     let done = finishInference
     finishInference = nil
     done?()
@@ -406,8 +426,15 @@ private final class ProxySession: @unchecked Sendable {
     onFinish(id)
   }
 
+  private func clearReadTimer() {
+    readTimer?.cancel()
+    readTimer = nil
+  }
+
   private func sendAndClose(_ data: Data) {
-    guard !finished else { return }
+    guard !finished, !closing else { return }
+    closing = true
+    clearReadTimer()
     client.send(
       content: data,
       contentContext: .finalMessage,
@@ -415,6 +442,22 @@ private final class ProxySession: @unchecked Sendable {
       completion: .contentProcessed { [weak self] _ in
         self?.cancel()
       }
+    )
+  }
+
+  private func sendText(
+    status: Int,
+    reason: String,
+    headers: [(String, String)] = [],
+    message: String
+  ) {
+    sendAndClose(
+      LoopbackProxy.makeHttpResponse(
+        status: status,
+        reason: reason,
+        headers: headers + [("Content-Type", "text/plain")],
+        body: Data(message.utf8)
+      )
     )
   }
 
@@ -426,20 +469,17 @@ private final class ProxySession: @unchecked Sendable {
       }
       if let range = self.requestBuffer.range(of: Self.headerDelimiter) {
         let headData = self.requestBuffer.subdata(in: self.requestBuffer.startIndex..<range.lowerBound)
+        if headData.count > LoopbackProxy.maxHeaderBytes {
+          self.sendText(status: 431, reason: "Request Header Fields Too Large", message: "Headers too large")
+          return
+        }
         let leftover = self.requestBuffer.subdata(in: range.upperBound..<self.requestBuffer.endIndex)
         self.requestBuffer = Data()
         self.handleRequestHead(headData, initialBody: leftover)
         return
       }
-      if self.requestBuffer.count > LoopbackProxy.headerLimit() {
-        self.sendAndClose(
-          LoopbackProxy.makeHttpResponse(
-            status: 431,
-            reason: "Request Header Fields Too Large",
-            headers: [("Content-Type", "text/plain")],
-            body: Data("Headers too large".utf8)
-          )
-        )
+      if self.requestBuffer.count > LoopbackProxy.maxHeaderBytes {
+        self.sendText(status: 431, reason: "Request Header Fields Too Large", message: "Headers too large")
         return
       }
       if error != nil || isComplete {
@@ -452,47 +492,40 @@ private final class ProxySession: @unchecked Sendable {
 
   private func handleRequestHead(_ headData: Data, initialBody: Data) {
     guard let head = parseRequestHead(headData) else {
-      sendAndClose(
-        LoopbackProxy.makeHttpResponse(
-          status: 400,
-          reason: "Bad Request",
-          headers: [("Content-Type", "text/plain")],
-          body: Data("Malformed HTTP request".utf8)
-        )
-      )
+      sendText(status: 400, reason: "Bad Request", message: "Malformed HTTP request")
       return
     }
 
-    if !LoopbackNetwork.isLoopbackHostHeader(head.firstHeader("host")) {
-      sendAndClose(
-        LoopbackProxy.makeHttpResponse(
-          status: 403,
-          reason: "Forbidden",
-          headers: [("Content-Type", "text/plain")],
-          body: Data("Forbidden host".utf8)
-        )
-      )
+    let hosts = head.allHeaders("host")
+    if hosts.count > 1 {
+      sendText(status: 400, reason: "Bad Request", message: "Duplicate Host header")
+      return
+    }
+    if !LoopbackNetwork.isLoopbackHostHeader(hosts.first) {
+      sendText(status: 403, reason: "Forbidden", message: "Forbidden host")
       return
     }
 
-    let rawOrigin = head.firstHeader("origin")?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let origin = (rawOrigin?.isEmpty == false) ? rawOrigin : nil
-    let secFetchSite = head.firstHeader("sec-fetch-site")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if (origin != nil && !allowedOrigins.contains(origin!)) ||
-       (origin == nil && secFetchSite == "cross-site")
-    {
-      sendAndClose(
-        LoopbackProxy.makeHttpResponse(
-          status: 403,
-          reason: "Forbidden",
-          headers: [("Content-Type", "text/plain")],
-          body: Data("Forbidden origin".utf8)
-        )
-      )
+    let origins = head.allHeaders("origin")
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    if origins.count > 1 {
+      sendText(status: 403, reason: "Forbidden", message: "Forbidden origin")
+      return
+    }
+    let origin = origins.first
+    let secFetchSite = head.firstHeader("sec-fetch-site")?.lowercased()
+    if let origin {
+      if !config.allowedOrigins.contains(origin) {
+        sendText(status: 403, reason: "Forbidden", message: "Forbidden origin")
+        return
+      }
+    } else if secFetchSite == "cross-site" {
+      sendText(status: 403, reason: "Forbidden", message: "Forbidden origin")
       return
     }
 
-    let corsHeaders = LoopbackProxy.buildCorsHeaders(origin: origin, tag: tag)
+    let corsHeaders = LoopbackProxy.buildCorsHeaders(origin: origin, tag: config.tag)
     if head.method == "OPTIONS" {
       sendAndClose(
         LoopbackProxy.makeHttpResponse(status: 204, reason: "No Content", headers: corsHeaders)
@@ -501,26 +534,21 @@ private final class ProxySession: @unchecked Sendable {
     }
 
     guard head.method == "GET" || head.method == "HEAD" || head.method == "POST" else {
-      sendAndClose(
-        LoopbackProxy.makeHttpResponse(
-          status: 405,
-          reason: "Method Not Allowed",
-          headers: corsHeaders + [("Content-Type", "text/plain")],
-          body: Data("Method not allowed".utf8)
-        )
-      )
+      sendText(status: 405, reason: "Method Not Allowed", headers: corsHeaders, message: "Method not allowed")
       return
     }
 
-    let transferEncoding = head.firstHeader("transfer-encoding")?.lowercased() ?? ""
-    let hasChunked = transferEncoding.contains("chunked")
-    let contentLengths = head.headers
-      .filter { $0.name.lowercased() == "content-length" }
-      .map { $0.value.trimmingCharacters(in: .whitespacesAndNewlines) }
+    let transferEncodings = head.allHeaders("transfer-encoding")
+      .flatMap { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() } }
+      .filter { !$0.isEmpty }
+    let hasChunked = transferEncodings == ["chunked"]
+    let contentLengths = head.allHeaders("content-length")
 
-    if hasChunked && !contentLengths.isEmpty {
-      sendBadRequest(corsHeaders: corsHeaders, message: "Conflicting body framing headers")
-      return
+    if !transferEncodings.isEmpty {
+      guard hasChunked && contentLengths.isEmpty else {
+        sendText(status: 400, reason: "Bad Request", headers: corsHeaders, message: "Invalid Transfer-Encoding")
+        return
+      }
     }
 
     if head.method == "GET" || head.method == "HEAD" {
@@ -535,9 +563,9 @@ private final class ProxySession: @unchecked Sendable {
         case .success(let body):
           self.forwardToUpstream(head: head, body: body, corsHeaders: corsHeaders)
         case .failure(.tooLarge):
-          self.sendPayloadTooLarge(corsHeaders: corsHeaders)
+          self.sendText(status: 413, reason: "Payload Too Large", headers: corsHeaders, message: "Request body too large")
         case .failure(.malformed):
-          self.sendBadRequest(corsHeaders: corsHeaders, message: "Malformed chunked request body")
+          self.sendText(status: 400, reason: "Bad Request", headers: corsHeaders, message: "Malformed chunked request body")
         case .failure(.closed):
           self.cancel()
         }
@@ -546,7 +574,7 @@ private final class ProxySession: @unchecked Sendable {
     }
 
     if contentLengths.count > 1 && Set(contentLengths).count > 1 {
-      sendBadRequest(corsHeaders: corsHeaders, message: "Conflicting Content-Length headers")
+      sendText(status: 400, reason: "Bad Request", headers: corsHeaders, message: "Conflicting Content-Length headers")
       return
     }
 
@@ -555,11 +583,11 @@ private final class ProxySession: @unchecked Sendable {
       return
     }
     guard let expectedLength = Int(rawLen), expectedLength >= 0 else {
-      sendBadRequest(corsHeaders: corsHeaders, message: "Invalid Content-Length")
+      sendText(status: 400, reason: "Bad Request", headers: corsHeaders, message: "Invalid Content-Length")
       return
     }
-    guard expectedLength <= LoopbackProxy.bodyLimit() else {
-      sendPayloadTooLarge(corsHeaders: corsHeaders)
+    guard expectedLength <= LoopbackProxy.maxBodyBytes else {
+      sendText(status: 413, reason: "Payload Too Large", headers: corsHeaders, message: "Request body too large")
       return
     }
 
@@ -577,28 +605,6 @@ private final class ProxySession: @unchecked Sendable {
     case tooLarge
     case malformed
     case closed
-  }
-
-  private func sendBadRequest(corsHeaders: [(String, String)], message: String) {
-    sendAndClose(
-      LoopbackProxy.makeHttpResponse(
-        status: 400,
-        reason: "Bad Request",
-        headers: corsHeaders + [("Content-Type", "text/plain")],
-        body: Data(message.utf8)
-      )
-    )
-  }
-
-  private func sendPayloadTooLarge(corsHeaders: [(String, String)]) {
-    sendAndClose(
-      LoopbackProxy.makeHttpResponse(
-        status: 413,
-        reason: "Payload Too Large",
-        headers: corsHeaders + [("Content-Type", "text/plain")],
-        body: Data("Request body too large".utf8)
-      )
-    )
   }
 
   private func readFixedBody(
@@ -642,8 +648,9 @@ private final class ProxySession: @unchecked Sendable {
         completion(.failure(.malformed))
         return
       }
-      let hexPart = line.split(separator: ";", maxSplits: 1)[0].trimmingCharacters(in: .whitespaces)
-      guard let chunkSize = Int(hexPart, radix: 16), chunkSize >= 0 else {
+      let hexSlice = line.firstIndex(of: ";").map { line[..<$0] } ?? line[...]
+      let hexPart = hexSlice.trimmingCharacters(in: .whitespaces)
+      guard !hexPart.isEmpty, let chunkSize = Int(hexPart, radix: 16), chunkSize >= 0 else {
         completion(.failure(.malformed))
         return
       }
@@ -656,7 +663,7 @@ private final class ProxySession: @unchecked Sendable {
         }
         break
       }
-      guard out.count + chunkSize <= LoopbackProxy.bodyLimit() else {
+      guard chunkSize <= LoopbackProxy.maxBodyBytes - out.count else {
         completion(.failure(.tooLarge))
         return
       }
@@ -672,7 +679,7 @@ private final class ProxySession: @unchecked Sendable {
       cursor = Data(cursor[trailerEnd..<cursor.endIndex])
     }
 
-    if cursor.count > LoopbackProxy.bodyLimit() {
+    if cursor.count > LoopbackProxy.maxBodyBytes - out.count {
       completion(.failure(.tooLarge))
       return
     }
@@ -697,12 +704,15 @@ private final class ProxySession: @unchecked Sendable {
     body: Data,
     corsHeaders: [(String, String)]
   ) {
+    // Disarm request-read timeout before streaming long-lived SSE inference responses.
+    clearReadTimer()
+
     // Only non-/health POST inference requests reset the idle-exit timer.
     if head.method == "POST" && head.path != "/health" {
-      finishInference = onInferenceRequest()
+      finishInference = config.onInferenceRequest()
     }
 
-    let upstreamPort = upstreamPortProvider()
+    let upstreamPort = config.upstreamPortProvider()
     guard (1...65_535).contains(upstreamPort),
           let nwPort = NWEndpoint.Port(rawValue: UInt16(upstreamPort))
     else {
@@ -767,13 +777,13 @@ private final class ProxySession: @unchecked Sendable {
   }
 
   private func sendUnavailable(corsHeaders: [(String, String)]) {
-    let phase = getPhase()
+    let phase = config.getPhase()
     let isLoading = phase.isTransientLoading
     let status = isLoading ? 503 : 502
     let reason = isLoading ? "Service Unavailable" : "Bad Gateway"
     let message = Presets.unavailableMessage(for: phase)
     let json = (try? JSONSerialization.data(withJSONObject: ["error": ["message": message]])) ?? Data()
-    onLog?("upstream unavailable (status \(status), phase \(phase.rawValue))")
+    config.onLog?("upstream unavailable (status \(status), phase \(phase.rawValue))")
     sendAndClose(
       LoopbackProxy.makeHttpResponse(
         status: status,
@@ -796,6 +806,10 @@ private final class ProxySession: @unchecked Sendable {
       }
       if let range = self.upstreamBuffer.range(of: Self.headerDelimiter) {
         let headData = self.upstreamBuffer.subdata(in: self.upstreamBuffer.startIndex..<range.lowerBound)
+        if headData.count > LoopbackProxy.maxHeaderBytes {
+          self.sendUnavailable(corsHeaders: corsHeaders)
+          return
+        }
         let bodyStart = self.upstreamBuffer.subdata(in: range.upperBound..<self.upstreamBuffer.endIndex)
         self.upstreamBuffer = Data()
         guard let rewritten = self.rewriteUpstreamHead(headData, corsHeaders: corsHeaders) else {
@@ -808,13 +822,13 @@ private final class ProxySession: @unchecked Sendable {
         if !noBody && !bodyStart.isEmpty {
           firstPacket.append(bodyStart)
         }
-        if noBody {
+        if noBody || isComplete || error != nil {
           self.sendAndClose(firstPacket)
           return
         }
         self.client.send(content: firstPacket, completion: .contentProcessed { [weak self] sendError in
           guard let self, !self.finished else { return }
-          if sendError != nil || isComplete || error != nil {
+          if sendError != nil {
             self.cancel()
             return
           }
@@ -822,7 +836,7 @@ private final class ProxySession: @unchecked Sendable {
         })
         return
       }
-      if self.upstreamBuffer.count > LoopbackProxy.headerLimit() {
+      if self.upstreamBuffer.count > LoopbackProxy.maxHeaderBytes {
         self.sendUnavailable(corsHeaders: corsHeaders)
         return
       }
@@ -857,43 +871,78 @@ private final class ProxySession: @unchecked Sendable {
         return
       }
       if isComplete || error != nil {
-        self.client.send(
-          content: Data(),
-          contentContext: .finalMessage,
-          isComplete: true,
-          completion: .contentProcessed { [weak self] _ in
-            self?.cancel()
-          }
-        )
+        self.sendAndClose(Data())
         return
       }
       self.pipeUpstreamBody()
     }
   }
 
+  private static func isValidHeaderName(_ s: Substring) -> Bool {
+    guard !s.isEmpty else { return false }
+    return s.utf8.allSatisfy { b in
+      (b >= 0x30 && b <= 0x39) ||
+      (b >= 0x41 && b <= 0x5a) ||
+      (b >= 0x61 && b <= 0x7a) ||
+      b == 0x21 || b == 0x23 || b == 0x24 || b == 0x25 || b == 0x26 ||
+      b == 0x27 || b == 0x2a || b == 0x2b || b == 0x2d || b == 0x2e ||
+      b == 0x5e || b == 0x5f || b == 0x60 || b == 0x7c || b == 0x7e
+    }
+  }
+
+  private static func hasControlChars(_ s: Substring, allowTab: Bool) -> Bool {
+    s.utf8.contains { b in
+      b == 0x7f || (b < 0x20 && !(allowTab && b == 0x09))
+    }
+  }
+
   private func parseRequestHead(_ data: Data) -> ParsedRequestHead? {
     guard let raw = String(data: data, encoding: .isoLatin1) else { return nil }
     let lines = raw.components(separatedBy: "\r\n")
-    guard let requestLine = lines.first else { return nil }
-    let parts = requestLine.split(separator: " ", omittingEmptySubsequences: true)
-    guard parts.count == 3, parts[2].hasPrefix("HTTP/1.") else { return nil }
-    let method = String(parts[0]).uppercased()
-    let target = String(parts[1])
-    let path: String
-    if target.hasPrefix("http://") || target.hasPrefix("https://"),
-       let url = URL(string: target)
-    {
-      path = url.path.isEmpty ? "/" : url.path
-    } else {
-      path = String(target.split(separator: "?", maxSplits: 1)[0])
+    guard let requestLine = lines.first, !Self.hasControlChars(requestLine[...], allowTab: false) else {
+      return nil
     }
+    let parts = requestLine.split(separator: " ", omittingEmptySubsequences: false)
+    guard parts.count == 3,
+          Self.isValidHeaderName(parts[0]),
+          !parts[1].isEmpty,
+          parts[2] == "HTTP/1.1" || parts[2] == "HTTP/1.0"
+    else {
+      return nil
+    }
+    let method = String(parts[0]).uppercased()
+    let rawTarget = String(parts[1])
+    let target: String
+    let path: String
+    if rawTarget.hasPrefix("/") {
+      target = rawTarget
+      path = rawTarget.firstIndex(of: "?").map { String(rawTarget[..<$0]) } ?? rawTarget
+    } else if rawTarget.hasPrefix("http://") || rawTarget.hasPrefix("https://"),
+              let comps = URLComponents(string: rawTarget)
+    {
+      let encodedPath = comps.percentEncodedPath.isEmpty ? "/" : comps.percentEncodedPath
+      let encodedQuery = comps.percentEncodedQuery.map { "?\($0)" } ?? ""
+      target = encodedPath + encodedQuery
+      path = comps.path.isEmpty ? "/" : comps.path
+    } else if method == "OPTIONS" && rawTarget == "*" {
+      target = "*"
+      path = "*"
+    } else {
+      return nil
+    }
+
     var headers: [(String, String)] = []
-    for line in lines.dropFirst() where !line.isEmpty {
-      guard let colon = line.firstIndex(of: ":") else { return nil }
-      let name = line[..<colon].trimmingCharacters(in: .whitespaces)
-      let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-      if name.isEmpty { return nil }
-      headers.append((name, value))
+    for line in lines.dropFirst() {
+      guard !line.isEmpty,
+            !Self.hasControlChars(line[...], allowTab: true),
+            let colon = line.firstIndex(of: ":")
+      else {
+        return nil
+      }
+      let rawName = line[..<colon]
+      guard Self.isValidHeaderName(rawName) else { return nil }
+      let value = line[line.index(after: colon)...].trimmingCharacters(in: Self.ows)
+      headers.append((String(rawName), value))
     }
     return ParsedRequestHead(method: method, target: target, path: path, headers: headers)
   }

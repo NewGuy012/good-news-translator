@@ -3,11 +3,26 @@ import Network
 import Testing
 @testable import GntMenuBarCore
 
+final class LockedBox<Value>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: Value
+
+  init(_ initial: Value) { self.storage = initial }
+
+  var value: Value {
+    lock.withLock { storage }
+  }
+
+  func withValue<R>(_ body: (inout Value) -> R) -> R {
+    lock.withLock { body(&storage) }
+  }
+}
+
 @Suite("LoopbackProxy")
 struct LoopbackProxyTests {
   private static let allowedOrigin = "https://good-news-translator.juyoung-m-yoo.workers.dev"
 
-  @Test func rejectsCrossOriginAndDnsRebinding() async throws {
+  @Test func rejectsCrossOriginDnsRebindingAndMultiHeaders() async throws {
     let proxy = LoopbackProxy(
       tag: .llm,
       listenPort: 0,
@@ -18,16 +33,53 @@ struct LoopbackProxyTests {
     let port = try await proxy.start()
     defer { proxy.stop() }
 
-    var badOriginReq = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/models")!)
-    badOriginReq.setValue("https://evil.example", forHTTPHeaderField: "Origin")
-    let (_, badOriginRes) = try await URLSession.shared.data(for: badOriginReq)
-    #expect((badOriginRes as? HTTPURLResponse)?.statusCode == 403)
+    for raw in [
+      "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n",
+      "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nOrigin: null\r\nConnection: close\r\n\r\n",
+      "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nSec-Fetch-Site: cross-site\r\nConnection: close\r\n\r\n",
+      "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nOrigin: \(Self.allowedOrigin)\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n",
+    ] {
+      let res = try await sendRawHttp(port: port, request: raw)
+      #expect(res.hasPrefix("HTTP/1.1 403"))
+    }
+  }
 
-    let badHostRaw = try await sendRawHttp(
-      port: port,
-      request: "GET /health HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n"
+  @Test func rejectsRequestSmugglingAndMalformedFramingWithoutCrashing() async throws {
+    let proxy = LoopbackProxy(
+      tag: .llm,
+      listenPort: 0,
+      upstreamPortProvider: { 1 },
+      allowedOrigins: [Self.allowedOrigin],
+      getPhase: { .ready }
     )
-    #expect(badHostRaw.hasPrefix("HTTP/1.1 403"))
+    let port = try await proxy.start()
+    defer { proxy.stop() }
+
+    for raw in [
+      // Bare LF header injection
+      "GET /health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nX-Test: a\nInjected: b\r\nConnection: close\r\n\r\n",
+      // Duplicate Host header
+      "GET /health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nHost: evil.example\r\nConnection: close\r\n\r\n",
+      // Query-only target (previously trapped on split[0])
+      "GET ? HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: close\r\n\r\n",
+      // Dual Transfer-Encoding CL.TE smuggling
+      "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nTransfer-Encoding: identity\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n",
+      // Unsupported Transfer-Encoding
+      "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nTransfer-Encoding: gzip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+      // Empty chunk size line (previously trapped on split[0])
+      "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\r\n0\r\n\r\n",
+    ] {
+      let res = try await sendRawHttp(port: port, request: raw)
+      #expect(res.hasPrefix("HTTP/1.1 400"))
+    }
+
+    // Huge chunk size must return 413 rather than overflowing Int addition
+    let overflowRes = try await sendRawHttp(
+      port: port,
+      request: "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\na\r\n7fffffffffffffff\r\n"
+    )
+    #expect(overflowRes.hasPrefix("HTTP/1.1 413"))
   }
 
   @Test func respondsToOptionsWithCorsAndPnaHeaders() async throws {
@@ -45,7 +97,7 @@ struct LoopbackProxyTests {
     req.httpMethod = "OPTIONS"
     req.setValue(Self.allowedOrigin, forHTTPHeaderField: "Origin")
     req.setValue("POST", forHTTPHeaderField: "Access-Control-Request-Method")
-    let (_, res) = try await URLSession.shared.data(for: req)
+    let (_, res) = try await LoopbackNetwork.localHealthSession.data(for: req)
     let http = try #require(res as? HTTPURLResponse)
     #expect(http.statusCode == 204)
     #expect(http.value(forHTTPHeaderField: "Access-Control-Allow-Origin") == Self.allowedOrigin)
@@ -55,18 +107,18 @@ struct LoopbackProxyTests {
 
   @Test func returns503WhileDownloadingAnd502WhenStopped() async throws {
     let deadPort = try LoopbackNetwork.pickFreeLoopbackPorts(count: 1)[0]
-    let phaseBox = PhaseState(.downloading)
+    let phaseBox = LockedBox<ServerPhase>(.downloading)
     let proxy = LoopbackProxy(
       tag: .llm,
       listenPort: 0,
       upstreamPortProvider: { deadPort },
       allowedOrigins: [Self.allowedOrigin],
-      getPhase: { phaseBox.current }
+      getPhase: { phaseBox.value }
     )
     let port = try await proxy.start()
     defer { proxy.stop() }
 
-    let (dlData, dlRes) = try await URLSession.shared.data(
+    let (dlData, dlRes) = try await LoopbackNetwork.localHealthSession.data(
       from: URL(string: "http://127.0.0.1:\(port)/v1/models")!
     )
     let dlHttp = try #require(dlRes as? HTTPURLResponse)
@@ -74,18 +126,18 @@ struct LoopbackProxyTests {
     #expect(dlHttp.value(forHTTPHeaderField: "X-Gnt-Local-Ai") == "LLM")
     #expect(String(decoding: dlData, as: UTF8.self).contains("Downloading models"))
 
-    phaseBox.set(.stopped)
-    let (_, stopRes) = try await URLSession.shared.data(
+    phaseBox.withValue { $0 = .stopped }
+    let (_, stopRes) = try await LoopbackNetwork.localHealthSession.data(
       from: URL(string: "http://127.0.0.1:\(port)/v1/models")!
     )
     #expect((stopRes as? HTTPURLResponse)?.statusCode == 502)
   }
 
-  @Test func forwardsPostAndSseStreamAndTriggersIdleCallback() async throws {
-    let upstream = try await StubSseUpstream.start()
+  @Test func forwardsSinglePacketJsonAndSseStreamWithIdleCallback() async throws {
+    let upstream = try await StubUpstream.start()
     defer { upstream.stop() }
 
-    let idleCalls = FlagCounter()
+    let idleCalls = LockedBox((begins: 0, ends: 0))
     let proxy = LoopbackProxy(
       tag: .llm,
       listenPort: 0,
@@ -93,20 +145,28 @@ struct LoopbackProxyTests {
       allowedOrigins: [Self.allowedOrigin],
       getPhase: { .ready },
       onInferenceRequest: {
-        idleCalls.begin()
-        return { idleCalls.end() }
+        idleCalls.withValue { $0.begins += 1 }
+        return { idleCalls.withValue { $0.ends += 1 } }
       }
     )
     let port = try await proxy.start()
     defer { proxy.stop() }
 
+    // Small single-packet response with immediate Connection: close
+    let (healthData, healthRes) = try await LoopbackNetwork.localHealthSession.data(
+      from: URL(string: "http://127.0.0.1:\(port)/health")!
+    )
+    #expect((healthRes as? HTTPURLResponse)?.statusCode == 200)
+    #expect(String(decoding: healthData, as: UTF8.self) == "{\"status\":\"ok\"}")
+
+    // Streaming SSE POST response
     var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
     req.httpMethod = "POST"
     req.setValue(Self.allowedOrigin, forHTTPHeaderField: "Origin")
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.httpBody = Data("{\"stream\":true}".utf8)
 
-    let (data, res) = try await URLSession.shared.data(for: req)
+    let (data, res) = try await LoopbackNetwork.localHealthSession.data(for: req)
     let http = try #require(res as? HTTPURLResponse)
     #expect(http.statusCode == 200)
     #expect(http.value(forHTTPHeaderField: "Access-Control-Allow-Origin") == Self.allowedOrigin)
@@ -114,8 +174,8 @@ struct LoopbackProxyTests {
     let body = String(decoding: data, as: UTF8.self)
     #expect(body.contains("data: {\"delta\":\"hi\"}"))
     #expect(body.contains("data: [DONE]"))
-    #expect(idleCalls.begins == 1)
-    #expect(idleCalls.ends == 1)
+    #expect(idleCalls.value.begins == 1)
+    #expect(idleCalls.value.ends == 1)
   }
 
   private func sendRawHttp(port: UInt16, request: String) async throws -> String {
@@ -127,14 +187,16 @@ struct LoopbackProxyTests {
     )
     defer { conn.cancel() }
     return try await withCheckedThrowingContinuation { continuation in
+      let once = OnceFlag()
       conn.stateUpdateHandler = { state in
         if case .ready = state {
           conn.send(content: Data(request.utf8), completion: .contentProcessed { error in
             if let error {
-              continuation.resume(throwing: error)
+              if once.claim() { continuation.resume(throwing: error) }
               return
             }
             conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, recvError in
+              guard once.claim() else { return }
               if let recvError {
                 continuation.resume(throwing: recvError)
               } else {
@@ -143,7 +205,7 @@ struct LoopbackProxyTests {
             }
           })
         } else if case .failed(let error) = state {
-          continuation.resume(throwing: error)
+          if once.claim() { continuation.resume(throwing: error) }
         }
       }
       conn.start(queue: queue)
@@ -151,32 +213,8 @@ struct LoopbackProxyTests {
   }
 }
 
-private final class PhaseState: @unchecked Sendable {
-  private let lock = NSLock()
-  private var phase: ServerPhase
-  init(_ initial: ServerPhase) { self.phase = initial }
-  var current: ServerPhase {
-    lock.lock(); defer { lock.unlock() }
-    return phase
-  }
-  func set(_ next: ServerPhase) {
-    lock.lock(); phase = next; lock.unlock()
-  }
-}
-
-private final class FlagCounter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var _begins = 0
-  private var _ends = 0
-  func begin() { lock.lock(); _begins += 1; lock.unlock() }
-  func end() { lock.lock(); _ends += 1; lock.unlock() }
-  var begins: Int { lock.lock(); defer { lock.unlock() }; return _begins }
-  var ends: Int { lock.lock(); defer { lock.unlock() }; return _ends }
-}
-
-private final class StubSseUpstream: @unchecked Sendable {
+private final class StubUpstream: @unchecked Sendable {
   private let listener: NWListener
-  private let queue = DispatchQueue(label: "test.sse-upstream")
   let port: UInt16
 
   private init(listener: NWListener, port: UInt16) {
@@ -184,15 +222,26 @@ private final class StubSseUpstream: @unchecked Sendable {
     self.port = port
   }
 
-  static func start() async throws -> StubSseUpstream {
+  static func start() async throws -> StubUpstream {
     let params = NWParameters.tcp
     params.allowLocalEndpointReuse = true
     params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
     let listener = try NWListener(using: params)
-    let queue = DispatchQueue(label: "test.sse-upstream.init")
+    let queue = DispatchQueue(label: "test.stub-upstream")
     listener.newConnectionHandler = { conn in
       conn.start(queue: queue)
-      conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, _ in
+      conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+        let reqText = String(decoding: data ?? Data(), as: UTF8.self)
+        if reqText.hasPrefix("GET /health ") {
+          let payload = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"status\":\"ok\"}"
+          conn.send(
+            content: Data(payload.utf8),
+            contentContext: .finalMessage,
+            isComplete: true,
+            completion: .contentProcessed { _ in conn.cancel() }
+          )
+          return
+        }
         let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
         conn.send(content: Data(headers.utf8), completion: .contentProcessed { _ in
           conn.send(content: Data("data: {\"delta\":\"hi\"}\n\n".utf8), completion: .contentProcessed { _ in
@@ -207,16 +256,17 @@ private final class StubSseUpstream: @unchecked Sendable {
       }
     }
     let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
+      let once = OnceFlag()
       listener.stateUpdateHandler = { state in
         if case .ready = state {
-          continuation.resume(returning: listener.port!.rawValue)
+          if once.claim() { continuation.resume(returning: listener.port!.rawValue) }
         } else if case .failed(let error) = state {
-          continuation.resume(throwing: error)
+          if once.claim() { continuation.resume(throwing: error) }
         }
       }
       listener.start(queue: queue)
     }
-    return StubSseUpstream(listener: listener, port: port)
+    return StubUpstream(listener: listener, port: port)
   }
 
   func stop() {
