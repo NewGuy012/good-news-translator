@@ -90,8 +90,8 @@ struct MenuBarPopoverView: View {
 
   private var pageWidth: CGFloat {
     switch ui.page {
-    case .main: 340
-    case .settings: 372
+    case .main: 376
+    case .settings: 388
     case .logs: 456
     }
   }
