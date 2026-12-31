@@ -3,9 +3,16 @@ import Observation
 import ServiceManagement
 import SwiftUI
 
+enum SettingsTab: String, CaseIterable, Identifiable {
+  case general = "General"
+  case models = "Models"
+  var id: String { rawValue }
+}
+
 @MainActor
 @Observable
 final class SettingsViewState {
+  var selectedTab: SettingsTab = .general
   var draft: AppSettings
   var browsers: [BrowserOption] = []
   var llmPortText: String
@@ -44,13 +51,29 @@ struct SettingsView: View {
   @Bindable var ui: SettingsViewState
 
   var body: some View {
-    TabView {
-      generalTab
-        .tabItem { Label("General", systemImage: "gearshape") }
-      modelsTab
-        .tabItem { Label("Models", systemImage: "cpu") }
+    Group {
+      switch ui.selectedTab {
+      case .general:
+        generalTab
+      case .models:
+        modelsTab
+      }
     }
-    .frame(width: 472, height: 456)
+    .frame(width: 472, height: 436)
+    .navigationTitle("Settings")
+    .toolbarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .principal) {
+        Picker("Section", selection: $ui.selectedTab) {
+          ForEach(SettingsTab.allCases) { tab in
+            Text(tab.rawValue).tag(tab)
+          }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 196)
+      }
+    }
     .onAppear {
       ui.sync(from: controller.settings)
       ui.browsers = BrowserLauncher.detectedBrowsers()
