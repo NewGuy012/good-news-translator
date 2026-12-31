@@ -1,14 +1,13 @@
 import AppKit
 import Foundation
 
-public struct BrowserOption: Identifiable, Equatable, Sendable {
-  public let id: String
-  public let name: String
-  public let appURL: URL
+struct BrowserOption: Identifiable, Equatable, Sendable {
+  let id: String
+  let name: String
 }
 
 @MainActor
-public enum BrowserLauncher {
+enum BrowserLauncher {
   private static let knownBrowsers: [(bundleId: String, name: String)] = [
     ("com.google.Chrome", "Google Chrome"),
     ("com.microsoft.edgemac", "Microsoft Edge"),
@@ -17,16 +16,16 @@ public enum BrowserLauncher {
     ("com.apple.Safari", "Safari"),
   ]
 
-  public static func detectedBrowsers() -> [BrowserOption] {
+  static func detectedBrowsers() -> [BrowserOption] {
     knownBrowsers.compactMap { entry in
-      guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: entry.bundleId) else {
+      guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: entry.bundleId) != nil else {
         return nil
       }
-      return BrowserOption(id: entry.bundleId, name: entry.name, appURL: url)
+      return BrowserOption(id: entry.bundleId, name: entry.name)
     }
   }
 
-  public static func open(url: URL, browserBundleId: String?) {
+  static func open(url: URL, browserBundleId: String?) {
     if let bundleId = browserBundleId,
        !bundleId.isEmpty,
        let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId)
@@ -45,23 +44,13 @@ public enum BrowserLauncher {
     NSWorkspace.shared.open(url)
   }
 
-  public static func chooseExecutable(title: String) -> String? {
+  static func chooseFile(title: String, showsHiddenFiles: Bool = false) -> String? {
     let panel = NSOpenPanel()
     panel.title = title
     panel.canChooseFiles = true
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = false
-    panel.showsHiddenFiles = true
-    NSApp.activate(ignoringOtherApps: true)
-    return panel.runModal() == .OK ? panel.url?.path : nil
-  }
-
-  public static func chooseGgufFile(title: String) -> String? {
-    let panel = NSOpenPanel()
-    panel.title = title
-    panel.canChooseFiles = true
-    panel.canChooseDirectories = false
-    panel.allowsMultipleSelection = false
+    panel.showsHiddenFiles = showsHiddenFiles
     NSApp.activate(ignoringOtherApps: true)
     return panel.runModal() == .OK ? panel.url?.path : nil
   }

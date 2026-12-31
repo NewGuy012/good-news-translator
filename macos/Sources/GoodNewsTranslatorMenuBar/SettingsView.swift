@@ -13,8 +13,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 @Observable
 final class SettingsViewState {
   var selectedTab: SettingsTab = .general
-  var draft: AppSettings
   var browsers: [BrowserOption] = []
+  var broadcastUrlText: String
   var llmPortText: String
   var sttPortText: String
   var ctxText: String
@@ -22,23 +22,40 @@ final class SettingsViewState {
   var loginItemMessage: String?
 
   init(settings: AppSettings) {
-    self.draft = settings
+    self.broadcastUrlText = settings.broadcastUrl
     self.llmPortText = String(settings.llmPort)
     self.sttPortText = String(settings.sttPort)
     self.ctxText = settings.llmCtxSize.map(String.init) ?? ""
   }
 
-  var portsValid: Bool {
+  var broadcastUrlValid: Bool {
+    AppSettings(broadcastUrl: broadcastUrlText).validatedBroadcastUrl() != nil
+  }
+
+  var parsedPorts: (llm: Int, stt: Int)? {
     guard let llm = Int(llmPortText.trimmingCharacters(in: .whitespaces)),
-          let stt = Int(sttPortText.trimmingCharacters(in: .whitespaces))
+          let stt = Int(sttPortText.trimmingCharacters(in: .whitespaces)),
+          AppSettings.areValidPorts(llm: llm, stt: stt)
     else {
-      return false
+      return nil
     }
-    return (1...65_535).contains(llm) && (1...65_535).contains(stt) && llm != stt
+    return (llm, stt)
+  }
+
+  /// Outer nil means invalid text; `.some(nil)` means blank (use preset default).
+  var parsedCtxSize: Int?? {
+    let trimmed = ctxText.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return .some(nil) }
+    guard let parsed = Int(trimmed),
+          (AppSettings.minCtxSize...AppSettings.maxCtxSize).contains(parsed)
+    else {
+      return nil
+    }
+    return .some(parsed)
   }
 
   func sync(from settings: AppSettings) {
-    draft = settings
+    broadcastUrlText = settings.broadcastUrl
     llmPortText = String(settings.llmPort)
     sttPortText = String(settings.sttPort)
     ctxText = settings.llmCtxSize.map(String.init) ?? ""
@@ -93,7 +110,7 @@ struct SettingsView: View {
             .font(.system(size: 10.5))
             .foregroundStyle(.orange)
         }
-        settingToggle("Offline Mode", isOn: autoSaveBinding(\.offlineMode))
+        settingToggle("Offline Mode", isOn: settingBinding(\.offlineMode))
       }
 
       sectionBlock("Broadcast Console") {
@@ -105,21 +122,19 @@ struct SettingsView: View {
             .textFieldStyle(.roundedBorder)
             .labelsHidden()
             .font(.system(size: 11.5))
-          if ui.draft.validatedBroadcastUrl() == nil {
-            Text("Enter a valid http:// or https:// URL.")
+          if !ui.broadcastUrlValid {
+            Text("Enter a valid http:// or https:// URL without embedded credentials.")
               .font(.system(size: 10.5))
               .foregroundStyle(.red)
           }
           HStack(spacing: 10) {
             Button("Production") {
-              ui.draft.broadcastUrl = AppSettings.defaultBroadcastUrl
-              controller.updateSettings(ui.draft)
+              setBroadcastUrl(AppSettings.defaultBroadcastUrl)
             }
             .buttonStyle(.link)
             .font(.system(size: 11))
             Button("Local Dev (8787)") {
-              ui.draft.broadcastUrl = "http://localhost:8787/host"
-              controller.updateSettings(ui.draft)
+              setBroadcastUrl("http://localhost:8787/host")
             }
             .buttonStyle(.link)
             .font(.system(size: 11))
@@ -133,10 +148,9 @@ struct SettingsView: View {
           Picker(
             "Open In",
             selection: Binding(
-              get: { ui.draft.browserBundleId ?? "" },
+              get: { controller.settings.browserBundleId ?? "" },
               set: { value in
-                ui.draft.browserBundleId = value.isEmpty ? nil : value
-                controller.updateSettings(ui.draft)
+                updateSetting { $0.browserBundleId = value.isEmpty ? nil : value }
               }
             )
           ) {
@@ -153,7 +167,7 @@ struct SettingsView: View {
       sectionBlock("Engine") {
         HStack(alignment: .center, spacing: 8) {
           VStack(alignment: .leading, spacing: 1) {
-            if let match = BinaryLocator.locate(customPath: ui.draft.customLlamaBinaryPath) {
+            if let match = controller.binaryMatch {
               Text(match.path)
                 .font(.system(size: 10.5, design: .monospaced))
                 .lineLimit(1)
@@ -169,16 +183,16 @@ struct SettingsView: View {
           }
           Spacer()
           Button("Choose…") {
-            if let path = withFilePicker({ BrowserLauncher.chooseExecutable(title: "Select llama-server") }) {
-              ui.draft.customLlamaBinaryPath = path
-              controller.updateSettings(ui.draft)
+            if let path = withFilePicker({
+              BrowserLauncher.chooseFile(title: "Select llama-server", showsHiddenFiles: true)
+            }) {
+              updateSetting { $0.customLlamaBinaryPath = path }
             }
           }
           .controlSize(.small)
-          if !ui.draft.customLlamaBinaryPath.isEmpty {
+          if !controller.settings.customLlamaBinaryPath.isEmpty {
             Button("Auto") {
-              ui.draft.customLlamaBinaryPath = ""
-              controller.updateSettings(ui.draft)
+              updateSetting { $0.customLlamaBinaryPath = "" }
             }
             .controlSize(.small)
           }
@@ -186,36 +200,8 @@ struct SettingsView: View {
       }
 
       sectionBlock("Power") {
-        Stepper(
-          value: autoSaveBinding(\.idleSleepMinutes),
-          in: 0...AppSettings.maxIdleMinutes,
-          step: 5
-        ) {
-          HStack {
-            Text("Sleep when idle")
-              .font(.system(size: 12.5))
-            Spacer()
-            Text(ui.draft.idleSleepMinutes == 0 ? "Off" : "\(String(ui.draft.idleSleepMinutes)) min")
-              .font(.system(size: 11.5))
-              .foregroundStyle(.secondary)
-              .monospacedDigit()
-          }
-        }
-        Stepper(
-          value: autoSaveBinding(\.idleExitMinutes),
-          in: 0...AppSettings.maxIdleMinutes,
-          step: 5
-        ) {
-          HStack {
-            Text("Quit servers when idle")
-              .font(.system(size: 12.5))
-            Spacer()
-            Text(ui.draft.idleExitMinutes == 0 ? "Off" : "\(String(ui.draft.idleExitMinutes)) min")
-              .font(.system(size: 11.5))
-              .foregroundStyle(.secondary)
-              .monospacedDigit()
-          }
-        }
+        idleStepper("Sleep when idle", keyPath: \.idleSleepMinutes)
+        idleStepper("Quit servers when idle", keyPath: \.idleExitMinutes)
       }
     }
   }
@@ -227,7 +213,7 @@ struct SettingsView: View {
           labeledField("LLM Port", placeholder: "8080", text: portBinding(isLlm: true))
           labeledField("STT Port", placeholder: "8081", text: portBinding(isLlm: false))
         }
-        if !ui.portsValid {
+        if ui.parsedPorts == nil {
           Text("Enter two distinct ports between 1 and 65535.")
             .font(.system(size: 10.5))
             .foregroundStyle(.red)
@@ -235,38 +221,26 @@ struct SettingsView: View {
       }
 
       sectionBlock("Translation Override") {
-        labeledField("Hugging Face repo", placeholder: "Preset default", text: autoSaveBinding(\.customLlmRepo))
-        VStack(alignment: .leading, spacing: 3) {
-          Text("Local .gguf path")
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-          HStack(spacing: 6) {
-            TextField("Optional", text: autoSaveBinding(\.customLlmModelPath))
-              .textFieldStyle(.roundedBorder)
-              .labelsHidden()
-              .font(.system(size: 11))
-            Button("Browse…") {
-              if let path = withFilePicker({ BrowserLauncher.chooseGgufFile(title: "Select LLM GGUF") }) {
-                ui.draft.customLlmModelPath = path
-                controller.updateSettings(ui.draft)
-              }
-            }
-            .controlSize(.small)
-          }
-        }
+        labeledField("Hugging Face repo", placeholder: "Preset default", text: settingBinding(\.customLlmRepo))
+        ggufPathField(title: "Select LLM GGUF", keyPath: \.customLlmModelPath)
         HStack(spacing: 12) {
           labeledField("Context size", placeholder: "2048", text: ctxBinding)
           VStack(alignment: .leading, spacing: 3) {
             Text("KV Cache")
               .font(.system(size: 11))
               .foregroundStyle(.secondary)
-            Picker("KV Cache", selection: autoSaveBinding(\.llmKvType)) {
+            Picker("KV Cache", selection: settingBinding(\.llmKvType)) {
               ForEach(KvCacheType.allCases) { kv in
                 Text(kv.rawValue).tag(kv)
               }
             }
             .labelsHidden()
           }
+        }
+        if ui.parsedCtxSize == nil {
+          Text("Enter \(String(AppSettings.minCtxSize))–\(String(AppSettings.maxCtxSize)) or leave blank for preset default.")
+            .font(.system(size: 10.5))
+            .foregroundStyle(.red)
         }
         HStack(spacing: 12) {
           triStatePicker("Disable Thinking", keyPath: \.customDisableThinking)
@@ -275,25 +249,8 @@ struct SettingsView: View {
       }
 
       sectionBlock("Speech-to-Text Override") {
-        labeledField("Hugging Face repo", placeholder: "Preset default", text: autoSaveBinding(\.customSttRepo))
-        VStack(alignment: .leading, spacing: 3) {
-          Text("Local .gguf path")
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-          HStack(spacing: 6) {
-            TextField("Optional", text: autoSaveBinding(\.customSttModelPath))
-              .textFieldStyle(.roundedBorder)
-              .labelsHidden()
-              .font(.system(size: 11))
-            Button("Browse…") {
-              if let path = withFilePicker({ BrowserLauncher.chooseGgufFile(title: "Select STT GGUF") }) {
-                ui.draft.customSttModelPath = path
-                controller.updateSettings(ui.draft)
-              }
-            }
-            .controlSize(.small)
-          }
-        }
+        labeledField("Hugging Face repo", placeholder: "Preset default", text: settingBinding(\.customSttRepo))
+        ggufPathField(title: "Select STT GGUF", keyPath: \.customSttModelPath)
       }
 
       Divider().opacity(0.6)
@@ -336,6 +293,45 @@ struct SettingsView: View {
     }
   }
 
+  private func idleStepper(_ title: String, keyPath: WritableKeyPath<AppSettings, Int>) -> some View {
+    let minutes = controller.settings[keyPath: keyPath]
+    return Stepper(
+      value: settingBinding(keyPath),
+      in: 0...AppSettings.maxIdleMinutes,
+      step: 5
+    ) {
+      HStack {
+        Text(title)
+          .font(.system(size: 12.5))
+        Spacer()
+        Text(minutes == 0 ? "Off" : "\(String(minutes)) min")
+          .font(.system(size: 11.5))
+          .foregroundStyle(.secondary)
+          .monospacedDigit()
+      }
+    }
+  }
+
+  private func ggufPathField(title: String, keyPath: WritableKeyPath<AppSettings, String>) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text("Local .gguf path")
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+      HStack(spacing: 6) {
+        TextField("Optional", text: settingBinding(keyPath))
+          .textFieldStyle(.roundedBorder)
+          .labelsHidden()
+          .font(.system(size: 11))
+        Button("Browse…") {
+          if let path = withFilePicker({ BrowserLauncher.chooseFile(title: title) }) {
+            updateSetting { $0[keyPath: keyPath] = path }
+          }
+        }
+        .controlSize(.small)
+      }
+    }
+  }
+
   private func labeledField(_ title: String, placeholder: String, text: Binding<String>) -> some View {
     VStack(alignment: .leading, spacing: 3) {
       Text(title)
@@ -349,23 +345,31 @@ struct SettingsView: View {
     }
   }
 
-  private func autoSaveBinding<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
+  private func updateSetting(_ mutate: (inout AppSettings) -> Void) {
+    var next = controller.settings
+    mutate(&next)
+    controller.updateSettings(next)
+  }
+
+  private func settingBinding<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
     Binding(
-      get: { ui.draft[keyPath: keyPath] },
-      set: { value in
-        ui.draft[keyPath: keyPath] = value
-        controller.updateSettings(ui.draft)
-      }
+      get: { controller.settings[keyPath: keyPath] },
+      set: { value in updateSetting { $0[keyPath: keyPath] = value } }
     )
+  }
+
+  private func setBroadcastUrl(_ url: String) {
+    ui.broadcastUrlText = url
+    updateSetting { $0.broadcastUrl = url }
   }
 
   private var broadcastUrlBinding: Binding<String> {
     Binding(
-      get: { ui.draft.broadcastUrl },
+      get: { ui.broadcastUrlText },
       set: { value in
-        ui.draft.broadcastUrl = value
-        if ui.draft.validatedBroadcastUrl() != nil {
-          controller.updateSettings(ui.draft)
+        ui.broadcastUrlText = value
+        if ui.broadcastUrlValid {
+          updateSetting { $0.broadcastUrl = value }
         }
       }
     )
@@ -376,13 +380,11 @@ struct SettingsView: View {
       get: { isLlm ? ui.llmPortText : ui.sttPortText },
       set: { value in
         if isLlm { ui.llmPortText = value } else { ui.sttPortText = value }
-        if ui.portsValid,
-           let llm = Int(ui.llmPortText.trimmingCharacters(in: .whitespaces)),
-           let stt = Int(ui.sttPortText.trimmingCharacters(in: .whitespaces))
-        {
-          ui.draft.llmPort = llm
-          ui.draft.sttPort = stt
-          controller.updateSettings(ui.draft)
+        if let ports = ui.parsedPorts {
+          updateSetting {
+            $0.llmPort = ports.llm
+            $0.sttPort = ports.stt
+          }
         }
       }
     )
@@ -393,13 +395,8 @@ struct SettingsView: View {
       get: { ui.ctxText },
       set: { value in
         ui.ctxText = value
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-          ui.draft.llmCtxSize = nil
-          controller.updateSettings(ui.draft)
-        } else if let parsed = Int(trimmed) {
-          ui.draft.llmCtxSize = max(AppSettings.minCtxSize, min(AppSettings.maxCtxSize, parsed))
-          controller.updateSettings(ui.draft)
+        if let validCtx = ui.parsedCtxSize {
+          updateSetting { $0.llmCtxSize = validCtx }
         }
       }
     )
@@ -414,15 +411,14 @@ struct SettingsView: View {
         title,
         selection: Binding(
           get: {
-            switch ui.draft[keyPath: keyPath] {
+            switch controller.settings[keyPath: keyPath] {
             case .none: 0
             case .some(true): 1
             case .some(false): 2
             }
           },
           set: { tag in
-            ui.draft[keyPath: keyPath] = tag == 0 ? nil : tag == 1
-            controller.updateSettings(ui.draft)
+            updateSetting { $0[keyPath: keyPath] = tag == 0 ? nil : tag == 1 }
           }
         )
       ) {
@@ -445,7 +441,9 @@ struct SettingsView: View {
       ui.launchAtLogin = SMAppService.mainApp.status == .enabled
     } catch {
       ui.launchAtLogin = SMAppService.mainApp.status == .enabled
-      ui.loginItemMessage = "Move the app to /Applications to enable Launch at Login."
+      ui.loginItemMessage = enabled
+        ? "Move the app to /Applications to enable Launch at Login."
+        : error.localizedDescription
     }
   }
 }

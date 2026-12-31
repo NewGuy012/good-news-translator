@@ -33,6 +33,17 @@ final class PopoverViewState {
   var page: PopoverPage = .main
   var hover = MenuHoverState()
   var copiedBrewCommand = false
+  @ObservationIgnored private var copyResetTask: Task<Void, Never>?
+
+  func flashCopiedBrewCommand() {
+    copiedBrewCommand = true
+    copyResetTask?.cancel()
+    copyResetTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(1.5))
+      guard !Task.isCancelled else { return }
+      self?.copiedBrewCommand = false
+    }
+  }
 }
 
 struct MenuBarPopoverView: View {
@@ -41,8 +52,6 @@ struct MenuBarPopoverView: View {
   @Bindable var settingsUI: SettingsViewState
   @Bindable var logsUI: LogsViewState
   let withFilePicker: (() -> String?) -> String?
-
-  private let tiers: [ResolvedPresetName] = [.light, .balanced, .best]
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -73,7 +82,6 @@ struct MenuBarPopoverView: View {
     .animation(.easeInOut(duration: 0.16), value: ui.page)
     .onAppear {
       ui.hover.hoveredId = nil
-      controller.refreshEnvironment()
     }
     .onDisappear {
       ui.hover.hoveredId = nil
@@ -133,13 +141,13 @@ struct MenuBarPopoverView: View {
       .labelsHidden()
       .disabled(
         controller.externalInstance != nil ||
+          controller.isStarting ||
           (!controller.isRunning && controller.binaryMatch == nil)
       )
       .help(controller.isRunning ? "Stop local AI servers" : "Start local AI servers")
     }
     .padding(.horizontal, 14)
-    .padding(.top, 2)
-    .padding(.bottom, 2)
+    .padding(.vertical, 2)
   }
 
   private var headerTabStrip: some View {
@@ -180,11 +188,7 @@ struct MenuBarPopoverView: View {
     .help(tab.helpText)
     .accessibilityLabel(tab.helpText)
     .onHover { inside in
-      if inside {
-        ui.hover.hoveredId = hoverId
-      } else if ui.hover.hoveredId == hoverId {
-        ui.hover.hoveredId = nil
-      }
+      ui.hover.set(hoverId, active: inside)
     }
   }
 
@@ -203,7 +207,7 @@ struct MenuBarPopoverView: View {
         restartNotice
       }
 
-      primaryActionRows
+      primaryActionRow
 
       if shouldShowActiveServices {
         MenuHairlineDivider()
@@ -260,17 +264,15 @@ struct MenuBarPopoverView: View {
         Button(ui.copiedBrewCommand ? "Copied" : "Copy brew command") {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString("brew install llama.cpp", forType: .string)
-          ui.copiedBrewCommand = true
-          Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            ui.copiedBrewCommand = false
-          }
+          ui.flashCopiedBrewCommand()
         }
         .buttonStyle(.link)
         .font(.system(size: 11))
 
         Button("Choose Binary…") {
-          if let path = withFilePicker({ BrowserLauncher.chooseExecutable(title: "Select llama-server") }) {
+          if let path = withFilePicker({
+            BrowserLauncher.chooseFile(title: "Select llama-server", showsHiddenFiles: true)
+          }) {
             var next = controller.settings
             next.customLlamaBinaryPath = path
             controller.updateSettings(next)
@@ -328,32 +330,31 @@ struct MenuBarPopoverView: View {
     .padding(.bottom, 8)
   }
 
-  private var primaryActionRows: some View {
-    VStack(spacing: 4) {
-      if controller.isRunning || controller.externalInstance != nil {
-        MenuActionRow(
-          id: "open-console",
-          hover: ui.hover,
-          title: "Open Broadcast Console",
-          systemImage: "safari",
-          trailingSymbol: "arrow.up.right",
-          isTinted: true
-        ) {
-          openConsole()
-        }
-      } else {
-        MenuActionRow(
-          id: "start-broadcast",
-          hover: ui.hover,
-          title: "Start Broadcast",
-          systemImage: "dot.radiowaves.left.and.right",
-          trailingSymbol: "arrow.up.right",
-          isTinted: true,
-          isDisabled: controller.binaryMatch == nil
-        ) {
-          Task {
-            await controller.start(openConsoleOnStart: openConsole)
-          }
+  @ViewBuilder
+  private var primaryActionRow: some View {
+    if controller.isRunning || controller.externalInstance != nil {
+      MenuActionRow(
+        id: "open-console",
+        hover: ui.hover,
+        title: "Open Broadcast Console",
+        systemImage: "safari",
+        trailingSymbol: "arrow.up.right",
+        isTinted: true
+      ) {
+        openConsole()
+      }
+    } else {
+      MenuActionRow(
+        id: "start-broadcast",
+        hover: ui.hover,
+        title: "Start Broadcast",
+        systemImage: "dot.radiowaves.left.and.right",
+        trailingSymbol: "arrow.up.right",
+        isTinted: true,
+        isDisabled: controller.binaryMatch == nil || controller.isStarting
+      ) {
+        Task {
+          await controller.start(openConsoleOnStart: openConsole)
         }
       }
     }
@@ -432,8 +433,8 @@ struct MenuBarPopoverView: View {
     return VStack(alignment: .leading, spacing: 1) {
       MenuSectionHeader(title: hasCustomWeights ? "Preset (Custom Override)" : "Preset")
 
-      ForEach(tiers) { tier in
-        let preset = presetFor(tier)
+      ForEach(ResolvedPresetName.allCases) { tier in
+        let preset = Presets.preset(for: tier)
         let isSelected = activeName == tier
         let isRecommended = recommended == tier
         let eval = controller.memorySnapshot.map {
@@ -516,30 +517,14 @@ struct MenuBarPopoverView: View {
       return (String(format: "%.1f GB wired headroom remaining", eval.projectedFreeGb), color)
     }
     let ramGb = Int((Double(controller.physicalMemoryBytes) / 1_073_741_824).rounded())
-    return ("\(String(ramGb)) GB unified memory · custom weights active", .secondary)
+    let suffix = controller.settings.hasKnownWeights ? "" : " · custom weights active"
+    return ("\(String(ramGb)) GB unified memory\(suffix)", .secondary)
   }
 
   private func selectPreset(_ tier: ResolvedPresetName, recommended: ResolvedPresetName) {
     var next = controller.settings
-    if tier == recommended {
-      next.preset = .auto
-    } else {
-      next.preset = switch tier {
-      case .light: .light
-      case .balanced: .balanced
-      case .best: .best
-      }
-    }
+    next.preset = tier == recommended ? .auto : tier.choice
     controller.updateSettings(next)
-  }
-
-  private func presetFor(_ tier: ResolvedPresetName) -> ResolvedPreset {
-    let choice: LocalAiPresetChoice = switch tier {
-    case .light: .light
-    case .balanced: .balanced
-    case .best: .best
-    }
-    return Presets.resolve(choice: choice, physicalMemoryBytes: controller.physicalMemoryBytes)
   }
 
   private func phaseLabel(_ state: ServerInstanceState, now: Date) -> String {
@@ -591,11 +576,7 @@ struct MenuBarPopoverView: View {
     .help("Quit Good News Translator (⌘Q)")
     .accessibilityLabel("Quit Good News Translator")
     .onHover { inside in
-      if inside {
-        ui.hover.hoveredId = "quit"
-      } else if ui.hover.hoveredId == "quit" {
-        ui.hover.hoveredId = nil
-      }
+      ui.hover.set("quit", active: inside)
     }
   }
 

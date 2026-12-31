@@ -8,17 +8,25 @@ import SwiftUI
 final class LogsViewState {
   var selectedSource: LogSource?
   var copied = false
+  @ObservationIgnored private var copyResetTask: Task<Void, Never>?
+
+  func flashCopied() {
+    copied = true
+    copyResetTask?.cancel()
+    copyResetTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(1.5))
+      guard !Task.isCancelled else { return }
+      self?.copied = false
+    }
+  }
 }
 
 struct LogsView: View {
   @Bindable var controller: LlamaServerController
   @Bindable var ui: LogsViewState
 
-  private var filteredLogs: [LogEntry] {
-    controller.logs.filter { ui.selectedSource == nil || $0.source == ui.selectedSource }
-  }
-
   var body: some View {
+    let entries = controller.logs.filter { ui.selectedSource == nil || $0.source == ui.selectedSource }
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         Picker("Source", selection: $ui.selectedSource) {
@@ -30,38 +38,18 @@ struct LogsView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
 
-        Button {
+        toolbarIconButton(systemImage: ui.copied ? "checkmark" : "doc.on.doc", help: "Copy visible logs") {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(
             controller.formattedLogsText(filter: ui.selectedSource),
             forType: .string
           )
-          ui.copied = true
-          Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            ui.copied = false
-          }
-        } label: {
-          Image(systemName: ui.copied ? "checkmark" : "doc.on.doc")
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.secondary)
-            .frame(width: 24, height: 22)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+          ui.flashCopied()
         }
-        .buttonStyle(.plain)
-        .help("Copy visible logs")
 
-        Button {
+        toolbarIconButton(systemImage: "trash", help: "Clear log buffer") {
           controller.clearLogs()
-        } label: {
-          Image(systemName: "trash")
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.secondary)
-            .frame(width: 24, height: 22)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .help("Clear log buffer")
       }
       .padding(.horizontal, 12)
       .padding(.top, 2)
@@ -70,7 +58,7 @@ struct LogsView: View {
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 2) {
-            if filteredLogs.isEmpty {
+            if entries.isEmpty {
               ContentUnavailableView(
                 "No Log Output",
                 systemImage: "text.alignleft",
@@ -78,7 +66,7 @@ struct LogsView: View {
               )
               .frame(maxWidth: .infinity, minHeight: 260)
             } else {
-              ForEach(filteredLogs) { entry in
+              ForEach(entries) { entry in
                 HStack(alignment: .top, spacing: 8) {
                   Text(Self.timeFormatter.string(from: entry.timestamp))
                     .foregroundStyle(.tertiary)
@@ -101,13 +89,30 @@ struct LogsView: View {
           .padding(.vertical, 4)
         }
         .frame(height: 300)
-        .onChange(of: filteredLogs.last?.id) { _, lastId in
+        .onChange(of: entries.last?.id) { _, lastId in
           if let lastId {
             proxy.scrollTo(lastId, anchor: .bottom)
           }
         }
       }
     }
+  }
+
+  private func toolbarIconButton(
+    systemImage: String,
+    help: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Image(systemName: systemImage)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(.secondary)
+        .frame(width: 24, height: 22)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .help(help)
+    .accessibilityLabel(help)
   }
 
   private func color(for source: LogSource) -> Color {

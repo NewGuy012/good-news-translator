@@ -5,6 +5,14 @@ import SwiftUI
 @Observable
 final class MenuHoverState {
   var hoveredId: String?
+
+  func set(_ id: String, active: Bool) {
+    if active {
+      hoveredId = id
+    } else if hoveredId == id {
+      hoveredId = nil
+    }
+  }
 }
 
 struct MenuHairlineDivider: View {
@@ -89,11 +97,7 @@ struct MenuRowButton<Content: View>: View {
     .disabled(isDisabled)
     .opacity(isDisabled ? 0.45 : 1.0)
     .onHover { inside in
-      if inside && !isDisabled {
-        hover.hoveredId = id
-      } else if hover.hoveredId == id {
-        hover.hoveredId = nil
-      }
+      hover.set(id, active: inside && !isDisabled)
     }
   }
 }
@@ -103,7 +107,6 @@ struct MenuActionRow: View {
   @Bindable var hover: MenuHoverState
   let title: String
   var systemImage: String?
-  var trailingText: String?
   var trailingSymbol: String?
   var isTinted = false
   var isDisabled = false
@@ -128,11 +131,7 @@ struct MenuActionRow: View {
           .font(.system(size: 13, weight: isTinted ? .medium : .regular))
           .foregroundStyle(isTinted ? Color.accentColor : Color.primary)
         Spacer(minLength: 8)
-        if let trailingText {
-          Text(trailingText)
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-        } else if let trailingSymbol {
+        if let trailingSymbol {
           Image(systemName: trailingSymbol)
             .font(.system(size: 10.5, weight: .semibold))
             .foregroundStyle(isTinted ? AnyShapeStyle(Color.accentColor.opacity(0.8)) : AnyShapeStyle(.tertiary))
