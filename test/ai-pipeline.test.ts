@@ -19,6 +19,7 @@ import {
   HostSpeechPipeline,
   type LocalFailureEvent,
   loadHostAiSettings,
+  parseAiModeQueryParam,
   saveHostAiSettings,
   synthesizeLocalSpeech,
   testLocalEndpoint,
@@ -103,6 +104,29 @@ describe("Local URL validation", () => {
     expect(validateLocalBaseUrl("http://example.com/v1")).toBeNull();
     expect(validateLocalBaseUrl("file:///tmp/model")).toBeNull();
     expect(validateLocalBaseUrl("http://user:pw@localhost:8080/v1")).toBeNull();
+  });
+
+  test("parses ai mode query param and strips only ai", () => {
+    expect(parseAiModeQueryParam("")).toEqual({
+      mode: null,
+      cleanedSearch: "",
+    });
+    expect(parseAiModeQueryParam("?ai=local")).toEqual({
+      mode: "local",
+      cleanedSearch: "",
+    });
+    expect(parseAiModeQueryParam("?room=sunday&ai=BROWSER&foo=1")).toEqual({
+      mode: "browser",
+      cleanedSearch: "?room=sunday&foo=1",
+    });
+    expect(parseAiModeQueryParam("?ai=invalid&foo=1")).toEqual({
+      mode: null,
+      cleanedSearch: "?foo=1",
+    });
+    expect(parseAiModeQueryParam("?foo=1")).toEqual({
+      mode: null,
+      cleanedSearch: "?foo=1",
+    });
   });
 });
 

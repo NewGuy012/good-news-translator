@@ -66,6 +66,7 @@ import {
   type LocalEndpointProbe,
   type LocalFailureEvent,
   loadHostAiSettings,
+  parseAiModeQueryParam,
   saveHostAiSettings,
   synthesizeLocalSpeech,
   testLocalEndpoint,
@@ -357,8 +358,11 @@ export function HostView({
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [micActive, setMicActive] = useState(false);
 
-  const [aiSettings, setAiSettings] =
-    useState<HostAiSettings>(loadHostAiSettings);
+  const [aiSettings, setAiSettings] = useState<HostAiSettings>(() => {
+    const loaded = loadHostAiSettings();
+    const { mode } = parseAiModeQueryParam(location.search);
+    return mode ? { ...loaded, mode } : loaded;
+  });
   const [webgpuAvailable, setWebgpuAvailable] = useState<boolean | null>(null);
   const [localTestStatus, setLocalTestStatus] = useState<{
     target: "stt" | "translate" | "tts";
@@ -476,6 +480,8 @@ export function HostView({
   const localFailureRef = useRef<LocalFailureEvent | null>(null);
   const micPipelineReadyRef = useRef(false);
   const translateReadyRef = useRef(false);
+  const effectiveTtsModeRef = useRef<AiMode>("browser");
+  const localTtsFallbackRef = useRef(false);
   const commitModeRef = useRef<
     (nextMode: AiMode, releaseBrowser: "idle" | "now" | "none") => void
   >(() => {});
@@ -504,10 +510,18 @@ export function HostView({
   const localTranslateReady =
     Boolean(localProbe.translate?.ok) && localFailure?.stage !== "translate";
   const localAllReady = localSttReady && localTranslateReady;
+  const localTtsAvailable = Boolean(localProbe.tts?.ok);
+  const localTtsFallback =
+    aiSettings.mode === "local" &&
+    localAllReady &&
+    aiSettings.localTtsEnabled &&
+    localProbe.tts?.status === "unreachable";
+  const effectiveTtsMode: AiMode =
+    aiSettings.mode === "local" && localTtsAvailable ? "local" : "browser";
   const boothAudioActive =
     aiSettings.localTtsEnabled &&
     (aiSettings.mode === "local"
-      ? Boolean(localProbe.tts?.ok)
+      ? localTtsAvailable || browserReady.tts
       : browserReady.tts);
   const roomBoothAudio = live && boothAudioActive;
   const browserAllReady = browserReady.stt && browserReady.translate;
@@ -521,6 +535,8 @@ export function HostView({
 
   micPipelineReadyRef.current = micPipelineReady;
   translateReadyRef.current = translateReady;
+  effectiveTtsModeRef.current = effectiveTtsMode;
+  localTtsFallbackRef.current = localTtsFallback;
   boothAudioActiveRef.current = roomBoothAudio;
 
   const sendEmptyInterim = useCallback((): void => {
@@ -640,7 +656,7 @@ export function HostView({
         if (shouldSynth && spokenText) {
           boothVoiceRef.current?.enqueue({
             id: result.id,
-            mode: aiSettingsRef.current.mode,
+            mode: effectiveTtsModeRef.current,
             text: spokenText,
             lang: result.translatedText ? result.tgtLang : result.srcLang,
             voice: aiSettingsRef.current.localTtsVoice,
@@ -802,6 +818,17 @@ export function HostView({
   }
 
   useEffect(() => {
+    const { mode, cleanedSearch } = parseAiModeQueryParam(location.search);
+    if (mode !== null || cleanedSearch !== location.search) {
+      history.replaceState(
+        history.state,
+        "",
+        `${location.pathname}${cleanedSearch}${location.hash}`,
+      );
+    }
+  }, []);
+
+  useEffect(() => {
     saveHostAiSettings(aiSettings);
   }, [aiSettings]);
 
@@ -906,7 +933,7 @@ export function HostView({
       (aiSettings.localTtsEnabled &&
         (!localProbe.tts ||
           localProbe.tts.status === "loading" ||
-          localProbe.tts.status === "unreachable")));
+          (localProbe.tts.status === "unreachable" && !localAllReady))));
 
   useEffect(() => {
     if (!needsLocalPoll) return;
@@ -1470,7 +1497,7 @@ export function HostView({
     async (options?: { force?: boolean }): Promise<void> => {
       const settings = aiSettingsRef.current;
       if (
-        settings.mode !== "browser" ||
+        (settings.mode !== "browser" && !localTtsFallbackRef.current) ||
         (!options?.force && !settings.localTtsEnabled) ||
         browserReadyRef.current.tts ||
         browserTtsLoadingRef.current
@@ -1592,8 +1619,7 @@ export function HostView({
 
   const shouldLoadBrowserTts =
     showingStudio &&
-    aiSettings.mode === "browser" &&
-    browserAllReady &&
+    ((aiSettings.mode === "browser" && browserAllReady) || localTtsFallback) &&
     aiSettings.localTtsEnabled &&
     !browserReady.tts &&
     !browserTtsError;
@@ -1602,6 +1628,16 @@ export function HostView({
     if (!shouldLoadBrowserTts) return;
     void loadBrowserTts();
   }, [shouldLoadBrowserTts, loadBrowserTts]);
+
+  useEffect(() => {
+    if (
+      aiSettings.mode === "local" &&
+      localTtsAvailable &&
+      (browserReady.tts || browserTtsLoadingRef.current)
+    ) {
+      releaseBrowserTts("idle");
+    }
+  }, [aiSettings.mode, localTtsAvailable, browserReady.tts, releaseBrowserTts]);
 
   // Preload Silero VAD in Local mode too so neural speech detection is ready from the first sentence.
   useEffect(() => {
@@ -1699,7 +1735,7 @@ export function HostView({
     setPreviewingTts(true);
     try {
       const clip =
-        mode === "browser"
+        mode === "browser" || effectiveTtsModeRef.current === "browser"
           ? await ttsClient.synthesize(
               VOICE_SAMPLE_TEXT[previewLang],
               previewLang,
@@ -2441,7 +2477,10 @@ export function HostView({
                     <span className="local-status-label">
                       <span
                         className={
-                          ep.probe?.ok
+                          ep.probe?.ok ||
+                          (ep.target === "tts" &&
+                            localTtsFallback &&
+                            browserReady.tts)
                             ? "status-dot status-dot-live"
                             : "status-dot status-dot-idle"
                         }
@@ -2452,16 +2491,22 @@ export function HostView({
                     <span className="local-status-value">
                       {ep.target === "tts" && !aiSettings.localTtsEnabled
                         ? strings.boothVoiceOff
-                        : formatLocalStatus(ep.probe)}
+                        : ep.target === "tts" && localTtsFallback
+                          ? browserReady.tts
+                            ? strings.localTtsBrowserFallback
+                            : browserTtsStatus
+                              ? formatModelStatus(browserTtsStatus)
+                              : browserTtsError
+                                ? strings.browserTtsErrorBanner(browserTtsError)
+                                : strings.localTtsBrowserFallback
+                          : formatLocalStatus(ep.probe)}
                     </span>
                   </div>
                 ))}
               </div>
               {location.protocol === "https:" &&
               (localProbe.stt?.status === "unreachable" ||
-                localProbe.translate?.status === "unreachable" ||
-                (aiSettings.localTtsEnabled &&
-                  localProbe.tts?.status === "unreachable")) ? (
+                localProbe.translate?.status === "unreachable") ? (
                 <p className="hint-text">{strings.localNetworkBlockedHint}</p>
               ) : null}
               <div className="field-row">
@@ -2561,7 +2606,7 @@ export function HostView({
                 disabled={
                   !aiSettings.localTtsEnabled ||
                   !(displayedAiMode === "local"
-                    ? Boolean(localProbe.tts?.ok)
+                    ? localTtsAvailable || browserReady.tts
                     : browserReady.tts)
                 }
                 aria-pressed={previewingTts}
@@ -2587,6 +2632,7 @@ export function HostView({
                   const enabling = !aiSettings.localTtsEnabled;
                   updateAiSettings({ localTtsEnabled: true });
                   if (enabling && localActiveOrPending) {
+                    setBrowserTtsError(null);
                     void probeLocalEndpoints({
                       silent: true,
                       forceTts: true,
@@ -2613,9 +2659,7 @@ export function HostView({
                 onClick={() => {
                   stopTtsPreview();
                   boothVoiceRef.current?.clear();
-                  if (aiSettingsRef.current.mode === "browser") {
-                    releaseBrowserTts("now");
-                  }
+                  releaseBrowserTts("now");
                   updateAiSettings({ localTtsEnabled: false });
                 }}
               >
@@ -3988,6 +4032,31 @@ export function HostView({
         );
       }
 
+      if (localTtsFallback && browserTtsError) {
+        return renderBanner(
+          "error",
+          "alert",
+          strings.browserTtsErrorBanner(browserTtsError),
+          <button
+            type="button"
+            className="btn-chip"
+            onClick={() => void loadBrowserTts()}
+          >
+            {strings.retry}
+          </button>,
+        );
+      }
+
+      if (localTtsFallback && browserTtsStatus) {
+        return renderBanner(
+          "warn",
+          "status",
+          formatModelStatus(browserTtsStatus),
+          undefined,
+          renderProgressTrack(browserTtsStatus),
+        );
+      }
+
       return null;
     }
 
@@ -4117,7 +4186,8 @@ export function HostView({
 
   const activePreloadStatus =
     preloadStatus ??
-    (aiSettings.mode === "browser" && aiSettings.localTtsEnabled
+    ((aiSettings.mode === "browser" || localTtsFallback) &&
+    aiSettings.localTtsEnabled
       ? browserTtsStatus
       : null);
   const preloadBanner = activePreloadStatus ? (

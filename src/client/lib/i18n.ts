@@ -208,6 +208,7 @@ export interface Strings {
   localStatusOffline: string;
   localStatusBlocked: string;
   localStatusInvalidUrl: string;
+  localTtsBrowserFallback: string;
   localNetworkBlockedHint: string;
   localAdvancedToggle: string;
   thisServiceHeading: string;
@@ -536,6 +537,7 @@ const EN: Strings = {
   localStatusOffline: "Not running",
   localStatusBlocked: "Unreachable / blocked",
   localStatusInvalidUrl: "Invalid URL",
+  localTtsBrowserFallback: "Browser (Supertonic 3)",
   localNetworkBlockedHint:
     "If local-ai is running, allow Apps on device (not just Local network) in Site settings (address bar icon), or open http://localhost:8787/host.",
   localAdvancedToggle: "Advanced",
@@ -889,6 +891,7 @@ const KO: Strings = {
   localStatusOffline: "실행 중 아님",
   localStatusBlocked: "연결 불가 / 차단됨",
   localStatusInvalidUrl: "잘못된 URL",
+  localTtsBrowserFallback: "브라우저 (Supertonic 3)",
   localNetworkBlockedHint:
     "local-ai가 실행 중이라면 사이트 설정(주소창 아이콘)에서 로컬 네트워크뿐 아니라 기기의 앱(Apps on device)을 허용하거나 http://localhost:8787/host 를 여세요.",
   localAdvancedToggle: "고급 설정",

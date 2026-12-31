@@ -116,6 +116,20 @@ function readString(value: unknown, fallback: string, maxLen = 256): string {
   return typeof value === "string" ? value.slice(0, maxLen) : fallback;
 }
 
+export function parseAiModeQueryParam(search: string): {
+  mode: AiMode | null;
+  cleanedSearch: string;
+} {
+  if (!search) return { mode: null, cleanedSearch: "" };
+  const params = new URLSearchParams(search);
+  const raw = params.get("ai")?.trim().toLowerCase() ?? null;
+  const mode: AiMode | null = raw === "local" || raw === "browser" ? raw : null;
+  if (!params.has("ai")) return { mode: null, cleanedSearch: search };
+  params.delete("ai");
+  const next = params.toString();
+  return { mode, cleanedSearch: next ? `?${next}` : "" };
+}
+
 export function loadHostAiSettings(): HostAiSettings {
   const raw = readStorage(SETTINGS_STORAGE_KEY);
   if (!raw) return { ...DEFAULT_HOST_AI_SETTINGS };
