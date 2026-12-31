@@ -53,22 +53,18 @@ Run translation directly on the booth computer for faster captions and higher ac
 
 ### macOS Menu Bar App (One-Click Local AI)
 
-For Mac AV booths, **Good News Translator.app** is a lightweight native Swift menu bar app (macOS 14+) that starts Local AI in one click — no Terminal, Bun, or repository checkout required at runtime.
+Start Local AI from the Mac menu bar in one click — no Terminal needed. It picks the right preset for your Mac's memory, opens the broadcast console automatically, and sleeps or quits when idle.
 
-![Good News Translator macOS Menu Bar App — One-click launch and inline settings](./docs/macos-menubar.png)
+![Good News Translator macOS Menu Bar App](./docs/macos-menubar.png)
 
-- **One-click launch:** Starts local `llama-server` translation + speech-to-text, then opens `/host?ai=local` in your chosen browser (with automatic Browser Supertonic 3 TTS fallback when `:8082` isn't running).
-- **Memory-aware presets & power controls:** Auto-selects **Light**, **Balanced**, or **Best** with live macOS wired-memory headroom, plus automatic idle sleep and auto-exit.
-- **All in one popover:** Switch presets, inspect live server logs, toggle offline mode or Launch at Login, and override models/ports without leaving the menu bar.
-
-1. **Install once:** `brew install llama.cpp` (or reuse an existing `Llama.app` / `LlamaBarn.app` binary).
-2. **Build & package locally** (Command Line Tools only, no Xcode IDE required):
+1. **Install once:** `brew install llama.cpp` (or reuse an existing `Llama.app` install).
+2. **Build the app** (macOS 14+):
 
    ```bash
    bun run build:macos -- --dmg
    ```
 
-   Outputs `dist/macos/Good News Translator.app` and `dist/macos/GoodNewsTranslator.dmg` (ad-hoc signed; right-click → **Open** once if copied to another Mac).
+3. **Run it:** Open `dist/macos/Good News Translator.app` (or share `GoodNewsTranslator.dmg`; right-click → **Open** once on another Mac) and click **Start Broadcast**.
 
 ### Recommended Booth Hardware
 
