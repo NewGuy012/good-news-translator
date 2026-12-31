@@ -2810,15 +2810,21 @@ input[type="range"] {
   border: 0;
   border-radius: 6px;
   background: transparent;
+  color: var(--accent-text);
   text-align: center;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 60%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
   cursor: pointer;
-  transition: color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    text-decoration-color 0.15s ease;
 }
 
 .host-ai-hint:hover {
-  color: var(--text);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--accent-hover);
+  text-decoration-color: currentColor;
 }
 
 /* Host Live Studio */
