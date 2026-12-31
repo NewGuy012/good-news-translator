@@ -13,7 +13,8 @@ final class PopoverViewState {
 struct MenuBarPopoverView: View {
   @Bindable var controller: LlamaServerController
   @Bindable var ui: PopoverViewState
-  @Environment(\.openWindow) private var openWindow
+  let onOpenLogs: () -> Void
+  let onOpenSettings: () -> Void
 
   private let tiers: [ResolvedPresetName] = [.light, .balanced, .best]
 
@@ -55,7 +56,7 @@ struct MenuBarPopoverView: View {
         title: "View Logs…",
         trailingText: "⌘L"
       ) {
-        openUtilityWindow(id: "logs")
+        onOpenLogs()
       }
       .keyboardShortcut("l")
 
@@ -65,7 +66,7 @@ struct MenuBarPopoverView: View {
         title: "Settings…",
         trailingText: "⌘,"
       ) {
-        openUtilityWindow(id: "settings")
+        onOpenSettings()
       }
       .keyboardShortcut(",")
 
@@ -222,7 +223,7 @@ struct MenuBarPopoverView: View {
         .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)
       Button("View Logs…") {
-        openUtilityWindow(id: "logs")
+        onOpenLogs()
       }
       .buttonStyle(.link)
       .font(.system(size: 11))
@@ -386,14 +387,11 @@ struct MenuBarPopoverView: View {
           selectPreset(tier, recommended: recommended)
         } content: {
           HStack(alignment: .center, spacing: 7) {
-            Group {
-              if isSelected {
-                Image(systemName: "checkmark")
-                  .font(.system(size: 11.5, weight: .semibold))
-                  .foregroundStyle(.primary)
-              }
-            }
-            .frame(width: 14, alignment: .center)
+            Image(systemName: "checkmark")
+              .font(.system(size: 11.5, weight: .semibold))
+              .foregroundStyle(.primary)
+              .opacity(isSelected ? 1 : 0)
+              .frame(width: 14, alignment: .center)
 
             VStack(alignment: .leading, spacing: 1) {
               HStack(spacing: 5) {
@@ -509,10 +507,5 @@ struct MenuBarPopoverView: View {
       url: controller.settings.broadcastLaunchUrl(),
       browserBundleId: controller.settings.browserBundleId
     )
-  }
-
-  private func openUtilityWindow(id: String) {
-    openWindow(id: id)
-    NSApp.activate(ignoringOtherApps: true)
   }
 }
