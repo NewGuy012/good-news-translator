@@ -40,27 +40,25 @@ public enum BinaryLocator {
   ) -> LlamaBinaryMatch? {
     let fm = FileManager.default
 
-    if let custom = Presets.trimmedNonEmpty(customPath) {
-      let expanded = (custom as NSString).expandingTildeInPath
-      if fm.isExecutableFile(atPath: expanded) {
-        return LlamaBinaryMatch(path: expanded, source: .custom)
-      }
-      return nil
+    if let expanded = Presets.expandedPath(customPath) {
+      return isExecutableRegularFile(atPath: expanded, fm: fm)
+        ? LlamaBinaryMatch(path: expanded, source: .custom)
+        : nil
     }
 
-    for (path, source) in standardCandidates where fm.isExecutableFile(atPath: path) {
+    for (path, source) in standardCandidates where isExecutableRegularFile(atPath: path, fm: fm) {
       return LlamaBinaryMatch(path: path, source: source)
     }
 
     let localBin = homeDirectory.appendingPathComponent(".local/bin/\(binaryName)").path
-    if fm.isExecutableFile(atPath: localBin) {
+    if isExecutableRegularFile(atPath: localBin, fm: fm) {
       return LlamaBinaryMatch(path: localBin, source: .localBin)
     }
 
     if let pathEnv, !pathEnv.isEmpty {
       for dir in pathEnv.split(separator: ":") where !dir.isEmpty {
         let candidate = URL(fileURLWithPath: String(dir)).appendingPathComponent(binaryName).path
-        if fm.isExecutableFile(atPath: candidate) {
+        if isExecutableRegularFile(atPath: candidate, fm: fm) {
           return LlamaBinaryMatch(path: candidate, source: .pathEnv)
         }
       }
@@ -83,7 +81,7 @@ public enum BinaryLocator {
     ]
   }
 
-  public static func defaultLlamaSearchRoots(homeDirectory: URL) -> [URL] {
+  private static func defaultLlamaSearchRoots(homeDirectory: URL) -> [URL] {
     [
       homeDirectory.appendingPathComponent("Library/Application Support/Llama", isDirectory: true),
       URL(fileURLWithPath: "/Applications/Llama.app/Contents", isDirectory: true),
@@ -91,6 +89,11 @@ public enum BinaryLocator {
       homeDirectory.appendingPathComponent("Applications/Llama.app/Contents", isDirectory: true),
       homeDirectory.appendingPathComponent("Applications/LlamaBarn.app/Contents", isDirectory: true),
     ]
+  }
+
+  private static func isExecutableRegularFile(atPath path: String, fm: FileManager) -> Bool {
+    var isDir: ObjCBool = false
+    return fm.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue && fm.isExecutableFile(atPath: path)
   }
 
   static func findExecutable(named name: String, under root: URL, maxDepth: Int) -> String? {
@@ -113,7 +116,7 @@ public enum BinaryLocator {
       }
       // Prefer lexicographically sorted entries so results are deterministic across filesystems.
       for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-        if entry.lastPathComponent == name && fm.isExecutableFile(atPath: entry.path) {
+        if entry.lastPathComponent == name && isExecutableRegularFile(atPath: entry.path, fm: fm) {
           return entry.path
         }
         guard current.depth < maxDepth else { continue }

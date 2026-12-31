@@ -11,6 +11,10 @@ public enum LogSource: String, CaseIterable, Identifiable, Sendable {
   public var id: String { rawValue }
 }
 
+private extension ServerTag {
+  var logSource: LogSource { self == .llm ? .llm : .stt }
+}
+
 public struct LogEntry: Identifiable, Equatable, Sendable {
   public let id: UUID
   public let timestamp: Date
@@ -26,43 +30,15 @@ public struct LogEntry: Identifiable, Equatable, Sendable {
 }
 
 public struct ServerInstanceState: Equatable, Sendable {
-  public let tag: ServerTag
   public var phase: ServerPhase = .stopped
   public var publicPort: Int
   public var modelLabel: String
   public var startedAt: Date?
   public var readySeconds: Double?
-  public var lastError: String?
 
-  public init(tag: ServerTag, publicPort: Int, modelLabel: String) {
-    self.tag = tag
+  public init(publicPort: Int, modelLabel: String) {
     self.publicPort = publicPort
     self.modelLabel = modelLabel
-  }
-}
-
-private final class ProcessRegistry: @unchecked Sendable {
-  private let lock = NSLock()
-  private var processes: [ServerTag: Process] = [:]
-
-  func set(_ process: Process?, for tag: ServerTag) {
-    lock.lock()
-    processes[tag] = process
-    lock.unlock()
-  }
-
-  func current(for tag: ServerTag) -> Process? {
-    lock.lock()
-    defer { lock.unlock() }
-    return processes[tag]
-  }
-
-  func removeAll() -> [Process] {
-    lock.lock()
-    let active = Array(processes.values)
-    processes.removeAll()
-    lock.unlock()
-    return active
   }
 }
 
@@ -72,73 +48,75 @@ private final class PhaseBox: @unchecked Sendable {
   private var ports: [ServerTag: Int] = [.llm: 0, .stt: 0]
 
   func setPhase(_ phase: ServerPhase, for tag: ServerTag) {
-    lock.lock()
-    phases[tag] = phase
-    lock.unlock()
+    lock.withLock { phases[tag] = phase }
   }
 
   func phase(for tag: ServerTag) -> ServerPhase {
-    lock.lock()
-    defer { lock.unlock() }
-    return phases[tag] ?? .stopped
+    lock.withLock { phases[tag] ?? .stopped }
   }
 
   func setPort(_ port: Int, for tag: ServerTag) {
-    lock.lock()
-    ports[tag] = port
-    lock.unlock()
+    lock.withLock { ports[tag] = port }
   }
 
   func port(for tag: ServerTag) -> Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return ports[tag] ?? 0
+    lock.withLock { ports[tag] ?? 0 }
   }
 }
 
-private final class LogLineBuffer: @unchecked Sendable {
+final class LogLineBuffer: @unchecked Sendable {
+  static let maxLineBytes = 16 * 1024
+
   private let lock = NSLock()
   private var remainder = Data()
 
   func append(_ data: Data) -> [String] {
-    lock.lock()
-    defer { lock.unlock() }
-    remainder.append(data)
-    var lines: [String] = []
-    var start = remainder.startIndex
-    var index = start
-    while index < remainder.endIndex {
-      let byte = remainder[index]
-      if byte == 0x0a || byte == 0x0d {
-        if index > start {
-          let slice = remainder[start..<index]
-          let text = String(decoding: slice, as: UTF8.self).trimmingCharacters(in: .whitespaces)
-          if !text.isEmpty { lines.append(text) }
-        }
-        let next = remainder.index(after: index)
-        if byte == 0x0d && next < remainder.endIndex && remainder[next] == 0x0a {
-          start = remainder.index(after: next)
+    lock.withLock {
+      remainder.append(data)
+      var lines: [String] = []
+      var start = remainder.startIndex
+      var index = start
+      while index < remainder.endIndex {
+        let byte = remainder[index]
+        if byte == 0x0a || byte == 0x0d {
+          if index > start {
+            let text = String(decoding: remainder[start..<index], as: UTF8.self)
+              .trimmingCharacters(in: .whitespaces)
+            if !text.isEmpty { lines.append(text) }
+          }
+          let next = remainder.index(after: index)
+          if byte == 0x0d && next < remainder.endIndex && remainder[next] == 0x0a {
+            start = remainder.index(after: next)
+          } else {
+            start = next
+          }
+          index = start
         } else {
-          start = next
+          index = remainder.index(after: index)
         }
-        index = start
-      } else {
-        index = remainder.index(after: index)
       }
+      if start > remainder.startIndex {
+        remainder = Data(remainder[start..<remainder.endIndex])
+      }
+      // Prevent unbounded growth if a child emits huge unterminated output.
+      while remainder.count > Self.maxLineBytes {
+        let splitAt = remainder.index(remainder.startIndex, offsetBy: Self.maxLineBytes)
+        let text = String(decoding: remainder[..<splitAt], as: UTF8.self)
+          .trimmingCharacters(in: .whitespaces)
+        if !text.isEmpty { lines.append(text) }
+        remainder = Data(remainder[splitAt...])
+      }
+      return lines
     }
-    if start > remainder.startIndex {
-      remainder = Data(remainder[start..<remainder.endIndex])
-    }
-    return lines
   }
 
   func flush() -> String? {
-    lock.lock()
-    defer { lock.unlock() }
-    guard !remainder.isEmpty else { return nil }
-    let text = String(decoding: remainder, as: UTF8.self).trimmingCharacters(in: .whitespaces)
-    remainder = Data()
-    return text.isEmpty ? nil : text
+    lock.withLock {
+      guard !remainder.isEmpty else { return nil }
+      let text = String(decoding: remainder, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+      remainder = Data()
+      return text.isEmpty ? nil : text
+    }
   }
 }
 
@@ -158,9 +136,9 @@ public final class LlamaServerController {
   public private(set) var logs: [LogEntry] = []
   public private(set) var lastError: String?
   public private(set) var activeConfigSignature: String?
-  public private(set) var isWaking = false
+  public private(set) var isStarting = false
 
-  @ObservationIgnored private let processRegistry = ProcessRegistry()
+  @ObservationIgnored private var processes: [ServerTag: Process] = [:]
   @ObservationIgnored private let phaseBox = PhaseBox()
   @ObservationIgnored private var proxies: [LoopbackProxy] = []
   @ObservationIgnored private var healthTasks: [ServerTag: Task<Void, Never>] = [:]
@@ -181,17 +159,14 @@ public final class LlamaServerController {
     self.physicalMemoryBytes = mem
     let resolved = Presets.resolve(choice: loaded.preset, physicalMemoryBytes: mem)
     self.llmState = ServerInstanceState(
-      tag: .llm,
       publicPort: loaded.llmPort,
       modelLabel: Self.modelLabel(customPath: loaded.customLlmModelPath, customRepo: loaded.customLlmRepo, fallback: resolved.llm.shortLabel)
     )
     self.sttState = ServerInstanceState(
-      tag: .stt,
       publicPort: loaded.sttPort,
       modelLabel: Self.modelLabel(customPath: loaded.customSttModelPath, customRepo: loaded.customSttRepo, fallback: resolved.stt.shortLabel)
     )
     refreshEnvironment()
-    startMemoryPolling()
   }
 
   public var resolvedPreset: ResolvedPreset {
@@ -232,26 +207,24 @@ public final class LlamaServerController {
     return activeConfigSignature != settings.serverConfigSignature
   }
 
-  public var overallStatusLabel: String {
-    if let externalInstance {
-      return switch externalInstance {
-      case .ready: "External"
-      case .loading: "External (Loading)"
-      }
-    }
-    if lastError != nil && !isRunning { return "Error" }
-    if llmState.phase == .downloading || sttState.phase == .downloading { return "Downloading…" }
-    if llmState.phase == .loading || sttState.phase == .loading { return "Loading…" }
-    if llmState.phase == .restarting || sttState.phase == .restarting { return "Restarting…" }
-    if isSleeping && isReady { return "Sleeping" }
-    if isReady { return "Ready" }
-    return "Stopped"
-  }
-
   public func refreshEnvironment() {
     binaryMatch = BinaryLocator.locate(customPath: settings.customLlamaBinaryPath)
     memorySnapshot = SystemMemory.readWiredSnapshot()
     syncIdleLabels()
+  }
+
+  /// Polls wired memory every 5s only while the popover is visible to avoid idle background wakeups.
+  public func setMemoryPollingActive(_ active: Bool) {
+    memoryTask?.cancel()
+    memoryTask = nil
+    guard active else { return }
+    memoryTask = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(5))
+        guard !Task.isCancelled, let self else { break }
+        self.memorySnapshot = SystemMemory.readWiredSnapshot()
+      }
+    }
   }
 
   public func updateSettings(_ next: AppSettings) {
@@ -283,10 +256,13 @@ public final class LlamaServerController {
   }
 
   public func start(openConsoleOnStart: (() -> Void)? = nil) async {
-    guard !isRunning else {
-      openConsoleOnStart?()
+    guard !isRunning, !isStarting else {
+      if isRunning { openConsoleOnStart?() }
       return
     }
+    isStarting = true
+    defer { isStarting = false }
+
     refreshEnvironment()
     lastError = nil
     externalInstance = nil
@@ -295,17 +271,13 @@ public final class LlamaServerController {
       failStart("LLM and STT ports must be distinct integers between 1 and 65535.")
       return
     }
-    if let existingLlm = await LoopbackNetwork.probeExistingLocalAi(port: settings.llmPort) {
-      externalInstance = existingLlm
-      appendLog(source: .system, message: "Detected existing Good News Translator Local AI on :\(settings.llmPort).")
-      openConsoleOnStart?()
-      return
-    }
-    if let existingStt = await LoopbackNetwork.probeExistingLocalAi(port: settings.sttPort) {
-      externalInstance = existingStt
-      appendLog(source: .system, message: "Detected existing Good News Translator Local AI on :\(settings.sttPort).")
-      openConsoleOnStart?()
-      return
+    for port in [settings.llmPort, settings.sttPort] {
+      if let existing = await LoopbackNetwork.probeExistingLocalAi(port: port) {
+        externalInstance = existing
+        appendLog(source: .system, message: "Detected existing Good News Translator Local AI on :\(port).")
+        openConsoleOnStart?()
+        return
+      }
     }
 
     guard let binary = binaryMatch else {
@@ -313,18 +285,15 @@ public final class LlamaServerController {
       return
     }
 
-    let resolved = resolvedPreset
-    if let path = Presets.trimmedNonEmpty(settings.customLlmModelPath),
-       !FileManager.default.fileExists(atPath: (path as NSString).expandingTildeInPath)
-    {
-      failStart("Custom LLM model file not found: \(path)")
-      return
-    }
-    if let path = Presets.trimmedNonEmpty(settings.customSttModelPath),
-       !FileManager.default.fileExists(atPath: (path as NSString).expandingTildeInPath)
-    {
-      failStart("Custom STT model file not found: \(path)")
-      return
+    let fm = FileManager.default
+    for (label, rawPath) in [("LLM", settings.customLlmModelPath), ("STT", settings.customSttModelPath)] {
+      if let expanded = Presets.expandedPath(rawPath) {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: expanded, isDirectory: &isDir), !isDir.boolValue else {
+          failStart("Custom \(label) model file not found: \(rawPath)")
+          return
+        }
+      }
     }
 
     let internalPorts: [Int]
@@ -363,32 +332,8 @@ public final class LlamaServerController {
     idleMonitor = monitor
 
     let origins = settings.allowedOrigins()
-    let proxyLlm = LoopbackProxy(
-      tag: .llm,
-      listenPort: settings.llmPort,
-      upstreamPortProvider: { [phaseBox] in phaseBox.port(for: .llm) },
-      allowedOrigins: origins,
-      getPhase: { [phaseBox] in phaseBox.phase(for: .llm) },
-      onInferenceRequest: { monitor.beginRequest() },
-      onLog: { [weak self] msg in
-        Task { @MainActor [weak self] in
-          self?.appendLog(source: .proxy, message: "[LLM] \(msg)")
-        }
-      }
-    )
-    let proxyStt = LoopbackProxy(
-      tag: .stt,
-      listenPort: settings.sttPort,
-      upstreamPortProvider: { [phaseBox] in phaseBox.port(for: .stt) },
-      allowedOrigins: origins,
-      getPhase: { [phaseBox] in phaseBox.phase(for: .stt) },
-      onInferenceRequest: { monitor.beginRequest() },
-      onLog: { [weak self] msg in
-        Task { @MainActor [weak self] in
-          self?.appendLog(source: .proxy, message: "[STT] \(msg)")
-        }
-      }
-    )
+    let proxyLlm = makeProxy(tag: .llm, listenPort: settings.llmPort, origins: origins, monitor: monitor)
+    let proxyStt = makeProxy(tag: .stt, listenPort: settings.sttPort, origins: origins, monitor: monitor)
 
     do {
       _ = try await proxyLlm.start()
@@ -407,6 +352,7 @@ public final class LlamaServerController {
       return
     }
 
+    let resolved = resolvedPreset
     let llmArgs = Presets.buildLlmArgs(preset: resolved.llm, settings: settings, port: internalLlmPort)
     let sttArgs = Presets.buildSttArgs(preset: resolved.stt, settings: settings, port: internalSttPort)
     appendLog(
@@ -426,20 +372,7 @@ public final class LlamaServerController {
 
   public func stop() async {
     guard isRunning || !proxies.isEmpty || idleMonitor != nil else { return }
-    stopping = true
-    sessionGen += 1
-    idleMonitor?.stop()
-    idleMonitor = nil
-
-    for task in healthTasks.values { task.cancel() }
-    healthTasks.removeAll()
-    for task in restartTasks.values { task.cancel() }
-    restartTasks.removeAll()
-
-    for proxy in proxies { proxy.stop() }
-    proxies.removeAll()
-
-    let active = processRegistry.removeAll()
+    let active = teardownSession()
     await Self.terminateProcesses(active, graceSeconds: 3.0)
 
     activeConfigSignature = nil
@@ -451,18 +384,7 @@ public final class LlamaServerController {
 
   /// Synchronous teardown for NSApplication.willTerminateNotification so no child process is orphaned.
   public func shutdownBlocking() {
-    stopping = true
-    sessionGen += 1
-    idleMonitor?.stop()
-    idleMonitor = nil
-    for task in healthTasks.values { task.cancel() }
-    healthTasks.removeAll()
-    for task in restartTasks.values { task.cancel() }
-    restartTasks.removeAll()
-    for proxy in proxies { proxy.stop() }
-    proxies.removeAll()
-
-    let active = processRegistry.removeAll()
+    let active = teardownSession()
     guard !active.isEmpty else { return }
     for proc in active where proc.isRunning {
       proc.terminate()
@@ -471,37 +393,49 @@ public final class LlamaServerController {
     while Date() < deadline && active.contains(where: \.isRunning) {
       usleep(50_000)
     }
-    for proc in active where proc.isRunning {
+    for proc in active where proc.isRunning && proc.processIdentifier > 0 {
       kill(proc.processIdentifier, SIGKILL)
     }
   }
 
-  public func wakeIfSleeping() async {
-    guard isSleeping, !isWaking, llmState.phase == .sleeping else { return }
-    isWaking = true
-    defer { isWaking = false }
-    guard let url = URL(string: "http://127.0.0.1:\(settings.llmPort)/v1/chat/completions") else { return }
-    var req = URLRequest(url: url)
-    req.httpMethod = "POST"
-    req.timeoutInterval = 30
-    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.httpBody = try? JSONSerialization.data(withJSONObject: [
-      "messages": [["role": "user", "content": "hi"]],
-      "max_tokens": 1,
-    ])
-    setPhase(.loading, for: .llm)
-    do {
-      let (_, response) = try await URLSession.shared.data(for: req)
-      if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-        setPhase(.ready, for: .llm)
-        appendLog(source: .system, message: "LLM server awake.")
-      } else {
-        setPhase(.ready, for: .llm)
+  private func teardownSession() -> [Process] {
+    stopping = true
+    sessionGen += 1
+    idleMonitor?.stop()
+    idleMonitor = nil
+
+    for task in healthTasks.values { task.cancel() }
+    healthTasks.removeAll()
+    for task in restartTasks.values { task.cancel() }
+    restartTasks.removeAll()
+
+    for proxy in proxies { proxy.stop() }
+    proxies.removeAll()
+
+    let active = Array(processes.values)
+    processes.removeAll()
+    return active
+  }
+
+  private func makeProxy(
+    tag: ServerTag,
+    listenPort: Int,
+    origins: Set<String>,
+    monitor: IdleMonitor
+  ) -> LoopbackProxy {
+    LoopbackProxy(
+      tag: tag,
+      listenPort: listenPort,
+      upstreamPortProvider: { [phaseBox] in phaseBox.port(for: tag) },
+      allowedOrigins: origins,
+      getPhase: { [phaseBox] in phaseBox.phase(for: tag) },
+      onInferenceRequest: { monitor.beginRequest() },
+      onLog: { [weak self] msg in
+        Task { @MainActor [weak self] in
+          self?.appendLog(source: .proxy, message: "[\(tag.rawValue)] \(msg)")
+        }
       }
-    } catch {
-      appendLog(source: .system, message: "Wake request failed: \(error.localizedDescription)")
-      setPhase(.sleeping, for: .llm)
-    }
+    )
   }
 
   private func failStart(_ message: String) {
@@ -510,21 +444,20 @@ public final class LlamaServerController {
   }
 
   private func syncIdleLabels() {
+    guard !isRunning else { return }
     let resolved = resolvedPreset
-    if !isRunning {
-      llmState.publicPort = settings.llmPort
-      sttState.publicPort = settings.sttPort
-      llmState.modelLabel = Self.modelLabel(
-        customPath: settings.customLlmModelPath,
-        customRepo: settings.customLlmRepo,
-        fallback: resolved.llm.shortLabel
-      )
-      sttState.modelLabel = Self.modelLabel(
-        customPath: settings.customSttModelPath,
-        customRepo: settings.customSttRepo,
-        fallback: resolved.stt.shortLabel
-      )
-    }
+    llmState.publicPort = settings.llmPort
+    sttState.publicPort = settings.sttPort
+    llmState.modelLabel = Self.modelLabel(
+      customPath: settings.customLlmModelPath,
+      customRepo: settings.customLlmRepo,
+      fallback: resolved.llm.shortLabel
+    )
+    sttState.modelLabel = Self.modelLabel(
+      customPath: settings.customSttModelPath,
+      customRepo: settings.customSttRepo,
+      fallback: resolved.stt.shortLabel
+    )
   }
 
   private static func modelLabel(customPath: String, customRepo: String, fallback: String) -> String {
@@ -537,22 +470,20 @@ public final class LlamaServerController {
     return fallback
   }
 
+  private func updateState(for tag: ServerTag, _ mutate: (inout ServerInstanceState) -> Void) {
+    switch tag {
+    case .llm: mutate(&llmState)
+    case .stt: mutate(&sttState)
+    }
+  }
+
   private func setPhase(_ phase: ServerPhase, for tag: ServerTag, resetStart: Bool = false) {
     phaseBox.setPhase(phase, for: tag)
-    switch tag {
-    case .llm:
-      llmState.phase = phase
+    updateState(for: tag) { state in
+      state.phase = phase
       if resetStart {
-        llmState.startedAt = Date()
-        llmState.readySeconds = nil
-        llmState.lastError = nil
-      }
-    case .stt:
-      sttState.phase = phase
-      if resetStart {
-        sttState.startedAt = Date()
-        sttState.readySeconds = nil
-        sttState.lastError = nil
+        state.startedAt = Date()
+        state.readySeconds = nil
       }
     }
   }
@@ -560,17 +491,11 @@ public final class LlamaServerController {
   private func recordReady(for tag: ServerTag, elapsedSeconds: Double) {
     everReady.insert(tag)
     phaseBox.setPhase(.ready, for: tag)
-    switch tag {
-    case .llm:
-      llmState.phase = .ready
-      llmState.readySeconds = elapsedSeconds
-      llmState.lastError = nil
-    case .stt:
-      sttState.phase = .ready
-      sttState.readySeconds = elapsedSeconds
-      sttState.lastError = nil
+    updateState(for: tag) { state in
+      state.phase = .ready
+      state.readySeconds = elapsedSeconds
     }
-    appendLog(source: tag == .llm ? .llm : .stt, message: String(format: "Ready in %.1fs", elapsedSeconds))
+    appendLog(source: tag.logSource, message: String(format: "Ready in %.1fs", elapsedSeconds))
     if everReady.contains(.llm) && everReady.contains(.stt) {
       idleMonitor?.arm()
     }
@@ -580,17 +505,6 @@ public final class LlamaServerController {
     logs.append(LogEntry(source: source, message: message))
     if logs.count > Self.maxLogEntries {
       logs.removeFirst(logs.count - Self.maxLogEntries)
-    }
-  }
-
-  private func startMemoryPolling() {
-    memoryTask?.cancel()
-    memoryTask = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(5))
-        guard !Task.isCancelled, let self else { break }
-        self.memorySnapshot = SystemMemory.readWiredSnapshot()
-      }
     }
   }
 
@@ -618,8 +532,7 @@ public final class LlamaServerController {
 
     let bootStart = Date()
     process.terminationHandler = { [weak self] exited in
-      outPipe.fileHandleForReading.readabilityHandler = nil
-      errPipe.fileHandleForReading.readabilityHandler = nil
+      // Let attachLogPipe drain remaining buffered crash output until pipe EOF clears its handler.
       Task { @MainActor [weak self] in
         self?.handleChildExit(
           tag: tag,
@@ -635,7 +548,7 @@ public final class LlamaServerController {
 
     do {
       try process.run()
-      processRegistry.set(process, for: tag)
+      processes[tag] = process
     } catch {
       outPipe.fileHandleForReading.readabilityHandler = nil
       errPipe.fileHandleForReading.readabilityHandler = nil
@@ -675,8 +588,7 @@ public final class LlamaServerController {
 
   private func handleChildLogLine(tag: ServerTag, line: String, gen: Int) {
     guard sessionGen == gen else { return }
-    let logSource: LogSource = tag == .llm ? .llm : .stt
-    appendLog(source: logSource, message: line)
+    appendLog(source: tag.logSource, message: line)
     var ring = recentLogs[tag] ?? []
     ring.append(line)
     if ring.count > 20 { ring.removeFirst(ring.count - 20) }
@@ -708,14 +620,14 @@ public final class LlamaServerController {
     guard let url = URL(string: "http://127.0.0.1:\(internalPort)/health") else { return }
     var req = URLRequest(url: url)
     req.timeoutInterval = 1.5
-    while !Task.isCancelled && !stopping && sessionGen == gen && processRegistry.current(for: tag) === process {
+    while !Task.isCancelled && !stopping && sessionGen == gen && processes[tag] === process {
       do {
-        let (_, response) = try await URLSession.shared.data(for: req)
+        let (_, response) = try await LoopbackNetwork.localHealthSession.data(for: req)
         if let http = response as? HTTPURLResponse,
            (200...299).contains(http.statusCode),
            !stopping,
            sessionGen == gen,
-           processRegistry.current(for: tag) === process
+           processes[tag] === process
         {
           let elapsed = Date().timeIntervalSince(bootStart)
           recordReady(for: tag, elapsedSeconds: elapsed)
@@ -737,8 +649,8 @@ public final class LlamaServerController {
     gen: Int,
     process: Process
   ) {
-    if processRegistry.current(for: tag) === process {
-      processRegistry.set(nil, for: tag)
+    if processes[tag] === process {
+      processes.removeValue(forKey: tag)
     }
     healthTasks[tag]?.cancel()
     healthTasks.removeValue(forKey: tag)
@@ -762,7 +674,7 @@ public final class LlamaServerController {
     case .allow(let delaySeconds):
       setPhase(.restarting, for: tag)
       appendLog(
-        source: tag == .llm ? .llm : .stt,
+        source: tag.logSource,
         message: "Exited unexpectedly (code \(exitCode)); restarting in \(Int(delaySeconds))s…"
       )
       restartTasks[tag]?.cancel()
@@ -782,15 +694,16 @@ public final class LlamaServerController {
 
   private func handleFatal(_ reason: String, tag: ServerTag, gen: Int) {
     guard sessionGen == gen, !stopping else { return }
+    stopping = true
     lastError = reason
-    switch tag {
-    case .llm: llmState.lastError = reason
-    case .stt: sttState.lastError = reason
-    }
     appendLog(source: .system, message: "Fatal: \(reason)")
+    let expectedStopGen = sessionGen + 1
     Task { [weak self] in
-      await self?.stop()
-      self?.setPhase(.failed, for: tag)
+      guard let self else { return }
+      await self.stop()
+      if self.sessionGen == expectedStopGen {
+        self.setPhase(.failed, for: tag)
+      }
     }
   }
 
@@ -802,7 +715,7 @@ public final class LlamaServerController {
     while Date() < deadline && running.contains(where: \.isRunning) {
       try? await Task.sleep(for: .milliseconds(100))
     }
-    for proc in running where proc.isRunning {
+    for proc in running where proc.isRunning && proc.processIdentifier > 0 {
       kill(proc.processIdentifier, SIGKILL)
     }
   }

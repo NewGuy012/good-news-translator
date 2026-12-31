@@ -18,10 +18,7 @@ public struct WiredMemorySnapshot: Equatable, Sendable {
 }
 
 public struct WiredHeadroomEvaluation: Equatable, Sendable {
-  public let availableGb: Double
   public let projectedFreeGb: Double
-  public let limitGb: Double
-  public let currentGb: Double
   public let level: MemoryHeadroomLevel
 }
 
@@ -51,10 +48,7 @@ public enum SystemMemory {
       level = .ok
     }
     return WiredHeadroomEvaluation(
-      availableGb: availableGb,
       projectedFreeGb: projectedFreeGb,
-      limitGb: limitGb,
-      currentGb: currentGb,
       level: level
     )
   }

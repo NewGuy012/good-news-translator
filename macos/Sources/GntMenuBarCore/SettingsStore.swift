@@ -109,8 +109,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
       Presets.trimmedNonEmpty(customSttRepo) == nil
   }
 
+  public static func areValidPorts(llm: Int, stt: Int) -> Bool {
+    (1...65_535).contains(llm) && (1...65_535).contains(stt) && llm != stt
+  }
+
   public var hasValidPorts: Bool {
-    (1...65_535).contains(llmPort) && (1...65_535).contains(sttPort) && llmPort != sttPort
+    Self.areValidPorts(llm: llmPort, stt: sttPort)
   }
 
   public func clampedLlmCtxSize(default defaultSize: Int) -> Int {
@@ -123,6 +127,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     guard let components = URLComponents(string: raw),
           let scheme = components.scheme?.lowercased(),
           scheme == "https" || scheme == "http",
+          components.user == nil,
+          components.password == nil,
           let host = components.host,
           !host.isEmpty,
           let url = components.url
@@ -149,7 +155,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
        let scheme = url.scheme?.lowercased(),
        let host = url.host?.lowercased()
     {
-      let formattedHost = host.contains(":") ? "[\(host)]" : host
+      let bareHost = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+      let formattedHost = bareHost.contains(":") ? "[\(bareHost)]" : bareHost
       let portPart: String
       if let port = url.port,
          !((scheme == "https" && port == 443) || (scheme == "http" && port == 80))

@@ -25,10 +25,6 @@ public struct RestartTracker: Sendable {
     let delay = pow(2.0, Double(timestamps.count - 1))
     return .allow(delaySeconds: delay)
   }
-
-  public mutating func reset() {
-    timestamps.removeAll()
-  }
 }
 
 public final class IdleMonitor: @unchecked Sendable {
@@ -52,36 +48,36 @@ public final class IdleMonitor: @unchecked Sendable {
   }
 
   public func arm() {
-    lock.lock()
-    defer { lock.unlock() }
-    guard !stopped, !armed else { return }
-    armed = true
-    scheduleLocked()
+    lock.withLock {
+      guard !stopped, !armed else { return }
+      armed = true
+      scheduleLocked()
+    }
   }
 
   public func beginRequest() -> @Sendable () -> Void {
-    lock.lock()
-    inFlight += 1
-    clearTimerLocked()
-    lock.unlock()
+    lock.withLock {
+      inFlight += 1
+      clearTimerLocked()
+    }
 
     let once = OnceFlag()
     return { [weak self] in
       guard once.claim(), let self else { return }
-      self.lock.lock()
-      self.inFlight = max(0, self.inFlight - 1)
-      if self.inFlight == 0 {
-        self.scheduleLocked()
+      self.lock.withLock {
+        self.inFlight = max(0, self.inFlight - 1)
+        if self.inFlight == 0 {
+          self.scheduleLocked()
+        }
       }
-      self.lock.unlock()
     }
   }
 
   public func stop() {
-    lock.lock()
-    stopped = true
-    clearTimerLocked()
-    lock.unlock()
+    lock.withLock {
+      stopped = true
+      clearTimerLocked()
+    }
   }
 
   private func clearTimerLocked() {
@@ -94,14 +90,12 @@ public final class IdleMonitor: @unchecked Sendable {
     guard armed, !stopped, inFlight == 0, timeoutSeconds > 0 else { return }
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
-      var shouldFire = false
-      self.lock.lock()
-      self.timer = nil
-      if self.armed && !self.stopped && self.inFlight == 0 {
+      let shouldFire = self.lock.withLock { () -> Bool in
+        self.timer = nil
+        guard self.armed && !self.stopped && self.inFlight == 0 else { return false }
         self.stopped = true
-        shouldFire = true
+        return true
       }
-      self.lock.unlock()
       if shouldFire {
         self.onIdle()
       }
@@ -116,10 +110,10 @@ final class OnceFlag: @unchecked Sendable {
   private var claimed = false
 
   func claim() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    if claimed { return false }
-    claimed = true
-    return true
+    lock.withLock {
+      if claimed { return false }
+      claimed = true
+      return true
+    }
   }
 }

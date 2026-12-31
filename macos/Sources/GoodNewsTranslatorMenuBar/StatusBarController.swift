@@ -56,6 +56,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
     guard let button = statusItem.button else { return }
     controller.refreshEnvironment()
+    controller.setMemoryPollingActive(true)
     popoverState.hover.hoveredId = nil
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     popover.contentViewController?.view.window?.makeKey()
@@ -63,6 +64,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
   }
 
   func popoverDidClose(_ notification: Notification) {
+    controller.setMemoryPollingActive(false)
     popoverState.hover.hoveredId = nil
     popoverState.page = .main
     stopOutsideClickMonitor()

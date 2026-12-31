@@ -46,13 +46,15 @@ struct PresetsTests {
     let settings = AppSettings(
       preset: .best,
       idleSleepMinutes: 0,
-      customLlmModelPath: "/tmp/custom.gguf"
+      customLlmModelPath: "~/models/custom.gguf"
     )
     let resolved = Presets.resolve(choice: .best, physicalMemoryBytes: 64 * gib)
     let args = Presets.buildLlmArgs(preset: resolved.llm, settings: settings, port: 51235)
+    let expectedPath = ("~/models/custom.gguf" as NSString).expandingTildeInPath
 
     #expect(args.contains("-m"))
-    #expect(args.contains("/tmp/custom.gguf"))
+    #expect(args.contains(expectedPath))
+    #expect(!args.contains("~/models/custom.gguf"))
     #expect(!args.contains("-hf"))
     #expect(!args.contains("--swa-full"))
     #expect(!args.contains("--chat-template-kwargs"))
@@ -61,18 +63,28 @@ struct PresetsTests {
   }
 
   @Test func buildsSttArgsWithGreedyDecodingAndZeroCacheRam() {
-    let settings = AppSettings(preset: .light, offlineMode: true)
     let resolved = Presets.resolve(choice: .light, physicalMemoryBytes: 16 * gib)
-    let args = Presets.buildSttArgs(preset: resolved.stt, settings: settings, port: 52000)
+    let defaultArgs = Presets.buildSttArgs(
+      preset: resolved.stt,
+      settings: AppSettings(preset: .light, offlineMode: true),
+      port: 52000
+    )
+    #expect(defaultArgs.contains("ggml-org/cohere-transcribe-2.0-nano-GGUF:Q8_0"))
+    #expect(defaultArgs.contains("--cache-ram"))
+    #expect(defaultArgs.contains("0"))
+    #expect(defaultArgs.contains("--temp"))
+    #expect(defaultArgs.contains("--offline"))
 
-    #expect(args.contains("ggml-org/cohere-transcribe-2.0-nano-GGUF:Q8_0"))
-    #expect(args.contains("--cache-ram"))
-    #expect(args.contains("0"))
-    #expect(args.contains("--temp"))
-    #expect(args.contains("--offline"))
+    let customArgs = Presets.buildSttArgs(
+      preset: resolved.stt,
+      settings: AppSettings(preset: .light, customSttModelPath: "~/stt.gguf"),
+      port: 52000
+    )
+    #expect(customArgs.contains("-m"))
+    #expect(customArgs.contains(("~/stt.gguf" as NSString).expandingTildeInPath))
   }
 
-  @Test func broadcastLaunchUrlAppendsAiLocalAndPreservesOtherParams() {
+  @Test func broadcastLaunchUrlAndOriginValidation() {
     let settings = AppSettings(broadcastUrl: "https://example.org/host/sunday?foo=1&ai=browser")
     let launch = settings.broadcastLaunchUrl()
     #expect(launch.absoluteString.contains("/host/sunday"))
@@ -80,6 +92,10 @@ struct PresetsTests {
     #expect(launch.absoluteString.contains("ai=local"))
     #expect(!launch.absoluteString.contains("ai=browser"))
     #expect(settings.allowedOrigins().contains("https://example.org"))
+
+    // Embedded credentials must be rejected and IPv6 origins must not double-bracket.
+    #expect(AppSettings(broadcastUrl: "https://user:pass@example.org/host").validatedBroadcastUrl() == nil)
+    #expect(AppSettings(broadcastUrl: "http://[::1]:8787/host").allowedOrigins().contains("http://[::1]:8787"))
   }
 }
 
@@ -153,6 +169,29 @@ struct CoreUtilitiesTests {
       llamaSearchRoots: [root.appendingPathComponent("llama")]
     )
     #expect(missingCustom == nil)
+
+    // Directories carry +x on macOS and must never match as executables.
+    let dirMatch = BinaryLocator.locate(
+      customPath: customDir.path,
+      pathEnv: "",
+      homeDirectory: root,
+      standardCandidates: [],
+      llamaSearchRoots: []
+    )
+    #expect(dirMatch == nil)
+  }
+
+  @Test func logLineBufferSplitsNewlinesAndCapsOversizedLines() {
+    let buffer = LogLineBuffer()
+    #expect(buffer.append(Data("first\r\nsecond\rthird\ntail".utf8)) == ["first", "second", "third"])
+    #expect(buffer.flush() == "tail")
+    #expect(buffer.flush() == nil)
+
+    let huge = String(repeating: "x", count: LogLineBuffer.maxLineBytes + 25)
+    let chunks = buffer.append(Data(huge.utf8))
+    #expect(chunks.count == 1)
+    #expect(chunks[0].count == LogLineBuffer.maxLineBytes)
+    #expect(buffer.flush()?.count == 25)
   }
 
   @Test func restartTrackerAllowsThreeInWindowWithBackoff() {
@@ -166,9 +205,9 @@ struct CoreUtilitiesTests {
   }
 
   @Test func idleMonitorPausesDuringInFlightRequest() async throws {
-    let fired = LockedCounter()
+    let fired = LockedBox(0)
     let monitor = IdleMonitor(timeoutSeconds: 0.12) {
-      fired.increment()
+      fired.withValue { $0 += 1 }
     }
     monitor.arm()
     let finish = monitor.beginRequest()
@@ -177,22 +216,5 @@ struct CoreUtilitiesTests {
     finish()
     try await Task.sleep(for: .milliseconds(220))
     #expect(fired.value == 1)
-  }
-}
-
-private final class LockedCounter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var count = 0
-
-  func increment() {
-    lock.lock()
-    count += 1
-    lock.unlock()
-  }
-
-  var value: Int {
-    lock.lock()
-    defer { lock.unlock() }
-    return count
   }
 }

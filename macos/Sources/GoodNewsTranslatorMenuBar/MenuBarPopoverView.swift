@@ -341,17 +341,6 @@ struct MenuBarPopoverView: View {
         ) {
           openConsole()
         }
-        if controller.isSleeping {
-          MenuActionRow(
-            id: "wake",
-            hover: ui.hover,
-            title: controller.isWaking ? "Waking Local AI…" : "Wake Local AI",
-            systemImage: "bolt.fill",
-            isDisabled: controller.isWaking
-          ) {
-            Task { await controller.wakeIfSleeping() }
-          }
-        }
       } else {
         MenuActionRow(
           id: "start-broadcast",

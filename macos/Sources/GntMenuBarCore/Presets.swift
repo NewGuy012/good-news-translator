@@ -1,21 +1,10 @@
 import Foundation
 
-public enum LocalAiPresetChoice: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum LocalAiPresetChoice: String, Codable, Sendable {
   case auto
   case light
   case balanced
   case best
-
-  public var id: String { rawValue }
-
-  public var displayName: String {
-    switch self {
-    case .auto: "Auto"
-    case .light: "Light"
-    case .balanced: "Balanced"
-    case .best: "Best"
-    }
-  }
 }
 
 public enum ResolvedPresetName: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -25,19 +14,19 @@ public enum ResolvedPresetName: String, Codable, CaseIterable, Identifiable, Sen
 
   public var id: String { rawValue }
 
-  public var ramLabel: String {
-    switch self {
-    case .light: "8–16 GB"
-    case .balanced: "24 GB"
-    case .best: "32 GB+"
-    }
-  }
-
   public var displayName: String {
     switch self {
     case .light: "Light"
     case .balanced: "Balanced"
     case .best: "Best"
+    }
+  }
+
+  public var choice: LocalAiPresetChoice {
+    switch self {
+    case .light: .light
+    case .balanced: .balanced
+    case .best: .best
     }
   }
 }
@@ -51,7 +40,6 @@ public enum KvCacheType: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 public struct LlmPresetConfig: Equatable, Sendable {
-  public let id: String
   public let shortLabel: String
   public let repo: String
   public let ctxSize: Int
@@ -61,7 +49,6 @@ public struct LlmPresetConfig: Equatable, Sendable {
 }
 
 public struct SttPresetConfig: Equatable, Sendable {
-  public let id: String
   public let shortLabel: String
   public let repo: String
   public let ctxSize: Int
@@ -70,7 +57,6 @@ public struct SttPresetConfig: Equatable, Sendable {
 
 public struct ResolvedPreset: Equatable, Sendable {
   public let name: ResolvedPresetName
-  public let isAuto: Bool
   public let llm: LlmPresetConfig
   public let stt: SttPresetConfig
 
@@ -79,11 +65,9 @@ public struct ResolvedPreset: Equatable, Sendable {
   }
 }
 
-public enum ServerTag: String, CaseIterable, Identifiable, Sendable {
+public enum ServerTag: String, Sendable {
   case llm = "LLM"
   case stt = "STT"
-
-  public var id: String { rawValue }
 }
 
 public enum ServerPhase: String, Equatable, Sendable {
@@ -104,7 +88,6 @@ public enum Presets {
   private static let gib: UInt64 = 1_073_741_824
 
   public static let qwen3_4b = LlmPresetConfig(
-    id: "qwen3-4b",
     shortLabel: "Qwen3-4B",
     repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
     ctxSize: 2048,
@@ -114,7 +97,6 @@ public enum Presets {
   )
 
   public static let gemma4_26bQ2 = LlmPresetConfig(
-    id: "gemma4-26b-a4b-q2",
     shortLabel: "Gemma 4 26B Q2",
     repo: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL",
     ctxSize: 2048,
@@ -124,7 +106,6 @@ public enum Presets {
   )
 
   public static let gemma4_26bIq4 = LlmPresetConfig(
-    id: "gemma4-26b-a4b",
     shortLabel: "Gemma 4 26B IQ4",
     repo: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS",
     ctxSize: 2048,
@@ -134,7 +115,6 @@ public enum Presets {
   )
 
   public static let cohereNano = SttPresetConfig(
-    id: "cohere-transcribe-2.0-nano",
     shortLabel: "Cohere 2.0 Nano",
     repo: "ggml-org/cohere-transcribe-2.0-nano-GGUF:Q8_0",
     ctxSize: 2048,
@@ -142,7 +122,6 @@ public enum Presets {
   )
 
   public static let cohereFull = SttPresetConfig(
-    id: "cohere-transcribe-2.0",
     shortLabel: "Cohere 2.0",
     repo: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
     ctxSize: 2048,
@@ -155,22 +134,25 @@ public enum Presets {
     return .best
   }
 
+  public static func preset(for name: ResolvedPresetName) -> ResolvedPreset {
+    switch name {
+    case .light: ResolvedPreset(name: .light, llm: qwen3_4b, stt: cohereNano)
+    case .balanced: ResolvedPreset(name: .balanced, llm: gemma4_26bQ2, stt: cohereFull)
+    case .best: ResolvedPreset(name: .best, llm: gemma4_26bIq4, stt: cohereFull)
+    }
+  }
+
   public static func resolve(
     choice: LocalAiPresetChoice,
     physicalMemoryBytes: UInt64
   ) -> ResolvedPreset {
-    let isAuto = choice == .auto
     let name: ResolvedPresetName = switch choice {
     case .auto: selectDefaultPreset(physicalMemoryBytes: physicalMemoryBytes)
     case .light: .light
     case .balanced: .balanced
     case .best: .best
     }
-    return switch name {
-    case .light: ResolvedPreset(name: .light, isAuto: isAuto, llm: qwen3_4b, stt: cohereNano)
-    case .balanced: ResolvedPreset(name: .balanced, isAuto: isAuto, llm: gemma4_26bQ2, stt: cohereFull)
-    case .best: ResolvedPreset(name: .best, isAuto: isAuto, llm: gemma4_26bIq4, stt: cohereFull)
-    }
+    return preset(for: name)
   }
 
   private static func buildBaseLlamaArgs(
@@ -218,7 +200,7 @@ public enum Presets {
     settings: AppSettings,
     port: Int
   ) -> [String] {
-    let modelPath = trimmedNonEmpty(settings.customLlmModelPath)
+    let modelPath = expandedPath(settings.customLlmModelPath)
     let customRepo = trimmedNonEmpty(settings.customLlmRepo)
     let isCustomOverride = modelPath != nil || customRepo != nil
     let hfRepo = customRepo ?? preset.repo
@@ -252,7 +234,7 @@ public enum Presets {
     settings: AppSettings,
     port: Int
   ) -> [String] {
-    let modelPath = trimmedNonEmpty(settings.customSttModelPath)
+    let modelPath = expandedPath(settings.customSttModelPath)
     let customRepo = trimmedNonEmpty(settings.customSttRepo)
     let hfRepo = customRepo ?? preset.repo
     var args = buildBaseLlamaArgs(
@@ -279,35 +261,27 @@ public enum Presets {
   }
 
   public static func detectDownloadLogLine(_ line: String) -> Bool {
-    line.range(
-      of: #"\bdownloading\s+from\b|\bdownloading\b.*(?:gguf|huggingface|model)"#,
-      options: [.regularExpression, .caseInsensitive]
-    ) != nil
+    line.contains(/\bdownloading\s+from\b|\bdownloading\b.*(?:gguf|huggingface|model)/.ignoresCase())
   }
 
   public static func detectLoadingLogLine(_ line: String) -> Bool {
-    line.range(
-      of: #"\b(?:llama_model_load|load_model|loading model)\b"#,
-      options: [.regularExpression, .caseInsensitive]
-    ) != nil
+    line.contains(/\b(?:llama_model_load|load_model|loading model)\b/.ignoresCase())
   }
 
   public static func detectSleepLogLine(_ line: String) -> Bool {
-    line.range(
-      of: #"\b(?:entering sleep|going to sleep|sleeping due to idle|slot.*sleeping)\b"#,
-      options: [.regularExpression, .caseInsensitive]
-    ) != nil
+    line.contains(/\b(?:entering sleep|going to sleep|sleeping due to idle|slot.*sleeping)\b/.ignoresCase())
   }
 
   public static func detectWakeLogLine(_ line: String) -> Bool {
-    line.range(
-      of: #"\b(?:waking up|resuming from sleep|exited sleep)\b"#,
-      options: [.regularExpression, .caseInsensitive]
-    ) != nil
+    line.contains(/\b(?:waking up|resuming from sleep|exited sleep)\b/.ignoresCase())
   }
 
   public static func trimmedNonEmpty(_ value: String) -> String? {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
+  }
+
+  public static func expandedPath(_ value: String) -> String? {
+    trimmedNonEmpty(value).map { ($0 as NSString).expandingTildeInPath }
   }
 }
