@@ -51,6 +51,19 @@ Run translation directly on the booth computer for faster captions and higher ac
 
 3. **Connect:** Open **Broadcast → AI** and choose **Local Server** — it connects automatically once ready. If your browser blocks the connection, allow **Apps on device** in site settings and reload.
 
+#### macOS Menu Bar App (Optional — One-Click Launcher)
+
+A lightweight native Swift menu bar app (`Good News Translator.app`, macOS 14+, no Bun or repo checkout required at runtime) manages local `llama-server` STT/LLM instances, wired-memory checks, and idle sleep/auto-exit, then opens `/host?ai=local` in your browser (using Browser Supertonic 3 TTS automatically when `:8082` isn't running).
+
+1. **Install once:** `brew install llama.cpp` (or reuse an existing `Llama.app` binary).
+2. **Build & package locally** (Command Line Tools only, no Xcode IDE required):
+
+   ```bash
+   bun run build:macos -- --dmg
+   ```
+
+   Outputs `dist/macos/Good News Translator.app` and `dist/macos/GoodNewsTranslator.dmg` (ad-hoc signed; right-click → **Open** once if copied to another Mac).
+
 ### Recommended Booth Hardware
 
 | Setup                 | Models                           | Memory   | Hardware                     |
