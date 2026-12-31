@@ -10,6 +10,8 @@ import {
   createStartupProgressRenderer,
   detectDownloadLogLine,
   evaluateWiredHeadroom,
+  formatCalloutBox,
+  formatStartupBanner,
   formatStartupStatusRow,
   getUnavailableMessageForPhase,
   parseLocalAiCli,
@@ -1785,5 +1787,119 @@ describe("local-ai launcher and CORS proxy", () => {
 
     renderer.finish();
     expect(events.join("").split("\x1b[?25h").length - 1).toBe(1);
+  });
+
+  test("formats callout boxes, startup banner sections, and indented colorized rows", () => {
+    const box = formatCalloutBox(
+      "Warning",
+      [
+        "Low macOS wired headroom (2.9 / 19.6 GB used). ~14.1 GB AI leaves ~2.5 GB.",
+        "https://example.com/very-long-unbroken-token-that-must-wrap-cleanly",
+      ],
+      { tone: "warn", maxWidth: 44 },
+    );
+    const boxLines = box.split("\n");
+    expect(boxLines[0]).toContain("╭─ Warning ");
+    expect(boxLines[0].endsWith("╮")).toBe(true);
+    expect(boxLines[boxLines.length - 1].startsWith("╰")).toBe(true);
+    expect(boxLines[boxLines.length - 1].endsWith("╯")).toBe(true);
+    expect(boxLines.every((line) => Bun.stringWidth(line) === 44)).toBe(true);
+
+    const narrowBox = formatCalloutBox("CRITICAL", ["Stop"], {
+      tone: "critical",
+      maxWidth: 10,
+    });
+    const narrowLines = narrowBox.split("\n");
+    expect(narrowLines.every((line) => Bun.stringWidth(line) === 24)).toBe(
+      true,
+    );
+
+    const banner = formatStartupBanner({
+      profileLabel: "balanced (auto)",
+      idleLabel: "sleep 45m · auto-exit 90m",
+      modeTags: ["offline"],
+      llm: {
+        port: 8080,
+        preset: "gemma4-26b-a4b-q2",
+        model: "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL",
+        ctxSize: "2048",
+        kvType: "q8_0",
+      },
+      stt: {
+        port: 8081,
+        preset: "cohere-transcribe-2.0",
+        model: "ggml-org/cohere-transcribe-2.0-GGUF:Q8_0",
+      },
+      tts: { enabled: true, port: 8082, deviceLabel: "hybrid WebGPU" },
+      wired: {
+        summary: "16.6 GB free / 19.6 GB limit (~14.1 GB AI",
+        projectedLabel: "~2.5 GB left",
+        level: "warn",
+      },
+      allowedOrigins: [
+        "https://good-news-translator.juyoung-m-yoo.workers.dev",
+        "http://localhost:8787",
+      ],
+    });
+    expect(banner.header).toContain(
+      "Local AI  balanced (auto) · sleep 45m · auto-exit 90m · offline",
+    );
+    const servicesIdx = banner.details.indexOf("Services\n");
+    const memoryIdx = banner.details.indexOf("\n\nMemory & Access\n");
+    expect(servicesIdx).toBe(0);
+    expect(memoryIdx).toBeGreaterThan(servicesIdx);
+    expect(banner.details).toContain(
+      "  LLM  http://localhost:8080/v1  (gemma4-26b-a4b-q2)\n       unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q2_K_XL · ctx 2048 · kv q8_0",
+    );
+    expect(banner.details).toContain(
+      "  Allowed origins  https://good-news-translator.juyoung-m-yoo.workers.dev\n                   http://localhost:8787",
+    );
+
+    const noTtsBanner = formatStartupBanner({
+      profileLabel: "light",
+      idleLabel: "no idle timeout",
+      modeTags: [],
+      llm: {
+        port: 8080,
+        preset: "qwen3-4b",
+        model: "unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
+        ctxSize: "2048",
+        kvType: "q8_0",
+      },
+      stt: {
+        port: 8081,
+        preset: "cohere-transcribe-2.0-nano",
+        model: "ggml-org/cohere-transcribe-2.0-nano-GGUF:Q8_0",
+      },
+      tts: { enabled: false },
+      wired: null,
+      allowedOrigins: ["http://localhost:8787"],
+    });
+    expect(noTtsBanner.details).toContain("  TTS  disabled (--no-tts)");
+    expect(noTtsBanner.details).toContain("\n\nAccess\n");
+    expect(noTtsBanner.details).not.toContain("Memory & Access");
+
+    const seenPlain: string[] = [];
+    const chunks: string[] = [];
+    const styledRenderer = createStartupProgressRenderer(
+      [{ tag: "LLM", port: 8080 }],
+      {
+        write: (chunk) => {
+          chunks.push(chunk);
+        },
+        getColumns: () => 23,
+        intervalMs: 60_000,
+        indent: "  ",
+        colorize: (_row, line) => {
+          seenPlain.push(line);
+          return `<${line}>`;
+        },
+      },
+    );
+    styledRenderer.start();
+    styledRenderer.finish();
+    // 23 - 1 - indent(2) = 20 plain chars passed to colorize before ANSI wrapping.
+    expect(seenPlain[0].length).toBe(20);
+    expect(chunks.join("")).toContain(`  <${seenPlain[0]}>`);
   });
 });
