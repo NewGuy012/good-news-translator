@@ -31,30 +31,47 @@ struct MenuSectionHeader: View {
 
 struct MenuRowStyle: ButtonStyle {
   let isHovered: Bool
+  var isTinted = false
 
   func makeBody(configuration: Configuration) -> some View {
+    let cornerRadius: CGFloat = isTinted ? 8 : 6
+    let fillColor: Color = if isTinted {
+      configuration.isPressed
+        ? Color.accentColor.opacity(0.28)
+        : isHovered
+          ? Color.accentColor.opacity(0.22)
+          : Color.accentColor.opacity(0.14)
+    } else {
+      configuration.isPressed
+        ? Color.primary.opacity(0.14)
+        : isHovered
+          ? Color.primary.opacity(0.08)
+          : Color.clear
+    }
     configuration.label
-      .padding(.horizontal, 8)
-      .padding(.vertical, 5)
+      .padding(.horizontal, isTinted ? 10 : 8)
+      .padding(.vertical, isTinted ? 7 : 5)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-          .fill(
-            configuration.isPressed
-              ? Color.primary.opacity(0.14)
-              : isHovered
-                ? Color.primary.opacity(0.08)
-                : Color.clear
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+          .fill(fillColor)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+          .strokeBorder(
+            isTinted ? Color.accentColor.opacity(isHovered ? 0.42 : 0.28) : Color.clear,
+            lineWidth: 0.75
           )
       )
-      .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-      .padding(.horizontal, 6)
+      .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+      .padding(.horizontal, isTinted ? 10 : 6)
   }
 }
 
 struct MenuRowButton<Content: View>: View {
   let id: String
   @Bindable var hover: MenuHoverState
+  var isTinted = false
   var isDisabled = false
   let action: () -> Void
   @ViewBuilder let content: () -> Content
@@ -63,7 +80,7 @@ struct MenuRowButton<Content: View>: View {
     Button(action: action) {
       content()
     }
-    .buttonStyle(MenuRowStyle(isHovered: !isDisabled && hover.hoveredId == id))
+    .buttonStyle(MenuRowStyle(isHovered: !isDisabled && hover.hoveredId == id, isTinted: isTinted))
     .disabled(isDisabled)
     .opacity(isDisabled ? 0.45 : 1.0)
     .onHover { inside in
@@ -83,21 +100,22 @@ struct MenuActionRow: View {
   var systemImage: String?
   var trailingText: String?
   var trailingSymbol: String?
+  var isTinted = false
   var isDisabled = false
   let action: () -> Void
 
   var body: some View {
-    MenuRowButton(id: id, hover: hover, isDisabled: isDisabled, action: action) {
+    MenuRowButton(id: id, hover: hover, isTinted: isTinted, isDisabled: isDisabled, action: action) {
       HStack(spacing: 8) {
         if let systemImage {
           Image(systemName: systemImage)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.secondary)
+            .font(.system(size: 12, weight: isTinted ? .semibold : .medium))
+            .foregroundStyle(isTinted ? Color.accentColor : Color.secondary)
             .frame(width: 16, alignment: .center)
         }
         Text(title)
-          .font(.system(size: 13))
-          .foregroundStyle(.primary)
+          .font(.system(size: 13, weight: isTinted ? .medium : .regular))
+          .foregroundStyle(isTinted ? Color.accentColor : Color.primary)
         Spacer(minLength: 8)
         if let trailingText {
           Text(trailingText)
@@ -106,7 +124,7 @@ struct MenuActionRow: View {
         } else if let trailingSymbol {
           Image(systemName: trailingSymbol)
             .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(isTinted ? AnyShapeStyle(Color.accentColor.opacity(0.8)) : AnyShapeStyle(.tertiary))
         }
       }
     }

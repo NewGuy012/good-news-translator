@@ -251,14 +251,15 @@ struct MenuBarPopoverView: View {
   }
 
   private var primaryActionRows: some View {
-    VStack(spacing: 1) {
+    VStack(spacing: 4) {
       if controller.isRunning || controller.externalInstance != nil {
         MenuActionRow(
           id: "open-console",
           hover: ui.hover,
           title: "Open Broadcast Console",
           systemImage: "safari",
-          trailingSymbol: "arrow.up.right"
+          trailingSymbol: "arrow.up.right",
+          isTinted: true
         ) {
           openConsole()
         }
@@ -280,6 +281,7 @@ struct MenuBarPopoverView: View {
           title: "Start Broadcast",
           systemImage: "dot.radiowaves.left.and.right",
           trailingSymbol: "arrow.up.right",
+          isTinted: true,
           isDisabled: controller.binaryMatch == nil
         ) {
           Task {
