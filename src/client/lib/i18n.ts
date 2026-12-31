@@ -198,6 +198,8 @@ export interface Strings {
     llm: string;
   };
   localAutoTierPresets: Record<Exclude<LocalAiPresetOption, "auto">, string>;
+  localPresetAutoShort: string;
+  openAiSettings: string;
   localStartHint: (preset: LocalAiPresetOption) => string;
   localStatusChecking: string;
   localStatusReady: string;
@@ -517,6 +519,8 @@ const EN: Strings = {
     balanced: "Balanced",
     best: "Best",
   },
+  localPresetAutoShort: "Auto",
+  openAiSettings: "Open AI settings",
   localStartHint: (preset) =>
     preset === "best"
       ? "32 GB+ Mac (~17.2 GB wired). Starts Cohere 2.0 STT, Gemma 4 26B UD-IQ4_XS LLM, and Supertonic 3 TTS."
@@ -868,6 +872,8 @@ const KO: Strings = {
     balanced: "균형",
     best: "최고",
   },
+  localPresetAutoShort: "자동",
+  openAiSettings: "AI 설정 열기",
   localStartHint: (preset) =>
     preset === "best"
       ? "32 GB+ Mac (~17.2 GB 와이어드). Cohere 2.0 STT, Gemma 4 26B UD-IQ4_XS LLM, Supertonic 3 TTS를 시작합니다."

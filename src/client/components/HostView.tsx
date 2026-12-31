@@ -4134,6 +4134,16 @@ export function HostView({
     </div>
   ) : null;
 
+  const activeAiModeLabel =
+    displayedAiMode === "local" ? strings.aiModeLocal : strings.aiModeBrowser;
+  const activeAiPresetLabel =
+    displayedAiMode === "local"
+      ? aiSettings.localPreset === "auto"
+        ? strings.localPresetAutoShort
+        : strings.localAutoTierPresets[aiSettings.localPreset]
+      : strings.presetDefault;
+  const activeAiHint = `${strings.hostAiShort}: ${activeAiModeLabel} · ${activeAiPresetLabel}`;
+
   const layoutClass = [
     "host-lobby-layout",
     showingStudio ? "host-is-studio" : "",
@@ -4395,6 +4405,19 @@ export function HostView({
                         : Boolean(selectedRoomStatus?.live)))
                       ? strings.rejoinRoomButton
                       : strings.startService}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="hint-text host-ai-hint"
+                    aria-label={`${activeAiHint} — ${strings.openAiSettings}`}
+                    title={strings.openAiSettings}
+                    onClick={() => {
+                      setActiveNav("ai");
+                      setSidebarOpen(true);
+                    }}
+                  >
+                    {activeAiHint}
                   </button>
                 </form>
               </section>
