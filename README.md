@@ -58,13 +58,10 @@ Start Local AI from the Mac menu bar in one click — no Terminal needed. It pic
 ![Good News Translator macOS Menu Bar App](./docs/macos-menubar.png)
 
 1. **Install once:** `brew install llama.cpp` (or reuse an existing `Llama.app` install).
-2. **Build the app** (macOS 14+):
+2. **Download the app** (macOS 14+, Apple Silicon): **[GoodNewsTranslator.dmg](https://github.com/NewGuy012/good-news-translator/releases/latest/download/GoodNewsTranslator.dmg)** (all versions on [GitHub Releases](https://github.com/NewGuy012/good-news-translator/releases)), open it, and drag **Good News Translator** to **Applications**.
+3. **First launch:** Open **Good News Translator** and click **Start Broadcast**. Because this build is not Apple-notarized, macOS 15+ may block the first launch — open **System Settings → Privacy & Security** and click **Open Anyway** once.
 
-   ```bash
-   bun run build:macos -- --dmg
-   ```
-
-3. **Run it:** Open `dist/macos/Good News Translator.app` (or share `GoodNewsTranslator.dmg`; right-click → **Open** once on another Mac) and click **Start Broadcast**.
+> Building from source? Run `bun run build:macos -- --dmg` (outputs `dist/macos/GoodNewsTranslator.dmg`). Push a `v*` tag or run the **Release macOS Menu Bar** GitHub Action to publish a new `.dmg`.
 
 ### Recommended Booth Hardware
 

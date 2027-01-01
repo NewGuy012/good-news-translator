@@ -2007,14 +2007,16 @@ input[type="range"] {
 }
 
 .licenses-table a,
-.model-credit-head a {
+.model-credit-head a,
+.hint-text a {
   color: var(--accent-text);
   font-weight: 600;
   text-decoration: none;
 }
 
 .licenses-table a:hover,
-.model-credit-head a:hover {
+.model-credit-head a:hover,
+.hint-text a:hover {
   text-decoration: underline;
 }
 

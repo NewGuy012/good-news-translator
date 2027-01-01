@@ -1,0 +1,132 @@
+name: Release macOS Menu Bar
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create and publish (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-macos-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & publish GoodNewsTranslator.dmg
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve and validate release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$GITHUB_REF_NAME"
+          fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag must match vMAJOR.MINOR.PATCH (optional -prerelease), got: '$TAG'" >&2
+            exit 1
+          fi
+
+          NEEDS_TARGET="false"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            REMOTE_SHA="$(git ls-remote --tags origin "refs/tags/${TAG}^{}" | awk '{print $1}')"
+            if [[ -z "$REMOTE_SHA" ]]; then
+              REMOTE_SHA="$(git ls-remote --tags origin "refs/tags/${TAG}" | awk '{print $1}')"
+            fi
+            if [[ -n "$REMOTE_SHA" && "$REMOTE_SHA" != "$GITHUB_SHA" ]]; then
+              echo "Tag ${TAG} already points to ${REMOTE_SHA}, not ${GITHUB_SHA}." >&2
+              exit 1
+            fi
+            if [[ -z "$REMOTE_SHA" ]]; then
+              NEEDS_TARGET="true"
+            fi
+          fi
+
+          IS_PRERELEASE="false"
+          if [[ "$TAG" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          {
+            echo "tag=${TAG}"
+            echo "version=${TAG#v}"
+            echo "build=${GITHUB_RUN_NUMBER}"
+            echo "prerelease=${IS_PRERELEASE}"
+            echo "needs_target=${NEEDS_TARGET}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run macOS menu bar tests
+        run: swift test --package-path macos
+
+      - name: Build and verify DMG
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_BUILD: ${{ steps.meta.outputs.build }}
+        run: |
+          set -euo pipefail
+          macos/scripts/package.sh --dmg --version "$APP_VERSION" --build "$APP_BUILD"
+          hdiutil verify dist/macos/GoodNewsTranslator.dmg
+          (
+            cd dist/macos
+            shasum -a 256 GoodNewsTranslator.dmg > GoodNewsTranslator.dmg.sha256
+            cat GoodNewsTranslator.dmg.sha256
+          )
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          NEEDS_TARGET: ${{ steps.meta.outputs.needs_target }}
+        run: |
+          set -euo pipefail
+          ASSETS=(
+            dist/macos/GoodNewsTranslator.dmg
+            dist/macos/GoodNewsTranslator.dmg.sha256
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            exit 0
+          fi
+
+          NOTES=$(cat <<'EOF'
+          ### macOS Menu Bar App (Apple Silicon, macOS 14+)
+
+          1. **Install once:** `brew install llama.cpp` (or reuse an existing `Llama.app` install).
+          2. **Install app:** Download **`GoodNewsTranslator.dmg`**, open it, and drag **Good News Translator** to **Applications**.
+          3. **First launch:** Open the app and click **Start Broadcast**. Because this build is not Apple-notarized, macOS 15+ may block the first launch — open **System Settings → Privacy & Security** and click **Open Anyway** once.
+          EOF
+          )
+
+          ARGS=(
+            release create "$TAG"
+            "${ASSETS[@]}"
+            --title "Good News Translator ${TAG}"
+            --generate-notes
+            --notes "$NOTES"
+          )
+          if [[ "$NEEDS_TARGET" == "true" ]]; then
+            ARGS+=(--target "$GITHUB_SHA")
+          fi
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            ARGS+=(--prerelease)
+          fi
+
+          gh "${ARGS[@]}"

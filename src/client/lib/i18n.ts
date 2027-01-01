@@ -201,6 +201,8 @@ export interface Strings {
   localPresetAutoShort: string;
   openAiSettings: string;
   localStartHint: (preset: LocalAiPresetOption) => string;
+  localMacAppHintPrefix: string;
+  localMacAppLink: string;
   localStatusChecking: string;
   localStatusReady: string;
   localStatusLoading: string;
@@ -530,6 +532,8 @@ const EN: Strings = {
         : preset === "light"
           ? "8–16 GB laptop/desktop (~4.1 GB wired). Starts Cohere 2.0 Nano STT, Qwen3-4B LLM, and Supertonic 3 TTS."
           : "Run this in the project folder on this computer — picks by RAM (all include Supertonic 3 TTS) and connects once ready.",
+  localMacAppHintPrefix: "On Mac, skip Terminal with the",
+  localMacAppLink: "macOS Menu Bar App (.dmg)",
   localStatusChecking: "Checking…",
   localStatusReady: "Ready",
   localStatusLoading: "Loading model…",
@@ -884,6 +888,8 @@ const KO: Strings = {
         : preset === "light"
           ? "8–16 GB 노트북/데스크톱 (~4.1 GB 와이어드). Cohere 2.0 Nano STT, Qwen3-4B LLM, Supertonic 3 TTS를 시작합니다."
           : "이 컴퓨터의 프로젝트 폴더에서 실행하면 메모리에 맞춰 자동 선택되며(모두 Supertonic 3 TTS 포함), 준비되면 바로 연결됩니다.",
+  localMacAppHintPrefix: "Mac에서는 터미널 없이 바로 시작할 수 있습니다:",
+  localMacAppLink: "macOS 메뉴 막대 앱 (.dmg)",
   localStatusChecking: "확인 중…",
   localStatusReady: "연결됨",
   localStatusLoading: "모델 로딩 중…",

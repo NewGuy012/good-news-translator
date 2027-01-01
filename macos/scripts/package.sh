@@ -13,20 +13,51 @@ EXECUTABLE_NAME="GoodNewsTranslatorMenuBar"
 ICON_SOURCE="$ROOT_DIR/public/icon-512.png"
 DMG_PATH="$OUT_DIR/GoodNewsTranslator.dmg"
 BUILD_DMG=0
+APP_VERSION="1.0.0"
+APP_BUILD="1"
 
-for arg in "$@"; do
-  case "$arg" in
-    --dmg) BUILD_DMG=1 ;;
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dmg)
+      BUILD_DMG=1
+      shift
+      ;;
+    --version)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --version" >&2
+        exit 1
+      fi
+      APP_VERSION="$2"
+      shift 2
+      ;;
+    --build)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --build" >&2
+        exit 1
+      fi
+      APP_BUILD="$2"
+      shift 2
+      ;;
     -h|--help)
-      echo "Usage: macos/scripts/package.sh [--dmg]"
+      echo "Usage: macos/scripts/package.sh [--dmg] [--version <semver>] [--build <number>]"
       exit 0
       ;;
     *)
-      echo "Unknown option: $arg" >&2
+      echo "Unknown option: $1" >&2
       exit 1
       ;;
   esac
 done
+
+if [[ ! "$APP_VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}(-[0-9A-Za-z.-]+)?$ ]]; then
+  echo "Invalid --version: $APP_VERSION" >&2
+  exit 1
+fi
+
+if [[ ! "$APP_BUILD" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+  echo "Invalid --build: $APP_BUILD" >&2
+  exit 1
+fi
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -129,7 +160,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
 
-cat >"$CONTENTS_DIR/Info.plist" <<'PLIST'
+cat >"$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -147,9 +178,9 @@ cat >"$CONTENTS_DIR/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${APP_BUILD}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>
@@ -164,6 +195,7 @@ cat >"$CONTENTS_DIR/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+plutil -lint "$CONTENTS_DIR/Info.plist" >/dev/null
 
 echo "Ad-hoc signing app bundle..."
 codesign --force --deep --sign - "$APP_BUNDLE"

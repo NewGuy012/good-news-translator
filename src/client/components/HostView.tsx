@@ -133,6 +133,8 @@ const DEFAULT_HOST_FONT_SCALE = 1.1;
 const DEFAULT_HOST_PASSCODE = "8491";
 const LOCAL_POLL_INTERVAL_MS = 2_000;
 const LOCAL_START_COMMAND = "bun run local-ai";
+const MACOS_DMG_RELEASE_URL =
+  "https://github.com/NewGuy012/good-news-translator/releases/latest/download/GoodNewsTranslator.dmg";
 const LOCAL_AUTO_TIERS = [
   {
     preset: "light",
@@ -2559,6 +2561,16 @@ export function HostView({
                 </div>
                 <p className="hint-text">
                   {strings.localStartHint(aiSettings.localPreset)}
+                </p>
+                <p className="hint-text">
+                  {strings.localMacAppHintPrefix}{" "}
+                  <a
+                    href={MACOS_DMG_RELEASE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {strings.localMacAppLink}
+                  </a>
                 </p>
                 {aiSettings.localPreset === "auto" ? (
                   <div className="licenses-table-wrap">
